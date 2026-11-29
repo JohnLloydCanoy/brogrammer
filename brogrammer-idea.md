@@ -1,5 +1,5 @@
 # Brogrammer Setup & Implementation Guide
-
+hi
 ## Overview
 Brogrammer is a voice-controlled development bridge that allows hands-free coding and terminal execution from a mobile device while keeping your laptop free for foreground tasks.
 
