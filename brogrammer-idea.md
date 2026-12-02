@@ -19,6 +19,15 @@ Running `brogrammer start` in the target project directory on the host laptop:
 3. Starts the asynchronous FastAPI server in the background/terminal session.
 4. Renders the pairing QR code in the terminal and waits in a listening state until the mobile app scans it, verifies via `POST /pair/verify`, and connects over `/ws`.
 
+## Distribution & Host Installation Plan
+To let users download and run `brogrammer start` from any project directory on their laptop, the following components need to be built:
+* **CLI Package & Entry Point (`bro-cli/pyproject.toml`):** Package `bro-cli` with a `[project.scripts]` entry point (`brogrammer`, optionally aliased to `brocli`) supporting `start`, `start --background`, and `stop` so it works globally from any project directory. Once published to PyPI, Python users can install it with `pip install brogrammer` (or `pipx install brogrammer` / `uv tool install brogrammer`), or directly from GitHub prior to release.
+* **Standalone Executables (PyInstaller + GitHub Releases):** Bundle `bro-cli` (FastAPI, Uvicorn, QR renderer, and `agy`/subprocess bridge) into single-file binaries for Windows (`brogrammer.exe`) and macOS/Linux (`brogrammer`) so end users do not need Python installed.
+* **One-Line Installer Scripts (`scripts/`):**
+  * `scripts/install.ps1` (Windows PowerShell) — Downloads the latest release binary to `%LOCALAPPDATA%\brogrammer\bin` and adds it to the user `PATH`.
+  * `scripts/install.sh` (macOS/Linux) — Downloads the latest release binary to `~/.local/bin`, marks it executable, and ensures it is on `PATH`.
+* **First-Run Prerequisite Check:** On `brogrammer start`, verify `git` and an authenticated `agy` CLI are available on `PATH` (for Agent Mode) and initialize `~/.brogrammer/` for local config and persisted `conversation_id` records.
+
 ## Transport & API Protocol (REST + WebSockets)
 
 ### REST Endpoints (Setup & Metadata)
@@ -36,12 +45,14 @@ Running `brogrammer start` in the target project directory on the host laptop:
   * `command` — `{ "type": "command", "mode": "shell" | "agent", "text": "<transcribed-text>", "conversation_id": "<optional>" }`
   * `confirm_response` — `{ "type": "confirm_response", "action_id": "<uuid>", "approved": true | false }`
   * `cancel` — `{ "type": "cancel", "task_id": "<uuid>" }` (sends `SIGINT` to active shell process or interrupts `agy` turn)
+  * `end_session` — `{ "type": "end_session" }` (requests clean shutdown of the active/background host daemon and WebSocket link)
 * **Server -> Client:**
   * `ack` — `{ "type": "ack", "seq": 1, "task_id": "<uuid>" }` (sent within `200 ms`)
   * `output_chunk` — `{ "type": "output_chunk", "seq": 2, "stream": "stdout" | "stderr" | "agent", "data": "..." }`
   * `confirm_request` — `{ "type": "confirm_request", "seq": 3, "action_id": "<uuid>", "reason": "...", "expires_in_sec": 60 }`
   * `edit_summary` — `{ "type": "edit_summary", "seq": 4, "conversation_id": "<id>", "files": [...], "summary": "..." }`
   * `done` / `error` — `{ "type": "done", "seq": 5, "exit_code": 0 }`
+  * `session_ended` — `{ "type": "session_ended", "seq": 6 }` (confirms host daemon shutdown before closing the socket)
 
 ## Security Guardrails
 ### Mobile App Guardrails (Mode-Aware Validation)
@@ -62,6 +73,7 @@ Running `brogrammer start` in the target project directory on the host laptop:
 * **FR-6 (Codebase Context Map):** The startup script and Git pre-commit hook shall generate a lightweight JSON directory map covering **100%** of tracked project files (excluding ignored paths) within **2 seconds**.
 * **FR-7 (Guardrails & Destructive Action Confirmation):** The mobile app shall enforce payload limits across both modes and mode-aware syntax checks (`shell` vs. `agent`) before sending, and the server shall block **100%** of flagged destructive commands or unapproved file/tool changes, pushing a mobile confirmation prompt within **1 second** that auto-expires after **60 seconds** if unapproved.
 * **FR-8 (WebSocket Streaming & Reconnect):** The server and mobile client shall maintain a persistent WebSocket (`/ws`) connection authenticated via the `Authorization` header, tagging all server events with sequence numbers so reconnecting clients recover missed output and pending confirmations within **2 seconds**.
+* **FR-9 (Remote End Session & Daemon Shutdown):** The mobile app shall provide an **End Session** option that opens a confirmation modal; upon confirmation, the client sends `end_session`, closes the WebSocket link cleanly, and the host server terminates any active child processes and shuts down the active/background `brogrammer start` daemon within **2 seconds** (while preserving persisted `conversation_id` records).
 
 ## Non-Functional Requirements (NFR)
 * **NFR-1 (Offline Speech Processing):** Speech-to-text shall run **100% locally** via `whisper.cpp` (targeting quantized `tiny.en` or `base.en` `q5_0` models) with **0 external cloud STT calls** and complete transcription within **3 seconds** for standard voice commands.
