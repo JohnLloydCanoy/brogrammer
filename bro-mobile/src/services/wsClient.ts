@@ -1,0 +1,260 @@
+import type {
+  AgentMode,
+  CommandMode,
+  HealthResponse,
+  PairingQR,
+  WsClientMessage,
+  WsServerMessage,
+} from "../types/protocol";
+import { fetchHealth } from "./api";
+
+export type WsConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "ended"
+  | "disconnected";
+
+export interface WsLike {
+  readonly readyState: number;
+  onopen: ((event: unknown) => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onerror: ((event: unknown) => void) | null;
+  onclose: ((event: unknown) => void) | null;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+export type WsFactory = (url: string, headers: Record<string, string>) => WsLike;
+
+interface ReactNativeWebSocketCtor {
+  new (
+    url: string,
+    protocols?: string | string[] | null,
+    options?: { headers?: Record<string, string> },
+  ): WsLike;
+}
+
+const WS_OPEN = 1;
+const BASE_RECONNECT_MS = 500;
+const MAX_RECONNECT_MS = 2000;
+
+export function buildWsUrl(qr: Pick<PairingQR, "ip" | "port">): string {
+  return `ws://${qr.ip}:${qr.port}/ws`;
+}
+
+function defaultWsFactory(url: string, headers: Record<string, string>): WsLike {
+  const Ctor = globalThis.WebSocket as unknown as ReactNativeWebSocketCtor;
+  return new Ctor(url, undefined, { headers });
+}
+
+export interface WsClientCallbacks {
+  onMessage: (msg: WsServerMessage) => void;
+  onStatusChange: (status: WsConnectionStatus) => void;
+  onDaemonRestarted?: (newBootId: string) => void;
+  onProtocolError?: (error: Error) => void;
+}
+
+export interface WsClientDeps {
+  wsFactory?: WsFactory;
+  probeHealth?: (qr: PairingQR) => Promise<HealthResponse>;
+}
+
+export class BrogrammerWsClient {
+  private readonly qr: PairingQR;
+  private readonly callbacks: WsClientCallbacks;
+  private readonly wsFactory: WsFactory;
+  private readonly probeHealth: (qr: PairingQR) => Promise<HealthResponse>;
+
+  private socket: WsLike | null = null;
+  private sessionBootId: string;
+  private lastSeq = 0;
+  private manualClose = false;
+  private reconnectAttempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    qr: PairingQR,
+    initialBootId: string,
+    callbacks: WsClientCallbacks,
+    deps: WsClientDeps = {},
+  ) {
+    this.qr = qr;
+    this.sessionBootId = initialBootId;
+    this.callbacks = callbacks;
+    this.wsFactory = deps.wsFactory ?? defaultWsFactory;
+    this.probeHealth = deps.probeHealth ?? ((host) => fetchHealth(host, 2000));
+  }
+
+  get currentSeq(): number {
+    return this.lastSeq;
+  }
+
+  get currentBootId(): string {
+    return this.sessionBootId;
+  }
+
+  connect(): void {
+    this.manualClose = false;
+    this.clearReconnectTimer();
+    this.callbacks.onStatusChange("connecting");
+    this.openSocket(false);
+  }
+
+  disconnect(): void {
+    this.manualClose = true;
+    this.clearReconnectTimer();
+    if (this.socket) {
+      const active = this.socket;
+      this.socket = null;
+      active.close(1000, "client disconnect");
+    }
+    this.callbacks.onStatusChange("disconnected");
+  }
+
+  send(message: WsClientMessage): boolean {
+    if (!this.socket || this.socket.readyState !== WS_OPEN) {
+      return false;
+    }
+    this.socket.send(JSON.stringify(message));
+    return true;
+  }
+
+  sendCommand(params: {
+    task_id: string;
+    mode: CommandMode;
+    agent_mode: AgentMode;
+    text: string;
+    conversation_id?: string;
+  }): boolean {
+    const payload: WsClientMessage = {
+      type: "command",
+      task_id: params.task_id,
+      mode: params.mode,
+      agent_mode: params.agent_mode,
+      text: params.text,
+      ...(params.conversation_id ? { conversation_id: params.conversation_id } : {}),
+    };
+    return this.send(payload);
+  }
+
+  sendCancel(taskId: string): boolean {
+    return this.send({ type: "cancel", task_id: taskId });
+  }
+
+  sendConfirmResponse(actionId: string, approved: boolean): boolean {
+    return this.send({ type: "confirm_response", action_id: actionId, approved });
+  }
+
+  sendRevertChanges(taskId: string): boolean {
+    return this.send({ type: "revert_changes", task_id: taskId });
+  }
+
+  sendEndSession(): boolean {
+    return this.send({ type: "end_session" });
+  }
+
+  private openSocket(sendResume: boolean): void {
+    const url = buildWsUrl(this.qr);
+    const ws = this.wsFactory(url, { Authorization: `Bearer ${this.qr.key}` });
+    this.socket = ws;
+
+    ws.onopen = () => {
+      if (this.socket !== ws) {
+        return;
+      }
+      this.reconnectAttempt = 0;
+      this.callbacks.onStatusChange("connected");
+      if (sendResume && this.lastSeq > 0) {
+        this.send({ type: "resume_stream", last_seq: this.lastSeq });
+      }
+    };
+
+    ws.onmessage = (event) => {
+      if (this.socket !== ws || typeof event.data !== "string") {
+        return;
+      }
+      let msg: WsServerMessage;
+      try {
+        msg = JSON.parse(event.data) as WsServerMessage;
+      } catch (err) {
+        this.callbacks.onProtocolError?.(
+          err instanceof Error ? err : new Error("Invalid WebSocket JSON frame."),
+        );
+        return;
+      }
+      if (typeof msg.seq === "number") {
+        if (msg.seq <= this.lastSeq) {
+          return;
+        }
+        this.lastSeq = msg.seq;
+      }
+      if (msg.type === "ack") {
+        this.sessionBootId = msg.session_boot_id;
+      }
+      if (msg.type === "session_ended") {
+        this.manualClose = true;
+        this.clearReconnectTimer();
+        this.callbacks.onMessage(msg);
+        this.callbacks.onStatusChange("ended");
+        return;
+      }
+      this.callbacks.onMessage(msg);
+    };
+
+    ws.onerror = () => {
+      // Close event handles reconnect scheduling.
+    };
+
+    ws.onclose = () => {
+      if (this.socket === ws) {
+        this.socket = null;
+      }
+      if (this.manualClose) {
+        return;
+      }
+      this.callbacks.onStatusChange("reconnecting");
+      this.scheduleReconnect();
+    };
+  }
+
+  private scheduleReconnect(): void {
+    this.clearReconnectTimer();
+    const delay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * 2 ** this.reconnectAttempt);
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      void this.attemptReconnect();
+    }, delay);
+  }
+
+  private async attemptReconnect(): Promise<void> {
+    if (this.manualClose) {
+      return;
+    }
+    try {
+      const health = await this.probeHealth(this.qr);
+      if (this.manualClose) {
+        return;
+      }
+      if (health.session_boot_id === this.sessionBootId) {
+        this.openSocket(true);
+      } else {
+        this.sessionBootId = health.session_boot_id;
+        this.lastSeq = 0;
+        this.callbacks.onDaemonRestarted?.(health.session_boot_id);
+        this.openSocket(false);
+      }
+    } catch {
+      if (!this.manualClose) {
+        this.scheduleReconnect();
+      }
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+}

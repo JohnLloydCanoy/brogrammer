@@ -1,0 +1,156 @@
+export type CommandMode = "shell" | "agent";
+export type AgentMode = "safe" | "auto";
+export type OutputStream = "stdout" | "stderr" | "agent";
+export type FileChangeStatus = "modified" | "added" | "deleted";
+
+export interface PairingQR {
+  ip: string;
+  port: number;
+  key: string;
+}
+
+export interface SessionRecord {
+  conversation_id: string;
+  created_at: string;
+  updated_at: string;
+  last_prompt?: string;
+}
+
+export interface HealthResponse {
+  status: "ok";
+  session_boot_id: string;
+}
+
+export interface PairVerifyResponse {
+  project_name: string;
+  session_boot_id: string;
+  sessions: SessionRecord[];
+}
+
+export interface SessionsResponse {
+  sessions: SessionRecord[];
+}
+
+export interface ContextMapResponse {
+  project_root: string;
+  generated_at: string;
+  files: string[];
+}
+
+export interface CommandMessage {
+  type: "command";
+  task_id: string;
+  mode: CommandMode;
+  agent_mode: AgentMode;
+  text: string;
+  conversation_id?: string;
+}
+
+export interface ConfirmResponseMessage {
+  type: "confirm_response";
+  action_id: string;
+  approved: boolean;
+}
+
+export interface RevertChangesMessage {
+  type: "revert_changes";
+  task_id: string;
+}
+
+export interface CancelMessage {
+  type: "cancel";
+  task_id: string;
+}
+
+export interface EndSessionMessage {
+  type: "end_session";
+}
+
+export interface ResumeStreamMessage {
+  type: "resume_stream";
+  last_seq: number;
+}
+
+export type WsClientMessage =
+  | CommandMessage
+  | ConfirmResponseMessage
+  | RevertChangesMessage
+  | CancelMessage
+  | EndSessionMessage
+  | ResumeStreamMessage;
+
+export interface EditedFile {
+  path: string;
+  status: FileChangeStatus;
+}
+
+export interface AckMessage {
+  type: "ack";
+  seq: number;
+  task_id: string;
+  session_boot_id: string;
+}
+
+export interface OutputChunkMessage {
+  type: "output_chunk";
+  seq: number;
+  task_id: string;
+  stream: OutputStream;
+  data: string;
+}
+
+export interface ConfirmRequestMessage {
+  type: "confirm_request";
+  seq: number;
+  task_id: string;
+  action_id: string;
+  reason: string;
+  expires_in_sec: number;
+}
+
+export interface EditSummaryMessage {
+  type: "edit_summary";
+  seq: number;
+  task_id: string;
+  conversation_id: string;
+  files: EditedFile[];
+  summary: string;
+  pre_dirty_warning?: string;
+}
+
+export interface RevertResultMessage {
+  type: "revert_result";
+  seq: number;
+  task_id: string;
+  reverted: boolean;
+  message: string;
+}
+
+export interface DoneMessage {
+  type: "done";
+  seq: number;
+  task_id: string;
+  exit_code: number;
+}
+
+export interface ErrorMessage {
+  type: "error";
+  seq: number;
+  task_id?: string;
+  message: string;
+}
+
+export interface SessionEndedMessage {
+  type: "session_ended";
+  seq: number;
+}
+
+export type WsServerMessage =
+  | AckMessage
+  | OutputChunkMessage
+  | ConfirmRequestMessage
+  | EditSummaryMessage
+  | RevertResultMessage
+  | DoneMessage
+  | ErrorMessage
+  | SessionEndedMessage;
