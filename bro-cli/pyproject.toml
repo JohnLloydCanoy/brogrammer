@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brogrammer"
+version = "0.1.0"
+description = "Voice-controlled mobile-to-laptop development bridge over local Wi-Fi."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "typer>=0.15.0",
+    "pydantic>=2.10.0",
+    "qrcode>=8.0",
+    "psutil>=6.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.28.0",
+    "jsonschema>=4.23.0",
+]
+
+[project.scripts]
+brogrammer = "bro_cli.cli:app"
+brocli = "bro_cli.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
