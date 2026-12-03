@@ -102,7 +102,7 @@ Every server frame includes `session_boot_id` and monotonic `seq` (last 500 fram
 - [x] 20. Build edit-summary cards with one-tap Revert, 60s confirmation modal, and End Session modal
 
 ### Testing & Release (`scripts/`, `.github/`)
-- [ ] 21. Add unit/integration tests for auth, guardrails, replay, runners, persistence, and validation
+- [x] 21. Add unit/integration tests for auth, guardrails, replay, runners, persistence, and validation
 - [ ] 22. Run phone-to-laptop Wi-Fi E2E tests (pairing, latency, Shell/Agent, resume, confirm, revert, shutdown)
 - [ ] 23. Set up PyPI publish and GitHub Actions for PyInstaller binaries and Android APK
 - [ ] 24. Create and test `scripts/install.ps1` and `scripts/install.sh`
