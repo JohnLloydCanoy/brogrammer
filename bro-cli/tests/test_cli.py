@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from bro_cli.cli import app
+from bro_cli.daemon import is_running, pid_file_path, read_pid, remove_pid, stop_daemon, write_pid
+
+runner = CliRunner()
+
+
+def test_cli_help_lists_start_and_stop() -> None:
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "start" in result.output
+    assert "stop" in result.output
+
+
+def test_start_help_lists_required_options() -> None:
+    result = runner.invoke(app, ["start", "--help"])
+    assert result.exit_code == 0
+    assert "--background" in result.output
+    assert "--host" in result.output
+    assert "--port" in result.output
+
+
+def test_stop_without_running_daemon(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["stop"])
+    assert result.exit_code == 1
+    assert "No running Brogrammer daemon" in result.output
+
+
+def test_pid_file_roundtrip_and_stale_cleanup(tmp_path: Path) -> None:
+    assert read_pid(tmp_path) is None
+
+    path = write_pid(tmp_path, 999999)
+    assert path == pid_file_path(tmp_path)
+    assert read_pid(tmp_path) == 999999
+    assert not is_running(999999)
+
+    stopped, msg = stop_daemon(tmp_path)
+    assert not stopped
+    assert "stale PID" in msg
+    assert not path.exists()
+
+    remove_pid(tmp_path)
+    assert read_pid(tmp_path) is None
+
+
+def test_background_start_rejects_duplicate_and_stops_cleanly(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "global_home"))
+    monkeypatch.chdir(tmp_path)
+
+    first = runner.invoke(app, ["start", "--background", "--host", "127.0.0.1"])
+    assert first.exit_code == 0, first.output
+    pid = read_pid(tmp_path)
+    assert pid is not None and is_running(pid)
+
+    try:
+        dup = runner.invoke(app, ["start", "--background"])
+        assert dup.exit_code == 1
+        assert "already running" in dup.output
+    finally:
+        stopped = runner.invoke(app, ["stop"])
+        assert stopped.exit_code == 0, stopped.output
+
+    assert not pid_file_path(tmp_path).exists()
+    assert not is_running(pid)
+

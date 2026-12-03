@@ -1,0 +1,219 @@
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+  deleteItemAsync: jest.fn(),
+}));
+
+import { BrogrammerWsClient, type WsConnectionStatus, type WsLike } from "../services/wsClient";
+import type { PairingQR, WsServerMessage } from "../types/protocol";
+
+const QR: PairingQR = {
+  ip: "192.168.1.53",
+  port: 8765,
+  key: "b".repeat(64),
+};
+
+class FakeWebSocket implements WsLike {
+  readyState = 0;
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  onclose: ((event: unknown) => void) | null = null;
+  readonly sent: string[] = [];
+  closedWith: number | null = null;
+
+  constructor(
+    readonly url: string,
+    readonly headers: Record<string, string>,
+  ) {}
+
+  open() {
+    this.readyState = 1;
+    this.onopen?.({});
+  }
+
+  receive(payload: WsServerMessage) {
+    this.onmessage?.({ data: JSON.stringify(payload) });
+  }
+
+  drop() {
+    this.readyState = 3;
+    this.onclose?.({});
+  }
+
+  send(data: string) {
+    this.sent.push(data);
+  }
+
+  close(code?: number) {
+    this.closedWith = code ?? 1000;
+    this.readyState = 3;
+    this.onclose?.({});
+  }
+}
+
+describe("BrogrammerWsClient", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("authenticates via Bearer header only, deduplicates seq, and sends cancel", () => {
+    const sockets: FakeWebSocket[] = [];
+    const received: WsServerMessage[] = [];
+    const statuses: WsConnectionStatus[] = [];
+
+    const client = new BrogrammerWsClient(
+      QR,
+      "boot-1",
+      {
+        onMessage: (m) => received.push(m),
+        onStatusChange: (s) => statuses.push(s),
+      },
+      {
+        wsFactory: (url, headers) => {
+          const s = new FakeWebSocket(url, headers);
+          sockets.push(s);
+          return s;
+        },
+      },
+    );
+
+    client.connect();
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].url).toBe("ws://192.168.1.53:8765/ws");
+    expect(sockets[0].url).not.toContain("key=");
+    expect(sockets[0].headers).toEqual({ Authorization: `Bearer ${QR.key}` });
+
+    sockets[0].open();
+    expect(statuses).toEqual(["connecting", "connected"]);
+
+    expect(
+      client.sendCommand({
+        task_id: "t-1",
+        mode: "shell",
+        agent_mode: "safe",
+        text: "git status",
+      }),
+    ).toBe(true);
+    expect(client.sendCancel("t-1")).toBe(true);
+    expect(JSON.parse(sockets[0].sent[1])).toEqual({ type: "cancel", task_id: "t-1" });
+
+    // Deliver seq 1, duplicate seq 1, then seq 2.
+    sockets[0].receive({ type: "ack", seq: 1, task_id: "t-1", session_boot_id: "boot-1" });
+    sockets[0].receive({ type: "ack", seq: 1, task_id: "t-1", session_boot_id: "boot-1" });
+    sockets[0].receive({ type: "done", seq: 2, task_id: "t-1", exit_code: 0 });
+
+    expect(received.map((m) => m.seq)).toEqual([1, 2]);
+    expect(client.currentSeq).toBe(2);
+    client.disconnect();
+  });
+
+  it("sends resume_stream on reconnect when session_boot_id matches", async () => {
+    jest.useFakeTimers();
+    const sockets: FakeWebSocket[] = [];
+    const client = new BrogrammerWsClient(
+      QR,
+      "boot-same",
+      {
+        onMessage: jest.fn(),
+        onStatusChange: jest.fn(),
+      },
+      {
+        wsFactory: (url, headers) => {
+          const s = new FakeWebSocket(url, headers);
+          sockets.push(s);
+          return s;
+        },
+        probeHealth: async () => ({ status: "ok", session_boot_id: "boot-same" }),
+      },
+    );
+
+    client.connect();
+    sockets[0].open();
+    sockets[0].receive({ type: "ack", seq: 5, task_id: "t-1", session_boot_id: "boot-same" });
+
+    // Simulate Wi-Fi drop -> reconnect probes /health -> same boot ID -> sends resume_stream.
+    sockets[0].drop();
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sockets).toHaveLength(2);
+    sockets[1].open();
+    expect(sockets[1].sent.map((raw) => JSON.parse(raw))).toEqual([
+      { type: "resume_stream", last_seq: 5 },
+    ]);
+    client.disconnect();
+  });
+
+  it("resets seq and fires onDaemonRestarted when session_boot_id changes", async () => {
+    jest.useFakeTimers();
+    const sockets: FakeWebSocket[] = [];
+    const onDaemonRestarted = jest.fn();
+
+    const client = new BrogrammerWsClient(
+      QR,
+      "boot-old",
+      {
+        onMessage: jest.fn(),
+        onStatusChange: jest.fn(),
+        onDaemonRestarted,
+      },
+      {
+        wsFactory: (url, headers) => {
+          const s = new FakeWebSocket(url, headers);
+          sockets.push(s);
+          return s;
+        },
+        probeHealth: async () => ({ status: "ok", session_boot_id: "boot-new" }),
+      },
+    );
+
+    client.connect();
+    sockets[0].open();
+    sockets[0].receive({ type: "ack", seq: 10, task_id: "t-1", session_boot_id: "boot-old" });
+    sockets[0].drop();
+
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onDaemonRestarted).toHaveBeenCalledWith("boot-new");
+    expect(client.currentSeq).toBe(0);
+    expect(sockets).toHaveLength(2);
+    sockets[1].open();
+    expect(sockets[1].sent).toEqual([]);
+    client.disconnect();
+  });
+
+  it("stops reconnecting cleanly upon receiving session_ended", () => {
+    jest.useFakeTimers();
+    const sockets: FakeWebSocket[] = [];
+    const statuses: WsConnectionStatus[] = [];
+
+    const client = new BrogrammerWsClient(
+      QR,
+      "boot-1",
+      {
+        onMessage: jest.fn(),
+        onStatusChange: (s) => statuses.push(s),
+      },
+      {
+        wsFactory: (url, headers) => {
+          const s = new FakeWebSocket(url, headers);
+          sockets.push(s);
+          return s;
+        },
+      },
+    );
+
+    client.connect();
+    sockets[0].open();
+    sockets[0].receive({ type: "session_ended", seq: 1 });
+    sockets[0].drop();
+
+    jest.advanceTimersByTime(5000);
+    expect(sockets).toHaveLength(1);
+    expect(statuses[statuses.length - 1]).toBe("ended");
+  });
+});

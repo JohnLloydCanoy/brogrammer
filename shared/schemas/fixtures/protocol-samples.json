@@ -1,0 +1,189 @@
+{
+  "rest": {
+    "valid": {
+      "PairingQR": {
+        "ip": "192.168.1.42",
+        "port": 8765,
+        "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "HealthResponse": {
+        "status": "ok",
+        "session_boot_id": "boot-001"
+      },
+      "PairVerifyResponse": {
+        "project_name": "brogrammer",
+        "session_boot_id": "boot-001",
+        "sessions": [
+          {
+            "conversation_id": "0dd98e4d-9140-4106-9a63-a2106abc5b1f",
+            "created_at": "2026-12-03T12:00:00Z",
+            "updated_at": "2026-12-03T12:05:00Z",
+            "last_prompt": "git status"
+          }
+        ]
+      },
+      "SessionsResponse": {
+        "sessions": []
+      },
+      "ContextMapResponse": {
+        "project_root": "brogrammer",
+        "generated_at": "2026-12-03T12:00:00Z",
+        "files": ["brogrammer-idea.md", "shared/schemas/rest.schema.json"]
+      }
+    },
+    "invalid": {
+      "PairingQR": {
+        "ip": "192.168.1.42",
+        "port": 70000,
+        "key": "short"
+      },
+      "HealthResponse": {
+        "status": "down",
+        "session_boot_id": "boot-001"
+      }
+    }
+  },
+  "ws_client": {
+    "valid": [
+      {
+        "type": "command",
+        "task_id": "task-1",
+        "mode": "shell",
+        "agent_mode": "safe",
+        "text": "git status"
+      },
+      {
+        "type": "command",
+        "task_id": "task-2",
+        "mode": "agent",
+        "agent_mode": "auto",
+        "text": "fix the auth bug",
+        "conversation_id": "0dd98e4d-9140-4106-9a63-a2106abc5b1f"
+      },
+      {
+        "type": "confirm_response",
+        "action_id": "act-1",
+        "approved": true
+      },
+      {
+        "type": "revert_changes",
+        "task_id": "task-2"
+      },
+      {
+        "type": "cancel",
+        "task_id": "task-2"
+      },
+      {
+        "type": "end_session"
+      },
+      {
+        "type": "resume_stream",
+        "last_seq": 12
+      }
+    ],
+    "invalid": [
+      {
+        "type": "command",
+        "task_id": "task-1",
+        "mode": "shell",
+        "agent_mode": "safe",
+        "text": ""
+      },
+      {
+        "type": "command",
+        "task_id": "task-1",
+        "mode": "invalid_mode",
+        "agent_mode": "safe",
+        "text": "ls"
+      },
+      {
+        "type": "resume_stream",
+        "last_seq": -1
+      },
+      {
+        "type": "end_session",
+        "extra": true
+      }
+    ]
+  },
+  "ws_server": {
+    "valid": [
+      {
+        "type": "ack",
+        "seq": 1,
+        "task_id": "task-1",
+        "session_boot_id": "boot-001"
+      },
+      {
+        "type": "output_chunk",
+        "seq": 2,
+        "task_id": "task-1",
+        "stream": "stdout",
+        "data": "On branch main\n"
+      },
+      {
+        "type": "confirm_request",
+        "seq": 3,
+        "task_id": "task-1",
+        "action_id": "act-1",
+        "reason": "Destructive command: rm -rf",
+        "expires_in_sec": 60
+      },
+      {
+        "type": "edit_summary",
+        "seq": 4,
+        "task_id": "task-2",
+        "conversation_id": "0dd98e4d-9140-4106-9a63-a2106abc5b1f",
+        "files": [
+          { "path": "bro-cli/server.py", "status": "modified" },
+          { "path": "bro-cli/new.py", "status": "added" }
+        ],
+        "summary": "Fixed auth header validation",
+        "pre_dirty_warning": "README.md had prior uncommitted changes"
+      },
+      {
+        "type": "revert_result",
+        "seq": 5,
+        "task_id": "task-2",
+        "reverted": true,
+        "message": "Reverted 2 files"
+      },
+      {
+        "type": "done",
+        "seq": 6,
+        "task_id": "task-1",
+        "exit_code": 0
+      },
+      {
+        "type": "error",
+        "seq": 7,
+        "task_id": "task-1",
+        "message": "task already running"
+      },
+      {
+        "type": "session_ended",
+        "seq": 8
+      }
+    ],
+    "invalid": [
+      {
+        "type": "ack",
+        "task_id": "task-1",
+        "session_boot_id": "boot-001"
+      },
+      {
+        "type": "done",
+        "seq": 0,
+        "task_id": "task-1",
+        "exit_code": 0
+      },
+      {
+        "type": "output_chunk",
+        "seq": 2,
+        "task_id": "task-1",
+        "stream": "unknown",
+        "data": "hi"
+      }
+    ]
+  }
+}

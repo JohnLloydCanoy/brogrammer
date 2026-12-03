@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
+
+from bro_cli.agent_runner import AgentMode, AgentRunner, build_agy_argv
+from bro_cli.context_map import generate_context_map
+from bro_cli.pairing import generate_api_key
+from bro_cli.server import create_app
+from bro_cli.state import load_sessions
+from bro_cli.ws import CommandMessage
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FIXTURES_DIR = REPO_ROOT / "shared" / "schemas" / "fixtures"
+WS_SERVER_VALIDATOR = Draft202012Validator(
+    json.loads((REPO_ROOT / "shared" / "schemas" / "ws-server.schema.json").read_text(encoding="utf-8"))
+)
+
+
+def _write_fake_agy(script_path: Path) -> Path:
+    script_path.write_text(
+        """
+import json, sys, time
+from pathlib import Path
+
+mode = sys.argv[1]
+fixture_paths = [Path(p) for p in sys.argv[2:]]
+log_file = Path(mode) if mode.endswith(".log") else None
+
+if mode == "hang":
+    for line in sys.stdin:
+        print(json.dumps({"event": "init", "conversation_id": "conv-hang", "init": {}}), flush=True)
+        time.sleep(30)
+    sys.exit(0)
+
+turn = 0
+for raw in sys.stdin:
+    if not raw.strip():
+        continue
+    msg = json.loads(raw)
+    if log_file is not None:
+        with log_file.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(msg) + "\\n")
+    fixture = fixture_paths[min(turn, len(fixture_paths) - 1)]
+    for line in fixture.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            print(line, flush=True)
+    turn += 1
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    return script_path
+
+
+def _collect_frames() -> tuple[list[dict[str, Any]], Any]:
+    frames: list[dict[str, Any]] = []
+    seq = 0
+
+    async def emit(frame: dict[str, Any]) -> dict[str, Any]:
+        nonlocal seq
+        seq += 1
+        stamped = {**frame, "seq": seq}
+        WS_SERVER_VALIDATOR.validate(stamped)
+        frames.append(stamped)
+        return stamped
+
+    return frames, emit
+
+
+def test_build_agy_argv_modes_and_resume() -> None:
+    safe_argv = build_agy_argv("safe", agy_bin="agy")
+    assert "-p" not in safe_argv
+    assert "--input-format" in safe_argv and "stream-json" in safe_argv
+    assert "--output-format" in safe_argv
+    assert "--mode" in safe_argv and "accept-edits" in safe_argv
+    assert "--dangerously-skip-permissions" not in safe_argv
+    assert "--resume" not in safe_argv
+
+    auto_argv = build_agy_argv("auto", conversation_id="conv-123", agy_bin="agy")
+    assert "-p" not in auto_argv
+    assert "--dangerously-skip-permissions" in auto_argv
+    assert "--sandbox" in auto_argv
+    assert "--resume" in auto_argv and "conv-123" in auto_argv
+
+
+def test_agent_runner_basic_and_multi_turn_reuse_with_context(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    generate_context_map(tmp_path)
+
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    stdin_log = tmp_path / "stdin.log"
+    spawns: list[tuple[AgentMode, str | None]] = []
+
+    def builder(mode: AgentMode, cid: str | None) -> list[str]:
+        spawns.append((mode, cid))
+        return [
+            sys.executable,
+            str(fake_script),
+            str(stdin_log),
+            str(FIXTURES_DIR / "agy-sample-basic.ndjson"),
+            str(FIXTURES_DIR / "agy-sample-tool-resume.ndjson"),
+        ]
+
+    runner = AgentRunner(tmp_path, argv_builder=builder)
+    frames1, emit1 = _collect_frames()
+    frames2, emit2 = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            res1 = await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="a-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="Reply OK",
+                ),
+                emit1,
+            )
+            assert res1.status == "SUCCESS"
+            assert res1.conversation_id == "0dd98e4d-9140-4106-9a63-a2106abc5b1f"
+
+            # Same conversation_id + mode must reuse the live process (no second spawn).
+            res2 = await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="a-2",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="Read brogrammer-idea.md",
+                    conversation_id=res1.conversation_id,
+                ),
+                emit2,
+            )
+            assert res2.status == "SUCCESS"
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+
+    assert len(spawns) == 1
+    assert spawns[0] == ("safe", None)
+
+    out1 = "".join(f["data"] for f in frames1 if f["type"] == "output_chunk")
+    assert "OK" in out1 and frames1[-1]["type"] == "done"
+
+    out2 = "".join(f["data"] for f in frames2 if f["type"] == "output_chunk")
+    assert "[tool] read_file" in out2
+    assert "Brogrammer" in out2
+    assert frames2[-1]["type"] == "done"
+
+    # First turn received context-map injection; second turn sent raw prompt only.
+    sent_lines = [json.loads(line) for line in stdin_log.read_text(encoding="utf-8").splitlines()]
+    assert "[Project files]" in sent_lines[0]["message"]["content"]
+    assert "app.py" in sent_lines[0]["message"]["content"]
+    assert sent_lines[1]["message"]["content"] == "Read brogrammer-idea.md"
+
+    # Session persisted in sessions.json.
+    sessions = load_sessions(tmp_path)
+    assert len(sessions) == 1
+    assert sessions[0]["conversation_id"] == "0dd98e4d-9140-4106-9a63-a2106abc5b1f"
+    assert sessions[0]["last_prompt"] == "Read brogrammer-idea.md"
+
+
+def test_agent_runner_error_fixture_and_mode_switch_respawn(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    spawns: list[tuple[AgentMode, str | None]] = []
+
+    def builder(mode: AgentMode, cid: str | None) -> list[str]:
+        spawns.append((mode, cid))
+        fixture = (
+            FIXTURES_DIR / "agy-sample-error.ndjson"
+            if mode == "auto"
+            else FIXTURES_DIR / "agy-sample-tool-resume.ndjson"
+        )
+        return [sys.executable, str(fake_script), "nolog", str(fixture)]
+
+    runner = AgentRunner(tmp_path, argv_builder=builder)
+    frames_ok, emit_ok = _collect_frames()
+    frames_err, emit_err = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="r-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="resume me",
+                    conversation_id="0dd98e4d-9140-4106-9a63-a2106abc5b1f",
+                ),
+                emit_ok,
+            )
+            # Switching agent_mode to auto triggers respawn with --resume.
+            res_err = await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="r-2",
+                    mode="agent",
+                    agent_mode="auto",
+                    text="bad input",
+                    conversation_id="0dd98e4d-9140-4106-9a63-a2106abc5b1f",
+                ),
+                emit_err,
+            )
+            assert res_err.status == "ERROR"
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+
+    assert spawns == [
+        ("safe", "0dd98e4d-9140-4106-9a63-a2106abc5b1f"),
+        ("auto", "0dd98e4d-9140-4106-9a63-a2106abc5b1f"),
+    ]
+    assert frames_ok[-1]["type"] == "done"
+    assert frames_err[-1]["type"] == "error"
+    assert "failed to decode stream input" in frames_err[-1]["message"]
+
+
+def test_ws_agent_mode_end_to_end_and_cancel(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    def builder(mode: AgentMode, _cid: str | None) -> list[str]:
+        if mode == "auto":
+            return [sys.executable, str(fake_script), "hang"]
+        return [
+            sys.executable,
+            str(fake_script),
+            "nolog",
+            str(FIXTURES_DIR / "agy-sample-basic.ndjson"),
+        ]
+
+    key = generate_api_key()
+    runner = AgentRunner(tmp_path, argv_builder=builder)
+    client = TestClient(create_app(tmp_path, api_key=key, agent_runner=runner))
+
+    with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "ws-ag-1",
+                "mode": "agent",
+                "agent_mode": "safe",
+                "text": "Reply OK",
+            }
+        )
+        received: list[dict[str, Any]] = []
+        while True:
+            frame = ws.receive_json()
+            WS_SERVER_VALIDATOR.validate(frame)
+            received.append(frame)
+            if frame["type"] in ("done", "error"):
+                break
+        assert received[0]["type"] == "ack"
+        assert received[-1]["type"] == "done"
+
+        # Trigger hanging agent in auto mode and cancel it cleanly.
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "ws-ag-cancel",
+                "mode": "agent",
+                "agent_mode": "auto",
+                "text": "hang forever",
+            }
+        )
+        assert ws.receive_json()["type"] == "ack"
+        ws.send_json({"type": "cancel", "task_id": "ws-ag-cancel"})
+        canceled = ws.receive_json()
+        WS_SERVER_VALIDATOR.validate(canceled)
+        assert canceled["type"] == "error"
+        assert "canceled" in canceled["message"]
