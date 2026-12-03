@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import Optional
+
+import typer
+import uvicorn
+
+from bro_cli import __version__
+from bro_cli.checks import check_prerequisites
+from bro_cli.context_map import generate_context_map, install_pre_commit_hook
+from bro_cli.daemon import (
+    is_running,
+    read_pid,
+    remove_pid,
+    spawn_background,
+    stop_daemon,
+    wait_for_daemon_pid,
+    write_pid,
+)
+from bro_cli.pairing import (
+    DEFAULT_PORT,
+    PairingInfo,
+    detect_lan_ip,
+    format_pairing_notice,
+    generate_api_key,
+    pick_available_port,
+)
+from bro_cli.server import create_app
+from bro_cli.state import (
+    init_global_state,
+    init_project_state,
+    read_runtime_info,
+    remove_runtime_info,
+    write_runtime_info,
+)
+
+_API_KEY_ENV = "BROGRAMMER_API_KEY"
+_DAEMON_CHILD_ENV = "BROGRAMMER_DAEMON_CHILD"
+
+app = typer.Typer(
+    name="brogrammer",
+    help="Voice-controlled mobile-to-laptop development bridge.",
+    no_args_is_help=True,
+)
+
+
+def _run_server(
+    project_root: Path,
+    advertise_host: str,
+    bind_host: str,
+    port: int,
+    api_key: str,
+    *,
+    show_qr: bool,
+) -> None:
+    def _on_startup() -> None:
+        # Write runtime.json before daemon.pid so --background parent sees resolved host/port.
+        write_runtime_info(project_root, host=advertise_host, port=port, pid=os.getpid())
+        write_pid(project_root, os.getpid())
+        typer.echo(
+            f"Brogrammer v{__version__} listening on {advertise_host}:{port} "
+            f"(project: {project_root.name}, PID: {os.getpid()})"
+        )
+        if show_qr:
+            typer.echo(format_pairing_notice(PairingInfo(ip=advertise_host, port=port, key=api_key)))
+
+    server_ref: list[uvicorn.Server] = []
+
+    def _request_shutdown() -> None:
+        if server_ref:
+            server_ref[0].should_exit = True
+
+    fast_app = create_app(
+        project_root=project_root,
+        api_key=api_key,
+        on_startup=_on_startup,
+        on_end_session=_request_shutdown,
+    )
+    config = uvicorn.Config(
+        fast_app,
+        host=bind_host,
+        port=port,
+        access_log=False,
+        log_level="warning",
+    )
+    server = uvicorn.Server(config)
+    server_ref.append(server)
+    try:
+        server.run()
+    finally:
+        remove_pid(project_root)
+        remove_runtime_info(project_root)
+
+
+@app.command()
+def start(
+    background: bool = typer.Option(
+        False,
+        "--background",
+        "-b",
+        help="Run the Brogrammer daemon in the background.",
+    ),
+    host: Optional[str] = typer.Option(
+        None,
+        "--host",
+        help="Manual LAN host/IP override (default: auto-detect).",
+    ),
+    port: int = typer.Option(
+        DEFAULT_PORT,
+        "--port",
+        "-p",
+        min=1,
+        max=65535,
+        help="Port to bind the local server (default: 8765).",
+    ),
+) -> None:
+    """Start the Brogrammer host daemon in the current project directory."""
+    report = check_prerequisites()
+    for warning in report.warnings:
+        typer.echo(f"Warning: {warning}", err=True)
+    if not report.ok:
+        for error in report.errors:
+            typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1)
+
+    project_root = Path.cwd().resolve()
+    init_global_state()
+    init_project_state(project_root)
+    generate_context_map(project_root)
+    install_pre_commit_hook(project_root)
+
+    existing_pid = read_pid(project_root)
+    if existing_pid is not None and existing_pid != os.getpid() and is_running(existing_pid):
+        typer.echo(
+            f"Brogrammer is already running for this project (PID {existing_pid}). "
+            "Run `brogrammer stop` first.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    if background:
+        api_key = generate_api_key()
+        remove_pid(project_root)
+        remove_runtime_info(project_root)
+        cmd = [sys.executable, "-m", "bro_cli", "start", "--port", str(port)]
+        if host:
+            cmd.extend(["--host", host])
+        child_env = {**os.environ, _API_KEY_ENV: api_key, _DAEMON_CHILD_ENV: "1"}
+        proc = spawn_background(cmd, cwd=project_root, env=child_env)
+        try:
+            pid = wait_for_daemon_pid(project_root, proc)
+        except (RuntimeError, TimeoutError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
+        runtime = read_runtime_info(project_root)
+        if runtime is None:
+            typer.echo("Error: daemon started without writing runtime metadata.", err=True)
+            raise typer.Exit(code=1)
+        resolved_host = str(runtime["host"])
+        resolved_port = int(runtime["port"])
+        typer.echo(
+            f"Started Brogrammer daemon in background (PID {pid}) "
+            f"on {resolved_host}:{resolved_port}."
+        )
+        typer.echo(
+            format_pairing_notice(PairingInfo(ip=resolved_host, port=resolved_port, key=api_key))
+        )
+        return
+
+    is_daemon_child = os.environ.pop(_DAEMON_CHILD_ENV, None) == "1"
+    api_key = os.environ.pop(_API_KEY_ENV, None) or generate_api_key()
+    resolved_host = detect_lan_ip(host)
+    bind_host = resolved_host if host and host.strip() else "0.0.0.0"
+    try:
+        resolved_port = pick_available_port(port, bind_host=bind_host)
+    except (ValueError, RuntimeError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    _run_server(
+        project_root,
+        advertise_host=resolved_host,
+        bind_host=bind_host,
+        port=resolved_port,
+        api_key=api_key,
+        show_qr=not is_daemon_child,
+    )
+
+
+@app.command("context-map")
+def context_map() -> None:
+    """Generate or refresh <project>/.brogrammer/context-map.json."""
+    project_root = Path.cwd().resolve()
+    payload = generate_context_map(project_root)
+    typer.echo(f"Generated context-map.json ({len(payload['files'])} files).")
+
+
+@app.command()
+def stop() -> None:
+    """Stop the running Brogrammer daemon for the current project directory."""
+    project_root = Path.cwd().resolve()
+    stopped, message = stop_daemon(project_root)
+    typer.echo(message, err=not stopped)
+    if not stopped:
+        raise typer.Exit(code=1)
