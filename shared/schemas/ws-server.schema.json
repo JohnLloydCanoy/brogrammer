@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brogrammer.local/schemas/ws-server.schema.json",
+  "title": "Brogrammer WebSocket Server-to-Client Messages",
+  "oneOf": [
+    { "$ref": "#/$defs/AckMessage" },
+    { "$ref": "#/$defs/OutputChunkMessage" },
+    { "$ref": "#/$defs/ConfirmRequestMessage" },
+    { "$ref": "#/$defs/EditSummaryMessage" },
+    { "$ref": "#/$defs/RevertResultMessage" },
+    { "$ref": "#/$defs/DoneMessage" },
+    { "$ref": "#/$defs/ErrorMessage" },
+    { "$ref": "#/$defs/SessionEndedMessage" }
+  ],
+  "$defs": {
+    "EditedFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "status"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["modified", "added", "deleted"] }
+      }
+    },
+    "AckMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "task_id", "session_boot_id"],
+      "properties": {
+        "type": { "const": "ack" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "task_id": { "type": "string", "minLength": 1 },
+        "session_boot_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "OutputChunkMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "task_id", "stream", "data"],
+      "properties": {
+        "type": { "const": "output_chunk" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "task_id": { "type": "string", "minLength": 1 },
+        "stream": { "type": "string", "enum": ["stdout", "stderr", "agent"] },
+        "data": { "type": "string" }
+      }
+    },
+    "ConfirmRequestMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "task_id", "action_id", "reason", "expires_in_sec"],
+      "properties": {
+        "type": { "const": "confirm_request" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "task_id": { "type": "string", "minLength": 1 },
+        "action_id": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "expires_in_sec": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "EditSummaryMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "task_id", "conversation_id", "files", "summary"],
+      "properties": {
+        "type": { "const": "edit_summary" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "task_id": { "type": "string", "minLength": 1 },
+        "conversation_id": { "type": "string", "minLength": 1 },
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EditedFile" }
+        },
+        "summary": { "type": "string" },
+        "pre_dirty_warning": { "type": "string" }
+      }
+    },
+    "RevertResultMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "task_id", "reverted", "message"],
+      "properties": {
+        "type": { "const": "revert_result" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "task_id": { "type": "string", "minLength": 1 },
+        "reverted": { "type": "boolean" },
+        "message": { "type": "string" }
+      }
+    },
+    "DoneMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "task_id", "exit_code"],
+      "properties": {
+        "type": { "const": "done" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "task_id": { "type": "string", "minLength": 1 },
+        "exit_code": { "type": "integer" }
+      }
+    },
+    "ErrorMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "message"],
+      "properties": {
+        "type": { "const": "error" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "task_id": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    },
+    "SessionEndedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq"],
+      "properties": {
+        "type": { "const": "session_ended" },
+        "seq": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

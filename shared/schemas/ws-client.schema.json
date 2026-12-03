@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brogrammer.local/schemas/ws-client.schema.json",
+  "title": "Brogrammer WebSocket Client-to-Server Messages",
+  "oneOf": [
+    { "$ref": "#/$defs/CommandMessage" },
+    { "$ref": "#/$defs/ConfirmResponseMessage" },
+    { "$ref": "#/$defs/RevertChangesMessage" },
+    { "$ref": "#/$defs/CancelMessage" },
+    { "$ref": "#/$defs/EndSessionMessage" },
+    { "$ref": "#/$defs/ResumeStreamMessage" }
+  ],
+  "$defs": {
+    "CommandMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "task_id", "mode", "agent_mode", "text"],
+      "properties": {
+        "type": { "const": "command" },
+        "task_id": { "type": "string", "minLength": 1 },
+        "mode": { "type": "string", "enum": ["shell", "agent"] },
+        "agent_mode": { "type": "string", "enum": ["safe", "auto"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "conversation_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ConfirmResponseMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "action_id", "approved"],
+      "properties": {
+        "type": { "const": "confirm_response" },
+        "action_id": { "type": "string", "minLength": 1 },
+        "approved": { "type": "boolean" }
+      }
+    },
+    "RevertChangesMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "task_id"],
+      "properties": {
+        "type": { "const": "revert_changes" },
+        "task_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "CancelMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "task_id"],
+      "properties": {
+        "type": { "const": "cancel" },
+        "task_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "EndSessionMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "end_session" }
+      }
+    },
+    "ResumeStreamMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "last_seq"],
+      "properties": {
+        "type": { "const": "resume_stream" },
+        "last_seq": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

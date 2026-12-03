@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brogrammer.local/schemas/rest.schema.json",
+  "title": "Brogrammer REST & Pairing Schemas",
+  "$defs": {
+    "PairingQR": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ip", "port", "key"],
+      "properties": {
+        "ip": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "key": { "type": "string", "minLength": 32 }
+      }
+    },
+    "SessionRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conversation_id", "created_at", "updated_at"],
+      "properties": {
+        "conversation_id": { "type": "string", "minLength": 1 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "last_prompt": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "HealthResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "session_boot_id"],
+      "properties": {
+        "status": { "const": "ok" },
+        "session_boot_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "PairVerifyResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_name", "session_boot_id", "sessions"],
+      "properties": {
+        "project_name": { "type": "string", "minLength": 1 },
+        "session_boot_id": { "type": "string", "minLength": 1 },
+        "sessions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SessionRecord" }
+        }
+      }
+    },
+    "SessionsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessions"],
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SessionRecord" }
+        }
+      }
+    },
+    "ContextMapResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_root", "generated_at", "files"],
+      "properties": {
+        "project_root": { "type": "string", "minLength": 1 },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "files": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
