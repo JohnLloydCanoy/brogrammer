@@ -3,10 +3,10 @@
 Voice-controlled mobile-to-laptop dev bridge over local Wi-Fi. Speak shell commands or coding prompts on your phone while keeping your laptop free for foreground work.
 
 ## Tech Stack
-* **Mobile (`bro-mobile/`):** React Native (Expo Dev Build). Offline STT via `whisper.rn` + `expo-audio-stream` (`16 kHz`, mono, 16-bit PCM) with bundled `ggml-tiny.en-q5_0.bin`. Editable text preview, keyboard fallback, and New/Past Chats picker.
+* **Mobile (`bro-mobile/`):** React Native (Expo Dev Build). Offline STT via `whisper.rn` + `@fugood/react-native-audio-pcm-stream` (`16 kHz`, mono, 16-bit PCM) with bundled `ggml-tiny.en-q5_1.bin`. Editable text preview, keyboard fallback, and New/Past Chats picker.
 * **Host Daemon (`bro-cli/`):** Async Python FastAPI server. Enforces 1 active task at a time per session.
 * **Shell Mode:** `subprocess` (`powershell.exe` on Windows; `/bin/bash` or `/bin/sh` on macOS/Linux), `stdin=DEVNULL`, project-scoped `cwd`, 30s default timeout, full process-tree kill on cancel/timeout.
-* **Agent Mode:** Headless `agy -p --input-format stream-json --output-format stream-json --print-timeout 5m` using local `agy` auth. Persists `conversation_id` in `~/.brogrammer/` for `--resume`.
+* **Agent Mode:** Headless `agy --input-format stream-json --output-format stream-json --print-timeout 5m` using local `agy` auth. Persists `conversation_id` in `~/.brogrammer/` for `--resume`.
   * **Safe Mode (default):** `--mode accept-edits` (optional `PreToolUse` hook later).
   * **Full-Auto Mode:** `--dangerously-skip-permissions --sandbox`.
 * **Context Map:** `<project>/.brogrammer/context-map.json` generated on startup and updated via chained Git pre-commit hook. Used for mobile file autocomplete and new `agy` session context.
@@ -71,3 +71,40 @@ Every server frame includes `session_boot_id` and monotonic `seq` (last 500 fram
 3. **Mobile Client (`bro-mobile/`):** Expo Dev Build with QR pairing, secure key storage, bundled Whisper STT, editable preview + validation, Safe/Auto toggle, session picker, live output, review/revert cards, confirmation & End Session modals.
 4. **Testing:** Unit/integration tests (auth, path scoping, replay, timeout/cancel, `conversation_id` persistence, validation) + real Wi-Fi E2E latency and security checks.
 5. **Release:** PyPI publish, PyInstaller GitHub Actions builds, `install.ps1`/`install.sh`, Android APK release, and `README.md` sync.
+
+
+# TASK CHECKLIST
+
+### Shared (`shared/`)
+- [x] 1. Capture sample NDJSON output from `agy --input-format stream-json --output-format stream-json`
+- [x] 2. Define REST and WebSocket message schemas in `shared/schemas/`
+
+### Host CLI & Daemon (`bro-cli/`)
+- [x] 3. Scaffold `bro-cli/pyproject.toml` with `brogrammer` (`start`, `start --background`, `stop`, `--host`)
+- [x] 4. Add startup checks (`git`, `agy` on `PATH`) and init `~/.brogrammer/` + `<project>/.brogrammer/`
+- [x] 5. Build `context-map.json` generator and non-destructive Git `pre-commit` hook chainer
+- [x] 6. Add 256-bit API key generator, LAN IP probe, auto-port picker (`8765`), and terminal QR renderer
+- [x] 7. Build FastAPI REST endpoints (`/health`, `/pair/verify`, `/sessions`, `/context-map`) with Bearer auth
+- [x] 8. Build `/ws` endpoint with Bearer auth, `session_boot_id`, 500-event `seq` replay buffer, and single-task lock
+- [x] 9. Build Shell Mode runner (OS shell, `stdin=DEVNULL`, scoped `cwd`, live stream, 30s timeout, process-tree kill)
+- [x] 10. Build Agent Mode runner (`agy` stream-json, Safe/Auto modes, `conversation_id` persistence, `--resume`)
+- [x] 11. Build pre-turn `git status` snapshot, `edit_summary` parser, and scoped `revert_changes` undo
+- [x] 12. Build server guardrails (project-root path check, destructive command pause + 60s confirm flow)
+- [x] 13. Build `cancel` and `end_session` clean daemon and child-process shutdown
+
+### Mobile Client (`bro-mobile/`)
+- [x] 14. Scaffold Expo Dev Build with cleartext LAN networking enabled
+- [x] 15. Build QR scanner, `/health` + `/pair/verify` pairing flow, and secure API key storage
+- [x] 16. Bundle `ggml-tiny.en-q5_1.bin` and wire `whisper.rn` + `@fugood/react-native-audio-pcm-stream` offline STT
+- [x] 17. Build editable command preview (`<= 500` chars), keyboard fallback, and mode-aware validation
+- [x] 18. Build `/ws` client with auto-reconnect (`resume_stream`), live output view, and Cancel button
+- [x] 19. Build `Shell`/`Agent` toggle, `Safe`/`Full-Auto` toggle, and New/Past Chats session picker
+- [x] 20. Build edit-summary cards with one-tap Revert, 60s confirmation modal, and End Session modal
+
+### Testing & Release (`scripts/`, `.github/`)
+- [ ] 21. Add unit/integration tests for auth, guardrails, replay, runners, persistence, and validation
+- [ ] 22. Run phone-to-laptop Wi-Fi E2E tests (pairing, latency, Shell/Agent, resume, confirm, revert, shutdown)
+- [ ] 23. Set up PyPI publish and GitHub Actions for PyInstaller binaries and Android APK
+- [ ] 24. Create and test `scripts/install.ps1` and `scripts/install.sh`
+- [ ] 25. Update `README.md` with install and usage steps
+
