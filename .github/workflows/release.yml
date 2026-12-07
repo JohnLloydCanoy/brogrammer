@@ -95,6 +95,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: bro-cli/dist/
+          skip-existing: true
 
   build-binaries:
     name: PyInstaller (${{ matrix.asset_name }})
@@ -171,9 +172,11 @@ jobs:
         run: eas build --platform android --profile production --non-interactive --wait --json > ../eas-build.json
 
       - name: Download and verify APK artifact
+        env:
+          EXPO_TOKEN: ${{ secrets.BROGRAMMER_TOKEN }}
         run: |
-          python - <<'PY'
-          import json, urllib.request, zipfile
+          APK_URL="$(python - <<'PY'
+          import json
           from pathlib import Path
 
           data = json.loads(Path("eas-build.json").read_text(encoding="utf-8"))
@@ -181,11 +184,17 @@ jobs:
           url = (entry.get("artifacts") or {}).get("buildUrl")
           if not url:
               raise SystemExit(f"EAS build output missing artifacts.buildUrl: {entry}")
+          print(url)
+          PY
+          )"
+          mkdir -p release-assets
+          curl -fsSL "$APK_URL" -o release-assets/brogrammer-mobile.apk || \
+            curl -fsSL -H "Authorization: Bearer $EXPO_TOKEN" "$APK_URL" -o release-assets/brogrammer-mobile.apk
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
 
-          out_dir = Path("release-assets")
-          out_dir.mkdir(parents=True, exist_ok=True)
-          apk_path = out_dir / "brogrammer-mobile.apk"
-          urllib.request.urlretrieve(url, apk_path)
+          apk_path = Path("release-assets/brogrammer-mobile.apk")
           if not apk_path.exists() or apk_path.stat().st_size < 1_000_000 or not zipfile.is_zipfile(apk_path):
               raise SystemExit(f"Downloaded APK failed integrity check: {apk_path}")
           print(f"Downloaded {apk_path} ({apk_path.stat().st_size / (1024 * 1024):.1f} MB)")
