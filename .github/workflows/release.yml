@@ -76,6 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -156,10 +157,8 @@ jobs:
           cache: npm
           cache-dependency-path: bro-mobile/package-lock.json
 
-      - uses: expo/expo-github-action@v8
-        with:
-          eas-version: latest
-          token: ${{ secrets.BROGRAMMER_TOKEN }}
+      - name: Install EAS CLI
+        run: npm install -g eas-cli
 
       - name: Install dependencies
         working-directory: bro-mobile
@@ -167,6 +166,8 @@ jobs:
 
       - name: Build production Android APK via EAS
         working-directory: bro-mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.BROGRAMMER_TOKEN }}
         run: eas build --platform android --profile production --non-interactive --wait --json > ../eas-build.json
 
       - name: Download and verify APK artifact
