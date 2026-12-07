@@ -11,15 +11,18 @@ from bro_cli.daemon import is_running, pid_file_path, read_pid, remove_pid, stop
 runner = CliRunner()
 
 
+_PLAIN_ENV = {"NO_COLOR": "1", "TERM": "dumb"}
+
+
 def test_cli_help_lists_start_and_stop() -> None:
-    result = runner.invoke(app, ["--help"])
+    result = runner.invoke(app, ["--help"], env=_PLAIN_ENV)
     assert result.exit_code == 0
     assert "start" in result.output
     assert "stop" in result.output
 
 
 def test_start_help_lists_required_options() -> None:
-    result = runner.invoke(app, ["start", "--help"])
+    result = runner.invoke(app, ["start", "--help"], env=_PLAIN_ENV)
     assert result.exit_code == 0
     assert "--background" in result.output
     assert "--host" in result.output

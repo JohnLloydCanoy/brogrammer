@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -41,7 +42,7 @@ def test_reconnect_resume_stream_recovers_pending_confirmation(tmp_path: Path) -
                     "task_id": "t-rec",
                     "mode": "shell",
                     "agent_mode": "safe",
-                    "text": "Remove-Item temp.txt",
+                    "text": "Remove-Item temp.txt" if os.name == "nt" else "rm temp.txt",
                 }
             )
             ack = ws1.receive_json()
@@ -163,7 +164,7 @@ def test_performance_targets_health_ack_and_context_map(tmp_path: Path) -> None:
                 "task_id": "t-ack-perf",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Write-Output 'fast'",
+                "text": "echo fast",
             }
         )
         ack = ws.receive_json()
