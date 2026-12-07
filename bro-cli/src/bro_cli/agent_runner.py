@@ -31,6 +31,7 @@ class AgentTurnResult:
     status: str
     response: str
     error: str | None = None
+    denied_actions: tuple[str, ...] = ()
 
 
 def build_agy_argv(
@@ -206,6 +207,18 @@ class AgentRunner:
                             "data": f"[tool] {tool_name}\n",
                         }
                     )
+            elif step_type == "tool" and update.get("state") == "ERROR":
+                tool_name = update.get("tool_name") or "tool"
+                err_info = (update.get("tool_info") or {}).get("error") or {}
+                raw_msg = str(err_info.get("message") or "tool failed").splitlines()[0].strip()
+                await emit(
+                    {
+                        "type": "output_chunk",
+                        "task_id": msg.task_id,
+                        "stream": "stderr",
+                        "data": f"[tool error] {tool_name}: {raw_msg}\n",
+                    }
+                )
             return None
 
         if event_type == "result":
@@ -214,11 +227,18 @@ class AgentRunner:
             if isinstance(cid, str) and cid:
                 self._conversation_id = cid
                 upsert_session(self.project_root, cid, last_prompt=msg.text)
+            denied: list[str] = []
+            for item in res.get("denied_actions") or []:
+                if isinstance(item, dict):
+                    label = item.get("display_name") or item.get("action")
+                    if isinstance(label, str) and label:
+                        denied.append(label)
             return AgentTurnResult(
                 conversation_id=cid if isinstance(cid, str) and cid else None,
                 status=str(res.get("status") or "ERROR"),
                 response=str(res.get("response") or ""),
                 error=str(res["error"]) if res.get("error") else None,
+                denied_actions=tuple(denied),
             )
 
         return None
@@ -238,6 +258,7 @@ class AgentRunner:
             await proc.stdin.drain()
 
             turn_result: AgentTurnResult | None = None
+            streamed_text = False
             while True:
                 raw_line = await proc.stdout.readline()
                 if not raw_line:
@@ -251,6 +272,10 @@ class AgentRunner:
                     logger.warning("Skipping malformed agy NDJSON line: %s", exc)
                     continue
                 if isinstance(event_obj, dict):
+                    if event_obj.get("event") == "step_update":
+                        upd = event_obj.get("step_update") or {}
+                        if upd.get("step_type") == "agent_response" and upd.get("text_delta"):
+                            streamed_text = True
                     turn_result = await self._handle_event(event_obj, msg, emit)
                     if turn_result is not None:
                         break
@@ -267,6 +292,28 @@ class AgentRunner:
             )
 
         if turn_result.status == "SUCCESS":
+            if turn_result.denied_actions and not turn_result.response.strip():
+                actions = ", ".join(turn_result.denied_actions)
+                await emit(
+                    {
+                        "type": "output_chunk",
+                        "task_id": msg.task_id,
+                        "stream": "stderr",
+                        "data": (
+                            f"Blocked in Safe mode ({actions} requires permission). "
+                            "Switch to Full-Auto mode to allow agent commands.\n"
+                        ),
+                    }
+                )
+            elif turn_result.response.strip() and not streamed_text:
+                await emit(
+                    {
+                        "type": "output_chunk",
+                        "task_id": msg.task_id,
+                        "stream": "agent",
+                        "data": turn_result.response,
+                    }
+                )
             if self.on_turn_success is not None and turn_result.conversation_id:
                 await self.on_turn_success(
                     msg.task_id, turn_result.conversation_id, turn_result.response, emit
