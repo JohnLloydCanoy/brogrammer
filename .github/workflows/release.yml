@@ -1,0 +1,222 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      skip_pypi:
+        description: "Skip PyPI publish (for dry runs)"
+        type: boolean
+        default: true
+      skip_apk:
+        description: "Skip EAS Android APK build"
+        type: boolean
+        default: false
+
+jobs:
+  verify:
+    name: Verify versions & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import os, re, tomllib
+          from pathlib import Path
+
+          tag_version = os.environ["TAG_NAME"].lstrip("v")
+          pyproject = tomllib.loads(Path("bro-cli/pyproject.toml").read_text(encoding="utf-8"))
+          pkg_version = pyproject["project"]["version"]
+          init_text = Path("bro-cli/src/bro_cli/__init__.py").read_text(encoding="utf-8")
+          match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
+          assert match, "__version__ not found in bro_cli/__init__.py"
+          init_version = match.group(1)
+
+          if pkg_version != tag_version or init_version != tag_version:
+              raise SystemExit(
+                  f"Version mismatch: tag={tag_version}, pyproject={pkg_version}, __init__={init_version}"
+              )
+          print(f"Verified version {tag_version}")
+          PY
+
+      - name: Run bro-cli tests
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "./bro-cli[dev]"
+          pytest bro-cli/tests -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: bro-mobile/package-lock.json
+
+      - name: Run bro-mobile typecheck & tests
+        working-directory: bro-mobile
+        run: |
+          npm ci
+          npm run typecheck
+          npm test -- --ci
+
+  publish-pypi:
+    name: Publish bro-cli to PyPI
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.skip_pypi != true
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build bro-cli
+          twine check bro-cli/dist/*
+
+      - name: Publish to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: bro-cli/dist/
+
+  build-binaries:
+    name: PyInstaller (${{ matrix.asset_name }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset_name: brogrammer-windows-amd64.exe
+            built_name: brogrammer.exe
+          - os: ubuntu-latest
+            asset_name: brogrammer-linux-amd64
+            built_name: brogrammer
+          - os: macos-latest
+            asset_name: brogrammer-macos-arm64
+            built_name: brogrammer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install bro-cli and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install ./bro-cli pyinstaller
+
+      - name: Build single-file executable
+        run: pyinstaller bro-cli/brogrammer.spec --distpath dist-bin --workpath build-bin --noconfirm
+
+      - name: Smoke-test standalone binary
+        shell: bash
+        run: |
+          ./dist-bin/${{ matrix.built_name }} --help
+          ./dist-bin/${{ matrix.built_name }} start --help
+          mkdir -p release-assets
+          cp "./dist-bin/${{ matrix.built_name }}" "release-assets/${{ matrix.asset_name }}"
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: release-assets/${{ matrix.asset_name }}
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build Android APK (EAS)
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.skip_apk != true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: bro-mobile/package-lock.json
+
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.BROGRAMMER_TOKEN }}
+
+      - name: Install dependencies
+        working-directory: bro-mobile
+        run: npm ci
+
+      - name: Build production Android APK via EAS
+        working-directory: bro-mobile
+        run: eas build --platform android --profile production --non-interactive --wait --json > ../eas-build.json
+
+      - name: Download and verify APK artifact
+        run: |
+          python - <<'PY'
+          import json, urllib.request, zipfile
+          from pathlib import Path
+
+          data = json.loads(Path("eas-build.json").read_text(encoding="utf-8"))
+          entry = data[0] if isinstance(data, list) else data
+          url = (entry.get("artifacts") or {}).get("buildUrl")
+          if not url:
+              raise SystemExit(f"EAS build output missing artifacts.buildUrl: {entry}")
+
+          out_dir = Path("release-assets")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          apk_path = out_dir / "brogrammer-mobile.apk"
+          urllib.request.urlretrieve(url, apk_path)
+          if not apk_path.exists() or apk_path.stat().st_size < 1_000_000 or not zipfile.is_zipfile(apk_path):
+              raise SystemExit(f"Downloaded APK failed integrity check: {apk_path}")
+          print(f"Downloaded {apk_path} ({apk_path.stat().st_size / (1024 * 1024):.1f} MB)")
+          PY
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: brogrammer-mobile.apk
+          path: release-assets/brogrammer-mobile.apk
+          if-no-files-found: error
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [build-binaries, build-android-apk]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*
