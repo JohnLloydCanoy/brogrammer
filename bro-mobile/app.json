@@ -24,6 +24,10 @@
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
         "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE"
       ],
       "adaptiveIcon": {
@@ -54,6 +58,18 @@
         }
       ],
       "expo-asset"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "95e70729-6654-4ef9-b8de-705e80c65376"
+      }
+    },
+    "owner": "johnlloydcanoy",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/95e70729-6654-4ef9-b8de-705e80c65376"
+    }
   }
 }
