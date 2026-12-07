@@ -47,6 +47,16 @@ app = typer.Typer(
 )
 
 
+def _daemon_start_cmd(port: int, host: str | None) -> list[str]:
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "start", "--port", str(port)]
+    else:
+        cmd = [sys.executable, "-m", "bro_cli", "start", "--port", str(port)]
+    if host:
+        cmd.extend(["--host", host])
+    return cmd
+
+
 def _run_server(
     project_root: Path,
     advertise_host: str,
@@ -145,9 +155,7 @@ def start(
         api_key = generate_api_key()
         remove_pid(project_root)
         remove_runtime_info(project_root)
-        cmd = [sys.executable, "-m", "bro_cli", "start", "--port", str(port)]
-        if host:
-            cmd.extend(["--host", host])
+        cmd = _daemon_start_cmd(port, host)
         child_env = {**os.environ, _API_KEY_ENV: api_key, _DAEMON_CHILD_ENV: "1"}
         proc = spawn_background(cmd, cwd=project_root, env=child_env)
         try:
