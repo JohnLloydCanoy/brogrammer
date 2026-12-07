@@ -35,7 +35,7 @@ def test_cancel_while_waiting_for_confirmation_frees_lock(tmp_path: Path) -> Non
                 "task_id": "t-confirm-cancel",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Remove-Item missing.txt",
+                "text": "Remove-Item missing.txt" if os.name == "nt" else "rm missing.txt",
             }
         )
         assert ws.receive_json()["type"] == "ack"
@@ -56,7 +56,7 @@ def test_cancel_while_waiting_for_confirmation_frees_lock(tmp_path: Path) -> Non
                 "task_id": "t-after-cancel",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Write-Output 'free'",
+                "text": "echo free",
             }
         )
         assert ws.receive_json()["type"] == "ack"

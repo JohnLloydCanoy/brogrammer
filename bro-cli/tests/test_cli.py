@@ -1,24 +1,28 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from typer.testing import CliRunner
 
-from bro_cli.cli import app
+from bro_cli.cli import _daemon_start_cmd, app
 from bro_cli.daemon import is_running, pid_file_path, read_pid, remove_pid, stop_daemon, write_pid
 
 runner = CliRunner()
 
 
+_PLAIN_ENV = {"NO_COLOR": "1", "TERM": "dumb"}
+
+
 def test_cli_help_lists_start_and_stop() -> None:
-    result = runner.invoke(app, ["--help"])
+    result = runner.invoke(app, ["--help"], env=_PLAIN_ENV)
     assert result.exit_code == 0
     assert "start" in result.output
     assert "stop" in result.output
 
 
 def test_start_help_lists_required_options() -> None:
-    result = runner.invoke(app, ["start", "--help"])
+    result = runner.invoke(app, ["start", "--help"], env=_PLAIN_ENV)
     assert result.exit_code == 0
     assert "--background" in result.output
     assert "--host" in result.output
@@ -70,4 +74,30 @@ def test_background_start_rejects_duplicate_and_stops_cleanly(
 
     assert not pid_file_path(tmp_path).exists()
     assert not is_running(pid)
+
+
+def test_daemon_start_cmd_unfrozen_and_frozen(monkeypatch) -> None:
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert _daemon_start_cmd(8765, None) == [sys.executable, "-m", "bro_cli", "start", "--port", "8765"]
+    assert _daemon_start_cmd(9000, "192.168.1.50") == [
+        sys.executable,
+        "-m",
+        "bro_cli",
+        "start",
+        "--port",
+        "9000",
+        "--host",
+        "192.168.1.50",
+    ]
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert _daemon_start_cmd(8765, None) == [sys.executable, "start", "--port", "8765"]
+    assert _daemon_start_cmd(9000, "192.168.1.50") == [
+        sys.executable,
+        "start",
+        "--port",
+        "9000",
+        "--host",
+        "192.168.1.50",
+    ]
 

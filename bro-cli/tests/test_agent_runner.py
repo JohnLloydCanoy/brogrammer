@@ -286,3 +286,86 @@ def test_ws_agent_mode_end_to_end_and_cancel(tmp_path: Path, monkeypatch) -> Non
         WS_SERVER_VALIDATOR.validate(canceled)
         assert canceled["type"] == "error"
         assert "canceled" in canceled["message"]
+
+
+def test_agent_runner_surfaces_safe_mode_denied_actions(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    denied_fixture = tmp_path / "agy-denied.ndjson"
+    denied_fixture.write_text(
+        "\n".join(
+            [
+                json.dumps({"event": "init", "conversation_id": "conv-denied", "init": {}}),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_type": "tool",
+                            "state": "ACTIVE",
+                            "tool_name": "run_command",
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "step_update",
+                        "step_update": {
+                            "step_type": "tool",
+                            "state": "ERROR",
+                            "tool_name": "run_command",
+                            "tool_info": {
+                                "error": {
+                                    "type": "TOOL_ERROR",
+                                    "message": "permission check failed for Get-ChildItem\ndetails",
+                                }
+                            },
+                        },
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event": "result",
+                        "result": {
+                            "conversation_id": "conv-denied",
+                            "status": "SUCCESS",
+                            "response": "",
+                            "denied_actions": [{"action": "command", "display_name": "Bash"}],
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    def builder(_mode: AgentMode, _cid: str | None) -> list[str]:
+        return [sys.executable, str(fake_script), "nolog", str(denied_fixture)]
+
+    runner = AgentRunner(tmp_path, argv_builder=builder)
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            res = await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="a-denied",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="list files",
+                ),
+                emit,
+            )
+            assert res.denied_actions == ("Bash",)
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+
+    stderr_text = "".join(
+        f["data"] for f in frames if f["type"] == "output_chunk" and f["stream"] == "stderr"
+    )
+    assert "[tool error] run_command: permission check failed" in stderr_text
+    assert "Blocked in Safe mode (Bash requires permission)" in stderr_text
+    assert frames[-1]["type"] == "done"

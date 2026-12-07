@@ -71,6 +71,8 @@ def _find_external_absolute_path(tokens: list[str], project_root: Path) -> str |
         )
         if not is_abs:
             continue
+        if os.name != "nt" and (_WIN_DRIVE_RE.match(token) or token.startswith("\\\\")):
+            return token
         candidate = Path(token)
         if not candidate.resolve().is_relative_to(resolved_root):
             return token

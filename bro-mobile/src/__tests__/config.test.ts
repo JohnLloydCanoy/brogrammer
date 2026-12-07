@@ -1,4 +1,5 @@
 import appJson from "../../app.json";
+import easJson from "../../eas.json";
 import pkgJson from "../../package.json";
 
 describe("Brogrammer Expo Dev Build configuration", () => {
@@ -8,9 +9,18 @@ describe("Brogrammer Expo Dev Build configuration", () => {
     expect(appJson.expo.scheme).toBe("brogrammer");
   });
 
-  it("includes expo-dev-client and expo-build-properties", () => {
+  it("includes expo-dev-client, expo-build-properties, and expo-updates", () => {
     expect(pkgJson.dependencies["expo-dev-client"]).toBeDefined();
     expect(pkgJson.dependencies["expo-build-properties"]).toBeDefined();
+    expect(pkgJson.dependencies["expo-updates"]).toBeDefined();
+    expect(pkgJson.scripts["eas-build-pre-install"]).toBe("npm run setup:whisper");
+  });
+
+  it("configures EAS standalone Android APK profiles with OTA channels", () => {
+    expect(easJson.build.preview.android.buildType).toBe("apk");
+    expect(easJson.build.preview.channel).toBe("preview");
+    expect(easJson.build.production.android.buildType).toBe("apk");
+    expect(easJson.build.production.channel).toBe("production");
   });
 
   it("enables Android cleartext LAN traffic and iOS local networking", () => {

@@ -1,12 +1,24 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "brogrammer"
 version = "0.1.0"
 description = "Voice-controlled mobile-to-laptop development bridge over local Wi-Fi."
+license = "MIT"
+authors = [{ name = "John Lloyd Canoy" }]
 requires-python = ">=3.11"
+keywords = ["cli", "voice", "mobile", "developer-tools", "ai-agent"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
@@ -16,11 +28,21 @@ dependencies = [
     "psutil>=6.1.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/JohnLloydCanoy/brogrammer"
+Repository = "https://github.com/JohnLloydCanoy/brogrammer"
+Issues = "https://github.com/JohnLloydCanoy/brogrammer/issues"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0",
     "httpx>=0.28.0",
     "jsonschema>=4.23.0",
+]
+release = [
+    "build>=1.2.2",
+    "twine>=6.0.0",
+    "pyinstaller>=6.11.0",
 ]
 
 [project.scripts]

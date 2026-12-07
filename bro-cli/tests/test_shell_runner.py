@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -25,7 +26,9 @@ _WS_SERVER_VALIDATOR = Draft202012Validator(
 
 def _py_cmd(code: str) -> str:
     py = sys.executable.replace("\\", "/")
-    return f'& "{py}" -c "{code}"'
+    if os.name == "nt":
+        return f'& "{py}" -c "{code}"'
+    return f'"{py}" -c "{code}"'
 
 
 def _collect_frames() -> tuple[list[dict[str, Any]], Any]:
@@ -133,7 +136,7 @@ def test_ws_shell_mode_end_to_end_and_cancel(tmp_path: Path) -> None:
                 "task_id": "ws-sh-1",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Write-Output 'ws-shell-ok'",
+                "text": "echo ws-shell-ok",
             }
         )
         received: list[dict[str, Any]] = []
@@ -157,7 +160,7 @@ def test_ws_shell_mode_end_to_end_and_cancel(tmp_path: Path) -> None:
                 "task_id": "ws-sh-cancel",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Start-Sleep -Seconds 30",
+                "text": "Start-Sleep -Seconds 30" if os.name == "nt" else "sleep 30",
             }
         )
         ack = ws.receive_json()

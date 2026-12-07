@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -61,12 +62,13 @@ def test_inspect_shell_command_classifies_allow_confirm_block(tmp_path: Path) ->
 
     # Blocked commands
     assert inspect_shell_command("cd ..", tmp_path, tmp_path).action == "block"
-    assert inspect_shell_command("type C:\\Windows\\win.ini", tmp_path, tmp_path).action == "block"
+    assert inspect_shell_command("type C:/Windows/win.ini", tmp_path, tmp_path).action == "block"
     assert inspect_shell_command("cat /etc/passwd", tmp_path, tmp_path).action == "block"
     assert inspect_shell_command("echo hi\x00bad", tmp_path, tmp_path).action == "block"
 
 
 def test_ws_confirm_approve_deny_timeout_and_block(tmp_path: Path) -> None:
+    delete_cmd = "Remove-Item victim.txt" if os.name == "nt" else "rm victim.txt"
     victim = tmp_path / "victim.txt"
     victim.write_text("keep me\n", encoding="utf-8")
 
@@ -97,7 +99,7 @@ def test_ws_confirm_approve_deny_timeout_and_block(tmp_path: Path) -> None:
                 "task_id": "g-deny",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Remove-Item victim.txt",
+                "text": delete_cmd,
             }
         )
         assert ws.receive_json()["type"] == "ack"
@@ -122,7 +124,7 @@ def test_ws_confirm_approve_deny_timeout_and_block(tmp_path: Path) -> None:
                 "task_id": "g-timeout",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Remove-Item victim.txt",
+                "text": delete_cmd,
             }
         )
         assert ws.receive_json()["type"] == "ack"
@@ -143,7 +145,7 @@ def test_ws_confirm_approve_deny_timeout_and_block(tmp_path: Path) -> None:
                 "task_id": "g-approve",
                 "mode": "shell",
                 "agent_mode": "safe",
-                "text": "Remove-Item victim.txt",
+                "text": delete_cmd,
             }
         )
         assert ws.receive_json()["type"] == "ack"
