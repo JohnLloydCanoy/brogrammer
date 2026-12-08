@@ -1,4 +1,4 @@
-
+![Brogrammer Banner](docs/brogrammer/banner.svg)
 
 # Brogrammer
 
