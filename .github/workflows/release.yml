@@ -215,6 +215,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
@@ -225,7 +227,29 @@ jobs:
         working-directory: release-assets
         run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
-      - name: Create GitHub Release
+      - name: Locate release notes file
+        id: notes
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          NOTES_FILE="$(find docs/release -type f -name "${TAG_NAME}.md" 2>/dev/null | head -n 1)"
+          if [ -n "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ]; then
+            echo "Found release notes: $NOTES_FILE"
+            echo "path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "No non-empty release notes file found for ${TAG_NAME}; falling back to auto-generated notes."
+            echo "path=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release (from release notes file)
+        if: steps.notes.outputs.path != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: ${{ steps.notes.outputs.path }}
+          files: release-assets/*
+
+      - name: Create GitHub Release (auto-generated notes)
+        if: steps.notes.outputs.path == ''
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
