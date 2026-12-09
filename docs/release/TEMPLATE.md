@@ -9,22 +9,6 @@
 
 ---
 
-## Release Plan
-
-<!--
-  Use this section while building vX.Y.Z to track scope, goals, and deliverables.
-  Before tagging, either remove this section or trim it to a concise summary of what shipped.
--->
-
-- **Goal / Theme:** <!-- What is the main objective of this update? -->
-- **Planned Scope:**
-  - [ ] **`bro-cli`:** <!-- Planned host CLI work -->
-  - [ ] **`bro-mobile`:** <!-- Planned mobile app work -->
-  - [ ] **`shared` / `docs`:** <!-- Planned schema, docs, or CI work -->
-- **Out of Scope / Deferred:** <!-- Anything intentionally pushed to a later release -->
-
----
-
 ## Highlights
 
 <!-- List 3–5 headline improvements users will notice immediately. -->
@@ -154,7 +138,6 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 <!--
 Pre-Publish Checklist (invisible when rendered on GitHub — remove before tagging if preferred):
 - [ ] Replace all `X.Y.Z`, `vPREV`, and `YYYY-MM-DD` placeholders
-- [ ] Finalize or remove the Release Plan section before publishing
 - [ ] Fill in Highlights, What's Changed, and Breaking Changes & Upgrade Notes
 - [ ] Remove unused sections and HTML placeholder comments
 - [ ] Sync changes with CHANGELOG.md

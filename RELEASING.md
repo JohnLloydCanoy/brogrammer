@@ -63,7 +63,7 @@ Update the version string in **all** of the following files so everything stays 
 
 ### 4. Prepare Release Notes
 1. Copy [docs/release/TEMPLATE.md](docs/release/TEMPLATE.md) to `docs/release/<YEAR>/vX.Y.Z.md` (for example, `docs/release/2026/v0.2.0.md`).
-2. Replace all version/date placeholders (`vX.Y.Z`, `vPREV`, `YYYY-MM-DD`), fill in **Highlights**, **What's Changed**, and **Breaking Changes & Upgrade Notes**, and remove unused sections/comments.
+2. Use the completed update plan in `docs/update/<YEAR>/vX.Y.Z.md` (if present, created from [docs/update/TEMPLATE.md](docs/update/TEMPLATE.md)) to fill in **Highlights**, **What's Changed**, and **Breaking Changes & Upgrade Notes**, replace all version/date placeholders (`vX.Y.Z`, `vPREV`, `YYYY-MM-DD`), and remove unused sections/comments.
 
 ### 5. Run Local Verification
 Run the same checks CI executes:
