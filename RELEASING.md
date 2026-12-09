@@ -61,7 +61,11 @@ Update the version string in **all** of the following files so everything stays 
 2. Leave an empty `## [Unreleased]` section at the top for future work.
 3. Update the comparison links at the bottom of [CHANGELOG.md](CHANGELOG.md).
 
-### 4. Run Local Verification
+### 4. Prepare Release Notes
+1. Copy [docs/release/TEMPLATE.md](docs/release/TEMPLATE.md) to `docs/release/<YEAR>/vX.Y.Z.md` (for example, `docs/release/2026/v0.2.0.md`).
+2. Replace all version/date placeholders (`vX.Y.Z`, `vPREV`, `YYYY-MM-DD`), fill in **Highlights**, **What's Changed**, and **Breaking Changes & Upgrade Notes**, and remove unused sections/comments.
+
+### 5. Run Local Verification
 Run the same checks CI executes:
 
 ```bash
@@ -77,12 +81,12 @@ npm test -- --ci
 cd ..
 ```
 
-### 5. (Optional) Dry-Run via GitHub Actions
+### 6. (Optional) Dry-Run via GitHub Actions
 Before tagging, you can trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) manually from the **Actions** tab (**Run workflow**) with `skip_pypi: true` to test binary and APK builds without publishing.
 
-### 6. Commit, Tag, and Push
+### 7. Commit, Tag, and Push
 ```bash
-git add bro-cli/pyproject.toml bro-cli/src/bro_cli/__init__.py bro-mobile/app.json CHANGELOG.md
+git add bro-cli/pyproject.toml bro-cli/src/bro_cli/__init__.py bro-mobile/app.json CHANGELOG.md docs/release/<YEAR>/vX.Y.Z.md
 git commit -m "chore(release): prepare vX.Y.Z"
 git push origin main
 
@@ -103,7 +107,7 @@ Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/
    - `brogrammer-linux-amd64`
    - `brogrammer-macos-arm64`
 4. **Android APK:** Runs `eas build --platform android --profile production`, downloads `brogrammer-mobile.apk`, and validates the archive.
-5. **GitHub Release:** Computes `SHA256SUMS.txt` and creates the GitHub Release with all binaries, the APK, and auto-generated release notes.
+5. **GitHub Release:** Computes `SHA256SUMS.txt` and creates the GitHub Release with all binaries, the APK, and the contents of `docs/release/<YEAR>/vX.Y.Z.md` (falling back to auto-generated release notes if no matching file exists).
 
 ---
 
@@ -111,7 +115,7 @@ Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/
 
 1. Confirm the new version appears on [PyPI](https://pypi.org/project/brogrammer/).
 2. Confirm all assets (`brogrammer-windows-amd64.exe`, `brogrammer-linux-amd64`, `brogrammer-macos-arm64`, `brogrammer-mobile.apk`, `SHA256SUMS.txt`) are attached to the [GitHub Release](https://github.com/JohnLloydCanoy/brogrammer/releases).
-3. Copy highlights from [CHANGELOG.md](CHANGELOG.md) into the GitHub Release description if desired.
+3. Verify the rendered GitHub Release description matches `docs/release/<YEAR>/vX.Y.Z.md` (or edit it on GitHub if needed).
 
 ---
 
