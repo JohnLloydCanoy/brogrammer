@@ -43,14 +43,7 @@ def test_protocol_samples_match_shared_schemas() -> None:
     client_validator = Draft202012Validator(client_schema)
     for msg in samples["ws_client"]["valid"]:
         client_validator.validate(msg)
-    overflow_msg = {
-        "type": "command",
-        "task_id": "overflow",
-        "mode": "shell",
-        "agent_mode": "safe",
-        "text": "x" * 501,
-    }
-    for msg in [*samples["ws_client"]["invalid"], overflow_msg]:
+    for msg in samples["ws_client"]["invalid"]:
         with pytest.raises(ValidationError):
             client_validator.validate(msg)
 
@@ -60,6 +53,15 @@ def test_protocol_samples_match_shared_schemas() -> None:
     for msg in samples["ws_server"]["invalid"]:
         with pytest.raises(ValidationError):
             server_validator.validate(msg)
+
+
+def test_command_text_max_length_is_4000_chars() -> None:
+    client_schema = json.loads((SCHEMAS_DIR / "ws-client.schema.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(client_schema)
+    base = {"type": "command", "task_id": "limit", "mode": "agent", "agent_mode": "safe"}
+    validator.validate({**base, "text": "x" * 4000})
+    with pytest.raises(ValidationError):
+        validator.validate({**base, "text": "x" * 4001})
 
 
 def test_agy_ndjson_fixtures_are_valid_and_sanitized() -> None:
