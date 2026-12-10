@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
 
 from bro_cli import __version__
+from bro_cli.activity_log import ActivityLog
 from bro_cli.agent_runner import AgentRunner
 from bro_cli.auth import verify_bearer_token
 from bro_cli.context_map import generate_context_map
@@ -45,6 +46,7 @@ class ServerState:
     agent_runner: AgentRunner
     change_tracker: TurnChangeTracker
     confirm_manager: ConfirmationManager
+    activity_log: ActivityLog
 
 
 def create_app(
@@ -61,9 +63,11 @@ def create_app(
     shell_timeout_sec: float = 30.0,
     confirm_timeout_sec: float = DEFAULT_CONFIRM_TIMEOUT_SEC,
     agent_runner: AgentRunner | None = None,
+    activity_log: ActivityLog | None = None,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
     boot_id = session_boot_id or str(uuid.uuid4())
+    log = activity_log if activity_log is not None else ActivityLog(enabled=False, secrets=(api_key,))
     shell_runner = ShellRunner(project_root=resolved_root, timeout_sec=shell_timeout_sec)
     change_tracker = TurnChangeTracker(project_root=resolved_root)
     confirm_manager = ConfirmationManager(timeout_sec=confirm_timeout_sec)
@@ -73,6 +77,7 @@ def create_app(
         async def _emit_edit_summary(
             task_id: str, conversation_id: str, response: str, emit: EmitFn
         ) -> None:
+            log.log("SESS", f"Active conversation {conversation_id[:8]}")
             summary_frame = await asyncio.to_thread(
                 change_tracker.finish_turn, task_id, conversation_id, response
             )
@@ -84,19 +89,27 @@ def create_app(
         if msg.mode == "shell":
             decision = inspect_shell_command(msg.text, resolved_root, shell_runner.cwd)
             if decision.action == "block":
+                log.log("GUARD", f"Blocked shell command ({msg.task_id}): {decision.reason}")
                 await emit({"type": "error", "task_id": msg.task_id, "message": decision.reason})
                 return
             if decision.action == "confirm":
+                log.log("GUARD", f"Confirmation required ({msg.task_id}): {decision.reason}")
                 approved, denial_reason = await confirm_manager.request_confirmation(
                     msg.task_id, decision.reason, emit
                 )
                 if not approved:
+                    log.log("GUARD", f"Confirmation denied ({msg.task_id}): {denial_reason}")
                     await emit(
                         {"type": "error", "task_id": msg.task_id, "message": denial_reason}
                     )
                     return
+                log.log("GUARD", f"Confirmation approved ({msg.task_id})")
+            log.log("RUN", f"Shell task {msg.task_id} started")
             await shell_runner.run(msg.task_id, msg.text, emit)
             return
+        if msg.conversation_id:
+            log.log("SESS", f"Resuming conversation {msg.conversation_id[:8]}")
+        log.log("RUN", f"Agent task {msg.task_id} ({msg.agent_mode}) started")
         await asyncio.to_thread(change_tracker.begin_turn, msg.task_id)
         await active_agent_runner.run(msg, emit)
 
@@ -119,6 +132,7 @@ def create_app(
         confirm_handler=confirm_handler or confirm_manager.resolve,
         revert_handler=revert_handler or _default_revert,
         on_end_session=_handle_session_end,
+        activity_log=log,
     )
     state = ServerState(
         project_root=resolved_root,
@@ -129,6 +143,7 @@ def create_app(
         agent_runner=active_agent_runner,
         change_tracker=change_tracker,
         confirm_manager=confirm_manager,
+        activity_log=log,
     )
 
     @asynccontextmanager
@@ -149,6 +164,7 @@ def create_app(
 
     def require_auth(authorization: str | None = Header(default=None)) -> None:
         if not verify_bearer_token(authorization, state.api_key):
+            log.log("ERR", "Rejected unauthorized HTTP request")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing Bearer token.",
@@ -161,10 +177,12 @@ def create_app(
 
     @app.post("/pair/verify", dependencies=[Depends(require_auth)])
     async def pair_verify() -> dict[str, Any]:
+        saved_sessions = load_sessions(state.project_root)
+        log.log("PAIR", f"Mobile client verified pairing ({len(saved_sessions)} saved session(s))")
         return {
             "project_name": state.project_root.name,
             "session_boot_id": state.session_boot_id,
-            "sessions": load_sessions(state.project_root),
+            "sessions": saved_sessions,
         }
 
     @app.get("/sessions", dependencies=[Depends(require_auth)])
@@ -181,10 +199,13 @@ def create_app(
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
         if not verify_bearer_token(websocket.headers.get("authorization"), state.api_key):
+            log.log("ERR", "Rejected unauthorized WebSocket connection")
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized")
             return
 
         await websocket.accept()
+        client_host = websocket.client.host if websocket.client else "unknown"
+        log.log("WS", f"Mobile connected ({client_host})")
         ws_manager.attach(websocket)
         try:
             while True:
@@ -201,5 +222,6 @@ def create_app(
             return
         finally:
             ws_manager.detach(websocket)
+            log.log("WS", f"Mobile disconnected ({client_host})")
 
     return app
