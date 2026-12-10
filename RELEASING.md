@@ -81,8 +81,35 @@ npm test -- --ci
 cd ..
 ```
 
-### 6. (Optional) Dry-Run via GitHub Actions
-Before tagging, you can trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) manually from the **Actions** tab (**Run workflow**) with `skip_pypi: true` to test binary and APK builds without publishing.
+### 6. (Recommended) Pre-Release Staging Dry-Run via GitHub Actions
+Before merging to `main` or tagging a release, test the exact CI-built Android APK and host binaries privately from your feature/working branch (for example, `working-branch`):
+
+1. **Push your branch** to GitHub (do **not** create or push a `v*` tag yet):
+   ```bash
+   git push origin <your-working-branch>
+   ```
+2. **Trigger the Release workflow manually:**
+   - Open your repository on GitHub → click the **Actions** tab → select **Release** in the left sidebar.
+   - Click **Run workflow** on the right and set:
+     - **Use workflow from:** `<your-working-branch>` (e.g., `working-branch`)
+     - **Skip PyPI publish (for dry runs):** checked (`true`)
+     - **Skip EAS Android APK build:** unchecked (`false`)
+   - Click **Run workflow** (~5–10 minutes for EAS + PyInstaller).
+3. **What runs during a dry-run:**
+   - Runs `verify` (`pytest`, `tsc`, `jest` — tag-version check is skipped automatically because no `v*` tag is present).
+   - Builds `brogrammer-mobile.apk` via EAS (`--profile production`, using your repository `BROGRAMMER_TOKEN` secret and the same production signing key) and builds the Windows/Linux/macOS standalone binaries.
+   - **Skips** PyPI publishing and **skips** creating a public GitHub Release; all outputs stay private inside the workflow run's **Artifacts**.
+4. **Download & install on Android:**
+   - Open the finished green **Release** run → scroll down to **Artifacts** → download **`brogrammer-mobile.apk`** (GitHub wraps artifacts in a `.zip`; extract it to get the `.apk`).
+   - Open `brogrammer-mobile.apk` on your Android phone and tap **Update** (installs cleanly over an earlier EAS production build without wiping app data).
+5. **Test live against your local host daemon (or downloaded standalone binary):**
+   ```powershell
+   cd <path-to-sandbox-project>
+   & <path-to-brogrammer>\bro-cli\.venv\Scripts\Activate.ps1
+   brogrammer start
+   ```
+   Verify pairing, voice/STT, new features, and error/fallback paths on the real phone before merging to `main` and continuing to Step 7.
+   *(Tip: If you need rapid 1-second JS hot-reload while fixing UI bugs during QA, build a one-time Dev Client with `eas build --platform android --profile development` inside `bro-mobile/` and run `npx expo start --dev-client` alongside `brogrammer start`.)*
 
 ### 7. Commit, Tag, and Push
 ```bash
