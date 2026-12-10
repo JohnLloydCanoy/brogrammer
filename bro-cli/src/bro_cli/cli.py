@@ -3,12 +3,13 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 import uvicorn
 
 from bro_cli import __version__
+from bro_cli.activity_log import ActivityLog, configure_verbose_logging
 from bro_cli.checks import check_prerequisites
 from bro_cli.context_map import generate_context_map, install_pre_commit_hook
 from bro_cli.daemon import (
@@ -47,14 +48,33 @@ app = typer.Typer(
 )
 
 
-def _daemon_start_cmd(port: int, host: str | None) -> list[str]:
+def _daemon_start_cmd(port: int, host: str | None, verbose: bool = False) -> list[str]:
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "start", "--port", str(port)]
     else:
         cmd = [sys.executable, "-m", "bro_cli", "start", "--port", str(port)]
     if host:
         cmd.extend(["--host", host])
+    if verbose:
+        cmd.append("--verbose")
     return cmd
+
+
+def build_uvicorn_config(
+    fast_app: Any,
+    bind_host: str,
+    port: int,
+    *,
+    verbose: bool = False,
+) -> uvicorn.Config:
+    """Build Uvicorn configuration with access/debug logs suppressed unless verbose."""
+    return uvicorn.Config(
+        fast_app,
+        host=bind_host,
+        port=port,
+        access_log=verbose,
+        log_level="debug" if verbose else "warning",
+    )
 
 
 def _run_server(
@@ -65,14 +85,19 @@ def _run_server(
     api_key: str,
     *,
     show_qr: bool,
+    verbose: bool = False,
 ) -> None:
+    activity_log = ActivityLog(secrets=(api_key,))
+    configure_verbose_logging(verbose, secrets=(api_key,))
+
     def _on_startup() -> None:
         # Write runtime.json before daemon.pid so --background parent sees resolved host/port.
         write_runtime_info(project_root, host=advertise_host, port=port, pid=os.getpid())
         write_pid(project_root, os.getpid())
-        typer.echo(
+        activity_log.log(
+            "HOST",
             f"Brogrammer v{__version__} listening on {advertise_host}:{port} "
-            f"(project: {project_root.name}, PID: {os.getpid()})"
+            f"(project: {project_root.name}, PID: {os.getpid()})",
         )
         if show_qr:
             typer.echo(format_pairing_notice(PairingInfo(ip=advertise_host, port=port, key=api_key)))
@@ -88,19 +113,15 @@ def _run_server(
         api_key=api_key,
         on_startup=_on_startup,
         on_end_session=_request_shutdown,
+        activity_log=activity_log,
     )
-    config = uvicorn.Config(
-        fast_app,
-        host=bind_host,
-        port=port,
-        access_log=False,
-        log_level="warning",
-    )
+    config = build_uvicorn_config(fast_app, bind_host, port, verbose=verbose)
     server = uvicorn.Server(config)
     server_ref.append(server)
     try:
         server.run()
     finally:
+        activity_log.log("HOST", "Host daemon stopped.")
         remove_pid(project_root)
         remove_runtime_info(project_root)
 
@@ -125,6 +146,12 @@ def start(
         min=1,
         max=65535,
         help="Port to bind the local server (default: 8765).",
+    ),
+    verbose: bool = typer.Option(
+        False,
+        "--verbose",
+        "-v",
+        help="Show raw Uvicorn access logs and debug output.",
     ),
 ) -> None:
     """Start the Brogrammer host daemon in the current project directory."""
@@ -155,7 +182,7 @@ def start(
         api_key = generate_api_key()
         remove_pid(project_root)
         remove_runtime_info(project_root)
-        cmd = _daemon_start_cmd(port, host)
+        cmd = _daemon_start_cmd(port, host, verbose=verbose)
         child_env = {**os.environ, _API_KEY_ENV: api_key, _DAEMON_CHILD_ENV: "1"}
         proc = spawn_background(cmd, cwd=project_root, env=child_env)
         try:
@@ -195,6 +222,7 @@ def start(
         port=resolved_port,
         api_key=api_key,
         show_qr=not is_daemon_child,
+        verbose=verbose,
     )
 
 
