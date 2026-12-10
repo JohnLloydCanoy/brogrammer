@@ -1,6 +1,7 @@
 import { useRef, type ComponentRef } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { FeedEntry } from "../hooks/useBrogrammerSession";
+import { PlanCard } from "./PlanCard";
 
 interface OutputStreamViewProps {
   entries: readonly FeedEntry[];
@@ -26,6 +27,8 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
       ref={scrollRef}
       style={styles.scroll}
       contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
     >
       {entries.map((entry) => (
@@ -63,6 +66,8 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
           ) : entry.running ? (
             <Text style={styles.runningHint}>Running...</Text>
           ) : null}
+
+          {entry.planDocument ? <PlanCard markdown={entry.planDocument} /> : null}
 
           {entry.editSummary && renderEditCard ? renderEditCard(entry) : null}
 
