@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
@@ -369,3 +372,202 @@ def test_agent_runner_surfaces_safe_mode_denied_actions(tmp_path: Path, monkeypa
     assert "[tool error] run_command: permission check failed" in stderr_text
     assert "Blocked in Safe mode (Bash requires permission)" in stderr_text
     assert frames[-1]["type"] == "done"
+
+
+def _write_plan_fixture(
+    path: Path, conversation_id: str = "conv-plan", response: str = "Inline plan reply\n"
+) -> Path:
+    path.write_text(
+        "\n".join(
+            [
+                json.dumps({"event": "init", "conversation_id": conversation_id, "init": {}}),
+                json.dumps(
+                    {
+                        "event": "result",
+                        "result": {
+                            "conversation_id": conversation_id,
+                            "status": "SUCCESS",
+                            "response": response,
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize("artifact_name", ["implementation_plan.md", "login_plan.md"])
+def test_agent_runner_attaches_plan_artifact_to_done(
+    tmp_path: Path, monkeypatch, artifact_name: str
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "conv-plan"
+    conv_dir.mkdir(parents=True)
+    plan_file = conv_dir / artifact_name
+    plan_file.write_text("# Plan\n\n1. Step one\n", encoding="utf-8")
+    walkthrough_file = conv_dir / "walkthrough.md"
+    walkthrough_file.write_text("# Walkthrough\n", encoding="utf-8")
+    now = time.time()
+    os.utime(plan_file, (now + 10, now + 10))
+    os.utime(walkthrough_file, (now + 20, now + 20))
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+        agy_brain_dir=brain_dir,
+    )
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="p-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/plan add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+    assert frames[-1]["type"] == "done"
+    assert frames[-1]["plan_document"] == "# Plan\n\n1. Step one\n"
+
+
+def test_agent_runner_plan_falls_back_to_inline_reply(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "conv-plan"
+    conv_dir.mkdir(parents=True)
+    stale_plan = conv_dir / "implementation_plan.md"
+    stale_plan.write_text("# Stale Plan\n", encoding="utf-8")
+    stale_ts = time.time() - 3600
+    os.utime(stale_plan, (stale_ts, stale_ts))
+
+    def make_runner(target_brain: Path) -> AgentRunner:
+        return AgentRunner(
+            tmp_path,
+            argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+            agy_brain_dir=target_brain,
+        )
+
+    async def run_once(target_brain: Path, task_id: str) -> list[dict[str, Any]]:
+        runner = make_runner(target_brain)
+        frames, emit = _collect_frames()
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id=task_id,
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/plan add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+        return frames
+
+    stale_frames = asyncio.run(run_once(brain_dir, "p-stale"))
+    assert stale_frames[-1]["plan_document"] == "Inline plan reply\n"
+
+    missing_frames = asyncio.run(run_once(tmp_path / "missing-brain", "p-missing"))
+    assert missing_frames[-1]["plan_document"] == "Inline plan reply\n"
+
+
+def test_agent_runner_non_plan_turn_omits_plan_document(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "conv-plan"
+    conv_dir.mkdir(parents=True)
+    plan_file = conv_dir / "implementation_plan.md"
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+    future_ts = time.time() + 10
+    os.utime(plan_file, (future_ts, future_ts))
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+        agy_brain_dir=brain_dir,
+    )
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="p-non-plan",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+    assert frames[-1]["type"] == "done"
+    assert "plan_document" not in frames[-1]
+
+
+def test_plan_first_turn_keeps_slash_command_first(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    generate_context_map(tmp_path)
+
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    stdin_log = tmp_path / "stdin.log"
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [
+            sys.executable,
+            str(fake_script),
+            str(stdin_log),
+            str(fixture),
+        ],
+        agy_brain_dir=tmp_path / "brain",
+    )
+    _, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="p-ctx",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/plan add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+    sent = json.loads(stdin_log.read_text(encoding="utf-8").splitlines()[0])
+    content = sent["message"]["content"]
+    assert content.startswith("/plan add login")
+    assert "[Project files]" in content
