@@ -155,6 +155,13 @@
         "exit_code": 0
       },
       {
+        "type": "done",
+        "seq": 6,
+        "task_id": "task-3",
+        "exit_code": 0,
+        "plan_document": "# Plan\n\n1. Update ws.py limits"
+      },
+      {
         "type": "error",
         "seq": 7,
         "task_id": "task-1",
@@ -183,6 +190,20 @@
         "task_id": "task-1",
         "stream": "unknown",
         "data": "hi"
+      },
+      {
+        "type": "done",
+        "seq": 9,
+        "task_id": "task-3",
+        "exit_code": 0,
+        "plan_document": ""
+      },
+      {
+        "type": "done",
+        "seq": 9,
+        "task_id": "task-3",
+        "exit_code": 0,
+        "plan_document": 42
       }
     ]
   }

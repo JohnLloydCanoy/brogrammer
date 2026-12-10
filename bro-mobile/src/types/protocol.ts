@@ -131,6 +131,7 @@ export interface DoneMessage {
   seq: number;
   task_id: string;
   exit_code: number;
+  plan_document?: string;
 }
 
 export interface ErrorMessage {

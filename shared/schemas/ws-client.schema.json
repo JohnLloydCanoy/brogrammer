@@ -20,7 +20,7 @@
         "task_id": { "type": "string", "minLength": 1 },
         "mode": { "type": "string", "enum": ["shell", "agent"] },
         "agent_mode": { "type": "string", "enum": ["safe", "auto"] },
-        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
         "conversation_id": { "type": "string", "minLength": 1 }
       }
     },

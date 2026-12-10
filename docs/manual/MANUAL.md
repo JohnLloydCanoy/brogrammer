@@ -1,20 +1,20 @@
 # Brogrammer User Manual
 
-**Applies to:** Brogrammer `v0.1.0`  
-**Last Updated:** `2026-12-09`  
+**Applies to:** Brogrammer `v0.2.0`  
+**Last Updated:** `2026-12-10`  
 **Companion Docs:** [System Architecture](./ARCHITECTURE.md) · [README](../../README.md) · [Changelog](../../CHANGELOG.md) · [Releasing Guide](../../RELEASING.md)
 
 ---
 
 ## 1. Overview & Supported Platforms
 
-**Brogrammer** links your Android phone to your laptop over **local Wi-Fi** so you can speak or type shell commands and AI coding prompts while keeping your laptop free for foreground work. Speech-to-text runs **100% offline** on your phone.
+**Brogrammer** links your Android phone to your laptop over **local Wi-Fi** so you can control shell commands and AI coding sessions hands-free while keeping your laptop free for foreground work. Continuous speech-to-text (Hybrid VAD + Silero VAD + Whisper) runs **100% offline** on your phone; optional Gemini Flash-Lite draft editing and spoken CLI reply readback use a user-supplied Gemini API key over HTTPS.
 
 ### Prerequisites
 - **Laptop (Host):** `git` on `PATH` *(required)*; authenticated `agy` CLI on `PATH` *(optional — required for Agent Mode)*; Python `>= 3.11` *(only if installing from PyPI)*.
-- **Phone:** Android `7.0+` (API 24+) on the **same local Wi-Fi network** as your laptop.
+- **Phone:** Android `7.0+` (API 24+) on the **same local Wi-Fi network** as your laptop; optional Gemini API key in **Settings** for `"Edit"` draft rewriting and AI reply summaries.
 
-### Platform Support Matrix (`v0.1.0`)
+### Platform Support Matrix (`v0.2.0`)
 
 | Platform / Architecture | Standalone Binary | PyPI (`pipx` / `uv` / `pip`) | Mobile App |
 |---|---|---|---|
@@ -25,7 +25,7 @@
 | Linux `x86_64` (glibc) | Supported (`brogrammer-linux-amd64`) | Supported | — |
 | Linux `ARM64` / Alpine (`musl`) | Not supported | Supported | — |
 | Android | — | — | Supported (`brogrammer-mobile.apk`) |
-| iOS | — | — | Not supported in `v0.1.0` |
+| iOS | — | — | Not supported in `v0.2.0` |
 
 ---
 
@@ -81,52 +81,84 @@ sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS alt: shasum -a 256 -c SHA
 ### 3.1 Launch in Your Project Folder
 ```bash
 cd /path/to/your-project
-brogrammer start            # Foreground (Ctrl+C to stop)
+brogrammer start            # Foreground with Live Activity Log (Ctrl+C to stop)
+brogrammer start --verbose  # Show raw Uvicorn access logs and debug output
 brogrammer start -b         # Background (detached; use `brogrammer stop`)
 ```
+- **Live Activity Log:** In the foreground, `brogrammer start` prints a clean, color-coded, timestamped event stream (`[HH:MM:SS] [TAG] message` for `HOST`, `PAIR`, `WS`, `SESS`, `IN`, `RUN`, `GUARD`, `OUT`, `ERR`) with noisy default Uvicorn access logs hidden unless `--verbose` (`-v`) is passed. Pairing keys, auth headers, and API keys are automatically `[REDACTED]` across logs.
 - **Windows Firewall:** On first launch, allow `brogrammer` / Python on **Private** networks for TCP port `8765`.
 - **Wrong IP detected (VPN / Docker / WSL):** Pass your laptop's Wi-Fi IP explicitly with `brogrammer start --host <WIFI-IP>`.
 
 ### 3.2 Pair Your Phone
-1. Open **Brogrammer** on Android (same Wi-Fi) and scan the terminal QR code — or tap **Enter Host Manually** for IP, port, and API key.
-2. Pairing credentials are saved in encrypted Android storage and auto-restore on reopen while the same daemon is running. *(Restarting the host generates a new API key, so re-scan the new QR code.)*
+1. Open **Brogrammer** on Android (same Wi-Fi) and tap **Settings** if you want to set your display name or Gemini API key before pairing, or scan the terminal QR code (or tap **Enter Host Manually** for IP, port, and API key).
+2. After scanning, review the **"Pair with this Device and Project"** confirmation modal showing the target project name, host `ip:port`, and saved session count, then tap **Pair**.
+3. Once confirmed, Brogrammer saves pairing credentials in encrypted Android storage and automatically starts hands-free continuous listening (when **Auto-Listen after Pairing** is enabled in **Settings**). *(Restarting the host generates a new API key, so re-scan the new QR code.)*
 
 ---
 
 ## 4. Using the Mobile Workspace
 
-The workspace header shows your **project name**, connection status (`CONNECTED` / `RECONNECTING`), host `ip:port`, and **End Session**.
+The workspace header shows your **project name**, connection status (`CONNECTED` / `RECONNECTING` / `DISCONNECTED`), host `ip:port`, **Settings**, and **End Session**. Directly below sits the voice control bar with a color-coded status pill (**Listening**, **Edit Mode**, **Confirm Send**, **Confirm Stop**, **Speaking**, **Paused**, **Mic Off**), **Pause Mic** / **Resume Mic** / **Start Mic**, and **Speaker On** / **Muted**. Both the composer and QR manual entry shift cleanly above the Android soft keyboard.
 
-### 4.1 Voice Input & Command Composer
-- Tap **Record Voice** (max **15s** per clip; **Stop** to transcribe, **Discard** to cancel).
-  - The offline Whisper model loads lazily on the first mic tap (`Loading Whisper...`), then stays cached for the session.
-  - Pause ~0.3s after tapping **Record Voice** so the opening syllable isn't clipped.
-- Transcripts append into the editable text box (max **500 characters**) and **never auto-send**. You can edit or type directly at any time.
-- Typing a word of 2+ characters shows up to 5 tappable file-path chips from `context-map.json`.
-- Tap **Send** to run, or **Cancel** while running to stop the active command.
+### 4.1 Settings Modal (Persistent Across Sessions)
+Tap **Settings** from either the QR scanner screen or the workspace header to configure:
+- **Display Name / Nickname:** Optional name used for a local spoken greeting after pairing (*"Paired and listening, `<Name>`."*).
+- **Gemini Flash-Lite Model ID:** Model ID used for `"Edit"` rewrites and CLI reply summaries (default: `gemini-3.5-flash-lite`).
+- **Gemini API Key:** Enter your personal Gemini API key (`Show`/`Hide`), tap **Test Key** to verify connectivity against the selected model, or **Clear Key** to remove it. Stored separately from pairing credentials in `expo-secure-store`, so **End Session** and **Disconnect Locally** never wipe your settings.
+- **Auto-Listen after Pairing:** Automatically starts continuous hands-free listening when you confirm QR pairing (default: on).
+- **Spoken Reply Readback:** Speaks a 1–2 sentence summary when `bro-cli` finishes a task (default: on).
 
-### 4.2 Shell Mode
+### 4.2 Hands-Free Voice, Signal Words & Command Composer
+- Continuous listening uses a **Hybrid VAD pipeline**: a `0.5s` rolling pre-speech buffer (preventing clipped opening syllables), `1.2s` trailing-silence end-of-utterance detection (`15s` max per utterance), and `whisper.rn`'s bundled Silero VAD filter to drop non-speech noise before local Whisper transcription. While listening is active, `expo-keep-awake` keeps the screen awake; pausing or stopping releases the wake lock.
+- Speak natural commands or any of the **9 Voice Signal Words**:
+
+| Signal Word | Behavior | Spoken Cue (when unmuted) | Confirmation Required |
+|---|---|---|---|
+| `"Send"` (or `"Sent"`) | Prompts to confirm dispatching the current draft. | *"Are we confirming send?"* | Say `"Yes, I want to send"` (or `"sent"`) within `10s`, or it auto-cancels |
+| `"Edit"` | Enters **Edit Mode** to capture a follow-up edit instruction, rewrites the draft via Gemini Flash-Lite (`never` auto-sends), or preserves the original draft with a non-blocking notice if offline/unconfigured/`429`. | *"Got it, what should I change?"* | No (review updated draft, then confirm via `"Send"`) |
+| `"Plan mode"` | Formats the current or next spoken prompt as `/plan <prompt>` without auto-sending. | *"Plan mode ready."* | No |
+| `"Shell mode"` | Switches to **Shell Mode** (`500`-char limit) without sending. | *"Switched to Shell mode."* | No |
+| `"Agent mode"` | Switches to **Agent Mode** (`4,000`-char limit) without sending. | *"Switched to Agent mode."* | No |
+| `"Clear"` / `"Start over"` | Clears the composer draft. | *"Draft cleared, go ahead."* | No |
+| `"Cancel"` / `"No"` | Aborts an active confirmation (`Send`/`Stop`/`Stop this session now`) or exits **Edit Mode** without losing your draft. | *"Cancelled, back to listening."* | No |
+| `"Stop"` | Prompts to pause active listening or cancel a running task (stays paired). | *"Are you sure you want to stop?"* | Say `"YES, I want to stop"` within `10s` |
+| `"Stop this session now"` | Prompts to end the session (stops host if connected, or unpairs locally, preserves Settings, returns to QR scanner). | *"Are you sure you want to stop this session now?"* | Say `"Yes, stop this session now"` within `10s` |
+
+> **Safety Rule:** No voice-transcribed command is ever sent without completing `"Send"` → `"Yes, I want to send"`. Pending confirmations auto-cancel after **10 seconds**.
+
+- Tap **Pause Mic** / **Resume Mic** in the voice bar during calls or room chatter to mute the microphone and release the screen wake lock without leaving your session.
+- **Mode-Aware Limits & Editing:** Drafts allow up to **500 characters** in **Shell Mode** and **4,000 characters** in **Agent Mode**, and **never auto-send**. Typing a word of 2+ characters shows up to 5 tappable file-path chips from `context-map.json`. Tap **Send** to run manually, or **Cancel** while running to stop the active command.
+
+### 4.3 Spoken CLI Reply Readback
+- When a `bro-cli` command or Agent turn completes (`running -> false`) and **Spoken Reply Readback** is enabled:
+  - If a Gemini API key is configured, `bro-mobile` calls your configured Flash-Lite model to summarize the result into **1–2 short spoken sentences** without code blocks or raw file paths, and speaks it via Android TTS (`expo-speech`).
+  - If offline, unconfigured, or rate-limited (`429`), Brogrammer strips code blocks, markdown syntax, and raw file paths to speak a brief status line (or *"Task finished. Check screen for details."*).
+- **Echo-Loop Guard, Mute & Interrupt:** Continuous microphone listening pauses automatically during TTS playback and resumes **400 ms** after playback finishes so Whisper never transcribes Brogrammer's own voice. Toggle **Speaker On** / **Muted** to silence speech, or tap the blue **Speaking** status pill while Brogrammer is talking to stop playback immediately.
+
+### 4.4 Shell Mode
 - Runs commands in your OS shell (`powershell.exe` on Windows; `/bin/bash` or `/bin/sh` on macOS/Linux) with live output streaming.
 - Standalone `cd` persists across commands within the project root (bare `cd` resets to root).
 - Each command times out after **30 seconds** and runs non-interactively (interactive prompts, REPLs, and pagers are not supported).
 
-### 4.3 Agent Mode (`agy`)
-- Requires an authenticated `agy` CLI on your host. Each turn has a **5-minute** timeout.
+### 4.5 Agent Mode (`agy`) & Docs-Style `PlanCard`
+- Requires an authenticated `agy` CLI on your host. Each turn has a **5-minute** timeout and accepts prompts up to **4,000 characters**.
 - **Safe (default):** Blocks actions requiring extra permissions and prints a notice advising you to switch to **Full-Auto**.
 - **Full-Auto:** Runs without interactive permission blocks inside the `agy` sandbox.
 - **New vs. Past Chats:** Tap **Chat: ... | Switch** to start **+ New Chat** (automatically includes project file context on turn 1) or select a saved chat to resume its conversation on the host. *(Resuming a past chat does not replay earlier messages into the phone screen.)*
+- **Docs-Style `PlanCard` Reader (`/plan`):** Running a `/plan ...` prompt captures the host's generated plan markdown (`implementation_plan.md` artifact or inline reply) into the message feed as a compact **`PlanCard`**. Tap **Open Plan** / the card to read the full plan in a formatted full-screen document view with styled headings, bullet and numbered lists, inline file/code chips, fenced code blocks, and callouts.
 
-### 4.4 Destructive Command Guardrails (Shell Mode)
+### 4.6 Destructive Command Guardrails (Shell Mode)
 - **Blocked immediately:** Control characters, paths outside the project root, or `cd` escaping the project root.
 - **Requires phone confirmation (60s modal):** Destructive verbs (`rm`, `del`, `rmdir`, `remove-item`, `chmod`, `chown`, `sudo`, `su`), destructive `git` flags (`push --force`/`-f`/`--force-with-lease`, `reset --hard`, `clean -f`), shell chaining/redirection (`>`, `>>`, `&&`, `||`, `;`, `$(`, `` ` ``), and `..` traversal. Tap **Approve** or **Deny** before the countdown expires.
 
-### 4.5 Edit Summary & One-Tap Revert (Agent Mode)
+### 4.7 Edit Summary & One-Tap Revert (Agent Mode)
 - After a successful Agent turn in a Git repo, an **Edit Summary** card lists modified (`M`), added (`A`), and deleted (`D`) files.
 - **Revert** runs immediately on tap (no extra confirmation) and rolls back **only** files that were clean before that turn. Files that already had uncommitted edits are flagged with a warning and skipped to protect your prior work.
 - Revert history holds the last **50** turns in memory and clears when the daemon restarts.
 
-### 4.6 Ending a Session
-- **Mobile:** Tap **End Session** and confirm — shuts down the host daemon, clears saved pairing on the phone, and returns to the QR scanner while keeping saved chat history on the laptop.
+### 4.8 Ending a Session & Disconnect Locally
+- **Normal Shutdown:** Tap **End Session** and confirm — stops listening, releases the wake lock, shuts down the host daemon, clears saved pairing on the phone (preserving **Settings**), and returns to the QR scanner while keeping saved chat history on the laptop. You can also confirm `"Stop this session now"` by voice.
+- **Host Dead / Unreachable (Escape Hatch):** Tap **Disconnect / Unpair Locally** inside the **End Session** modal, or tap **Disconnect Locally** on the orange reconnect banner — immediately tears down local state, clears pairing credentials (preserving **Settings** and your Gemini API key), and returns to the QR scanner without waiting on the laptop.
 - **Laptop:** Press `Ctrl+C` (foreground) or run `brogrammer stop` (background).
 
 ---
@@ -137,7 +169,7 @@ The workspace header shows your **project name**, connection status (`CONNECTED`
 
 | Command | Flags / Defaults | Purpose |
 |---|---|---|
-| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`) | Start the host daemon for the current directory and print the pairing QR code. |
+| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`) | Start the host daemon, display the scrolling Live Activity Log (`--verbose` reveals Uvicorn/debug output), and print the pairing QR code. |
 | `brogrammer stop` | *(none)* | Stop the running daemon for the current directory and clean up runtime files. |
 | `brogrammer context-map` | *(none)* | Regenerate `<project>/.brogrammer/context-map.json`. |
 
@@ -154,12 +186,13 @@ The workspace header shows your **project name**, connection status (`CONNECTED`
 
 ---
 
-## 6. Security & Current Limits (`v0.1.0`)
+## 6. Security & Current Limits (`v0.2.0`)
 
-- **Use on Trusted Private Wi-Fi Only:** LAN traffic is unencrypted `http://` / `ws://` in `v0.1.0`; avoid public or untrusted networks.
+- **Use on Trusted Private Wi-Fi Only:** LAN traffic is unencrypted `http://` / `ws://` in `v0.2.0`; avoid public or untrusted networks.
+- **Optional Cloud Text Calls:** Spoken audio never leaves the phone. Only `"Edit"` draft rewrites and CLI reply summaries contact Google's Gemini API over HTTPS (`x-goog-api-key`) when you configure an API key in **Settings**.
 - **Single Task & Single Phone:** One command/turn runs at a time, and only one phone should connect per daemon.
-- **English-Only Offline STT:** The bundled `tiny.en` model may mishear flags or code symbols; use the editable preview and file autocomplete chips before sending.
-- **Plain Output View:** Mobile output does not render ANSI colors or Markdown, auto-scrolls on new chunks, is not selectable, and clears on unpair/restart.
+- **English-Only Offline STT:** The bundled `tiny.en` model may mishear flags or code symbols; review drafts visually, use `"Edit"` or file autocomplete chips, and complete `"Send"` → `"Yes, I want to send"`.
+- **Stream vs. Plan Output View:** Regular command output displays as plain stream segments (auto-scrolling on new chunks, clearing on unpair/restart), while `/plan` turns render a formatted **`PlanCard`** document reader.
 
 *(For internal mechanics and technical bottlenecks, see [ARCHITECTURE.md](./ARCHITECTURE.md).)*
 
@@ -171,9 +204,10 @@ The workspace header shows your **project name**, connection status (`CONNECTED`
 |---|---|---|
 | *"Could not reach laptop host"* on QR scan | Firewall blocked port `8765`, Wi-Fi AP isolation is on, or a VPN/Docker/offline `127.0.0.1` IP was selected. | Allow `brogrammer` on **Private** networks; disable AP isolation; restart with `brogrammer start --host <WIFI-IP>`. |
 | *"Unauthorized"* or saved session fails on reopen | Host restarted and rotated its API key. | Scan the new QR code from `brogrammer start`. |
-| Stuck on `RECONNECTING` and **End Session** won't exit | Host died or was stopped on the laptop, so it can't acknowledge shutdown. | Force-close and reopen the Android app to return to the QR scanner. |
+| Stuck on `RECONNECTING` because laptop slept or crashed | Host daemon stopped or changed network without sending `session_ended`. | Tap **Disconnect Locally** on the reconnect banner (or **Disconnect / Unpair Locally** inside **End Session**) to return to the QR scanner without losing **Settings**. |
+| Voice `"Edit"` or Spoken Readback shows a fallback / rate-limit notice | No Gemini API key saved, phone lacks internet access, key rejected (`401`/`403`), or Gemini returned HTTP `429`. | `"Edit"` preserves your original draft automatically and readback uses a local clean-text summary; check **Settings → Test Key** or try again later. |
 | Agent Mode unavailable, or Safe Mode blocks actions | `agy` missing/unauthenticated, or action needs more permissions than Safe Mode allows. | Confirm `agy` works in your terminal; switch the mobile toolbar from **Safe** to **Full-Auto**. |
-| Voice returns empty or clips the first word | Mic permission denied, mic busy in another app, or spoke during the ~0.25s capture warm-up. | Check Android mic permission, close other audio apps, pause ~0.3s after tapping **Record Voice**, or type instead. |
+| Voice ignores background noise or clips a whisper | Silero VAD dropped low-energy noise, mic permission was denied, or mic is busy in another app. | Check Android mic permission, tap **Pause Mic** during side conversations, speak clearly into the mic, or edit the draft directly. |
 | `brogrammer start -b` times out after 5s | Cold standalone binary unpack or large repo index exceeded 5s. | Inspect `<project>/.brogrammer/daemon.log` or run `brogrammer start` in the foreground. |
 | `brogrammer start` reports already running after a crash | Stale `<project>/.brogrammer/daemon.pid`. | Run `brogrammer stop` (or delete `.brogrammer/daemon.pid` and `runtime.json` if nothing is running). |
 | `git commit` fails after `brogrammer start` | Project uses a non-shell `pre-commit` hook (e.g., Python `pre-commit`). | Remove the `# >>> brogrammer context-map >>>` block from `.git/hooks/pre-commit` and run `brogrammer context-map` manually. |
