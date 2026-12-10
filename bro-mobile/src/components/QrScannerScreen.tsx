@@ -1,36 +1,63 @@
 import { useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
-import { pairWithHost, parsePairingQR } from "../services/api";
+import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
+import { pairWithHost, parsePairingQR, probePairingHost } from "../services/api";
+import {
+  getKeyboardAvoidingConfig,
+  getKeyboardAwareBottomPadding,
+  getSafeAreaPadding,
+} from "../services/layout";
+import { confirmPendingPairing, type PendingPairingTarget } from "../services/pairingFlow";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
+import { PairConfirmModal } from "./PairConfirmModal";
 
 interface QrScannerScreenProps {
-  onPaired: (qr: PairingQR, verified: PairVerifyResponse) => void;
+  onPaired: (
+    qr: PairingQR,
+    verified: PairVerifyResponse,
+    options?: { pairingConfirmed: boolean },
+  ) => void;
   initialError?: string | null;
+  onOpenSettings?: () => void;
 }
 
-export function QrScannerScreen({ onPaired, initialError = null }: QrScannerScreenProps) {
+export function QrScannerScreen({
+  onPaired,
+  initialError = null,
+  onOpenSettings,
+}: QrScannerScreenProps) {
   const [permission, requestPermission] = useCameraPermissions();
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [pendingPair, setPendingPair] = useState<PendingPairingTarget | null>(null);
   const [manualMode, setManualMode] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
   const [ip, setIp] = useState("");
   const [port, setPort] = useState("8765");
   const [key, setKey] = useState("");
+  const keyboardVisible = useKeyboardVisible();
+  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
+  const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
+  const bottomPadding = 12 + getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
 
   async function attemptPair(qr: PairingQR) {
     setBusy(true);
     setError(null);
     try {
       const verified = await pairWithHost(qr);
-      onPaired(qr, verified);
+      onPaired(qr, verified, { pairingConfirmed: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Pairing failed.");
     } finally {
@@ -38,13 +65,44 @@ export function QrScannerScreen({ onPaired, initialError = null }: QrScannerScre
     }
   }
 
+  async function probeQrForConfirmation(qr: PairingQR) {
+    setBusy(true);
+    setError(null);
+    try {
+      const verified = await probePairingHost(qr);
+      setPendingPair({ qr, host: verified });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Pairing failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmPair() {
+    if (!pendingPair || confirming) {
+      return;
+    }
+    setConfirming(true);
+    setError(null);
+    try {
+      const outcome = await confirmPendingPairing(pendingPair);
+      setPendingPair(null);
+      onPaired(outcome.qr, outcome.host, { pairingConfirmed: outcome.pairingConfirmed });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save pairing.");
+      setPendingPair(null);
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   function handleBarcodeScanned(result: BarcodeScanningResult) {
-    if (busy) {
+    if (busy || pendingPair !== null) {
       return;
     }
     try {
       const qr = parsePairingQR(result.data);
-      void attemptPair(qr);
+      void probeQrForConfirmation(qr);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid QR code.");
     }
@@ -63,8 +121,22 @@ export function QrScannerScreen({ onPaired, initialError = null }: QrScannerScre
   }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Pair with Laptop</Text>
+    <KeyboardAvoidingView
+      style={[
+        styles.container,
+        { paddingTop: safeArea.paddingTop, paddingBottom: bottomPadding },
+      ]}
+      behavior={keyboardConfig.behavior}
+      keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
+    >
+      <View style={styles.headerRow}>
+        <Text style={styles.title}>Pair with Laptop</Text>
+        {onOpenSettings ? (
+          <Pressable style={styles.settingsBtn} onPress={onOpenSettings}>
+            <Text style={styles.settingsBtnText}>Settings</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <Text style={styles.subtitle}>
         Run `brogrammer start` on your laptop and scan the terminal QR code on the same Wi-Fi.
       </Text>
@@ -76,7 +148,12 @@ export function QrScannerScreen({ onPaired, initialError = null }: QrScannerScre
       ) : null}
 
       {manualMode ? (
-        <View style={styles.form}>
+        <ScrollView
+          style={styles.formScroll}
+          contentContainerStyle={styles.form}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           <TextInput
             style={styles.input}
             placeholder="Host IP (e.g. 192.168.1.53)"
@@ -105,7 +182,7 @@ export function QrScannerScreen({ onPaired, initialError = null }: QrScannerScre
           <Pressable style={styles.primaryBtn} onPress={handleManualSubmit} disabled={busy}>
             <Text style={styles.primaryBtnText}>{busy ? "Pairing..." : "Connect"}</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       ) : !permission?.granted ? (
         <View style={styles.permissionBox}>
           <Text style={styles.permissionText}>
@@ -121,7 +198,7 @@ export function QrScannerScreen({ onPaired, initialError = null }: QrScannerScre
             style={styles.camera}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-            onBarcodeScanned={busy ? undefined : handleBarcodeScanned}
+            onBarcodeScanned={busy || pendingPair !== null ? undefined : handleBarcodeScanned}
           />
           {busy ? (
             <View style={styles.busyOverlay}>
@@ -137,7 +214,14 @@ export function QrScannerScreen({ onPaired, initialError = null }: QrScannerScre
           {manualMode ? "Use QR Scanner" : "Enter Host Manually"}
         </Text>
       </Pressable>
-    </View>
+
+      <PairConfirmModal
+        pending={pendingPair}
+        saving={confirming}
+        onCancel={() => setPendingPair(null)}
+        onConfirm={() => void handleConfirmPair()}
+      />
+    </KeyboardAvoidingView>
   );
 }
 
@@ -146,14 +230,31 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#0B0F17",
     paddingHorizontal: 20,
-    paddingTop: 56,
-    paddingBottom: 24,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 6,
+    gap: 12,
   },
   title: {
     color: "#F8FAFC",
     fontSize: 24,
     fontWeight: "700",
-    marginBottom: 6,
+  },
+  settingsBtn: {
+    backgroundColor: "#1E293B",
+    borderColor: "#334155",
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  settingsBtnText: {
+    color: "#E2E8F0",
+    fontSize: 12,
+    fontWeight: "600",
   },
   subtitle: {
     color: "#94A3B8",
@@ -208,10 +309,14 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: "center",
   },
-  form: {
+  formScroll: {
     flex: 1,
+  },
+  form: {
+    flexGrow: 1,
     gap: 12,
     paddingTop: 12,
+    paddingBottom: 16,
   },
   input: {
     backgroundColor: "#1E293B",
