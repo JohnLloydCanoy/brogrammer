@@ -2,35 +2,85 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
+import { pathToFileURL } from "node:url";
 
-const MODEL_NAME = "ggml-tiny.en-q5_1.bin";
-const MODEL_URL =
-  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin";
-const TARGET_DIR = path.resolve(process.cwd(), "assets", "models");
-const TARGET_PATH = path.join(TARGET_DIR, MODEL_NAME);
+export const MODELS = [
+  {
+    name: "ggml-tiny.en-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+    minBytes: 1_000_000,
+  },
+  {
+    name: "ggml-silero-v6.2.0.bin",
+    url: "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin",
+    minBytes: 500_000,
+  },
+];
 
-async function main() {
-  fs.mkdirSync(TARGET_DIR, { recursive: true });
-  if (fs.existsSync(TARGET_PATH) && fs.statSync(TARGET_PATH).size > 1_000_000) {
-    process.stdout.write(`Whisper model already present: ${TARGET_PATH}\n`);
-    return;
+function formatBytes(bytes) {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
-
-  process.stdout.write(`Downloading ${MODEL_NAME}...\n`);
-  const response = await fetch(MODEL_URL, { redirect: "follow" });
-  if (!response.ok || !response.body) {
-    throw new Error(`Download failed with HTTP ${response.status}`);
-  }
-
-  const tmpPath = `${TARGET_PATH}.part`;
-  const writer = fs.createWriteStream(tmpPath);
-  await finished(Readable.fromWeb(response.body).pipe(writer));
-  fs.renameSync(tmpPath, TARGET_PATH);
-  const mb = (fs.statSync(TARGET_PATH).size / (1024 * 1024)).toFixed(1);
-  process.stdout.write(`Saved ${MODEL_NAME} (${mb} MB) to ${TARGET_PATH}\n`);
+  return `${Math.round(bytes / 1024)} KB`;
 }
 
-main().catch((err) => {
-  process.stderr.write(`Failed to download ${MODEL_NAME}: ${err.message}\n`);
-  process.exit(1);
-});
+export async function ensureModelDownloaded(model, targetDir, options = {}) {
+  const fetchFn = options.fetchFn ?? fetch;
+  const stdout = options.stdout ?? process.stdout;
+  const targetPath = path.join(targetDir, model.name);
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  if (fs.existsSync(targetPath)) {
+    const existingSize = fs.statSync(targetPath).size;
+    if (existingSize >= model.minBytes) {
+      stdout.write(`Model already present: ${targetPath}\n`);
+      return { status: "skipped", path: targetPath, size: existingSize };
+    }
+  }
+
+  stdout.write(`Downloading ${model.name}...\n`);
+  const response = await fetchFn(model.url, { redirect: "follow" });
+  if (!response.ok || !response.body) {
+    throw new Error(`Download of ${model.name} failed with HTTP ${response.status}`);
+  }
+
+  const tmpPath = `${targetPath}.part`;
+  try {
+    const writer = fs.createWriteStream(tmpPath);
+    await finished(Readable.fromWeb(response.body).pipe(writer));
+    const size = fs.statSync(tmpPath).size;
+    if (size < model.minBytes) {
+      throw new Error(
+        `Downloaded ${model.name} is unexpectedly small (${size} bytes < ${model.minBytes})`,
+      );
+    }
+    fs.renameSync(tmpPath, targetPath);
+    stdout.write(`Saved ${model.name} (${formatBytes(size)}) to ${targetPath}\n`);
+    return { status: "downloaded", path: targetPath, size };
+  } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
+    throw err;
+  }
+}
+
+export async function downloadAllModels(
+  targetDir = path.resolve(process.cwd(), "assets", "models"),
+  options = {},
+) {
+  const results = [];
+  for (const model of MODELS) {
+    results.push(await ensureModelDownloaded(model, targetDir, options));
+  }
+  return results;
+}
+
+const isEntrypoint =
+  typeof process.argv[1] === "string" &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isEntrypoint) {
+  downloadAllModels().catch((err) => {
+    process.stderr.write(`Failed to download models: ${err.message}\n`);
+    process.exit(1);
+  });
+}
