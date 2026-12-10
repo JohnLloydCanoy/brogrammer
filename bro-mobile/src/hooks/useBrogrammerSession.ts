@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchContextMap, fetchSessions } from "../services/api";
+import { applyDoneToFeedEntries } from "../services/planMarkdown";
 import { BrogrammerWsClient, type WsConnectionStatus } from "../services/wsClient";
 import type {
   AgentMode,
@@ -26,6 +27,7 @@ export interface FeedEntry {
   segments: OutputSegment[];
   editSummary?: EditSummaryMessage;
   revertResult?: RevertResultMessage;
+  planDocument?: string;
   exitCode?: number;
   error?: string;
   running: boolean;
@@ -46,6 +48,7 @@ export interface UseBrogrammerSessionResult {
   respondConfirm: (actionId: string, approved: boolean) => void;
   revertTask: (taskId: string) => void;
   endSession: () => void;
+  disconnectLocally: () => void;
   refreshMetadata: () => Promise<void>;
 }
 
@@ -130,13 +133,7 @@ export function useBrogrammerSession(
       if (msg.type === "done") {
         setActiveTaskId((cur) => (cur === msg.task_id ? null : cur));
         setPendingConfirm((cur) => (cur?.task_id === msg.task_id ? null : cur));
-        setEntries((prev) =>
-          prev.map((entry) =>
-            entry.taskId === msg.task_id
-              ? { ...entry, exitCode: msg.exit_code, running: false }
-              : entry,
-          ),
-        );
+        setEntries((prev) => applyDoneToFeedEntries(prev, msg));
         return;
       }
       if (msg.type === "error") {
@@ -239,6 +236,15 @@ export function useBrogrammerSession(
     clientRef.current?.sendEndSession();
   }, []);
 
+  const disconnectLocally = useCallback(() => {
+    clientRef.current?.disconnect();
+    setActiveTaskId(null);
+    setPendingConfirm(null);
+    setRevertingTaskIds(new Set());
+    setEntries([]);
+    onEndedRef.current?.();
+  }, []);
+
   return {
     status,
     entries,
@@ -254,6 +260,7 @@ export function useBrogrammerSession(
     respondConfirm,
     revertTask,
     endSession,
+    disconnectLocally,
     refreshMetadata,
   };
 }
