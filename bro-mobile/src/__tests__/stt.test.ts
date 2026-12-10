@@ -11,12 +11,14 @@ jest.mock("expo-asset", () => ({
 }));
 jest.mock("whisper.rn", () => ({
   initWhisper: jest.fn(),
+  initWhisperVad: jest.fn(),
 }));
 jest.mock("@fugood/react-native-audio-pcm-stream", () => ({
   __esModule: true,
   default: { init: jest.fn(), start: jest.fn(), stop: jest.fn(), on: jest.fn() },
 }));
 jest.mock("../../assets/models/ggml-tiny.en-q5_1.bin", () => 1, { virtual: true });
+jest.mock("../../assets/models/ggml-silero-v6.2.0.bin", () => 2, { virtual: true });
 
 import type { AudioPcmInitOptions, AudioPcmStreamModule } from "@fugood/react-native-audio-pcm-stream";
 import {
@@ -26,6 +28,7 @@ import {
   STT_CHANNELS,
   STT_SAMPLE_RATE,
   type WhisperLikeContext,
+  type WhisperVadLikeContext,
 } from "../services/stt";
 import { base64ToBytes, buildWavBuffer, bytesToBase64 } from "../services/wav";
 
@@ -64,15 +67,20 @@ describe("OfflineSttEngine", () => {
     globalThis.fetch = fetchSpy as unknown as typeof fetch;
 
     let initOpts: AudioPcmInitOptions | null = null;
+    const callOrder: string[] = [];
     const listener: { onData: ((chunk: string) => void) | null } = { onData: null };
     const removeMock = jest.fn();
     const stopMock = jest.fn();
 
     const fakeAudio: AudioPcmStreamModule = {
-      init: (opts) => {
+      init: async (opts) => {
+        await Promise.resolve();
         initOpts = opts;
+        callOrder.push("init");
       },
-      start: jest.fn(),
+      start: jest.fn(() => {
+        callOrder.push("start");
+      }),
       stop: stopMock,
       on: (_event, cb) => {
         listener.onData = cb;
@@ -80,22 +88,31 @@ describe("OfflineSttEngine", () => {
       },
     };
 
-    const transcribeMock = jest.fn(() => ({
+    const transcribeDataMock = jest.fn(() => ({
       promise: Promise.resolve({ result: "  git   status \n" }),
     }));
     const releaseMock = jest.fn(async () => {});
     const fakeCtx: WhisperLikeContext = {
-      transcribe: transcribeMock,
+      transcribeData: transcribeDataMock,
       release: releaseMock,
     };
+    const vadReleaseMock = jest.fn(async () => {});
+    const fakeVadCtx: WhisperVadLikeContext = {
+      detectSpeechData: jest.fn(async () => [{ t0: 0, t1: 100 }]),
+      release: vadReleaseMock,
+    };
     const initWhisperMock = jest.fn(async () => fakeCtx);
+    const initVadMock = jest.fn(async () => fakeVadCtx);
     const resolveModelMock = jest.fn(async () => "file:///assets/ggml-tiny.en-q5_1.bin");
+    const resolveVadModelMock = jest.fn(async () => "file:///assets/ggml-silero-v6.2.0.bin");
 
     let clock = 1000;
     const engine = new OfflineSttEngine({
       audioStream: fakeAudio,
       resolveModelPath: resolveModelMock,
+      resolveVadModelPath: resolveVadModelMock,
       initWhisperContext: initWhisperMock,
+      initVadContext: initVadMock,
       requestMicPermission: async () => true,
       now: () => {
         clock += 250;
@@ -105,6 +122,7 @@ describe("OfflineSttEngine", () => {
 
     try {
       await engine.startRecording();
+      expect(callOrder).toEqual(["init", "start"]);
       expect(initOpts).toMatchObject({
         sampleRate: STT_SAMPLE_RATE,
         channels: STT_CHANNELS,
@@ -119,19 +137,25 @@ describe("OfflineSttEngine", () => {
       expect(res.durationMs).toBe(250);
       expect(stopMock).toHaveBeenCalledTimes(1);
       expect(removeMock).toHaveBeenCalledTimes(1);
-      expect(transcribeMock).toHaveBeenCalledWith(
-        expect.stringMatching(/^data:audio\/wav;base64,/),
-        { language: "en" },
-      );
+      expect(transcribeDataMock).toHaveBeenCalledTimes(1);
+      const [passedBuf, passedOpts] = transcribeDataMock.mock.calls[0] as unknown as [
+        ArrayBuffer,
+        { language?: string },
+      ];
+      expect(passedBuf).toBeInstanceOf(ArrayBuffer);
+      expect(Array.from(new Uint8Array(passedBuf))).toEqual(Array.from(pcmSample));
+      expect(passedOpts).toEqual({ language: "en" });
 
-      // Second recording reuses initialized Whisper context.
+      // Second recording reuses initialized Whisper and VAD contexts.
       await engine.startRecording();
       engine.cancelRecording();
       expect(initWhisperMock).toHaveBeenCalledTimes(1);
+      expect(initVadMock).toHaveBeenCalledTimes(1);
       expect(fetchSpy).not.toHaveBeenCalled();
 
       await engine.release();
       expect(releaseMock).toHaveBeenCalledTimes(1);
+      expect(vadReleaseMock).toHaveBeenCalledTimes(1);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -148,8 +172,13 @@ describe("OfflineSttEngine", () => {
     const engine = new OfflineSttEngine({
       audioStream: fakeAudio,
       resolveModelPath: async () => "model.bin",
+      resolveVadModelPath: async () => "vad.bin",
       initWhisperContext: async () => ({
-        transcribe: () => ({ promise: Promise.resolve({ result: "" }) }),
+        transcribeData: () => ({ promise: Promise.resolve({ result: "" }) }),
+        release: async () => {},
+      }),
+      initVadContext: async () => ({
+        detectSpeechData: async () => [],
         release: async () => {},
       }),
       requestMicPermission: async () => true,
