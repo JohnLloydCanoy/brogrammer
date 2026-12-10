@@ -1,18 +1,24 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useVoiceRecorder } from "../hooks/useVoiceRecorder";
 import {
-  MAX_COMMAND_CHARS,
+  getMaxCommandChars,
   replaceTrailingToken,
   suggestContextFiles,
   validateCommand,
 } from "../services/validation";
+import type { RecorderStatus } from "../services/voiceLifecycle";
 import type { CommandMode } from "../types/protocol";
 
 interface CommandComposerProps {
   mode: CommandMode;
   taskRunning: boolean;
+  draft: string;
+  onDraftChange: (next: string) => void;
   contextFiles?: readonly string[];
+  bottomInset?: number;
+  voiceStatus?: RecorderStatus;
+  voiceError?: string | null;
+  onToggleMic?: () => void;
   onSend: (cleanedText: string) => void;
   onCancelTask: () => void;
 }
@@ -20,29 +26,28 @@ interface CommandComposerProps {
 export function CommandComposer({
   mode,
   taskRunning,
+  draft,
+  onDraftChange,
   contextFiles = [],
+  bottomInset = 0,
+  voiceStatus = "idle",
+  voiceError = null,
+  onToggleMic,
   onSend,
   onCancelTask,
 }: CommandComposerProps) {
-  const [draft, setDraft] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
-
-  const recorder = useVoiceRecorder((transcribed) => {
-    setValidationError(null);
-    setDraft((prev) => {
-      const merged = prev.trim() ? `${prev.trimEnd()} ${transcribed}` : transcribed;
-      return merged.slice(0, MAX_COMMAND_CHARS);
-    });
-  });
+  const maxChars = getMaxCommandChars(mode);
+  const isOverLimit = draft.length > maxChars;
 
   const suggestions = useMemo(
     () => suggestContextFiles(draft, contextFiles, 5),
     [draft, contextFiles],
   );
 
-  const activeError = validationError ?? recorder.error;
-  const elapsedSec = (recorder.elapsedMs / 1000).toFixed(1);
-  const maxSec = (recorder.maxMs / 1000).toFixed(0);
+  const activeError = validationError ?? voiceError;
+  const micActive =
+    voiceStatus === "listening" || voiceStatus === "recording" || voiceStatus === "transcribing";
 
   function handleSend() {
     if (taskRunning) {
@@ -55,19 +60,11 @@ export function CommandComposer({
     }
     setValidationError(null);
     onSend(result.cleaned);
-    setDraft("");
-  }
-
-  function handleMicPress() {
-    if (recorder.status === "recording") {
-      void recorder.stop();
-    } else if (recorder.status === "idle") {
-      void recorder.start();
-    }
+    onDraftChange("");
   }
 
   return (
-    <View style={styles.wrapper}>
+    <View style={[styles.wrapper, bottomInset > 0 ? { paddingBottom: 12 + bottomInset } : undefined]}>
       {activeError ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{activeError}</Text>
@@ -78,13 +75,14 @@ export function CommandComposer({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chipRow}
         >
           {suggestions.map((file) => (
             <Pressable
               key={file}
               style={styles.chip}
-              onPress={() => setDraft((prev) => replaceTrailingToken(prev, file))}
+              onPress={() => onDraftChange(replaceTrailingToken(draft, file))}
             >
               <Text style={styles.chipText}>{file}</Text>
             </Pressable>
@@ -96,7 +94,7 @@ export function CommandComposer({
         <TextInput
           style={styles.input}
           multiline
-          maxLength={MAX_COMMAND_CHARS}
+          maxLength={maxChars}
           placeholder={
             mode === "shell"
               ? "Speak or type a shell command (e.g. git status)..."
@@ -108,39 +106,32 @@ export function CommandComposer({
           value={draft}
           onChangeText={(value) => {
             setValidationError(null);
-            setDraft(value);
+            onDraftChange(value);
           }}
         />
-        <Text style={styles.counter}>
-          {draft.length} / {MAX_COMMAND_CHARS}
+        <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
+          {draft.length} / {maxChars}
         </Text>
       </View>
 
       <View style={styles.actions}>
         <Pressable
-          style={[
-            styles.micBtn,
-            recorder.status === "recording" ? styles.micBtnRecording : undefined,
-          ]}
-          onPress={handleMicPress}
-          disabled={recorder.status === "loading_model" || recorder.status === "transcribing"}
+          style={[styles.micBtn, micActive ? styles.micBtnRecording : undefined]}
+          onPress={onToggleMic}
+          disabled={!onToggleMic || voiceStatus === "loading_model"}
         >
           <Text style={styles.btnText}>
-            {recorder.status === "loading_model"
-              ? "Loading Whisper..."
-              : recorder.status === "recording"
-                ? `Stop (${elapsedSec}s / ${maxSec}s)`
-                : recorder.status === "transcribing"
-                  ? "Transcribing..."
-                  : "Record Voice"}
+            {voiceStatus === "loading_model"
+              ? "Loading Mic..."
+              : micActive
+                ? "Pause Mic"
+                : voiceStatus === "paused"
+                  ? "Resume Mic"
+                  : "Start Mic"}
           </Text>
         </Pressable>
 
-        {recorder.status === "recording" ? (
-          <Pressable style={styles.cancelRecBtn} onPress={recorder.cancel}>
-            <Text style={styles.btnText}>Discard</Text>
-          </Pressable>
-        ) : taskRunning ? (
+        {taskRunning ? (
           <Pressable style={styles.cancelTaskBtn} onPress={onCancelTask}>
             <Text style={styles.btnText}>Cancel</Text>
           </Pressable>
@@ -214,6 +205,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: "right",
   },
+  counterOverLimit: {
+    color: "#FB7185",
+    fontWeight: "600",
+  },
   actions: {
     flexDirection: "row",
     gap: 8,
@@ -242,14 +237,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingVertical: 11,
     paddingHorizontal: 18,
-    alignItems: "center",
-  },
-  cancelRecBtn: {
-    minWidth: 92,
-    backgroundColor: "#475569",
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
     alignItems: "center",
   },
   disabledBtn: {
