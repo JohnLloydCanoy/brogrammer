@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -19,6 +21,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_PRINT_TIMEOUT = "5m"
 MAX_CONTEXT_FILES = 100
 STREAM_LINE_LIMIT = 1024 * 1024
+PLAN_COMMAND = "/plan"
+PLAN_ARTIFACT_NAME = "implementation_plan.md"
+_IGNORED_PLAN_ARTIFACTS = frozenset({"walkthrough.md"})
+_SAFE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
+_PLAN_MTIME_TOLERANCE_SEC = 0.05
 
 AgentMode = Literal["safe", "auto"]
 ArgvBuilder = Callable[[AgentMode, str | None], list[str]]
@@ -73,11 +80,20 @@ def _load_context_files(project_root: Path) -> list[str]:
     return [str(f) for f in files[:MAX_CONTEXT_FILES]] if isinstance(files, list) else []
 
 
+def is_plan_command(text: str) -> bool:
+    """Return True when the prompt begins with the /plan slash command."""
+    parts = text.strip().split(None, 1)
+    return bool(parts) and parts[0] == PLAN_COMMAND
+
+
 def format_user_turn_ndjson(prompt: str, context_files: list[str] | None = None) -> bytes:
     content = prompt
     if context_files:
         file_list = "\n".join(f"- {path}" for path in context_files)
-        content = f"[Project files]\n{file_list}\n\n[User request]\n{prompt}"
+        if is_plan_command(prompt):
+            content = f"{prompt}\n\n[Project files]\n{file_list}"
+        else:
+            content = f"[Project files]\n{file_list}\n\n[User request]\n{prompt}"
     payload = {"event": "user", "message": {"content": content}}
     return (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
 
@@ -103,12 +119,14 @@ class AgentRunner:
         print_timeout: str = DEFAULT_PRINT_TIMEOUT,
         argv_builder: ArgvBuilder | None = None,
         on_turn_success: TurnSuccessHook | None = None,
+        agy_brain_dir: Path | None = None,
     ) -> None:
         self.project_root = project_root.resolve()
         self.agy_bin = agy_bin
         self.print_timeout = print_timeout
         self._argv_builder = argv_builder or self._default_argv
         self.on_turn_success = on_turn_success
+        self._agy_brain_dir = agy_brain_dir or (Path.home() / ".gemini" / "antigravity-cli" / "brain")
         self._proc: asyncio.subprocess.Process | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._stderr_tail: deque[str] = deque(maxlen=20)
@@ -243,7 +261,57 @@ class AgentRunner:
 
         return None
 
+    def _find_plan_artifact(self, conversation_id: str | None, since: float) -> Path | None:
+        """Locate the plan markdown artifact updated during the current turn."""
+        if not conversation_id or _SAFE_CONVERSATION_ID.fullmatch(conversation_id) is None:
+            return None
+        conv_dir = self._agy_brain_dir / conversation_id
+        if not conv_dir.is_dir():
+            return None
+
+        candidates: list[tuple[float, Path]] = []
+        for entry in conv_dir.iterdir():
+            if (
+                not entry.is_file()
+                or entry.suffix.lower() != ".md"
+                or entry.name.lower() in _IGNORED_PLAN_ARTIFACTS
+            ):
+                continue
+            try:
+                mtime = entry.stat().st_mtime
+            except OSError as exc:
+                logger.warning("Failed to stat artifact %s: %s", entry, exc)
+                continue
+            if mtime >= since - _PLAN_MTIME_TOLERANCE_SEC:
+                candidates.append((mtime, entry))
+
+        if not candidates:
+            return None
+        for _, path in candidates:
+            if path.name.lower() == PLAN_ARTIFACT_NAME:
+                return path
+        return max(candidates, key=lambda item: item[0])[1]
+
+    def _resolve_plan_document(
+        self, msg: CommandMessage, turn_result: AgentTurnResult, since: float
+    ) -> str | None:
+        """Return the generated plan artifact or inline reply for /plan turns."""
+        if not is_plan_command(msg.text):
+            return None
+        artifact = self._find_plan_artifact(turn_result.conversation_id, since)
+        if artifact is not None:
+            try:
+                content = artifact.read_text(encoding="utf-8")
+                if content.strip():
+                    return content
+            except OSError as exc:
+                logger.warning("Failed to read plan artifact %s: %s", artifact, exc)
+        if turn_result.response.strip():
+            return turn_result.response
+        return None
+
     async def run(self, msg: CommandMessage, emit: EmitFn) -> AgentTurnResult:
+        turn_started_at = time.time()
         try:
             proc, spawned_new = await self._ensure_process(msg.agent_mode, msg.conversation_id)
             if proc.stdin is None or proc.stdout is None:
@@ -318,7 +386,13 @@ class AgentRunner:
                 await self.on_turn_success(
                     msg.task_id, turn_result.conversation_id, turn_result.response, emit
                 )
-            await emit({"type": "done", "task_id": msg.task_id, "exit_code": 0})
+            done_frame: dict[str, Any] = {"type": "done", "task_id": msg.task_id, "exit_code": 0}
+            plan_document = await asyncio.to_thread(
+                self._resolve_plan_document, msg, turn_result, turn_started_at
+            )
+            if plan_document:
+                done_frame["plan_document"] = plan_document
+            await emit(done_frame)
             return turn_result
 
         err_msg = turn_result.error or f"agent turn failed ({turn_result.status})"
