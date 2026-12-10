@@ -137,13 +137,20 @@ export function fetchContextMap(
   return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
 }
 
+export async function probePairingHost(
+  qr: PairingQR,
+  deps?: { fetchFn?: typeof fetch },
+): Promise<PairVerifyResponse> {
+  const fetchFn = deps?.fetchFn ?? fetch;
+  await fetchHealth(qr, 2000, fetchFn);
+  return verifyPairing(qr, 3000, fetchFn);
+}
+
 export async function pairWithHost(
   qr: PairingQR,
   deps?: { fetchFn?: typeof fetch; storage?: PairingStoreAdapter },
 ): Promise<PairVerifyResponse> {
-  const fetchFn = deps?.fetchFn ?? fetch;
-  await fetchHealth(qr, 2000, fetchFn);
-  const verified = await verifyPairing(qr, 3000, fetchFn);
+  const verified = await probePairingHost(qr, { fetchFn: deps?.fetchFn });
   await savePairing(qr, deps?.storage);
   return verified;
 }
