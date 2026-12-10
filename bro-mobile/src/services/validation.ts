@@ -1,6 +1,11 @@
 import type { CommandMode } from "../types/protocol";
 
-export const MAX_COMMAND_CHARS = 500;
+export const MAX_SHELL_COMMAND_CHARS = 500;
+export const MAX_AGENT_COMMAND_CHARS = 4000;
+
+export function getMaxCommandChars(mode: CommandMode): number {
+  return mode === "agent" ? MAX_AGENT_COMMAND_CHARS : MAX_SHELL_COMMAND_CHARS;
+}
 
 const CONTROL_CHAR_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
 
@@ -81,11 +86,11 @@ export function validateCommand(raw: string, mode: CommandMode): ValidationResul
     if (!cleaned) {
       return { valid: false, cleaned: "", error: "Enter or speak a prompt first." };
     }
-    if (cleaned.length > MAX_COMMAND_CHARS) {
+    if (cleaned.length > MAX_AGENT_COMMAND_CHARS) {
       return {
         valid: false,
         cleaned,
-        error: `Prompt exceeds ${MAX_COMMAND_CHARS}-character limit (${cleaned.length}/${MAX_COMMAND_CHARS}).`,
+        error: `Prompt exceeds ${MAX_AGENT_COMMAND_CHARS}-character limit (${cleaned.length}/${MAX_AGENT_COMMAND_CHARS}).`,
       };
     }
     return { valid: true, cleaned };
@@ -102,11 +107,11 @@ export function validateCommand(raw: string, mode: CommandMode): ValidationResul
   if (!cleaned) {
     return { valid: false, cleaned: "", error: "Enter or speak a command first." };
   }
-  if (cleaned.length > MAX_COMMAND_CHARS) {
+  if (cleaned.length > MAX_SHELL_COMMAND_CHARS) {
     return {
       valid: false,
       cleaned,
-      error: `Command exceeds ${MAX_COMMAND_CHARS}-character limit (${cleaned.length}/${MAX_COMMAND_CHARS}).`,
+      error: `Command exceeds ${MAX_SHELL_COMMAND_CHARS}-character limit (${cleaned.length}/${MAX_SHELL_COMMAND_CHARS}).`,
     };
   }
   if (!hasBalancedQuotes(cleaned)) {

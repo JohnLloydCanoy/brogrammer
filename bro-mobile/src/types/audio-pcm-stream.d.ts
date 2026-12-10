@@ -12,7 +12,7 @@ declare module "@fugood/react-native-audio-pcm-stream" {
   }
 
   export interface AudioPcmStreamModule {
-    init(options: AudioPcmInitOptions): void;
+    init(options: AudioPcmInitOptions): Promise<void> | void;
     start(): void;
     stop(): void;
     on(event: "data", callback: (base64Chunk: string) => void): AudioPcmSubscription;
