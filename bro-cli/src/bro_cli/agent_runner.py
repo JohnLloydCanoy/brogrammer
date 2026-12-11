@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import re
@@ -14,7 +15,7 @@ from typing import Any, Literal
 
 from bro_cli.daemon import terminate_process_tree
 from bro_cli.state import context_map_path, upsert_session
-from bro_cli.ws import CommandMessage, EmitFn
+from bro_cli.ws import CommandMessage, EffortLevel, EmitFn, OrchestratorConfig
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ _SAFE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
 _PLAN_MTIME_TOLERANCE_SEC = 0.05
 
 AgentMode = Literal["safe", "auto"]
-ArgvBuilder = Callable[[AgentMode, str | None], list[str]]
+ArgvBuilder = Callable[..., list[str]]
 TurnSuccessHook = Callable[[str, str, str, EmitFn], Awaitable[None]]
 
 
@@ -47,6 +48,9 @@ def build_agy_argv(
     *,
     print_timeout: str = DEFAULT_PRINT_TIMEOUT,
     agy_bin: str = "agy",
+    model: str | None = None,
+    effort: EffortLevel | None = None,
+    orchestrator: OrchestratorConfig | None = None,
 ) -> list[str]:
     resolved_bin = shutil.which(agy_bin) or agy_bin
     argv = [
@@ -62,6 +66,23 @@ def build_agy_argv(
         argv.extend(["--dangerously-skip-permissions", "--sandbox"])
     else:
         argv.extend(["--mode", "accept-edits"])
+    if model:
+        argv.extend(["--model", model])
+    if effort and (model is None or not model.lower().endswith(f"-{effort.lower()}")):
+        argv.extend(["--effort", effort])
+    if orchestrator is not None:
+        orch_settings: dict[str, str] = {}
+        if orchestrator.planner is not None:
+            orch_settings["planner"] = orchestrator.planner
+        if orchestrator.executor is not None:
+            orch_settings["executor"] = orchestrator.executor
+        if orch_settings:
+            argv.extend(
+                [
+                    "--settings",
+                    json.dumps({"orchestrator": orch_settings}, separators=(",", ":")),
+                ]
+            )
     if conversation_id:
         argv.extend(["--resume", conversation_id])
     return argv
@@ -125,20 +146,35 @@ class AgentRunner:
         self.agy_bin = agy_bin
         self.print_timeout = print_timeout
         self._argv_builder = argv_builder or self._default_argv
+        self._argv_builder_accepts_model_opts = (
+            len(inspect.signature(self._argv_builder).parameters) >= 5
+        )
         self.on_turn_success = on_turn_success
         self._agy_brain_dir = agy_brain_dir or (Path.home() / ".gemini" / "antigravity-cli" / "brain")
         self._proc: asyncio.subprocess.Process | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._stderr_tail: deque[str] = deque(maxlen=20)
-        self._active_mode: AgentMode | None = None
+        self._active_key: tuple[
+            AgentMode, str | None, EffortLevel | None, str | None, str | None
+        ] | None = None
         self._conversation_id: str | None = None
 
-    def _default_argv(self, mode: AgentMode, conversation_id: str | None) -> list[str]:
+    def _default_argv(
+        self,
+        mode: AgentMode,
+        conversation_id: str | None,
+        model: str | None = None,
+        effort: EffortLevel | None = None,
+        orchestrator: OrchestratorConfig | None = None,
+    ) -> list[str]:
         return build_agy_argv(
             mode,
             conversation_id,
             print_timeout=self.print_timeout,
             agy_bin=self.agy_bin,
+            model=model,
+            effort=effort,
+            orchestrator=orchestrator,
         )
 
     @property
@@ -153,16 +189,29 @@ class AgentRunner:
         if self._stderr_task is not None and not self._stderr_task.done():
             self._stderr_task.cancel()
         self._stderr_task = None
-        self._active_mode = None
+        self._active_key = None
         self._conversation_id = None
 
     async def _ensure_process(
-        self, agent_mode: AgentMode, conversation_id: str | None
+        self,
+        agent_mode: AgentMode,
+        conversation_id: str | None,
+        *,
+        model: str | None = None,
+        effort: EffortLevel | None = None,
+        orchestrator: OrchestratorConfig | None = None,
     ) -> tuple[asyncio.subprocess.Process, bool]:
+        requested_key = (
+            agent_mode,
+            model,
+            effort,
+            orchestrator.planner if orchestrator else None,
+            orchestrator.executor if orchestrator else None,
+        )
         reusable = (
             self._proc is not None
             and self._proc.returncode is None
-            and self._active_mode == agent_mode
+            and self._active_key == requested_key
             and conversation_id is not None
             and conversation_id == self._conversation_id
         )
@@ -171,7 +220,10 @@ class AgentRunner:
 
         self.kill_active()
         self._stderr_tail.clear()
-        argv = self._argv_builder(agent_mode, conversation_id)
+        if self._argv_builder_accepts_model_opts:
+            argv = self._argv_builder(agent_mode, conversation_id, model, effort, orchestrator)
+        else:
+            argv = self._argv_builder(agent_mode, conversation_id)
         proc = await asyncio.create_subprocess_exec(
             *argv,
             cwd=self.project_root,
@@ -181,7 +233,7 @@ class AgentRunner:
             limit=STREAM_LINE_LIMIT,
         )
         self._proc = proc
-        self._active_mode = agent_mode
+        self._active_key = requested_key
         self._conversation_id = conversation_id
         self._stderr_task = asyncio.create_task(_drain_stderr(proc.stderr, self._stderr_tail))
         return proc, True
@@ -313,7 +365,13 @@ class AgentRunner:
     async def run(self, msg: CommandMessage, emit: EmitFn) -> AgentTurnResult:
         turn_started_at = time.time()
         try:
-            proc, spawned_new = await self._ensure_process(msg.agent_mode, msg.conversation_id)
+            proc, spawned_new = await self._ensure_process(
+                msg.agent_mode,
+                msg.conversation_id,
+                model=msg.model,
+                effort=msg.effort,
+                orchestrator=msg.orchestrator,
+            )
             if proc.stdin is None or proc.stdout is None:
                 raise RuntimeError("agy subprocess pipes are unavailable")
 

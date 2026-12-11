@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from bro_cli.activity_log import preview_text, redact_secrets
+
+logger = logging.getLogger(__name__)
+
 STATE_DIR_NAME = ".brogrammer"
 CONFIG_FILE_NAME = "config.json"
 SESSIONS_FILE_NAME = "sessions.json"
+USAGE_LOG_FILE_NAME = "usage-log.jsonl"
+USAGE_PREVIEW_MAX_LEN = 100
 RUNTIME_FILE_NAME = "runtime.json"
 CONTEXT_MAP_FILE_NAME = "context-map.json"
 DEFAULT_CONFIG: dict[str, Any] = {"version": 1, "default_port": 8765}
@@ -35,6 +43,10 @@ def runtime_info_path(project_root: Path) -> Path:
 
 def context_map_path(project_root: Path) -> Path:
     return project_state_dir(project_root) / CONTEXT_MAP_FILE_NAME
+
+
+def usage_log_path() -> Path:
+    return global_state_dir() / USAGE_LOG_FILE_NAME
 
 
 def init_global_state() -> Path:
@@ -120,3 +132,75 @@ def upsert_session(
     records.append(entry)
     sessions_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return entry
+
+
+def append_usage_record(
+    project_root: Path,
+    mode: str,
+    status: str,
+    duration_ms: int,
+    *,
+    agent_mode: str | None = None,
+    exit_code: int | None = None,
+    files_changed: int = 0,
+    model: str | None = None,
+    effort: str | None = None,
+    orchestrator: dict[str, str] | None = None,
+    conversation_id: str | None = None,
+    prompt_text: str | None = None,
+    extra_secrets: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Append a redacted turn accounting record to ~/.brogrammer/usage-log.jsonl."""
+    init_global_state()
+    resolved = project_root.resolve()
+    prompt_preview = (
+        preview_text(
+            redact_secrets(prompt_text, extra_secrets),
+            max_len=USAGE_PREVIEW_MAX_LEN,
+        )
+        if prompt_text
+        else ""
+    )
+    record: dict[str, Any] = {
+        "timestamp": _utc_now_iso(),
+        "project": resolved.name,
+        "project_root": str(resolved),
+        "mode": mode,
+        "agent_mode": agent_mode,
+        "model": model,
+        "effort": effort,
+        "orchestrator": orchestrator,
+        "conversation_id": conversation_id,
+        "duration_ms": max(0, int(duration_ms)),
+        "status": status,
+        "exit_code": exit_code,
+        "files_changed": max(0, int(files_changed)),
+        "prompt_preview": prompt_preview,
+    }
+    log_file = usage_log_path()
+    with log_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, separators=(",", ":")) + "\n")
+    return record
+
+
+def load_usage_records() -> list[dict[str, Any]]:
+    """Read persisted turn accounting records from ~/.brogrammer/usage-log.jsonl."""
+    log_file = usage_log_path()
+    if not log_file.exists():
+        return []
+    records: list[dict[str, Any]] = []
+    for line_num, raw_line in enumerate(
+        log_file.read_text(encoding="utf-8").splitlines(),
+        start=1,
+    ):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            logger.warning("Skipping corrupt usage-log line %d: %s", line_num, exc)
+            continue
+        if isinstance(parsed, dict):
+            records.append(parsed)
+    return records

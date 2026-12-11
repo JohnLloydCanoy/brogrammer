@@ -17,9 +17,22 @@ REPLAY_BUFFER_SIZE = 500
 SHELL_MAX_CHARS = 500
 AGENT_MAX_CHARS = 4000
 
+EffortLevel = Literal["none", "low", "medium", "high", "xhigh", "max"]
+
 
 class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class OrchestratorConfig(_StrictModel):
+    planner: str | None = Field(default=None, min_length=1, max_length=128)
+    executor: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def _require_at_least_one(self) -> OrchestratorConfig:
+        if self.planner is None and self.executor is None:
+            raise ValueError("orchestrator must specify planner and/or executor")
+        return self
 
 
 class CommandMessage(_StrictModel):
@@ -29,6 +42,9 @@ class CommandMessage(_StrictModel):
     agent_mode: Literal["safe", "auto"]
     text: str = Field(min_length=1, max_length=AGENT_MAX_CHARS)
     conversation_id: str | None = Field(default=None, min_length=1)
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    effort: EffortLevel | None = None
+    orchestrator: OrchestratorConfig | None = None
 
     @model_validator(mode="after")
     def _enforce_shell_limit(self) -> CommandMessage:
@@ -248,6 +264,9 @@ class WsSessionManager:
             nonlocal terminal_sent
             if frame.get("type") in ("done", "error"):
                 terminal_sent = True
+                if self._active_task_id == msg.task_id:
+                    self._active_task_id = None
+                    self._active_task = None
             return await self.emit(frame)
 
         try:

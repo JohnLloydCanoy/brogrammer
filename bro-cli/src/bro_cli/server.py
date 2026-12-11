@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -14,6 +16,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocke
 from bro_cli import __version__
 from bro_cli.activity_log import ActivityLog
 from bro_cli.agent_runner import AgentRunner
+from bro_cli.agy_info import AgyInfoError, AgyInfoService, format_quota_summary
 from bro_cli.auth import verify_bearer_token
 from bro_cli.context_map import generate_context_map
 from bro_cli.git_revert import TurnChangeTracker
@@ -23,7 +26,7 @@ from bro_cli.guardrails import (
     inspect_shell_command,
 )
 from bro_cli.shell_runner import ShellRunner
-from bro_cli.state import context_map_path, load_sessions
+from bro_cli.state import append_usage_record, context_map_path, load_sessions
 from bro_cli.ws import (
     CommandHandler,
     CommandMessage,
@@ -34,6 +37,8 @@ from bro_cli.ws import (
     RevertHandler,
     WsSessionManager,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -47,6 +52,63 @@ class ServerState:
     change_tracker: TurnChangeTracker
     confirm_manager: ConfirmationManager
     activity_log: ActivityLog
+    agy_info: AgyInfoService
+
+
+async def _persist_turn_record(
+    resolved_root: Path,
+    api_key: str,
+    log: ActivityLog,
+    msg: CommandMessage,
+    *,
+    turn_status: str,
+    duration_ms: int,
+    exit_code: int | None,
+    files_changed: int,
+    resolved_cid: str | None,
+    model_label: str,
+) -> None:
+    orch_dict = (
+        msg.orchestrator.model_dump(exclude_none=True)
+        if msg.orchestrator is not None
+        else None
+    )
+    await asyncio.to_thread(
+        append_usage_record,
+        resolved_root,
+        msg.mode,
+        turn_status,
+        duration_ms,
+        agent_mode=msg.agent_mode,
+        exit_code=exit_code,
+        files_changed=files_changed,
+        model=msg.model,
+        effort=msg.effort,
+        orchestrator=orch_dict,
+        conversation_id=resolved_cid,
+        prompt_text=msg.text,
+        extra_secrets=(api_key,),
+    )
+    if msg.mode == "agent":
+        log.log(
+            "OUT",
+            f"Agent {msg.task_id} {turn_status} in {duration_ms / 1000:.1f}s "
+            f"(model={model_label}, files={files_changed})",
+        )
+
+
+def _format_model_label(msg: CommandMessage) -> str:
+    if msg.orchestrator is not None:
+        planner = msg.orchestrator.planner or "default"
+        executor = msg.orchestrator.executor or "default"
+        return f"orchestrator({planner} -> {executor})"
+    if msg.model:
+        if msg.effort and not msg.model.lower().endswith(f"-{msg.effort.lower()}"):
+            return f"{msg.model} ({msg.effort})"
+        return msg.model
+    if msg.effort:
+        return f"default ({msg.effort})"
+    return "default"
 
 
 def create_app(
@@ -64,10 +126,13 @@ def create_app(
     confirm_timeout_sec: float = DEFAULT_CONFIRM_TIMEOUT_SEC,
     agent_runner: AgentRunner | None = None,
     activity_log: ActivityLog | None = None,
+    agy_info: AgyInfoService | None = None,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
     boot_id = session_boot_id or str(uuid.uuid4())
     log = activity_log if activity_log is not None else ActivityLog(enabled=False, secrets=(api_key,))
+    has_custom_agy_info = agy_info is not None
+    active_agy_info = agy_info or AgyInfoService()
     shell_runner = ShellRunner(project_root=resolved_root, timeout_sec=shell_timeout_sec)
     change_tracker = TurnChangeTracker(project_root=resolved_root)
     confirm_manager = ConfirmationManager(timeout_sec=confirm_timeout_sec)
@@ -85,33 +150,102 @@ def create_app(
 
         active_agent_runner.on_turn_success = _emit_edit_summary
 
-    async def _default_dispatch(msg: CommandMessage, emit: EmitFn) -> None:
-        if msg.mode == "shell":
-            decision = inspect_shell_command(msg.text, resolved_root, shell_runner.cwd)
-            if decision.action == "block":
-                log.log("GUARD", f"Blocked shell command ({msg.task_id}): {decision.reason}")
-                await emit({"type": "error", "task_id": msg.task_id, "message": decision.reason})
-                return
-            if decision.action == "confirm":
-                log.log("GUARD", f"Confirmation required ({msg.task_id}): {decision.reason}")
-                approved, denial_reason = await confirm_manager.request_confirmation(
-                    msg.task_id, decision.reason, emit
-                )
-                if not approved:
-                    log.log("GUARD", f"Confirmation denied ({msg.task_id}): {denial_reason}")
-                    await emit(
-                        {"type": "error", "task_id": msg.task_id, "message": denial_reason}
-                    )
-                    return
-                log.log("GUARD", f"Confirmation approved ({msg.task_id})")
-            log.log("RUN", f"Shell task {msg.task_id} started")
-            await shell_runner.run(msg.task_id, msg.text, emit)
+    async def _run_shell_turn(msg: CommandMessage, emit: EmitFn) -> None:
+        decision = inspect_shell_command(msg.text, resolved_root, shell_runner.cwd)
+        if decision.action == "block":
+            log.log("GUARD", f"Blocked shell command ({msg.task_id}): {decision.reason}")
+            await emit({"type": "error", "task_id": msg.task_id, "message": decision.reason})
             return
-        if msg.conversation_id:
-            log.log("SESS", f"Resuming conversation {msg.conversation_id[:8]}")
-        log.log("RUN", f"Agent task {msg.task_id} ({msg.agent_mode}) started")
-        await asyncio.to_thread(change_tracker.begin_turn, msg.task_id)
-        await active_agent_runner.run(msg, emit)
+        if decision.action == "confirm":
+            log.log("GUARD", f"Confirmation required ({msg.task_id}): {decision.reason}")
+            approved, denial_reason = await confirm_manager.request_confirmation(
+                msg.task_id, decision.reason, emit
+            )
+            if not approved:
+                log.log("GUARD", f"Confirmation denied ({msg.task_id}): {denial_reason}")
+                await emit({"type": "error", "task_id": msg.task_id, "message": denial_reason})
+                return
+            log.log("GUARD", f"Confirmation approved ({msg.task_id})")
+        log.log("RUN", f"Shell task {msg.task_id} started")
+        await shell_runner.run(msg.task_id, msg.text, emit)
+
+    async def _log_post_turn_quota() -> None:
+        if not (log.enabled or has_custom_agy_info):
+            return
+        try:
+            usage_payload = await active_agy_info.get_usage()
+            log.log("QUOTA", format_quota_summary(usage_payload))
+        except AgyInfoError as exc:
+            logger.debug("Skipping post-turn quota snapshot: %s", exc)
+
+    async def _default_dispatch(msg: CommandMessage, emit: EmitFn) -> None:
+        started = time.monotonic()
+        turn_status = "ok"
+        exit_code: int | None = None
+        files_changed = 0
+        resolved_cid = msg.conversation_id
+        model_label = _format_model_label(msg)
+        pending_terminal: dict[str, Any] | None = None
+
+        async def recording_emit(frame: dict[str, Any]) -> dict[str, Any]:
+            nonlocal turn_status, exit_code, files_changed, resolved_cid, pending_terminal
+            frame_type = frame.get("type")
+            if frame_type == "edit_summary":
+                files = frame.get("files") or []
+                files_changed = len(files) if isinstance(files, list) else 0
+                cid = frame.get("conversation_id")
+                if isinstance(cid, str) and cid:
+                    resolved_cid = cid
+            elif frame_type in ("done", "error"):
+                if frame_type == "done":
+                    raw_code = frame.get("exit_code")
+                    exit_code = int(raw_code) if isinstance(raw_code, int) else 0
+                    turn_status = "ok" if exit_code == 0 else "error"
+                else:
+                    turn_status = "error"
+                pending_terminal = frame
+                return frame
+            return await emit(frame)
+
+        try:
+            if msg.mode == "shell":
+                await _run_shell_turn(msg, recording_emit)
+            else:
+                if msg.conversation_id:
+                    log.log("SESS", f"Resuming conversation {msg.conversation_id[:8]}")
+                log.log(
+                    "RUN",
+                    f"Agent task {msg.task_id} ({msg.agent_mode}, model={model_label}) started",
+                )
+                await asyncio.to_thread(change_tracker.begin_turn, msg.task_id)
+                result = await active_agent_runner.run(msg, recording_emit)
+                if result.conversation_id:
+                    resolved_cid = result.conversation_id
+        except asyncio.CancelledError:
+            turn_status = "canceled"
+            raise
+        except Exception:
+            turn_status = "error"
+            raise
+        finally:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            await _persist_turn_record(
+                resolved_root,
+                api_key,
+                log,
+                msg,
+                turn_status=turn_status,
+                duration_ms=duration_ms,
+                exit_code=exit_code,
+                files_changed=files_changed,
+                resolved_cid=resolved_cid,
+                model_label=model_label,
+            )
+
+        if msg.mode == "agent" and turn_status == "ok":
+            await _log_post_turn_quota()
+        if pending_terminal is not None:
+            await emit(pending_terminal)
 
     async def _default_revert(msg: RevertChangesMessage, emit: EmitFn) -> None:
         result_frame = await asyncio.to_thread(change_tracker.revert, msg.task_id)
@@ -144,6 +278,7 @@ def create_app(
         change_tracker=change_tracker,
         confirm_manager=confirm_manager,
         activity_log=log,
+        agy_info=active_agy_info,
     )
 
     @asynccontextmanager
@@ -195,6 +330,28 @@ def create_app(
         if not path.exists():
             return generate_context_map(state.project_root)
         return json.loads(path.read_text(encoding="utf-8"))
+
+    @app.get("/models", dependencies=[Depends(require_auth)])
+    async def models(refresh: bool = False) -> dict[str, Any]:
+        try:
+            return await state.agy_info.get_models(refresh=refresh)
+        except AgyInfoError as exc:
+            log.log("ERR", f"Failed to query agy models: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+
+    @app.get("/usage", dependencies=[Depends(require_auth)])
+    async def usage() -> dict[str, Any]:
+        try:
+            return await state.agy_info.get_usage()
+        except AgyInfoError as exc:
+            log.log("ERR", f"Failed to query agy usage: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

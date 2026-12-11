@@ -11,7 +11,9 @@ from typing import Literal, TextIO
 
 import click
 
-ActivityTag = Literal["HOST", "PAIR", "WS", "SESS", "IN", "RUN", "GUARD", "OUT", "ERR"]
+ActivityTag = Literal[
+    "HOST", "PAIR", "WS", "SESS", "IN", "RUN", "GUARD", "OUT", "QUOTA", "ERR"
+]
 
 ALL_TAGS: tuple[ActivityTag, ...] = (
     "HOST",
@@ -22,6 +24,7 @@ ALL_TAGS: tuple[ActivityTag, ...] = (
     "RUN",
     "GUARD",
     "OUT",
+    "QUOTA",
     "ERR",
 )
 
@@ -34,6 +37,7 @@ TAG_COLORS: dict[ActivityTag, str] = {
     "RUN": "yellow",
     "GUARD": "bright_yellow",
     "OUT": "green",
+    "QUOTA": "bright_blue",
     "ERR": "red",
 }
 
