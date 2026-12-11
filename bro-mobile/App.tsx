@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -7,26 +7,34 @@ import {
   StatusBar as RNStatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { Ionicons } from "@expo/vector-icons";
 import { CommandComposer } from "./src/components/CommandComposer";
 import { ConfirmActionModal } from "./src/components/ConfirmActionModal";
 import { EditSummaryCard } from "./src/components/EditSummaryCard";
 import { EndSessionModal } from "./src/components/EndSessionModal";
+import { FileTreeModal } from "./src/components/FileTreeModal";
 import { ModeToolbar } from "./src/components/ModeToolbar";
 import { ModelPickerModal } from "./src/components/ModelPickerModal";
 import { OutputStreamView } from "./src/components/OutputStreamView";
+import { PlanDrawerModal } from "./src/components/PlanDrawerModal";
 import { QrScannerScreen } from "./src/components/QrScannerScreen";
 import { SessionPickerModal } from "./src/components/SessionPickerModal";
 import { SettingsModal } from "./src/components/SettingsModal";
-import { UsageModal } from "./src/components/UsageModal";
-import { useBrogrammerSession } from "./src/hooks/useBrogrammerSession";
+import { useBrogrammerSession, type FeedEntry } from "./src/hooks/useBrogrammerSession";
 import { useKeyboardVisible } from "./src/hooks/useKeyboardVisible";
 import { useVoiceRecorder } from "./src/hooks/useVoiceRecorder";
 import { verifyPairing } from "./src/services/api";
 import {
+  insertFileMentionsIntoDraft,
+  type FileMentionTemplate,
+} from "./src/services/fileTree";
+import {
   IDLE_POLISH_DEBOUNCE_MS,
+  buildDirectReadAloudText,
   polishDraftForSend,
   resetGeminiFailoverState,
   reviseDraftWithGemini,
@@ -39,10 +47,8 @@ import {
 } from "./src/services/layout";
 import {
   formatModelSelectionLabel,
-  formatQuotaPill,
   groupModelOptions,
   resolveEffortShortcut,
-  selectQuotaBucketForSelection,
   startVoiceModelMenu,
   stepVoiceModelMenu,
   type VoiceMenuStepOutput,
@@ -62,6 +68,12 @@ import {
   saveSettings,
   type AppSettings,
 } from "./src/services/settings";
+import {
+  PLAN_APPROVE_PROMPT,
+  buildPlanRevisionPrompt,
+} from "./src/services/planDrawerHelpers";
+import { shouldRenderEditSummary } from "./src/services/reviewHelpers";
+import type { ConversationPlanRecord } from "./src/services/sessionState";
 import { EchoGuardedSpeaker } from "./src/services/speechCue";
 import { clearPairing, loadPairing } from "./src/services/storage";
 import { validateCommand } from "./src/services/validation";
@@ -95,29 +107,43 @@ interface PairedState {
 function SessionWorkspace({
   paired,
   settings,
+  settingsLoadError,
   autoStartListening,
   onUnpair,
-  onOpenSettings,
+  onSaveSettings,
+  onClearApiKey,
+  onClearBackupApiKey,
 }: {
   paired: PairedState;
   settings: AppSettings;
+  settingsLoadError: string | null;
   autoStartListening: boolean;
   onUnpair: () => void;
-  onOpenSettings: () => void;
+  onSaveSettings: (next: AppSettings) => Promise<void>;
+  onClearApiKey: () => Promise<void>;
+  onClearBackupApiKey: () => Promise<void>;
 }) {
-  const session = useBrogrammerSession(paired.qr, paired.host, onUnpair);
+  const session = useBrogrammerSession(
+    paired.qr,
+    paired.host,
+    onUnpair,
+    settings.conversationRetentionHours,
+  );
   const [mode, setMode] = useState<CommandMode>("agent");
   const [agentMode, setAgentMode] = useState<AgentMode>("safe");
   const [draft, setDraft] = useState("");
   const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("agent"));
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [speakingEntryId, setSpeakingEntryId] = useState<string | null>(null);
   const [polishing, setPolishing] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [usageModalOpen, setUsageModalOpen] = useState(false);
+  const [plansDrawerOpen, setPlansDrawerOpen] = useState(false);
+  const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [endModalOpen, setEndModalOpen] = useState(false);
 
   const voiceFlowRef = useRef(voiceFlow);
@@ -140,6 +166,8 @@ function SessionWorkspace({
   const draftUpdatedByVoiceRef = useRef(false);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
   const voiceMenuRef = useRef<VoiceModelMenuContext | null>(null);
+  const composerInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const modelFamilies = useMemo(() => groupModelOptions(session.models), [session.models]);
 
@@ -168,10 +196,15 @@ function SessionWorkspace({
       draftUpdatedByVoiceRef.current = false;
       cancelPendingPolish({ resetLastPolished: true });
       setDraft(nextDraft);
+      const cleared = nextDraft.trim().length === 0;
       setVoiceFlow((prev) => ({
         ...prev,
         draft: nextDraft,
-        flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
+        flowState:
+          prev.flowState === "polishing_send" || (cleared && prev.flowState === "confirm_send")
+            ? "normal"
+            : prev.flowState,
+        confirmExpiresAt: cleared && prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
     [cancelPendingPolish],
@@ -362,11 +395,21 @@ function SessionWorkspace({
             setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
             setVoiceNotice(check.error ?? "Command failed validation.");
           } else {
-            cancelPendingPolish({ resetLastPolished: true });
-            draftUpdatedByVoiceRef.current = false;
-            setDraft("");
-            sessionRef.current.sendCommand(check.cleaned, effect.mode, agentModeRef.current);
-            setVoiceNotice(null);
+            const sent = sessionRef.current.sendCommand(
+              check.cleaned,
+              effect.mode,
+              agentModeRef.current,
+            );
+            if (!sent) {
+              setDraft(effect.text);
+              setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
+              setVoiceNotice("Not connected to laptop host. Draft kept.");
+            } else {
+              cancelPendingPolish({ resetLastPolished: true });
+              draftUpdatedByVoiceRef.current = false;
+              setDraft("");
+              setVoiceNotice(null);
+            }
           }
         } else if (effect.type === "request_edit_revision") {
           const requestId = ++editRequestIdRef.current;
@@ -517,7 +560,12 @@ function SessionWorkspace({
   if (!speakerRef.current) {
     speakerRef.current = new EchoGuardedSpeaker({
       setMicMutedForTts: (muted) => recorderRef.current.setMutedForTts(muted),
-      onSpeakingChange: setSpeaking,
+      onSpeakingChange: (nextSpeaking) => {
+        setSpeaking(nextSpeaking);
+        if (!nextSpeaking) {
+          setSpeakingEntryId(null);
+        }
+      },
       onError: (err) => setVoiceNotice(err.message),
     });
   }
@@ -526,6 +574,10 @@ function SessionWorkspace({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (focusTimerRef.current !== null) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
       cancelPendingPolish();
       void speakerRef.current?.dispose();
     };
@@ -577,6 +629,7 @@ function SessionWorkspace({
     let lastTick = Date.now();
     const timer = setInterval(() => {
       const now = Date.now();
+      setNowMs(now);
       const deltaMs = Math.max(0, now - lastTick);
       lastTick = now;
       if (recorderRef.current.status === "transcribing") {
@@ -587,7 +640,6 @@ function SessionWorkspace({
         );
         return;
       }
-      setNowMs(now);
       const expired = expireVoiceConfirmation(voiceFlowRef.current, now);
       if (expired) {
         setVoiceFlow(expired.nextState);
@@ -645,6 +697,23 @@ function SessionWorkspace({
   ]);
 
   function handleToggleMic() {
+    if (speaking) {
+      void speakerRef.current?.interrupt();
+      return;
+    }
+    if (voiceFlowRef.current.flowState === "confirm_send") {
+      const confirmed = confirmSendManually(
+        voiceFlowRef.current,
+        sessionRef.current.activeTaskId !== null,
+      );
+      setVoiceFlow(confirmed.nextState);
+      setVoiceNotice(null);
+      applyEffects(confirmed.effects);
+      if (confirmed.spokenCue) {
+        void speakerRef.current?.speak(confirmed.spokenCue);
+      }
+      return;
+    }
     if (recorder.status === "paused") {
       void recorder.resume();
     } else if (recorder.isListening) {
@@ -660,28 +729,132 @@ function SessionWorkspace({
     void speakerRef.current?.setMuted(nextMuted);
   }
 
-  const remainingSec =
-    voiceFlow.confirmExpiresAt !== null
-      ? Math.max(1, Math.ceil((voiceFlow.confirmExpiresAt - nowMs) / 1000))
-      : 0;
-  const micPill = getMicStatusPill({
-    recorderStatus: recorder.status,
-    flowState: voiceFlow.flowState,
-    speaking,
-    remainingSec,
-    polishing,
-  });
+  function handleReadAloudEntry(entry: FeedEntry) {
+    if (speakerMuted) {
+      setVoiceNotice("Speaker is muted — turn on Speaker in ≡ menu.");
+      return;
+    }
+    const text = buildDirectReadAloudText(entry);
+    setSpeakingEntryId(entry.taskId);
+    void speakerRef.current?.speak(text, {
+      onFinished: () =>
+        setSpeakingEntryId((cur) => (cur === entry.taskId ? null : cur)),
+    });
+  }
+
+  function handleStopReadAloud() {
+    setSpeakingEntryId(null);
+    void speakerRef.current?.interrupt();
+  }
+
+  function handleReusePrompt(text: string, entryMode: CommandMode) {
+    if (entryMode !== mode) {
+      setMode(entryMode);
+    }
+    cancelPendingPolish({ resetLastPolished: true });
+    draftUpdatedByVoiceRef.current = false;
+    setDraft(text);
+    setVoiceFlow((prev) => ({
+      ...prev,
+      mode: entryMode,
+      draft: text,
+      flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
+    }));
+  }
+
+  function handleRetryEntry(entry: FeedEntry) {
+    if (session.activeTaskId !== null) {
+      return;
+    }
+    session.sendCommand(entry.commandText, entry.mode, agentMode);
+  }
+
+  function scheduleComposerFocus() {
+    if (focusTimerRef.current !== null) {
+      clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = setTimeout(() => {
+      focusTimerRef.current = null;
+      if (mountedRef.current) {
+        composerInputRef.current?.focus();
+      }
+    }, 150);
+  }
+
+  function handleStartPlanFromDrawer() {
+    setPlansDrawerOpen(false);
+    cancelPendingPolish({ resetLastPolished: true });
+    draftUpdatedByVoiceRef.current = false;
+    if (mode !== "agent") {
+      setMode("agent");
+    }
+    setDraft("/plan ");
+    setVoiceFlow((prev) => ({
+      ...prev,
+      mode: "agent",
+      draft: "/plan ",
+      planPrefixArmed: false,
+      flowState:
+        prev.flowState === "polishing_send" || prev.flowState === "confirm_send"
+          ? "normal"
+          : prev.flowState,
+      confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
+    }));
+    scheduleComposerFocus();
+  }
+
+  function handleOpenFileTree() {
+    void session.refreshMetadata();
+    setFileTreeOpen(true);
+  }
+
+  function handleApplyFileMentions(paths: string[], template: FileMentionTemplate) {
+    const mentionPrefix = mode === "shell" ? "" : "@";
+    const nextDraft = insertFileMentionsIntoDraft(draft, paths, template, mentionPrefix);
+    setFileTreeOpen(false);
+    handleManualDraftChange(nextDraft);
+    scheduleComposerFocus();
+  }
+
+  function handleApprovePlan(plan: ConversationPlanRecord): boolean {
+    if (session.activeTaskId !== null) {
+      return false;
+    }
+    const sent = session.sendCommand(PLAN_APPROVE_PROMPT, "agent", agentMode);
+    if (!sent) {
+      return false;
+    }
+    session.setPlanStatus(plan.id, "approved");
+    setPlansDrawerOpen(false);
+    return true;
+  }
+
+  function handleRequestPlanChange(plan: ConversationPlanRecord, comment: string): boolean {
+    if (session.activeTaskId !== null) {
+      return false;
+    }
+    const prompt = buildPlanRevisionPrompt(plan.title, comment);
+    if (!prompt) {
+      return false;
+    }
+    const sent = session.sendCommand(prompt, "agent", agentMode);
+    if (!sent) {
+      return false;
+    }
+    session.setPlanStatus(plan.id, "changes_requested");
+    setPlansDrawerOpen(false);
+    return true;
+  }
+
+  function handleDisregardPlan(plan: ConversationPlanRecord) {
+    session.setPlanStatus(plan.id, "disregarded");
+  }
 
   const activeChatLabel = formatActiveChatLabel(
     session.activeConversationId,
     session.sessions,
   );
   const activeModelLabel = formatModelSelectionLabel(session.modelSelection);
-  const activeQuotaBucket = selectQuotaBucketForSelection(
-    session.modelSelection,
-    session.usage,
-  );
-  const quotaPill = mode === "agent" ? formatQuotaPill(activeQuotaBucket) : null;
   const statusColor =
     session.status === "connected"
       ? "#34D399"
@@ -692,6 +865,17 @@ function SessionWorkspace({
   const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const safeArea = getSafeAreaPadding(Platform.OS, RNStatusBar.currentHeight);
   const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+  const remainingSec =
+    voiceFlow.confirmExpiresAt !== null
+      ? Math.max(0, Math.ceil((voiceFlow.confirmExpiresAt - nowMs) / 1000))
+      : 0;
+  const micPill = getMicStatusPill({
+    recorderStatus: recorder.status,
+    flowState: voiceFlow.flowState,
+    speaking,
+    remainingSec,
+    polishing,
+  });
 
   return (
     <KeyboardAvoidingView
@@ -699,80 +883,69 @@ function SessionWorkspace({
       behavior={keyboardConfig.behavior}
       keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
     >
-      <View style={[styles.header, { paddingTop: safeArea.paddingTop }]}>
-        <View style={styles.headerLeft}>
-          <Text style={styles.projectTitle} numberOfLines={1} ellipsizeMode="tail">
-            {paired.host.project_name}
-          </Text>
-          <Text style={[styles.statusText, { color: statusColor }]} numberOfLines={1} ellipsizeMode="tail">
-            {session.status.toUpperCase()} • {paired.qr.ip}:{paired.qr.port}
-          </Text>
-        </View>
-        <View style={styles.headerActions}>
-          <Pressable style={styles.settingsBtn} onPress={onOpenSettings}>
-            <Text style={styles.settingsBtnText}>Settings</Text>
-          </Pressable>
-          <Pressable style={styles.endSessionBtn} onPress={() => setEndModalOpen(true)}>
-            <Text style={styles.endSessionText}>End Session</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.voiceBar}>
+      <View style={[styles.topBar, { paddingTop: safeArea.paddingTop }]}>
         <Pressable
-          style={[styles.statusPill, { backgroundColor: micPill.bgColor, borderColor: micPill.color }]}
-          accessibilityLabel={
-            speaking
-              ? "Speaking. Tap to stop."
-              : voiceFlow.flowState === "confirm_send"
-                ? "Confirm Send. Tap to send now."
-                : micPill.label
-          }
+          style={styles.topIconBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Open menu and settings"
           onPress={() => {
-            if (speaking) {
-              void speakerRef.current?.interrupt();
-              return;
-            }
-            if (voiceFlowRef.current.flowState === "confirm_send") {
-              const confirmed = confirmSendManually(
-                voiceFlowRef.current,
-                sessionRef.current.activeTaskId !== null,
-              );
-              setVoiceFlow(confirmed.nextState);
-              setVoiceNotice(null);
-              applyEffects(confirmed.effects);
-              if (confirmed.spokenCue) {
-                void speakerRef.current?.speak(confirmed.spokenCue);
-              }
-            }
+            void session.refreshUsage();
+            void session.refreshMetadata();
+            setMenuOpen(true);
           }}
         >
-          <Text style={[styles.statusPillText, { color: micPill.color }]}>{micPill.label}</Text>
+          <Ionicons name="menu" size={22} color="#E2E8F0" />
         </Pressable>
-        <View style={styles.voiceBarRight}>
-          {quotaPill ? (
-            <Pressable
-              style={[
-                styles.quotaPill,
-                { backgroundColor: quotaPill.bgColor, borderColor: quotaPill.color },
-              ]}
-              onPress={() => {
-                void session.refreshUsage();
-                setUsageModalOpen(true);
-              }}
-            >
-              <Text style={[styles.quotaPillText, { color: quotaPill.color }]} numberOfLines={1}>
-                {quotaPill.label}
-              </Text>
-            </Pressable>
-          ) : null}
+
+        {mode === "agent" ? (
           <Pressable
-            style={[styles.muteBtn, speakerMuted ? styles.muteBtnMuted : undefined]}
-            onPress={handleToggleMute}
+            style={[
+              styles.modelPill,
+              session.activeTaskId !== null ? styles.topBtnDisabled : undefined,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Model: ${activeModelLabel}`}
+            onPress={() => {
+              void session.refreshModels(false);
+              setModelPickerOpen(true);
+            }}
+            disabled={session.activeTaskId !== null}
           >
-            <Text style={styles.muteBtnText}>{speakerMuted ? "Muted" : "Speaker On"}</Text>
+            <Text style={styles.modelPillText} numberOfLines={1}>
+              {activeModelLabel}
+            </Text>
+            <Ionicons name="chevron-down" size={14} color="#94A3B8" />
           </Pressable>
-        </View>
+        ) : (
+          <View style={styles.shellModePill}>
+            <Text style={styles.shellModePillText}>Shell Mode</Text>
+          </View>
+        )}
+
+        <Pressable
+          style={[
+            styles.topIconBtn,
+            session.activeTaskId !== null ? styles.topBtnDisabled : undefined,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Start new chat"
+          onPress={session.startNewChat}
+          disabled={session.activeTaskId !== null}
+        >
+          <Ionicons name="add" size={22} color="#E2E8F0" />
+        </Pressable>
+      </View>
+
+      <View style={styles.floatingProjectRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Browse files in ${paired.host.project_name}`}
+          onPress={handleOpenFileTree}
+        >
+          <Text style={styles.floatingProjectTitle} numberOfLines={1} ellipsizeMode="tail">
+            {paired.host.project_name} ▾
+          </Text>
+        </Pressable>
       </View>
 
       {shouldShowReconnectBanner(session.status) ? (
@@ -799,8 +972,6 @@ function SessionWorkspace({
       <ModeToolbar
         mode={mode}
         agentMode={agentMode}
-        activeChatLabel={activeChatLabel}
-        activeModelLabel={activeModelLabel}
         disabled={session.activeTaskId !== null}
         onModeChange={(nextMode) => {
           cancelPendingPolish({ resetLastPolished: true });
@@ -812,20 +983,20 @@ function SessionWorkspace({
           }));
         }}
         onAgentModeChange={setAgentMode}
-        onOpenSessions={() => {
-          void session.refreshMetadata();
-          setPickerOpen(true);
-        }}
-        onOpenModels={() => {
-          void session.refreshModels(false);
-          setModelPickerOpen(true);
-        }}
       />
 
       <OutputStreamView
         entries={session.entries}
+        displayName={settings.displayName}
+        taskRunning={session.activeTaskId !== null}
+        isVoiceMenuActive={isModelSelectionState(voiceFlow.flowState)}
+        speakingEntryId={speakingEntryId}
+        onReadAloud={handleReadAloudEntry}
+        onStopReadAloud={handleStopReadAloud}
+        onReusePrompt={handleReusePrompt}
+        onRetryEntry={handleRetryEntry}
         renderEditCard={(entry) =>
-          entry.editSummary ? (
+          shouldRenderEditSummary(entry.editSummary) && entry.editSummary ? (
             <EditSummaryCard
               summary={entry.editSummary}
               revertResult={entry.revertResult}
@@ -841,21 +1012,38 @@ function SessionWorkspace({
         taskRunning={session.activeTaskId !== null}
         draft={draft}
         onDraftChange={handleManualDraftChange}
+        micPill={micPill}
+        voiceFlowState={voiceFlow.flowState}
+        speaking={speaking}
         contextFiles={session.contextFiles}
         bottomInset={bottomInset}
         voiceStatus={recorder.status}
         voiceError={recorder.error}
         voiceNotice={voiceNotice}
         keyboardVisible={keyboardVisible}
+        planCount={session.activePlans.length}
+        onOpenPlans={() => setPlansDrawerOpen(true)}
+        onOpenFileTree={handleOpenFileTree}
+        inputRef={composerInputRef}
         onToggleMic={handleToggleMic}
         onSend={(text) => {
+          const sent = session.sendCommand(text, mode, agentMode);
+          if (!sent) {
+            return false;
+          }
           draftUpdatedByVoiceRef.current = false;
           cancelPendingPolish({ resetLastPolished: true });
+          setVoiceNotice(null);
           setVoiceFlow((prev) => ({
             ...prev,
-            flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
+            draft: "",
+            flowState:
+              prev.flowState === "polishing_send" || prev.flowState === "confirm_send"
+                ? "normal"
+                : prev.flowState,
+            confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
           }));
-          session.sendCommand(text, mode, agentMode);
+          return true;
         }}
         onCancelTask={session.cancelActiveTask}
       />
@@ -880,18 +1068,58 @@ function SessionWorkspace({
         onClose={() => setModelPickerOpen(false)}
       />
 
-      <UsageModal
-        visible={usageModalOpen}
-        usage={session.usage}
-        loading={session.usageLoading}
-        error={session.usageError}
-        onRefresh={() => void session.refreshUsage()}
-        onClose={() => setUsageModalOpen(false)}
+      <SettingsModal
+        visible={menuOpen}
+        settings={settings}
+        loadError={settingsLoadError}
+        pairedSession={{
+          hostAddress: `${paired.qr.ip}:${paired.qr.port}`,
+          connectionStatus: session.status,
+          statusColor,
+          speakerMuted,
+          onToggleSpeaker: handleToggleMute,
+          usage: session.usage,
+          usageLoading: session.usageLoading,
+          usageError: session.usageError,
+          onRefreshUsage: () => void session.refreshUsage(),
+          activeChatLabel,
+          onOpenSessions: () => {
+            void session.refreshMetadata();
+            setPickerOpen(true);
+          },
+          onRequestEndSession: () => setEndModalOpen(true),
+          taskRunning: session.activeTaskId !== null,
+        }}
+        onSave={onSaveSettings}
+        onClearApiKey={onClearApiKey}
+        onClearBackupApiKey={onClearBackupApiKey}
+        onClose={() => setMenuOpen(false)}
       />
 
       <ConfirmActionModal
         request={session.pendingConfirm}
         onRespond={session.respondConfirm}
+      />
+
+      <PlanDrawerModal
+        visible={plansDrawerOpen}
+        plans={session.activePlans}
+        taskRunning={session.activeTaskId !== null}
+        onStartPlan={handleStartPlanFromDrawer}
+        onApprovePlan={handleApprovePlan}
+        onRequestPlanChange={handleRequestPlanChange}
+        onDisregardPlan={handleDisregardPlan}
+        onClose={() => setPlansDrawerOpen(false)}
+      />
+
+      <FileTreeModal
+        visible={fileTreeOpen}
+        projectName={paired.host.project_name}
+        files={session.contextFiles}
+        mode={mode}
+        onRefresh={() => void session.refreshMetadata()}
+        onApplyMentions={handleApplyFileMentions}
+        onClose={() => setFileTreeOpen(false)}
       />
 
       <EndSessionModal
@@ -929,8 +1157,10 @@ export default function App() {
   useEffect(() => {
     let active = true;
     async function restoreSession() {
+      let retentionHours = DEFAULT_APP_SETTINGS.conversationRetentionHours;
       try {
         const storedSettings = await loadSettings();
+        retentionHours = storedSettings.conversationRetentionHours;
         if (active) {
           setSettings(storedSettings);
           setSettingsLoadError(null);
@@ -948,7 +1178,7 @@ export default function App() {
         if (!stored || !active) {
           return;
         }
-        const host = await verifyPairing(stored);
+        const host = await verifyPairing(stored, 3000, fetch, retentionHours);
         if (active) {
           setPaired({ qr: stored, host, pairingConfirmed: false });
         }
@@ -1009,6 +1239,7 @@ export default function App() {
         <>
           <QrScannerScreen
             initialError={bootError}
+            retentionHours={settings.conversationRetentionHours}
             onOpenSettings={() => setSettingsOpen(true)}
             onPaired={(qr, host, options) => {
               setBootError(null);
@@ -1019,27 +1250,29 @@ export default function App() {
               });
             }}
           />
+          <SettingsModal
+            visible={settingsOpen}
+            settings={settings}
+            loadError={settingsLoadError}
+            onSave={handleSaveSettings}
+            onClearApiKey={handleClearApiKey}
+            onClearBackupApiKey={handleClearBackupApiKey}
+            onClose={() => setSettingsOpen(false)}
+          />
           <StatusBar style="light" />
         </>
       ) : (
         <SessionWorkspace
           paired={paired}
           settings={settings}
+          settingsLoadError={settingsLoadError}
           autoStartListening={shouldAutoStartListening(paired.pairingConfirmed, settings)}
           onUnpair={() => void handleUnpair()}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onSaveSettings={handleSaveSettings}
+          onClearApiKey={handleClearApiKey}
+          onClearBackupApiKey={handleClearBackupApiKey}
         />
       )}
-
-      <SettingsModal
-        visible={settingsOpen}
-        settings={settings}
-        loadError={settingsLoadError}
-        onSave={handleSaveSettings}
-        onClearApiKey={handleClearApiKey}
-        onClearBackupApiKey={handleClearBackupApiKey}
-        onClose={() => setSettingsOpen(false)}
-      />
     </>
   );
 }
@@ -1057,66 +1290,71 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#0B0F17",
   },
-  header: {
-    paddingBottom: 12,
-    paddingHorizontal: 16,
-    backgroundColor: "#111827",
-    borderBottomColor: "#1E293B",
-    borderBottomWidth: 1,
+  topBar: {
+    paddingBottom: 6,
+    paddingHorizontal: 14,
+    backgroundColor: "#0B0F17",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
   },
-  headerLeft: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
+  topIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  headerActions: {
+  topBtnDisabled: {
+    opacity: 0.45,
+  },
+  modelPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-  },
-  settingsBtn: {
-    borderColor: "#334155",
-    backgroundColor: "#1E293B",
+    gap: 5,
+    backgroundColor: "#111827",
+    borderColor: "#1E293B",
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: 999,
+    paddingHorizontal: 12,
     paddingVertical: 6,
-    paddingHorizontal: 10,
+    maxWidth: "62%",
   },
-  settingsBtnText: {
+  modelPillText: {
     color: "#E2E8F0",
+    fontSize: 13,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+  shellModePill: {
+    backgroundColor: "#111827",
+    borderColor: "#1E293B",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  shellModePillText: {
+    color: "#94A3B8",
     fontSize: 12,
     fontWeight: "600",
   },
-  projectTitle: {
-    color: "#F8FAFC",
-    fontSize: 18,
-    fontWeight: "700",
+  floatingProjectRow: {
+    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingBottom: 6,
+    backgroundColor: "#0B0F17",
   },
-  statusText: {
-    fontSize: 11,
+  floatingProjectTitle: {
+    color: "#94A3B8",
+    fontSize: 13,
     fontWeight: "600",
   },
   subtitle: {
     color: "#94A3B8",
     fontSize: 14,
     textAlign: "center",
-  },
-  endSessionBtn: {
-    borderColor: "#991B1B",
-    backgroundColor: "#450A0A",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  endSessionText: {
-    color: "#FECACA",
-    fontSize: 12,
-    fontWeight: "700",
   },
   reconnectBanner: {
     backgroundColor: "#422006",
@@ -1147,60 +1385,5 @@ const styles = StyleSheet.create({
     color: "#FECACA",
     fontSize: 11,
     fontWeight: "700",
-  },
-  voiceBar: {
-    backgroundColor: "#0F172A",
-    borderBottomColor: "#1E293B",
-    borderBottomWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  statusPill: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  voiceBarRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexShrink: 1,
-  },
-  quotaPill: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    flexShrink: 1,
-  },
-  quotaPillText: {
-    fontSize: 10,
-    fontWeight: "700",
-  },
-  muteBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-  },
-  muteBtnMuted: {
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
-  },
-  muteBtnText: {
-    color: "#E2E8F0",
-    fontSize: 11,
-    fontWeight: "600",
   },
 });
