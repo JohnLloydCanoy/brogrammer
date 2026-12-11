@@ -26,6 +26,27 @@ See [RELEASING.md](RELEASING.md) for how versions are assigned and released.
 ### Security
 <!-- Vulnerability fixes or security improvements -->
 
+## [0.3.0] - 2026-12-11
+
+### Added
+- **Minimalist Workspace Header & Floating File Browser Trigger (`bro-mobile`):** Three-slot top bar (`≡` drawer menu left, centered **Model & Effort dropdown** / non-tappable **Shell Mode** pill, `+` New Chat right) paired with a borderless floating `<project> ▾` header and `@` composer button opening the expandable, searchable **Project File Structure** modal (`FileTreeModal`, `fileTree.ts`, multi-select `Add to prompt`, `Explain`, `Check`, and bare-path insertion in Shell Mode).
+- **Circular `Plans` Button & Session-Scoped Plans Drawer (`bro-mobile`):** Added `@expo/vector-icons` (`^15.0.2`), the left-slot circular `Plans` icon button with badge count in Agent Mode, `PlanDrawerModal` (`Start a /plan` when empty, reverse-chronological revision tabs, `Preview` ↔ `Raw MD` capsule toggle, `Pending`/`Approved`/`Changes Requested`/`Disregarded` status badges, **Approve**, **Change**, **Disregard**), and the `Preview` ↔ `Raw MD` toggle on inline `PlanCard` readers. Plans persist per `conversation_id` across chat switches and flush on session end.
+- **24h / Configurable Conversation Auto-Delete (`bro-cli`, `bro-mobile`):** Added `prune_expired_sessions` (`24h` default from `updated_at`, `0` = off, up to `8760h`) and optional `?max_age_hours=` query filtering on `/sessions` and `/pair/verify`, local filtering in `sessions.ts`, and a **Conversation Auto-Delete (hours)** setting in `SettingsModal`.
+- **Gemini-Style Feed Ergonomics & Voice Polish (`bro-mobile`):** Added `Ask away, <DisplayName>!` empty greeting, right-aligned user pill bubbles (`Reuse` + `Retry` on errors), left-aligned Markdown-preview Agent replies (`MarkdownBlocks.tsx`, `h1`–`h6`, tables, `file:///` stripping, native `selectable` text), collapsible 10–20 word `"Using tools..."` summary pill, pulsing `Thinking... Ns` timer, smart sticky auto-scroll with `↓` jump pill, instant `Read Aloud ↔ Stop` button, collapsible `"Change Model"` voice menu cards, `"Start a plan"` voice trigger (keeping `"plan mode"` silently as an alias), and `"Yes, I want to send that"` / `"Yes, send that"` confirmation variants.
+
+### Changed
+- **Unified `≡` Drawer & Slimmed Toolbar (`bro-mobile`):** Consolidated host IP/port status, Speaker On/Muted toggle, live 5h/Weekly quota bars + reset timestamps, Active Chat + Switcher, Conversation Auto-Delete hours, and End Session inside `SettingsModal` (hiding paired-only sections when opened from `QrScannerScreen`), and removed redundant `Chat:` and `Model:` rows from `ModeToolbar`.
+- **Keyboard-Smart Composer & Calm Unified Mic Button (`bro-mobile`):** Merged live `getMicStatusPill()` rings/labels (calm emerald for normal `Listening`, reserving danger rose for `Confirm Stop`) onto the dead-center circular Mic button inside a balanced 3-slot bottom bar that collapses while typing, with always-visible `X` (Clear) and `Send` actions for any non-empty draft.
+- **Stream Coalescing, Chat Reset & Offline Speech Hygiene (`bro-mobile`):** Coalesced consecutive same-stream `output_chunk` deltas, reset visible feed entries cleanly on `+ New Chat` or conversation switch, and stripped `[tool]` lines in Gemini and first-1–2-sentence offline fallback summaries.
+
+### Removed
+- Removed the separate top `voiceBar` (`Listening` capsule, header quota pill, mute button), standalone `UsageModal.tsx`, `Chat:`/`Model:` toolbar rows, and cluttering empty `Edit Summary (0 file(s))` cards on read-only turns.
+
+### Fixed
+- Preserved composer and voice drafts when `sendCommand` returns `false` while disconnected.
+- Suppressed noisy `Exited with code 0` footers on normal Agent replies (preserving non-zero exits, errors, and Shell Mode exit codes).
+- Switched `~/.brogrammer/sessions.json` updates in `bro-cli/state.py` to atomic `os.replace` writes.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
@@ -54,6 +75,7 @@ See [RELEASING.md](RELEASING.md) for how versions are assigned and released.
 - Android mobile app (`bro-mobile`) with offline Whisper STT (`ggml-tiny.en-q5_1.bin`), QR scanner, reconnect replay buffer, and remote session shutdown.
 - Automated release pipeline for PyPI, standalone Windows/Linux/macOS binaries, Android APK (EAS), and `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JohnLloydCanoy/brogrammer/releases/tag/v0.1.0
