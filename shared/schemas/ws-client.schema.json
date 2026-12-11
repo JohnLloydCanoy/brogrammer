@@ -21,7 +21,22 @@
         "mode": { "type": "string", "enum": ["shell", "agent"] },
         "agent_mode": { "type": "string", "enum": ["safe", "auto"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
-        "conversation_id": { "type": "string", "minLength": 1 }
+        "conversation_id": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "effort": {
+          "type": "string",
+          "enum": ["none", "low", "medium", "high", "xhigh", "max"]
+        },
+        "orchestrator": { "$ref": "#/$defs/OrchestratorConfig" }
+      }
+    },
+    "OrchestratorConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "planner": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "executor": { "type": "string", "minLength": 1, "maxLength": 128 }
       }
     },
     "ConfirmResponseMessage": {
