@@ -1,18 +1,18 @@
 # Brogrammer User Manual
 
 **Applies to:** Brogrammer `v0.2.0`  
-**Last Updated:** `2026-12-10`  
+**Last Updated:** `2026-12-11`  
 **Companion Docs:** [System Architecture](./ARCHITECTURE.md) · [README](../../README.md) · [Changelog](../../CHANGELOG.md) · [Releasing Guide](../../RELEASING.md)
 
 ---
 
 ## 1. Overview & Supported Platforms
 
-**Brogrammer** links your Android phone to your laptop over **local Wi-Fi** so you can control shell commands and AI coding sessions hands-free while keeping your laptop free for foreground work. Continuous speech-to-text (Hybrid VAD + Silero VAD + Whisper) runs **100% offline** on your phone; optional Gemini Flash-Lite draft editing and spoken CLI reply readback use a user-supplied Gemini API key over HTTPS.
+**Brogrammer** links your Android phone to your laptop over **local Wi-Fi** so you can control shell commands and AI coding sessions hands-free while keeping your laptop free for foreground work. Continuous speech-to-text (Hybrid VAD + Silero VAD + Whisper) runs **100% offline** on your phone; optional Gemini Flash-Lite Auto-Revise prompt polishing, `"Edit"` draft revisions, and spoken CLI reply readback use a user-supplied Gemini API key over HTTPS.
 
 ### Prerequisites
 - **Laptop (Host):** `git` on `PATH` *(required)*; authenticated `agy` CLI on `PATH` *(optional — required for Agent Mode)*; Python `>= 3.11` *(only if installing from PyPI)*.
-- **Phone:** Android `7.0+` (API 24+) on the **same local Wi-Fi network** as your laptop; optional Gemini API key in **Settings** for `"Edit"` draft rewriting and AI reply summaries.
+- **Phone:** Android `7.0+` (API 24+) on the **same local Wi-Fi network** as your laptop; optional Gemini API key in **Settings** for Auto-Revise prompt polishing, `"Edit"` draft rewriting, and AI reply summaries.
 
 ### Platform Support Matrix (`v0.2.0`)
 
@@ -98,42 +98,47 @@ brogrammer start -b         # Background (detached; use `brogrammer stop`)
 
 ## 4. Using the Mobile Workspace
 
-The workspace header shows your **project name**, connection status (`CONNECTED` / `RECONNECTING` / `DISCONNECTED`), host `ip:port`, **Settings**, and **End Session**. Directly below sits the voice control bar with a color-coded status pill (**Listening**, **Edit Mode**, **Confirm Send**, **Confirm Stop**, **Speaking**, **Paused**, **Mic Off**), **Pause Mic** / **Resume Mic** / **Start Mic**, and **Speaker On** / **Muted**. Both the composer and QR manual entry shift cleanly above the Android soft keyboard.
+The workspace header shows your single-line truncated **project name**, connection status (`CONNECTED` / `RECONNECTING` / `DISCONNECTED`), host `ip:port`, **Settings**, and **End Session**. Paired sessions start in **Agent Mode** by default while keeping continuous listening active in both Agent Mode and Shell Mode. Directly below the header sits the streamlined voice control bar with a color-coded status pill (**Listening**, **Polishing...**, **Edit Mode**, **Confirm Send**, **Confirm Stop**, **Speaking**, **Paused**, **Mic Off**) on the left and **Speaker On** / **Muted** on the right. At the bottom sits the draft composer (showing neutral notices separately from red error banners) and a single **centered circular Mic button** (with **Cancel Task** when a task is running, and a compact **Send** button shown only while the Android soft keyboard is open). Both the composer and QR manual entry shift cleanly above the Android soft keyboard.
 
 ### 4.1 Settings Modal (Persistent Across Sessions)
 Tap **Settings** from either the QR scanner screen or the workspace header to configure:
 - **Display Name / Nickname:** Optional name used for a local spoken greeting after pairing (*"Paired and listening, `<Name>`."*).
-- **Gemini Flash-Lite Model ID:** Model ID used for `"Edit"` rewrites and CLI reply summaries (default: `gemini-3.5-flash-lite`).
+- **Gemini Flash-Lite Model ID:** Model ID used for Auto-Revise, `"Edit"` rewrites, and CLI reply summaries (default: `gemini-3.5-flash-lite`).
 - **Gemini API Key:** Enter your personal Gemini API key (`Show`/`Hide`), tap **Test Key** to verify connectivity against the selected model, or **Clear Key** to remove it. Stored separately from pairing credentials in `expo-secure-store`, so **End Session** and **Disconnect Locally** never wipe your settings.
 - **Auto-Listen after Pairing:** Automatically starts continuous hands-free listening when you confirm QR pairing (default: on).
 - **Spoken Reply Readback:** Speaks a 1–2 sentence summary when `bro-cli` finishes a task (default: on).
+- **Auto-Revise Voice Prompts:** Automatically polishes rough Agent dictation (fixing grammar and `/context-map` filenames while preserving `/plan`) and filters unwanted background chatter in Shell Mode via Gemini Flash-Lite (default: on).
 
-### 4.2 Hands-Free Voice, Signal Words & Command Composer
-- Continuous listening uses a **Hybrid VAD pipeline**: a `0.5s` rolling pre-speech buffer (preventing clipped opening syllables), `1.2s` trailing-silence end-of-utterance detection (`15s` max per utterance), and `whisper.rn`'s bundled Silero VAD filter to drop non-speech noise before local Whisper transcription. While listening is active, `expo-keep-awake` keeps the screen awake; pausing or stopping releases the wake lock.
-- Speak natural commands or any of the **9 Voice Signal Words**:
+### 4.2 Hands-Free Voice, Auto-Revise & Signal Words
+- Continuous listening uses a **Hybrid VAD pipeline**: a `0.5s` rolling pre-speech buffer (preventing clipped opening syllables), `120 ms` minimum speech threshold, `1.2s` trailing-silence end-of-utterance detection (`15s` max per utterance), `whisper.rn`'s bundled Silero VAD filter, and state-aware Whisper `prompt` biasing (protected against prompt-echo hallucinations). While listening is active, `expo-keep-awake` keeps the screen awake; pausing or stopping releases the wake lock.
+- **2-Second Quiet Auto-Revise (when Gemini API key & Auto-Revise are enabled):**
+  - **Agent Mode:** After ~2 seconds of quiet pause following voice dictation, Gemini Flash-Lite silently polishes the draft (`Polishing...`), removing filler words/typos, matching real project filenames from `/context-map`, and preserving `/plan` without auto-sending or overwriting newer speech/typing.
+  - **Shell Mode:** Continuous listening stays **on**; after ~2 seconds of quiet pause, Gemini Flash-Lite strips background chatter/filler into a clean single-line shell command (never rewriting to prose or inventing destructive flags), and clears pure non-command room chatter automatically (`No shell command detected.`).
+  - If you say `"Send"` / `"Send it"` before the 2-second pause finishes, Brogrammer polishes first and then asks for confirmation (skipping cleanly to raw-draft confirmation if offline, unconfigured, or rate-limited).
+- Speak natural commands or any of the **Voice Signal Words** *(optional prefixes like `"Okay"`, `"Please"`, or `"Switch to"` are accepted)*:
 
-| Signal Word | Behavior | Spoken Cue (when unmuted) | Confirmation Required |
+| Signal Word / Aliases | Behavior | Spoken Cue (when unmuted) | Confirmation Required |
 |---|---|---|---|
-| `"Send"` (or `"Sent"`) | Prompts to confirm dispatching the current draft. | *"Are we confirming send?"* | Say `"Yes, I want to send"` (or `"sent"`) within `10s`, or it auto-cancels |
-| `"Edit"` | Enters **Edit Mode** to capture a follow-up edit instruction, rewrites the draft via Gemini Flash-Lite (`never` auto-sends), or preserves the original draft with a non-blocking notice if offline/unconfigured/`429`. | *"Got it, what should I change?"* | No (review updated draft, then confirm via `"Send"`) |
-| `"Plan mode"` | Formats the current or next spoken prompt as `/plan <prompt>` without auto-sending. | *"Plan mode ready."* | No |
-| `"Shell mode"` | Switches to **Shell Mode** (`500`-char limit) without sending. | *"Switched to Shell mode."* | No |
-| `"Agent mode"` | Switches to **Agent Mode** (`4,000`-char limit) without sending. | *"Switched to Agent mode."* | No |
-| `"Clear"` / `"Start over"` | Clears the composer draft. | *"Draft cleared, go ahead."* | No |
-| `"Cancel"` / `"No"` | Aborts an active confirmation (`Send`/`Stop`/`Stop this session now`) or exits **Edit Mode** without losing your draft. | *"Cancelled, back to listening."* | No |
-| `"Stop"` | Prompts to pause active listening or cancel a running task (stays paired). | *"Are you sure you want to stop?"* | Say `"YES, I want to stop"` within `10s` |
+| `"Send"` / `"Send it"` / `"Send command"` / `"Sent"` / `"Sen"` | Polishes draft if needed, then prompts to confirm dispatching (blocked cleanly if a task is already running). | *"Are we confirming send?"* or *"Prompt polished. Are we confirming send?"* | Say `"Yes, send it"` / `"Yes, I want to send"` / `"Confirm send"` within `10s`, or tap the yellow **Confirm Send** pill |
+| `"Edit"` / `"Edit draft"` | Also works inside **Confirm Send**. Enters **Edit Mode** to capture a follow-up edit instruction, rewrites the draft via Gemini Flash-Lite (`never` auto-sends), or preserves the original draft with a non-blocking notice if offline/unconfigured/`429`. | *"Got it, what should I change?"* | No (review updated draft, then confirm via `"Send it"`) |
+| `"Plan mode"` (or `"Plain mode"`) | Formats the current or next spoken prompt as `/plan <prompt>` without auto-sending. | *"Plan mode ready."* | No |
+| `"Shell mode"` | Switches to **Shell Mode** (`500`-char limit) without pausing listening or sending. | *"Switched to Shell mode."* | No |
+| `"Agent mode"` | Switches to **Agent Mode** (`4,000`-char limit, default on pair) without sending. | *"Switched to Agent mode."* | No |
+| `"Clear"` / `"Clear draft"` / `"Start over"` | Clears the composer draft (also works during **Confirm Send** or **Polishing...**). | *"Draft cleared, go ahead."* | No |
+| `"Cancel"` / `"No"` / `"Never mind"` | Aborts an active confirmation (`Send`/`Stop`/`Stop this session now`), **Polishing...**, or **Edit Mode** without losing your draft. | *"Cancelled, back to listening."* | No |
+| `"Stop"` | Prompts to pause active listening or cancel a running task (stays paired). | *"Are you sure you want to stop?"* | Say `"YES, I want to stop"` / `"Yes, stop"` within `10s` |
 | `"Stop this session now"` | Prompts to end the session (stops host if connected, or unpairs locally, preserves Settings, returns to QR scanner). | *"Are you sure you want to stop this session now?"* | Say `"Yes, stop this session now"` within `10s` |
 
-> **Safety Rule:** No voice-transcribed command is ever sent without completing `"Send"` → `"Yes, I want to send"`. Pending confirmations auto-cancel after **10 seconds**.
+> **Safety Rule:** No voice-transcribed command is ever sent without explicit confirmation (`"Send it"` → `"Yes, send it"` / `"Yes, I want to send"` or tapping the yellow **Confirm Send** pill; **Confirm Stop** remains voice-only). The `10s` countdown starts *after* Brogrammer finishes asking and pauses while Whisper is decoding, showing a neutral `Heard: "..."` hint if an answer isn't recognized.
 
-- Tap **Pause Mic** / **Resume Mic** in the voice bar during calls or room chatter to mute the microphone and release the screen wake lock without leaving your session.
-- **Mode-Aware Limits & Editing:** Drafts allow up to **500 characters** in **Shell Mode** and **4,000 characters** in **Agent Mode**, and **never auto-send**. Typing a word of 2+ characters shows up to 5 tappable file-path chips from `context-map.json`. Tap **Send** to run manually, or **Cancel** while running to stop the active command.
+- Tap the **centered circular Mic button** (`Pause` / `Resume` / `Mic`) at the bottom during calls or room chatter to mute the microphone and release the screen wake lock without leaving your session.
+- **Mode-Aware Limits & Manual Typing:** Drafts allow up to **500 characters** in **Shell Mode** and **4,000 characters** in **Agent Mode**, and **never auto-send**. Typing a word of 2+ characters shows up to 5 tappable file-path chips from `context-map.json`. Opening the keyboard reveals a compact **Send** button inside the input box for manual submission, or tap **Cancel Task** while running to stop the active command.
 
 ### 4.3 Spoken CLI Reply Readback
 - When a `bro-cli` command or Agent turn completes (`running -> false`) and **Spoken Reply Readback** is enabled:
   - If a Gemini API key is configured, `bro-mobile` calls your configured Flash-Lite model to summarize the result into **1–2 short spoken sentences** without code blocks or raw file paths, and speaks it via Android TTS (`expo-speech`).
   - If offline, unconfigured, or rate-limited (`429`), Brogrammer strips code blocks, markdown syntax, and raw file paths to speak a brief status line (or *"Task finished. Check screen for details."*).
-- **Echo-Loop Guard, Mute & Interrupt:** Continuous microphone listening pauses automatically during TTS playback and resumes **400 ms** after playback finishes so Whisper never transcribes Brogrammer's own voice. Toggle **Speaker On** / **Muted** to silence speech, or tap the blue **Speaking** status pill while Brogrammer is talking to stop playback immediately.
+- **Echo-Loop Guard, Mute & Interrupt:** Continuous microphone input is gated internally during TTS playback (keeping the mic hardware warm without flipping your **Mic** button to `Resume`) and unmutes **600 ms** after playback finishes (**200 ms** if interrupted early) so Whisper never transcribes Brogrammer's own voice. Toggle **Speaker On** / **Muted** to silence speech, or tap the blue **Speaking** status pill while Brogrammer is talking to stop playback immediately.
 
 ### 4.4 Shell Mode
 - Runs commands in your OS shell (`powershell.exe` on Windows; `/bin/bash` or `/bin/sh` on macOS/Linux) with live output streaming.
@@ -189,7 +194,7 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 ## 6. Security & Current Limits (`v0.2.0`)
 
 - **Use on Trusted Private Wi-Fi Only:** LAN traffic is unencrypted `http://` / `ws://` in `v0.2.0`; avoid public or untrusted networks.
-- **Optional Cloud Text Calls:** Spoken audio never leaves the phone. Only `"Edit"` draft rewrites and CLI reply summaries contact Google's Gemini API over HTTPS (`x-goog-api-key`) when you configure an API key in **Settings**.
+- **Optional Cloud Text Calls:** Spoken audio never leaves the phone. Only Auto-Revise prompt polishing, `"Edit"` draft rewrites, and CLI reply summaries contact Google's Gemini API over HTTPS (`x-goog-api-key`) when you configure an API key in **Settings**.
 - **Single Task & Single Phone:** One command/turn runs at a time, and only one phone should connect per daemon.
 - **English-Only Offline STT:** The bundled `tiny.en` model may mishear flags or code symbols; review drafts visually, use `"Edit"` or file autocomplete chips, and complete `"Send"` → `"Yes, I want to send"`.
 - **Stream vs. Plan Output View:** Regular command output displays as plain stream segments (auto-scrolling on new chunks, clearing on unpair/restart), while `/plan` turns render a formatted **`PlanCard`** document reader.
