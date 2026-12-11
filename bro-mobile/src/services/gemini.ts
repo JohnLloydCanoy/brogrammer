@@ -1,5 +1,6 @@
 import type { FeedEntry } from "../hooks/useBrogrammerSession";
 import type { CommandMode } from "../types/protocol";
+import { extractAgentToolActivity } from "./planMarkdown";
 import {
   DEFAULT_GEMINI_FALLBACK_MODEL_ID,
   DEFAULT_GEMINI_MODEL_ID,
@@ -650,16 +651,19 @@ export function buildFallbackSpokenSummary(entry: ReplySummaryInput): string {
   }
 
   const combined = entry.segments.map((seg) => seg.data).join("\n");
-  const withoutFences = combined.replace(/```[\s\S]*?```/g, "\n");
+  const withoutTools = extractAgentToolActivity(combined).cleanMarkdown;
+  const withoutFences = withoutTools.replace(/```[\s\S]*?```/g, "\n");
   const candidateLines = withoutFences
     .split(/\r?\n/)
     .map((line) => stripForSpeech(line))
     .filter((line) => line.length >= 3);
 
   if (candidateLines.length > 0) {
-    const lastLine = candidateLines[candidateLines.length - 1].slice(0, 180).trim();
-    if (lastLine.length >= 3) {
-      return /[.!?]$/.test(lastLine) ? lastLine : `${lastLine}.`;
+    const prose = candidateLines.join(" ").replace(/\s+/g, " ").trim();
+    const sentences = prose.split(/(?<=[.!?])\s+/).filter((s) => s.length >= 3);
+    const chosen = (sentences.slice(0, 2).join(" ") || prose).slice(0, 220).trim();
+    if (chosen.length >= 3) {
+      return /[.!?]$/.test(chosen) ? chosen : `${chosen}.`;
     }
   }
 
@@ -676,12 +680,33 @@ export function buildFallbackSpokenSummary(entry: ReplySummaryInput): string {
   return DEFAULT_FALLBACK_SUMMARY;
 }
 
+export function buildDirectReadAloudText(
+  entry: ReplySummaryInput,
+  maxChars = 1200,
+): string {
+  const combined = entry.segments.map((seg) => seg.data).join("\n");
+  const withoutTools = extractAgentToolActivity(combined).cleanMarkdown;
+  const cleaned = stripForSpeech(withoutTools);
+  if (cleaned.length < 3) {
+    return buildFallbackSpokenSummary(entry);
+  }
+  if (cleaned.length <= maxChars) {
+    return /[.!?]$/.test(cleaned) ? cleaned : `${cleaned}.`;
+  }
+  const sliced = cleaned.slice(0, maxChars).trimEnd();
+  const lastSpace = sliced.lastIndexOf(" ");
+  const bounded = lastSpace > Math.floor(maxChars * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${bounded.replace(/[.,!?;:]+$/, "")}...`;
+}
+
 export function buildReplyInputForGemini(entry: ReplySummaryInput): string {
   const combinedOutput = entry.segments.map((seg) => seg.data).join("");
-  const tail =
-    combinedOutput.length > MAX_REPLY_INPUT_CHARS
-      ? combinedOutput.slice(-MAX_REPLY_INPUT_CHARS)
-      : combinedOutput;
+  const cleanOutput = extractAgentToolActivity(combinedOutput).cleanMarkdown;
+  let outputExcerpt = cleanOutput;
+  if (cleanOutput.length > MAX_REPLY_INPUT_CHARS) {
+    const half = Math.floor((MAX_REPLY_INPUT_CHARS - 5) / 2);
+    outputExcerpt = `${cleanOutput.slice(0, half)}\n...\n${cleanOutput.slice(-half)}`;
+  }
 
   const lines = [
     `Mode: ${entry.mode}`,
@@ -691,7 +716,7 @@ export function buildReplyInputForGemini(entry: ReplySummaryInput): string {
     entry.editSummary ? `Files changed: ${entry.editSummary.files.length}` : null,
     entry.editSummary?.summary ? `Edit summary: ${entry.editSummary.summary}` : null,
     entry.planDocument ? "Plan document attached: yes" : null,
-    tail.trim() ? `Output:\n${tail.trim()}` : null,
+    outputExcerpt.trim() ? `Output:\n${outputExcerpt.trim()}` : null,
   ];
   return lines.filter((line): line is string => line !== null).join("\n");
 }

@@ -19,6 +19,12 @@ export function fileStatusBadge(status: FileChangeStatus): StatusBadge {
   return { label: "M", color: "#FBBF24" };
 }
 
+export function shouldRenderEditSummary(
+  summary?: EditSummaryMessage | null,
+): boolean {
+  return Boolean(summary && summary.files.length > 0);
+}
+
 export function canRevertEditSummary(
   summary: EditSummaryMessage,
   revertResult: RevertResultMessage | undefined,
