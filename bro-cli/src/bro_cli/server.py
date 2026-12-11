@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 
 from bro_cli import __version__
 from bro_cli.activity_log import ActivityLog
@@ -26,7 +26,13 @@ from bro_cli.guardrails import (
     inspect_shell_command,
 )
 from bro_cli.shell_runner import ShellRunner
-from bro_cli.state import append_usage_record, context_map_path, load_sessions
+from bro_cli.state import (
+    DEFAULT_SESSION_RETENTION_HOURS,
+    MAX_SESSION_RETENTION_HOURS,
+    append_usage_record,
+    context_map_path,
+    prune_expired_sessions,
+)
 from bro_cli.ws import (
     CommandHandler,
     CommandMessage,
@@ -311,8 +317,16 @@ def create_app(
         return {"status": "ok", "session_boot_id": state.session_boot_id}
 
     @app.post("/pair/verify", dependencies=[Depends(require_auth)])
-    async def pair_verify() -> dict[str, Any]:
-        saved_sessions = load_sessions(state.project_root)
+    async def pair_verify(
+        max_age_hours: float = Query(
+            default=DEFAULT_SESSION_RETENTION_HOURS,
+            ge=0.0,
+            le=MAX_SESSION_RETENTION_HOURS,
+        ),
+    ) -> dict[str, Any]:
+        saved_sessions = await asyncio.to_thread(
+            prune_expired_sessions, state.project_root, max_age_hours
+        )
         log.log("PAIR", f"Mobile client verified pairing ({len(saved_sessions)} saved session(s))")
         return {
             "project_name": state.project_root.name,
@@ -321,8 +335,17 @@ def create_app(
         }
 
     @app.get("/sessions", dependencies=[Depends(require_auth)])
-    async def sessions() -> dict[str, Any]:
-        return {"sessions": load_sessions(state.project_root)}
+    async def sessions(
+        max_age_hours: float = Query(
+            default=DEFAULT_SESSION_RETENTION_HOURS,
+            ge=0.0,
+            le=MAX_SESSION_RETENTION_HOURS,
+        ),
+    ) -> dict[str, Any]:
+        remaining = await asyncio.to_thread(
+            prune_expired_sessions, state.project_root, max_age_hours
+        )
+        return {"sessions": remaining}
 
     @app.get("/context-map", dependencies=[Depends(require_auth)])
     async def context_map() -> dict[str, Any]:

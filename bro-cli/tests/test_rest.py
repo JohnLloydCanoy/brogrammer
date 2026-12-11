@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ from bro_cli.agy_info import AgyInfoError, AgyInfoService
 from bro_cli.auth import extract_bearer_token, verify_bearer_token
 from bro_cli.pairing import generate_api_key
 from bro_cli.server import create_app
-from bro_cli.state import context_map_path, upsert_session
+from bro_cli.state import SESSIONS_FILE_NAME, context_map_path, init_global_state, load_sessions, upsert_session
 
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"
 
@@ -163,3 +164,64 @@ def test_models_and_usage_rest_endpoints_schema_and_error_handling(
     )
     assert failing_client.get("/models", headers=headers).status_code == 503
     assert failing_client.get("/usage", headers=headers).status_code == 503
+
+
+def test_sessions_and_pair_verify_prune_expired_conversations(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bro_home = tmp_path / "bro_home"
+    monkeypatch.setenv("BROGRAMMER_HOME", str(bro_home))
+    init_global_state()
+
+    now = datetime.now(timezone.utc)
+    ts_30h = (now - timedelta(hours=30)).isoformat().replace("+00:00", "Z")
+    ts_3h = (now - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
+    ts_10m = (now - timedelta(minutes=10)).isoformat().replace("+00:00", "Z")
+
+    sessions_path = bro_home / SESSIONS_FILE_NAME
+    sessions_path.write_text(
+        json.dumps(
+            {
+                "projects": {
+                    str(tmp_path.resolve()): [
+                        {"conversation_id": "conv-30h", "created_at": ts_30h, "updated_at": ts_30h},
+                        {"conversation_id": "conv-3h", "created_at": ts_30h, "updated_at": ts_3h},
+                        {"conversation_id": "conv-10m", "created_at": ts_10m, "updated_at": ts_10m},
+                    ]
+                }
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    key = generate_api_key()
+    headers = {"Authorization": f"Bearer {key}"}
+    client = TestClient(create_app(tmp_path, api_key=key, session_boot_id="boot-prune-1"))
+
+    # max_age_hours=0 keeps all records without pruning disk.
+    no_prune = client.get("/sessions?max_age_hours=0", headers=headers)
+    assert no_prune.status_code == 200
+    _validate_rest_def("SessionsResponse", no_prune.json())
+    assert [s["conversation_id"] for s in no_prune.json()["sessions"]] == [
+        "conv-30h",
+        "conv-3h",
+        "conv-10m",
+    ]
+
+    # Default /pair/verify prunes >24h entries while keeping valid schema.
+    verify = client.post("/pair/verify", headers=headers)
+    assert verify.status_code == 200
+    verify_body = verify.json()
+    _validate_rest_def("PairVerifyResponse", verify_body)
+    assert [s["conversation_id"] for s in verify_body["sessions"]] == ["conv-3h", "conv-10m"]
+
+    # Custom ?max_age_hours=2 prunes the 3h session too and persists to sessions.json.
+    custom = client.get("/sessions?max_age_hours=2", headers=headers)
+    assert custom.status_code == 200
+    _validate_rest_def("SessionsResponse", custom.json())
+    assert [s["conversation_id"] for s in custom.json()["sessions"]] == ["conv-10m"]
+    assert [s["conversation_id"] for s in load_sessions(tmp_path)] == ["conv-10m"]
+
+    assert client.get("/sessions?max_age_hours=-1", headers=headers).status_code == 422
+    assert client.post("/pair/verify?max_age_hours=9000", headers=headers).status_code == 422

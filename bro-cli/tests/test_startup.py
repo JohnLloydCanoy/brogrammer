@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import logging
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
@@ -14,6 +17,7 @@ from bro_cli.state import (
     init_global_state,
     init_project_state,
     load_sessions,
+    prune_expired_sessions,
     read_runtime_info,
     remove_runtime_info,
     upsert_session,
@@ -108,3 +112,95 @@ def test_cli_start_exits_when_git_missing(tmp_path: Path, monkeypatch) -> None:
     result = runner.invoke(app, ["start"])
     assert result.exit_code == 1
     assert "git was not found on PATH" in result.output
+
+
+def test_prune_expired_sessions_removes_stale_records_for_active_project_only(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    home = tmp_path / "bro_home"
+    monkeypatch.setenv("BROGRAMMER_HOME", str(home))
+    repo = tmp_path / "repo"
+    other_repo = tmp_path / "other_repo"
+    repo.mkdir()
+    other_repo.mkdir()
+
+    assert prune_expired_sessions(repo) == []
+
+    now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc)
+    stale_ts = (now - timedelta(hours=25)).isoformat().replace("+00:00", "Z")
+    fresh_ts = (now - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
+    boundary_ts = (now - timedelta(hours=24)).isoformat().replace("+00:00", "Z")
+
+    init_global_state()
+    sessions_file = home / SESSIONS_FILE_NAME
+    sessions_file.write_text(
+        json.dumps(
+            {
+                "projects": {
+                    str(repo.resolve()): [
+                        {
+                            "conversation_id": "conv-stale",
+                            "created_at": stale_ts,
+                            "updated_at": stale_ts,
+                            "last_prompt": "old task",
+                        },
+                        {
+                            "conversation_id": "conv-boundary",
+                            "created_at": stale_ts,
+                            "updated_at": boundary_ts,
+                            "last_prompt": "boundary task",
+                        },
+                        {
+                            "conversation_id": "conv-fresh",
+                            "created_at": stale_ts,
+                            "updated_at": fresh_ts,
+                            "last_prompt": "recent task",
+                        },
+                        {
+                            "conversation_id": "conv-bad-ts",
+                            "created_at": "not-a-timestamp",
+                            "updated_at": "also-bad",
+                        },
+                    ],
+                    str(other_repo.resolve()): [
+                        {
+                            "conversation_id": "conv-other-old",
+                            "created_at": stale_ts,
+                            "updated_at": stale_ts,
+                        }
+                    ],
+                }
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    # max_age_hours=0 disables pruning and keeps all records.
+    assert len(prune_expired_sessions(repo, max_age_hours=0, now=now)) == 4
+
+    with caplog.at_level(logging.WARNING):
+        kept = prune_expired_sessions(repo, max_age_hours=24.0, now=now)
+
+    assert [item["conversation_id"] for item in kept] == [
+        "conv-boundary",
+        "conv-fresh",
+        "conv-bad-ts",
+    ]
+    assert "conv-bad-ts" in caplog.text
+    assert [item["conversation_id"] for item in load_sessions(repo)] == [
+        "conv-boundary",
+        "conv-fresh",
+        "conv-bad-ts",
+    ]
+    # Other projects remain untouched.
+    assert [item["conversation_id"] for item in load_sessions(other_repo)] == ["conv-other-old"]
+
+    # Custom shorter retention prunes boundary too; unchanged call does not fail.
+    shorter = prune_expired_sessions(repo, max_age_hours=5.0, now=now)
+    assert [item["conversation_id"] for item in shorter] == ["conv-fresh", "conv-bad-ts"]
+    assert prune_expired_sessions(repo, max_age_hours=5.0, now=now) == shorter
+
+    for invalid in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="max_age_hours"):
+            prune_expired_sessions(repo, max_age_hours=invalid, now=now)
