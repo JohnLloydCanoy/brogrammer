@@ -64,6 +64,16 @@ export function buildHostBaseUrl(qr: Pick<PairingQR, "ip" | "port">): string {
   return `http://${qr.ip}:${qr.port}`;
 }
 
+function appendMaxAgeQuery(path: string, maxAgeHours?: number): string {
+  if (maxAgeHours === undefined) {
+    return path;
+  }
+  if (!Number.isFinite(maxAgeHours) || maxAgeHours < 0) {
+    throw new RangeError("maxAgeHours must be a finite non-negative number.");
+  }
+  return `${path}?max_age_hours=${encodeURIComponent(String(maxAgeHours))}`;
+}
+
 async function requestJson<T>(
   qr: PairingQR,
   path: string,
@@ -119,16 +129,30 @@ export function verifyPairing(
   qr: PairingQR,
   timeoutMs = 3000,
   fetchFn: typeof fetch = fetch,
+  maxAgeHours?: number,
 ): Promise<PairVerifyResponse> {
-  return requestJson<PairVerifyResponse>(qr, "/pair/verify", "POST", timeoutMs, fetchFn);
+  return requestJson<PairVerifyResponse>(
+    qr,
+    appendMaxAgeQuery("/pair/verify", maxAgeHours),
+    "POST",
+    timeoutMs,
+    fetchFn,
+  );
 }
 
 export function fetchSessions(
   qr: PairingQR,
   timeoutMs = 3000,
   fetchFn: typeof fetch = fetch,
+  maxAgeHours?: number,
 ): Promise<SessionsResponse> {
-  return requestJson<SessionsResponse>(qr, "/sessions", "GET", timeoutMs, fetchFn);
+  return requestJson<SessionsResponse>(
+    qr,
+    appendMaxAgeQuery("/sessions", maxAgeHours),
+    "GET",
+    timeoutMs,
+    fetchFn,
+  );
 }
 
 export function fetchContextMap(
@@ -163,18 +187,21 @@ export function fetchUsage(
 
 export async function probePairingHost(
   qr: PairingQR,
-  deps?: { fetchFn?: typeof fetch },
+  deps?: { fetchFn?: typeof fetch; maxAgeHours?: number },
 ): Promise<PairVerifyResponse> {
   const fetchFn = deps?.fetchFn ?? fetch;
   await fetchHealth(qr, 2000, fetchFn);
-  return verifyPairing(qr, 3000, fetchFn);
+  return verifyPairing(qr, 3000, fetchFn, deps?.maxAgeHours);
 }
 
 export async function pairWithHost(
   qr: PairingQR,
-  deps?: { fetchFn?: typeof fetch; storage?: PairingStoreAdapter },
+  deps?: { fetchFn?: typeof fetch; storage?: PairingStoreAdapter; maxAgeHours?: number },
 ): Promise<PairVerifyResponse> {
-  const verified = await probePairingHost(qr, { fetchFn: deps?.fetchFn });
+  const verified = await probePairingHost(qr, {
+    fetchFn: deps?.fetchFn,
+    maxAgeHours: deps?.maxAgeHours,
+  });
   await savePairing(qr, deps?.storage);
   return verified;
 }

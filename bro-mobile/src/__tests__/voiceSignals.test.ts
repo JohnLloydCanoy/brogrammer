@@ -119,6 +119,50 @@ describe("voice signal-word state machine", () => {
     expect(planAgain.nextState.draft).toBe("/plan add caching");
   });
 
+  it("supports Start a plan triggers, connector phrases, and legacy Plan mode alias", () => {
+    const armed = processVoiceUtterance(createVoiceState("agent"), "Start a plan", 1000);
+    expect(armed.spokenCue).toBe("Ready to start a plan.");
+    expect(armed.nextState.planPrefixArmed).toBe(true);
+    expect(armed.effects).toEqual([]);
+
+    const dictated = processVoiceUtterance(armed.nextState, "add dark mode", 2000);
+    expect(dictated.nextState.draft).toBe("/plan add dark mode");
+    expect(dictated.nextState.planPrefixArmed).toBe(false);
+
+    expect(
+      processVoiceUtterance(createVoiceState("agent"), "Start a plan refactor auth", 3000).nextState
+        .draft,
+    ).toBe("/plan refactor auth");
+    expect(
+      processVoiceUtterance(createVoiceState("agent"), "Start a plan to add dark mode", 3100)
+        .nextState.draft,
+    ).toBe("/plan add dark mode");
+    expect(
+      processVoiceUtterance(createVoiceState("agent"), "Start a plan for login flow", 3200)
+        .nextState.draft,
+    ).toBe("/plan login flow");
+    expect(
+      processVoiceUtterance(createVoiceState("agent"), "Start a plan format code", 3300).nextState
+        .draft,
+    ).toBe("/plan format code");
+    expect(
+      processVoiceUtterance(createVoiceState("agent"), "Start planning migrations", 3400).nextState
+        .draft,
+    ).toBe("/plan migrations");
+    expect(
+      processVoiceUtterance(createVoiceState("agent"), "Okay please start a plan add tests", 3500)
+        .nextState.draft,
+    ).toBe("/plan add tests");
+
+    const withExisting = processVoiceUtterance(createVoiceState("agent"), "fix navbar", 4000)
+      .nextState;
+    const prefixed = processVoiceUtterance(withExisting, "Start a plan", 4100);
+    expect(prefixed.nextState.draft).toBe("/plan fix navbar");
+    expect(processVoiceUtterance(prefixed.nextState, "Start a plan", 4200).nextState.draft).toBe(
+      "/plan fix navbar",
+    );
+  });
+
   it("handles Cancel/No without losing draft across confirmation and edit states", () => {
     let state = createVoiceState("agent");
     state = processVoiceUtterance(state, "keep this draft", 1000).nextState;
@@ -177,8 +221,12 @@ describe("voice signal-word state machine", () => {
   it("provides state-aware Whisper prompts without confirmation phrases in normal mode", () => {
     const normalPrompt = getWhisperPrompt("normal");
     expect(normalPrompt).toContain("Send it");
+    expect(normalPrompt).toContain("Start a plan");
+    expect(normalPrompt).not.toContain("Plan mode");
     expect(normalPrompt.toLowerCase()).not.toContain("yes, i want to send");
 
+    expect(getWhisperPrompt("confirm_send")).toContain("Yes, I want to send that");
+    expect(getWhisperPrompt("confirm_send")).toContain("Yes, send that");
     expect(getWhisperPrompt("confirm_send")).toContain("Yes, send it");
     expect(getWhisperPrompt("confirm_stop")).toContain("Yes, I want to stop");
     expect(getWhisperPrompt("confirm_stop_session")).toContain("Yes, stop this session now");
@@ -253,9 +301,17 @@ describe("voice signal-word state machine", () => {
     expect(neverMind.nextState.flowState).toBe("normal");
     expect(neverMind.spokenCue).toBe(VOICE_CUES.cancelled);
 
-    // "send it" / "send command" + confirmation variants ("yes i wanna send", "yes send it", "confirm send").
+    // "send it" / "send command" + confirmation variants ("yes i wanna send", "yes send it", "confirm send", "that" variants).
     for (const trigger of ["Send it", "Send command"]) {
-      for (const confirm of ["Yes, I wanna send", "Yes, send it", "Confirm send"]) {
+      for (const confirm of [
+        "Yes, I wanna send",
+        "Yes, send it",
+        "Confirm send",
+        "Yes, I want to send that.",
+        "Yes, send that!",
+        "yes i wanna send that",
+        "Yeah, send that",
+      ]) {
         const ask = processVoiceUtterance(neverMind.nextState, trigger, 6000);
         expect(ask.nextState.flowState).toBe("confirm_send");
         const ok = processVoiceUtterance(ask.nextState, confirm, 7000);
@@ -264,6 +320,12 @@ describe("voice signal-word state machine", () => {
         ]);
       }
     }
+
+    // "Yes, send that" in normal mode never auto-dispatches.
+    const strayConfirm = processVoiceUtterance(neverMind.nextState, "Yes, I want to send that", 7500);
+    expect(strayConfirm.effects).toEqual([
+      { type: "set_draft", draft: "check weather sun sand Yes, I want to send that" },
+    ]);
 
     // "Clear draft" wipes draft.
     const cleared = processVoiceUtterance(neverMind.nextState, "Clear draft", 8000);
@@ -419,23 +481,32 @@ describe("pairing greeting and mic status pill", () => {
     expect(formatPairingGreeting("   ")).toBe("Paired and listening.");
     expect(formatPairingGreeting()).toBe("Paired and listening.");
 
-    expect(
-      getMicStatusPill({
-        recorderStatus: "listening",
-        flowState: "normal",
-        speaking: false,
-        remainingSec: 0,
-      }).label,
-    ).toBe("Listening");
-    expect(
-      getMicStatusPill({
-        recorderStatus: "listening",
-        flowState: "normal",
-        speaking: false,
-        remainingSec: 0,
-        polishing: true,
-      }).label,
-    ).toBe("Polishing...");
+    const listening = getMicStatusPill({
+      recorderStatus: "listening",
+      flowState: "normal",
+      speaking: false,
+      remainingSec: 0,
+    });
+    expect(listening).toEqual({
+      label: "Listening",
+      shortLabel: "Listening",
+      color: "#34D399",
+      bgColor: "#022C22",
+      ringColor: "#34D399",
+      tone: "calm",
+    });
+
+    const polishing = getMicStatusPill({
+      recorderStatus: "listening",
+      flowState: "normal",
+      speaking: false,
+      remainingSec: 0,
+      polishing: true,
+    });
+    expect(polishing.label).toBe("Polishing...");
+    expect(polishing.shortLabel).toBe("Polishing");
+    expect(polishing.tone).toBe("active");
+
     expect(
       getMicStatusPill({
         recorderStatus: "listening",
@@ -444,54 +515,73 @@ describe("pairing greeting and mic status pill", () => {
         remainingSec: 0,
       }).label,
     ).toBe("Polishing...");
-    expect(
-      getMicStatusPill({
-        recorderStatus: "listening",
-        flowState: "edit_instruction",
-        speaking: false,
-        remainingSec: 0,
-      }).label,
-    ).toBe("Edit Mode");
-    expect(
-      getMicStatusPill({
-        recorderStatus: "listening",
-        flowState: "confirm_send",
-        speaking: false,
-        remainingSec: 9,
-      }).label,
-    ).toBe("Confirm Send (9s)");
-    expect(
-      getMicStatusPill({
-        recorderStatus: "listening",
-        flowState: "confirm_stop",
-        speaking: false,
-        remainingSec: 10,
-      }).label,
-    ).toBe("Confirm Stop (10s)");
-    expect(
-      getMicStatusPill({
-        recorderStatus: "paused",
-        flowState: "normal",
-        speaking: true,
-        remainingSec: 0,
-      }).label,
-    ).toBe("Speaking");
-    expect(
-      getMicStatusPill({
-        recorderStatus: "paused",
-        flowState: "normal",
-        speaking: false,
-        remainingSec: 0,
-      }).label,
-    ).toBe("Paused");
-    expect(
-      getMicStatusPill({
-        recorderStatus: "listening",
-        flowState: "select_planner_model",
-        speaking: false,
-        remainingSec: 8,
-      }).label,
-    ).toBe("Pick Planner (8s)");
+
+    const editPill = getMicStatusPill({
+      recorderStatus: "listening",
+      flowState: "edit_instruction",
+      speaking: false,
+      remainingSec: 0,
+    });
+    expect(editPill.label).toBe("Edit Mode");
+    expect(editPill.shortLabel).toBe("Edit");
+    expect(editPill.tone).toBe("active");
+
+    const confirmSend = getMicStatusPill({
+      recorderStatus: "listening",
+      flowState: "confirm_send",
+      speaking: false,
+      remainingSec: 9,
+    });
+    expect(confirmSend.label).toBe("Confirm Send (9s)");
+    expect(confirmSend.shortLabel).toBe("Send (9s)");
+    expect(confirmSend.tone).toBe("caution");
+
+    const confirmStop = getMicStatusPill({
+      recorderStatus: "listening",
+      flowState: "confirm_stop",
+      speaking: false,
+      remainingSec: 10,
+    });
+    expect(confirmStop.label).toBe("Confirm Stop (10s)");
+    expect(confirmStop.shortLabel).toBe("Stop (10s)");
+    expect(confirmStop.tone).toBe("danger");
+
+    const speakingPill = getMicStatusPill({
+      recorderStatus: "paused",
+      flowState: "normal",
+      speaking: true,
+      remainingSec: 0,
+    });
+    expect(speakingPill.label).toBe("Speaking");
+    expect(speakingPill.tone).toBe("active");
+
+    const pausedPill = getMicStatusPill({
+      recorderStatus: "paused",
+      flowState: "normal",
+      speaking: false,
+      remainingSec: 0,
+    });
+    expect(pausedPill.label).toBe("Paused");
+    expect(pausedPill.tone).toBe("muted");
+
+    const plannerPill = getMicStatusPill({
+      recorderStatus: "listening",
+      flowState: "select_planner_model",
+      speaking: false,
+      remainingSec: 8,
+    });
+    expect(plannerPill.label).toBe("Pick Planner (8s)");
+    expect(plannerPill.shortLabel).toBe("Pick (8s)");
+    expect(plannerPill.tone).toBe("caution");
+
+    const micOffPill = getMicStatusPill({
+      recorderStatus: "idle",
+      flowState: "normal",
+      speaking: false,
+      remainingSec: 0,
+    });
+    expect(micOffPill.label).toBe("Mic Off");
+    expect(micOffPill.tone).toBe("muted");
   });
 });
 

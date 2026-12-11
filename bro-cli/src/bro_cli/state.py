@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ USAGE_LOG_FILE_NAME = "usage-log.jsonl"
 USAGE_PREVIEW_MAX_LEN = 100
 RUNTIME_FILE_NAME = "runtime.json"
 CONTEXT_MAP_FILE_NAME = "context-map.json"
+DEFAULT_SESSION_RETENTION_HOURS = 24.0
+MAX_SESSION_RETENTION_HOURS = 8760.0
 DEFAULT_CONFIG: dict[str, Any] = {"version": 1, "default_port": 8765}
 
 
@@ -98,6 +101,78 @@ def load_sessions(project_root: Path) -> list[dict[str, Any]]:
     data = json.loads(sessions_path.read_text(encoding="utf-8"))
     projects = data.get("projects", {})
     return list(projects.get(str(project_root.resolve()), []))
+
+
+def _parse_session_timestamp(record: dict[str, Any]) -> datetime | None:
+    """Parse updated_at (falling back to created_at) as UTC, logging malformed values."""
+    raw = record.get("updated_at") or record.get("created_at")
+    if not isinstance(raw, str) or not raw.strip():
+        logger.warning(
+            "Skipping expiry check for session with missing timestamp: %r",
+            record.get("conversation_id"),
+        )
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip())
+    except ValueError as exc:
+        logger.warning(
+            "Skipping expiry check for session with invalid timestamp (%s): %r",
+            exc,
+            record.get("conversation_id"),
+        )
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    """Write JSON atomically via a sibling temp file to prevent partial writes."""
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def prune_expired_sessions(
+    project_root: Path,
+    max_age_hours: float = DEFAULT_SESSION_RETENTION_HOURS,
+    *,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Delete expired sessions for project_root from sessions.json and return remaining records."""
+    if not math.isfinite(max_age_hours) or max_age_hours < 0:
+        raise ValueError("max_age_hours must be a finite non-negative number")
+    sessions_path = global_state_dir() / SESSIONS_FILE_NAME
+    if not sessions_path.exists():
+        return []
+
+    data = json.loads(sessions_path.read_text(encoding="utf-8"))
+    projects = data.get("projects")
+    if not isinstance(projects, dict):
+        return []
+
+    key = str(project_root.resolve())
+    records = list(projects.get(key, []))
+    if max_age_hours == 0 or not records:
+        return records
+
+    reference = now if now is not None else datetime.now(timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    cutoff = reference - timedelta(hours=max_age_hours)
+
+    kept: list[dict[str, Any]] = []
+    for record in records:
+        ts = _parse_session_timestamp(record) if isinstance(record, dict) else None
+        if ts is None or ts >= cutoff:
+            kept.append(record)
+
+    if len(kept) != len(records):
+        projects[key] = kept
+        _write_json_atomic(sessions_path, data)
+    return kept
 
 
 def upsert_session(

@@ -10,13 +10,20 @@ export type InlineSpan =
 export type CalloutVariant = "quote" | "note" | "tip" | "important" | "warning" | "caution";
 
 export type PlanBlock =
-  | { type: "heading"; level: 1 | 2 | 3 | 4; spans: InlineSpan[]; plainText: string }
+  | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; spans: InlineSpan[]; plainText: string }
   | { type: "paragraph"; spans: InlineSpan[] }
   | { type: "bullet_list"; items: Array<{ spans: InlineSpan[]; checked?: boolean }> }
   | { type: "numbered_list"; items: Array<{ number: number; spans: InlineSpan[] }> }
+  | { type: "table"; headers: InlineSpan[][]; rows: InlineSpan[][][] }
   | { type: "code_block"; language: string; code: string }
   | { type: "callout"; variant: CalloutVariant; spans: InlineSpan[] }
   | { type: "divider" };
+
+export interface AgentToolActivity {
+  cleanMarkdown: string;
+  tools: string[];
+  summaryLine: string | null;
+}
 
 export interface PlanPreview {
   title: string;
@@ -34,13 +41,47 @@ export interface PlanReaderState {
 
 const FILE_EXT_RE = /\.(?:ts|tsx|js|mjs|py|json|md|yml|yaml|ps1|sh|css|html)$/i;
 const INLINE_TOKEN_RE =
-  /`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\[([^\]]+)\]\(([^)]+)\)|\*([^*]+)\*/g;
-const HEADING_RE = /^(#{1,4})\s+(.+)$/;
+  /`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\[([^\]]+)\]\(([^)]+)\)|(file:\/\/\/[^\s)\]>]+)|\*([^*]+)\*/g;
+const HEADING_RE = /^(#{1,6})\s+(.+)$/;
 const DIVIDER_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 const CHECKBOX_RE = /^[-*+]\s+\[([ xX])\]\s+(.+)$/;
 const BULLET_RE = /^[-*+]\s+(.+)$/;
 const NUMBERED_RE = /^(\d+)\.\s+(.+)$/;
 const CALLOUT_TAG_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i;
+const TABLE_SEP_CELL_RE = /^:?-{2,}:?$/;
+const TOOL_LINE_RE = /[ \t]*\[tool\][ \t]+([^\r\n]+?)[ \t]*(?:\r?\n|$)/g;
+
+const TOOL_ACTION_LABELS: Record<string, string> = {
+  read_file: "reading files",
+  view_file: "reading files",
+  view_file_outline: "reading files",
+  view_code_item: "reading files",
+  edit_file: "editing files",
+  write_file: "editing files",
+  write_to_file: "editing files",
+  replace_file_content: "editing files",
+  multi_replace_file_content: "editing files",
+  run_command: "running commands",
+  command_status: "running commands",
+  grep_search: "searching files",
+  find_by_name: "searching files",
+  list_dir: "listing directories",
+  search_web: "searching the web",
+  read_url_content: "reading web pages",
+};
+
+function extractFileUriBasename(uri: string): string {
+  const withoutFragment = uri.split(/[?#]/, 1)[0];
+  const parts = withoutFragment.split(/[\\/]/).filter(Boolean);
+  const tail = parts[parts.length - 1] || uri;
+  return tail.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
+function cleanLinkLabel(rawLabel: string): string {
+  return rawLabel.replace(/^\*\*([^*]+)\*\*$|^__([^_]+)__$|^`([^`]+)`$|^\*([^*]+)\*$/, "$1$2$3$4");
+}
 
 export function isLikelyFilePath(token: string): boolean {
   const trimmed = token.trim();
@@ -65,9 +106,11 @@ export function parseInlineSpans(text: string): InlineSpan[] {
     } else if (match[2] !== undefined || match[3] !== undefined) {
       spans.push({ type: "bold", text: match[2] ?? match[3] });
     } else if (match[4] !== undefined && match[5] !== undefined) {
-      spans.push({ type: "link", label: match[4], url: match[5] });
+      spans.push({ type: "link", label: cleanLinkLabel(match[4]), url: match[5] });
     } else if (match[6] !== undefined) {
-      spans.push({ type: "italic", text: match[6] });
+      spans.push({ type: "text", text: extractFileUriBasename(match[6]) });
+    } else if (match[7] !== undefined) {
+      spans.push({ type: "italic", text: match[7] });
     }
     lastIndex = INLINE_TOKEN_RE.lastIndex;
     match = INLINE_TOKEN_RE.exec(text);
@@ -85,7 +128,56 @@ export function stripInlineMarkdown(text: string): string {
     .join("");
 }
 
-function isBlockStart(trimmed: string): boolean {
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim();
+  const stripped = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+  return stripped.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  if (!line.includes("|") && !/^:?-{2,}:?$/.test(line.trim())) {
+    return false;
+  }
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((cell) => TABLE_SEP_CELL_RE.test(cell));
+}
+
+function isTableStart(lines: readonly string[], start: number): boolean {
+  if (start + 1 >= lines.length) {
+    return false;
+  }
+  const header = lines[start].trim();
+  const separator = lines[start + 1].trim();
+  if (!header.includes("|") || !isTableSeparatorLine(separator)) {
+    return false;
+  }
+  return splitTableRow(header).length > 0;
+}
+
+function parseTableBlock(
+  lines: readonly string[],
+  start: number,
+): { block: PlanBlock; next: number } {
+  const headers = splitTableRow(lines[start]).map((cell) => parseInlineSpans(cell));
+  const rows: InlineSpan[][][] = [];
+  let idx = start + 2;
+  while (idx < lines.length) {
+    const trimmed = lines[idx].trim();
+    if (!trimmed || !trimmed.includes("|")) {
+      break;
+    }
+    const rawCells = splitTableRow(trimmed);
+    const normalized: InlineSpan[][] = headers.map((_, colIdx) =>
+      parseInlineSpans(rawCells[colIdx] ?? ""),
+    );
+    rows.push(normalized);
+    idx += 1;
+  }
+  return { block: { type: "table", headers, rows }, next: idx };
+}
+
+function isBlockStart(lines: readonly string[], idx: number): boolean {
+  const trimmed = lines[idx].trim();
   return (
     trimmed.startsWith("```") ||
     HEADING_RE.test(trimmed) ||
@@ -93,7 +185,8 @@ function isBlockStart(trimmed: string): boolean {
     trimmed.startsWith(">") ||
     CHECKBOX_RE.test(trimmed) ||
     BULLET_RE.test(trimmed) ||
-    NUMBERED_RE.test(trimmed)
+    NUMBERED_RE.test(trimmed) ||
+    isTableStart(lines, idx)
   );
 }
 
@@ -200,7 +293,7 @@ export function parsePlanMarkdown(markdown: string): PlanBlock[] {
     }
     const heading = trimmed.match(HEADING_RE);
     if (heading) {
-      const level = heading[1].length as 1 | 2 | 3 | 4;
+      const level = heading[1].length as 1 | 2 | 3 | 4 | 5 | 6;
       blocks.push({
         type: "heading",
         level,
@@ -233,12 +326,18 @@ export function parsePlanMarkdown(markdown: string): PlanBlock[] {
       idx = res.next;
       continue;
     }
+    if (isTableStart(lines, idx)) {
+      const res = parseTableBlock(lines, idx);
+      blocks.push(res.block);
+      idx = res.next;
+      continue;
+    }
 
     const paraLines: string[] = [trimmed];
     idx += 1;
     while (idx < lines.length) {
       const nextTrimmed = lines[idx].trim();
-      if (!nextTrimmed || isBlockStart(nextTrimmed)) {
+      if (!nextTrimmed || isBlockStart(lines, idx)) {
         break;
       }
       paraLines.push(nextTrimmed);
@@ -274,14 +373,10 @@ function collectFileChips(blocks: readonly PlanBlock[], limit = 4): string[] {
     if (block.type === "heading" || block.type === "paragraph" || block.type === "callout") {
       if (visitSpans(block.spans)) break;
     } else if (block.type === "bullet_list" || block.type === "numbered_list") {
-      let full = false;
-      for (const item of block.items) {
-        if (visitSpans(item.spans)) {
-          full = true;
-          break;
-        }
-      }
-      if (full) break;
+      if (block.items.some((item) => visitSpans(item.spans))) break;
+    } else if (block.type === "table") {
+      const headerHit = block.headers.some((cell) => visitSpans(cell));
+      if (headerHit || block.rows.some((row) => row.some((cell) => visitSpans(cell)))) break;
     }
   }
   return chips;
@@ -364,4 +459,68 @@ export function applyDoneToFeedEntries<
       ...(hasPlan ? { planDocument: msg.plan_document } : {}),
     };
   });
+}
+
+export function humanizeToolName(toolName: string): string {
+  const key = toolName.trim().toLowerCase();
+  if (TOOL_ACTION_LABELS[key]) {
+    return TOOL_ACTION_LABELS[key];
+  }
+  return key.replace(/[_-]+/g, " ").trim() || "running tools";
+}
+
+function joinNaturalActions(actions: readonly string[]): string {
+  if (actions.length === 1) {
+    return actions[0];
+  }
+  if (actions.length === 2) {
+    return `${actions[0]} and ${actions[1]}`;
+  }
+  return `${actions.slice(0, -1).join(", ")}, and ${actions[actions.length - 1]}`;
+}
+
+export function formatToolSummaryLine(tools: readonly string[]): string | null {
+  if (tools.length === 0) {
+    return null;
+  }
+  const uniqueActions: string[] = [];
+  for (const tool of tools) {
+    const label = humanizeToolName(tool);
+    if (!uniqueActions.includes(label)) {
+      uniqueActions.push(label);
+    }
+  }
+  const suffix = tools.length === 1 ? "in 1 step." : `(${tools.length} calls).`;
+  const full = `Using tools for ${joinNaturalActions(uniqueActions)} ${suffix}`;
+  if (full.split(/\s+/).length <= 18) {
+    return full;
+  }
+  const compact = `Using tools for ${uniqueActions.slice(0, 2).join(", ")} and more ${suffix}`;
+  return compact;
+}
+
+export function extractAgentToolActivity(rawText: string): AgentToolActivity {
+  const tools: string[] = [];
+  TOOL_LINE_RE.lastIndex = 0;
+  const cleaned = rawText.replace(
+    TOOL_LINE_RE,
+    (full: string, toolName: string, offset: number, source: string) => {
+      const trimmedName = toolName.trim();
+      if (trimmedName) {
+        tools.push(trimmedName);
+      }
+      const prevChar = offset > 0 ? source[offset - 1] : "";
+      const nextChar = source[offset + full.length] ?? "";
+      if (prevChar && prevChar !== "\n" && prevChar !== "\r" && nextChar && nextChar !== "\n" && nextChar !== "\r") {
+        return "\n";
+      }
+      return "";
+    },
+  );
+  const cleanMarkdown = cleaned.replace(/\n{3,}/g, "\n\n").trim();
+  return {
+    cleanMarkdown,
+    tools,
+    summaryLine: formatToolSummaryLine(tools),
+  };
 }

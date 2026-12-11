@@ -1,6 +1,24 @@
 import type { SessionRecord } from "../types/protocol";
 
+export const DEFAULT_CONVERSATION_RETENTION_HOURS = 24;
 const MAX_LABEL_LEN = 48;
+const MS_PER_HOUR = 3_600_000;
+
+export function filterActiveSessions(
+  sessions: readonly SessionRecord[],
+  retentionHours: number = DEFAULT_CONVERSATION_RETENTION_HOURS,
+  nowMs: number = Date.now(),
+): SessionRecord[] {
+  if (!Number.isFinite(retentionHours) || retentionHours <= 0) {
+    return [...sessions];
+  }
+  const cutoffMs = nowMs - retentionHours * MS_PER_HOUR;
+  return sessions.filter((session) => {
+    const rawTs = session.updated_at || session.created_at;
+    const tsMs = Date.parse(rawTs);
+    return Number.isNaN(tsMs) || tsMs >= cutoffMs;
+  });
+}
 
 export function sortSessionsNewestFirst(
   sessions: readonly SessionRecord[],

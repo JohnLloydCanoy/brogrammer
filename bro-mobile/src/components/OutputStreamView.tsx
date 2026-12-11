@@ -1,106 +1,424 @@
-import { useRef, type ComponentRef } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
-import type { FeedEntry } from "../hooks/useBrogrammerSession";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import {
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import type { FeedEntry, OutputSegment } from "../hooks/useBrogrammerSession";
+import {
+  canRetryEntry,
+  formatEmptyFeedGreeting,
+  formatThinkingElapsed,
+  isNearBottom,
+  shouldShowExitCode,
+} from "../services/feedHelpers";
+import { extractAgentToolActivity, parsePlanMarkdown } from "../services/planMarkdown";
+import type { CommandMode } from "../types/protocol";
+import { MarkdownBlocks } from "./MarkdownBlocks";
 import { PlanCard } from "./PlanCard";
 
 interface OutputStreamViewProps {
   entries: readonly FeedEntry[];
+  displayName?: string;
+  taskRunning?: boolean;
+  isVoiceMenuActive?: boolean;
+  speakingEntryId?: string | null;
+  onReadAloud?: (entry: FeedEntry) => void;
+  onStopReadAloud?: () => void;
+  onReusePrompt?: (text: string, mode: CommandMode) => void;
+  onRetryEntry?: (entry: FeedEntry) => void;
   renderEditCard?: (entry: FeedEntry) => React.ReactNode;
 }
 
-export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewProps) {
+function ThinkingIndicator() {
+  const startedAtRef = useRef(Date.now());
+  const [nowMs, setNowMs] = useState(startedAtRef.current);
+  const pulseAnim = useRef(new Animated.Value(0.4)).current;
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 0.35, duration: 700, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => {
+      clearInterval(timer);
+      loop.stop();
+    };
+  }, [pulseAnim]);
+
+  return (
+    <View style={styles.thinkingRow}>
+      <Animated.View style={[styles.thinkingDot, { opacity: pulseAnim }]} />
+      <Text style={styles.thinkingText}>{formatThinkingElapsed(startedAtRef.current, nowMs)}</Text>
+    </View>
+  );
+}
+
+function ToolActivityPill({
+  summaryLine,
+  tools,
+}: {
+  summaryLine: string;
+  tools: readonly string[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View style={styles.toolWrapper}>
+      <Pressable
+        style={styles.toolPill}
+        onPress={() => setExpanded((prev) => !prev)}
+        accessibilityRole="button"
+      >
+        <Ionicons name="construct-outline" size={13} color="#7DD3FC" />
+        <Text style={styles.toolPillText} numberOfLines={1} ellipsizeMode="tail">
+          {summaryLine}
+        </Text>
+        <Ionicons
+          name={expanded ? "chevron-up" : "chevron-down"}
+          size={13}
+          color="#64748B"
+        />
+      </Pressable>
+      {expanded ? (
+        <View style={styles.toolListBox}>
+          <Text selectable style={styles.toolListText}>
+            {tools.join(" · ")}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function SystemMenuCard({
+  entry,
+  autoExpand,
+}: {
+  entry: FeedEntry;
+  autoExpand: boolean;
+}) {
+  const [open, setOpen] = useState(autoExpand);
+  const body = useMemo(
+    () => entry.segments.map((seg) => seg.data).join("\n").trim(),
+    [entry.segments],
+  );
+
+  useEffect(() => {
+    setOpen(autoExpand);
+  }, [autoExpand]);
+
+  return (
+    <View style={styles.systemWrap}>
+      <Pressable
+        style={styles.systemDropdown}
+        onPress={() => setOpen((prev) => !prev)}
+        accessibilityRole="button"
+      >
+        <View style={styles.systemHeaderRow}>
+          <Ionicons name="options-outline" size={14} color="#38BDF8" />
+          <Text style={styles.systemTitle} numberOfLines={1}>
+            {entry.commandText}
+          </Text>
+          <Ionicons name={open ? "chevron-up" : "chevron-down"} size={14} color="#94A3B8" />
+        </View>
+        {open && body ? (
+          <Text selectable style={styles.systemBody}>
+            {body}
+          </Text>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+function AgentReplyBody({ segments }: { segments: readonly OutputSegment[] }) {
+  const agentText = useMemo(
+    () =>
+      segments
+        .filter((seg) => seg.stream !== "stderr")
+        .map((seg) => seg.data)
+        .join(""),
+    [segments],
+  );
+  const stderrText = useMemo(
+    () =>
+      segments
+        .filter((seg) => seg.stream === "stderr")
+        .map((seg) => seg.data)
+        .join("")
+        .trim(),
+    [segments],
+  );
+  const toolActivity = useMemo(() => extractAgentToolActivity(agentText), [agentText]);
+  const blocks = useMemo(
+    () => (toolActivity.cleanMarkdown ? parsePlanMarkdown(toolActivity.cleanMarkdown) : []),
+    [toolActivity.cleanMarkdown],
+  );
+
+  return (
+    <View style={styles.replyArea}>
+      {toolActivity.summaryLine ? (
+        <ToolActivityPill
+          summaryLine={toolActivity.summaryLine}
+          tools={toolActivity.tools}
+        />
+      ) : null}
+      {blocks.length > 0 ? <MarkdownBlocks blocks={blocks} /> : null}
+      {stderrText ? (
+        <Text selectable style={styles.stderrText}>
+          {stderrText}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function ShellReplyBody({ segments }: { segments: readonly OutputSegment[] }) {
+  if (segments.length === 0) {
+    return null;
+  }
+  return (
+    <View style={styles.shellBox}>
+      {segments.map((seg, idx) => (
+        <Text
+          key={`${seg.stream}-${idx}`}
+          selectable
+          style={[
+            styles.mono,
+            seg.stream === "stderr" ? styles.stderrText : styles.stdoutText,
+          ]}
+        >
+          {seg.data}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+function FeedTurnItem({
+  entry,
+  taskRunning,
+  isSpeakingThis,
+  onReadAloud,
+  onStopReadAloud,
+  onReusePrompt,
+  onRetryEntry,
+  renderEditCard,
+}: {
+  entry: FeedEntry;
+  taskRunning: boolean;
+  isSpeakingThis: boolean;
+  onReadAloud?: (entry: FeedEntry) => void;
+  onStopReadAloud?: () => void;
+  onReusePrompt?: (text: string, mode: CommandMode) => void;
+  onRetryEntry?: (entry: FeedEntry) => void;
+  renderEditCard?: (entry: FeedEntry) => React.ReactNode;
+}) {
+  const showRetry = canRetryEntry(entry, taskRunning);
+
+  return (
+    <View style={styles.turnGroup}>
+      <View style={styles.userRow}>
+        <View style={styles.userBubble}>
+          {entry.mode === "shell" ? <Text style={styles.shellTag}>SHELL</Text> : null}
+          <Text selectable style={styles.userText}>
+            {entry.commandText}
+          </Text>
+        </View>
+        {onReusePrompt || (showRetry && onRetryEntry) ? (
+          <View style={styles.userActions}>
+            {onReusePrompt ? (
+              <Pressable
+                style={styles.microBtn}
+                onPress={() => onReusePrompt(entry.commandText, entry.mode)}
+              >
+                <Ionicons name="create-outline" size={12} color="#94A3B8" />
+                <Text style={styles.microBtnText}>Reuse</Text>
+              </Pressable>
+            ) : null}
+            {showRetry && onRetryEntry ? (
+              <Pressable style={styles.microBtn} onPress={() => onRetryEntry(entry)}>
+                <Ionicons name="refresh-outline" size={12} color="#38BDF8" />
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+
+      <View style={styles.assistantSection}>
+        {entry.mode === "agent" ? (
+          <AgentReplyBody segments={entry.segments} />
+        ) : (
+          <ShellReplyBody segments={entry.segments} />
+        )}
+
+        {entry.running ? <ThinkingIndicator /> : null}
+        {entry.planDocument ? <PlanCard markdown={entry.planDocument} /> : null}
+        {entry.editSummary && renderEditCard ? renderEditCard(entry) : null}
+
+        {entry.error ? (
+          <Text selectable style={styles.errorLine}>
+            Error: {entry.error}
+          </Text>
+        ) : shouldShowExitCode(entry) ? (
+          <Text
+            style={[
+              styles.exitLine,
+              entry.exitCode === 0 ? styles.exitOk : styles.exitFail,
+            ]}
+          >
+            Exited with code {entry.exitCode}
+          </Text>
+        ) : null}
+
+        {!entry.running && onReadAloud ? (
+          <View style={styles.replyActions}>
+            <Pressable
+              style={styles.microBtn}
+              onPress={() => (isSpeakingThis ? onStopReadAloud?.() : onReadAloud(entry))}
+            >
+              <Ionicons
+                name={isSpeakingThis ? "stop-circle-outline" : "volume-high-outline"}
+                size={14}
+                color={isSpeakingThis ? "#38BDF8" : "#94A3B8"}
+              />
+              <Text style={isSpeakingThis ? styles.retryBtnText : styles.microBtnText}>
+                {isSpeakingThis ? "Stop" : "Read Aloud"}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+export function OutputStreamView({
+  entries,
+  displayName,
+  taskRunning = false,
+  isVoiceMenuActive = false,
+  speakingEntryId = null,
+  onReadAloud,
+  onStopReadAloud,
+  onReusePrompt,
+  onRetryEntry,
+  renderEditCard,
+}: OutputStreamViewProps) {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const stickToBottomRef = useRef(true);
+  const [showJumpBtn, setShowJumpBtn] = useState(false);
+
+  let latestSystemTaskId: string | null = null;
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    if (entries[i].localSystem) {
+      latestSystemTaskId = entries[i].taskId;
+      break;
+    }
+  }
+
+  function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    const near = isNearBottom({
+      contentOffsetY: contentOffset.y,
+      layoutHeight: layoutMeasurement.height,
+      contentHeight: contentSize.height,
+    });
+    stickToBottomRef.current = near;
+    setShowJumpBtn(!near);
+  }
+
+  function handleJumpToBottom() {
+    stickToBottomRef.current = true;
+    setShowJumpBtn(false);
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }
 
   if (entries.length === 0) {
     return (
       <View style={styles.empty}>
-        <Text style={styles.emptyTitle}>Ready for voice or text</Text>
-        <Text style={styles.emptySub}>
-          Speak hands-free and say &quot;Send it&quot;, or type a command below.
-        </Text>
+        <Text style={styles.emptyTitle}>{formatEmptyFeedGreeting(displayName)}</Text>
+        <Text style={styles.emptySub}>Speak hands-free or type a request below.</Text>
       </View>
     );
   }
 
   return (
-    <ScrollView
-      ref={scrollRef}
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-    >
-      {entries.map((entry) => (
-        <View key={entry.taskId} style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Text
-              style={[
-                styles.modeBadge,
-                entry.localSystem
-                  ? styles.localBadge
-                  : entry.mode === "agent"
-                    ? styles.agentBadge
-                    : styles.shellBadge,
-              ]}
-            >
-              {entry.localSystem ? "MODEL" : entry.mode.toUpperCase()}
-            </Text>
-            <Text style={styles.commandText}>{entry.commandText}</Text>
-          </View>
+    <View style={styles.feedContainer}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        scrollEventThrottle={100}
+        onScroll={handleScroll}
+        onContentSizeChange={() => {
+          if (stickToBottomRef.current) {
+            scrollRef.current?.scrollToEnd({ animated: true });
+          }
+        }}
+      >
+        {entries.map((entry) =>
+          entry.localSystem ? (
+            <SystemMenuCard
+              key={entry.taskId}
+              entry={entry}
+              autoExpand={isVoiceMenuActive && entry.taskId === latestSystemTaskId}
+            />
+          ) : (
+            <FeedTurnItem
+              key={entry.taskId}
+              entry={entry}
+              taskRunning={taskRunning}
+              isSpeakingThis={speakingEntryId === entry.taskId}
+              onReadAloud={onReadAloud}
+              onStopReadAloud={onStopReadAloud}
+              onReusePrompt={onReusePrompt}
+              onRetryEntry={onRetryEntry}
+              renderEditCard={renderEditCard}
+            />
+          ),
+        )}
+      </ScrollView>
 
-          {entry.segments.length > 0 ? (
-            <View style={styles.outputBox}>
-              {entry.segments.map((seg, idx) => (
-                <Text
-                  key={`${entry.taskId}-${idx}`}
-                  style={[
-                    styles.mono,
-                    seg.stream === "stderr"
-                      ? styles.stderrText
-                      : seg.stream === "agent"
-                        ? styles.agentText
-                        : styles.stdoutText,
-                  ]}
-                >
-                  {seg.data}
-                </Text>
-              ))}
-            </View>
-          ) : entry.running ? (
-            <Text style={styles.runningHint}>Running...</Text>
-          ) : null}
-
-          {entry.planDocument ? <PlanCard markdown={entry.planDocument} /> : null}
-
-          {entry.editSummary && renderEditCard ? renderEditCard(entry) : null}
-
-          {entry.localSystem ? null : entry.error ? (
-            <Text style={styles.errorLine}>Error: {entry.error}</Text>
-          ) : entry.exitCode !== undefined ? (
-            <Text
-              style={[
-                styles.exitLine,
-                entry.exitCode === 0 ? styles.exitOk : styles.exitFail,
-              ]}
-            >
-              Exited with code {entry.exitCode}
-            </Text>
-          ) : null}
-        </View>
-      ))}
-    </ScrollView>
+      {showJumpBtn ? (
+        <Pressable
+          style={styles.jumpBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Jump to bottom"
+          onPress={handleJumpToBottom}
+        >
+          <Ionicons name="arrow-down" size={18} color="#F8FAFC" />
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: {
+  feedContainer: {
     flex: 1,
     backgroundColor: "#0B0F17",
   },
+  scroll: {
+    flex: 1,
+  },
   content: {
-    padding: 12,
-    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 18,
   },
   empty: {
     flex: 1,
@@ -108,61 +426,101 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 28,
-    gap: 6,
+    gap: 8,
   },
   emptyTitle: {
-    color: "#E2E8F0",
-    fontSize: 17,
+    color: "#F1F5F9",
+    fontSize: 22,
     fontWeight: "600",
+    textAlign: "center",
   },
   emptySub: {
     color: "#64748B",
     fontSize: 13,
     textAlign: "center",
   },
-  card: {
-    backgroundColor: "#111827",
-    borderColor: "#1E293B",
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    gap: 8,
+  turnGroup: {
+    gap: 10,
   },
-  cardHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
+  userRow: {
+    alignItems: "flex-end",
+    gap: 4,
   },
-  modeBadge: {
+  userBubble: {
+    maxWidth: "85%",
+    backgroundColor: "#1E293B",
+    borderRadius: 18,
+    borderBottomRightRadius: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  shellTag: {
+    color: "#93C5FD",
     fontSize: 10,
     fontWeight: "700",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    overflow: "hidden",
+    letterSpacing: 0.5,
   },
-  shellBadge: {
-    backgroundColor: "#1E293B",
-    color: "#93C5FD",
-  },
-  agentBadge: {
-    backgroundColor: "#1E1B4B",
-    color: "#C4B5FD",
-  },
-  localBadge: {
-    backgroundColor: "#082F49",
-    color: "#38BDF8",
-  },
-  commandText: {
-    flex: 1,
+  userText: {
     color: "#F8FAFC",
-    fontSize: 14,
-    fontWeight: "600",
+    fontSize: 15,
+    lineHeight: 21,
   },
-  outputBox: {
+  userActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 4,
+  },
+  assistantSection: {
+    gap: 8,
+    paddingRight: 4,
+  },
+  replyArea: {
+    gap: 8,
+  },
+  toolWrapper: {
+    gap: 6,
+  },
+  toolPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: "#0F172A",
+    borderColor: "#1E293B",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    gap: 6,
+    maxWidth: "100%",
+  },
+  toolPillText: {
+    color: "#94A3B8",
+    fontSize: 12,
+    flexShrink: 1,
+  },
+  toolListBox: {
+    backgroundColor: "#0F172A",
+    borderColor: "#1E293B",
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  toolListText: {
+    color: "#7DD3FC",
+    fontFamily: "monospace",
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  shellBox: {
     backgroundColor: "#060911",
-    borderRadius: 6,
-    padding: 8,
+    borderColor: "#1E293B",
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 10,
+    gap: 4,
   },
   mono: {
     fontFamily: "monospace",
@@ -174,18 +532,30 @@ const styles = StyleSheet.create({
   },
   stderrText: {
     color: "#FCA5A5",
-  },
-  agentText: {
-    color: "#A5F3FC",
-  },
-  runningHint: {
-    color: "#64748B",
+    fontFamily: "monospace",
     fontSize: 12,
+    lineHeight: 18,
+  },
+  thinkingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  thinkingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#38BDF8",
+  },
+  thinkingText: {
+    color: "#94A3B8",
+    fontSize: 13,
     fontStyle: "italic",
   },
   errorLine: {
     color: "#FDA4AF",
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "500",
   },
   exitLine: {
@@ -197,5 +567,72 @@ const styles = StyleSheet.create({
   },
   exitFail: {
     color: "#FB7185",
+  },
+  replyActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingTop: 2,
+  },
+  microBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 3,
+    paddingHorizontal: 4,
+  },
+  microBtnText: {
+    color: "#94A3B8",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  retryBtnText: {
+    color: "#38BDF8",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  systemWrap: {
+    alignItems: "center",
+  },
+  systemDropdown: {
+    width: "92%",
+    backgroundColor: "#0F172A",
+    borderColor: "#1E293B",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  systemHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  systemTitle: {
+    flex: 1,
+    color: "#CBD5E1",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  systemBody: {
+    color: "#94A3B8",
+    fontFamily: "monospace",
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  jumpBtn: {
+    position: "absolute",
+    right: 16,
+    bottom: 14,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#1E293B",
+    borderColor: "#334155",
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 4,
   },
 });

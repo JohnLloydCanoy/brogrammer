@@ -6,14 +6,18 @@ jest.mock("expo-secure-store", () => ({
 
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_CONVERSATION_RETENTION_HOURS,
   DEFAULT_GEMINI_FALLBACK_MODEL_ID,
   DEFAULT_GEMINI_MODEL_ID,
   GEMINI_API_KEY_STORAGE_KEY,
   GEMINI_BACKUP_API_KEY_STORAGE_KEY,
+  MAX_CONVERSATION_RETENTION_HOURS,
   clearGeminiApiKey,
   clearGeminiBackupApiKey,
   hasConfiguredGeminiKey,
   loadSettings,
+  normalizeRetentionHours,
+  parseRetentionHoursInput,
   saveSettings,
   testGeminiApiKey,
 } from "../services/settings";
@@ -69,6 +73,7 @@ describe("settings storage and isolation", () => {
       autoListen: false,
       spokenReadback: true,
       autoReviseBeforeSend: false,
+      conversationRetentionHours: 24,
     });
     expect(await loadSettings(store)).toEqual(saved);
     expect(data.get(GEMINI_API_KEY_STORAGE_KEY)).toBe("AIzaTestKey123");
@@ -102,6 +107,7 @@ describe("settings storage and isolation", () => {
       autoListen: false,
       spokenReadback: true,
       autoReviseBeforeSend: true,
+      conversationRetentionHours: 24,
     });
   });
 
@@ -136,6 +142,7 @@ describe("settings storage and isolation", () => {
       autoListen: false,
       spokenReadback: false,
       autoReviseBeforeSend: true,
+      conversationRetentionHours: 24,
     });
     expect(hasConfiguredGeminiKey(await loadSettings(store))).toBe(true);
 
@@ -155,6 +162,7 @@ describe("settings storage and isolation", () => {
       autoListen: true,
       spokenReadback: false,
       autoReviseBeforeSend: false,
+      conversationRetentionHours: 48,
     };
 
     await savePairing(qr, store);
@@ -163,6 +171,35 @@ describe("settings storage and isolation", () => {
 
     expect(await loadPairing(store)).toBeNull();
     expect(await loadSettings(store)).toEqual(userSettings);
+  });
+
+  it("normalizes, saves, and loads conversationRetentionHours with 24h default and 0=off", async () => {
+    expect(DEFAULT_CONVERSATION_RETENTION_HOURS).toBe(24);
+    expect(normalizeRetentionHours(0)).toBe(0);
+    expect(normalizeRetentionHours(0.4)).toBe(1);
+    expect(normalizeRetentionHours(2.6)).toBe(3);
+    expect(normalizeRetentionHours(99_999)).toBe(MAX_CONVERSATION_RETENTION_HOURS);
+    expect(normalizeRetentionHours(-5)).toBe(24);
+    expect(normalizeRetentionHours(Number.NaN)).toBe(24);
+    expect(normalizeRetentionHours(Number.POSITIVE_INFINITY)).toBe(24);
+
+    const { store } = createMemoryStore();
+    const savedZero = await saveSettings({ conversationRetentionHours: 0 }, store);
+    expect(savedZero.conversationRetentionHours).toBe(0);
+    expect((await loadSettings(store)).conversationRetentionHours).toBe(0);
+
+    const savedCustom = await saveSettings({ conversationRetentionHours: 72 }, store);
+    expect(savedCustom.conversationRetentionHours).toBe(72);
+    expect((await loadSettings(store)).conversationRetentionHours).toBe(72);
+
+    expect(parseRetentionHoursInput("0")).toEqual({ ok: true, hours: 0 });
+    expect(parseRetentionHoursInput(" 24 ")).toEqual({ ok: true, hours: 24 });
+    expect(parseRetentionHoursInput("72")).toEqual({ ok: true, hours: 72 });
+    expect(parseRetentionHoursInput("").ok).toBe(false);
+    expect(parseRetentionHoursInput("-5").ok).toBe(false);
+    expect(parseRetentionHoursInput("1.5").ok).toBe(false);
+    expect(parseRetentionHoursInput("abc").ok).toBe(false);
+    expect(parseRetentionHoursInput("99999").ok).toBe(false);
   });
 });
 

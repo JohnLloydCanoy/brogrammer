@@ -214,7 +214,7 @@ describe("OfflineSttEngine", () => {
       .fn()
       .mockReturnValueOnce({
         promise: Promise.resolve({
-          result: "Agent mode, Shell mode, Plan mode, Clear draft, Edit, Send it, Stop.",
+          result: "Agent mode, Shell mode, Start a plan, Clear draft, Edit, Send it, Stop.",
         }),
       })
       .mockReturnValueOnce({
@@ -227,7 +227,7 @@ describe("OfflineSttEngine", () => {
         promise: Promise.resolve({ result: "also inspect tests" }),
       });
 
-    let activePrompt = "Agent mode, Shell mode, Plan mode, Clear draft, Edit, Send it, Stop.";
+    let activePrompt = "Agent mode, Shell mode, Start a plan, Clear draft, Edit, Send it, Stop.";
     const engine = new OfflineSttEngine({
       audioStream: fakeAudio,
       resolveModelPath: async () => "model.bin",
@@ -282,9 +282,9 @@ describe("OfflineSttEngine", () => {
     expect(transcribeDataMock.mock.calls[3]?.[1]).toEqual({ language: "en" });
 
     expect(isWhisperPromptEcho("Cancel. No.", "Yes, I want to send. Cancel. No.")).toBe(true);
-    expect(isWhisperPromptEcho("Agent mode, Shell mode, Plan mode", "Agent mode, Shell mode, Plan mode, Clear draft")).toBe(true);
-    expect(isWhisperPromptEcho("Send it.", "Agent mode, Shell mode, Plan mode, Clear draft, Edit, Send it, Stop.")).toBe(false);
-    expect(isWhisperPromptEcho("Agent mode", "Agent mode, Shell mode, Plan mode")).toBe(false);
+    expect(isWhisperPromptEcho("Agent mode, Shell mode, Start a plan", "Agent mode, Shell mode, Start a plan, Clear draft")).toBe(true);
+    expect(isWhisperPromptEcho("Send it.", "Agent mode, Shell mode, Start a plan, Clear draft, Edit, Send it, Stop.")).toBe(false);
+    expect(isWhisperPromptEcho("Agent mode", "Agent mode, Shell mode, Start a plan")).toBe(false);
     await engine.release();
   });
 });

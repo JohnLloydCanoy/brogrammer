@@ -14,7 +14,9 @@ import {
   MAX_POLISH_CONTEXT_FILES,
   REPLY_SUMMARY_SYSTEM_PROMPT,
   SHELL_POLISH_SYSTEM_PROMPT,
+  buildDirectReadAloudText,
   buildFallbackSpokenSummary,
+  buildReplyInputForGemini,
   polishDraftForSend,
   resetGeminiFailoverState,
   reviseDraftWithGemini,
@@ -323,6 +325,51 @@ describe("gemini CLI reply summarization and fallbacks", () => {
     expect(offline.source).toBe("fallback");
     expect(offline.reason).toBe("offline");
     expect(offline.text).toBe("3 passed in 0.42s.");
+  });
+
+  it("strips [tool] lines, keeps head+tail for Gemini input, reads first sentences in fallback, and builds direct Read Aloud text", () => {
+    const richEntry = makeEntry({
+      segments: [
+        {
+          stream: "agent",
+          data: [
+            "[tool] read_file",
+            "Updated the login handler to validate tokens.",
+            "[tool] edit_file",
+            "Added two unit tests for expiry.",
+            "Let me know if you want changes.",
+          ].join("\n"),
+        },
+      ],
+    });
+
+    const geminiInput = buildReplyInputForGemini(richEntry);
+    expect(geminiInput).not.toContain("[tool]");
+    expect(geminiInput).toContain("Updated the login handler to validate tokens.");
+
+    expect(buildFallbackSpokenSummary(richEntry)).toBe(
+      "Updated the login handler to validate tokens. Added two unit tests for expiry.",
+    );
+
+    expect(buildDirectReadAloudText(richEntry)).toBe(
+      "Updated the login handler to validate tokens. Added two unit tests for expiry. Let me know if you want changes.",
+    );
+
+    const longStart = "OPENING_CONTEXT ".repeat(30);
+    const longMiddle = "MIDDLE_FILLER ".repeat(300);
+    const longEnd = "FINAL_CONCLUSION.";
+    const longInput = buildReplyInputForGemini(
+      makeEntry({
+        segments: [{ stream: "agent", data: `${longStart}${longMiddle}${longEnd}` }],
+      }),
+    );
+    expect(longInput).toContain("OPENING_CONTEXT");
+    expect(longInput).toContain("FINAL_CONCLUSION.");
+
+    const codeOnly = makeEntry({
+      segments: [{ stream: "agent", data: "[tool] read_file\n```ts\nconst a = 1;\n```" }],
+    });
+    expect(buildDirectReadAloudText(codeOnly)).toBe(DEFAULT_FALLBACK_SUMMARY);
   });
 });
 

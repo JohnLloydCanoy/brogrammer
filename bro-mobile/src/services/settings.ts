@@ -1,8 +1,11 @@
 import * as SecureStore from "expo-secure-store";
+import { DEFAULT_CONVERSATION_RETENTION_HOURS } from "./sessions";
 import type { PairingStoreAdapter } from "./storage";
 
 export const DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash-lite";
 export const DEFAULT_GEMINI_FALLBACK_MODEL_ID = "gemini-2.5-flash-lite";
+export { DEFAULT_CONVERSATION_RETENTION_HOURS };
+export const MAX_CONVERSATION_RETENTION_HOURS = 8760;
 export const SETTINGS_PROFILE_STORAGE_KEY = "brogrammer_user_settings";
 export const GEMINI_API_KEY_STORAGE_KEY = "brogrammer_gemini_api_key";
 export const GEMINI_BACKUP_API_KEY_STORAGE_KEY = "brogrammer_gemini_backup_api_key";
@@ -18,6 +21,7 @@ export interface AppSettings {
   autoListen: boolean;
   spokenReadback: boolean;
   autoReviseBeforeSend: boolean;
+  conversationRetentionHours: number;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -29,6 +33,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoListen: true,
   spokenReadback: true,
   autoReviseBeforeSend: true,
+  conversationRetentionHours: DEFAULT_CONVERSATION_RETENTION_HOURS,
 };
 
 export interface GeminiKeyTestResult {
@@ -42,6 +47,38 @@ const defaultSettingsAdapter: PairingStoreAdapter = {
   setItemAsync: (key, value) => SecureStore.setItemAsync(key, value),
   deleteItemAsync: (key) => SecureStore.deleteItemAsync(key),
 };
+
+export function normalizeRetentionHours(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return DEFAULT_CONVERSATION_RETENTION_HOURS;
+  }
+  if (value === 0) {
+    return 0;
+  }
+  return Math.min(MAX_CONVERSATION_RETENTION_HOURS, Math.max(1, Math.round(value)));
+}
+
+export type RetentionHoursParseResult =
+  | { ok: true; hours: number }
+  | { ok: false; error: string };
+
+export function parseRetentionHoursInput(raw: string): RetentionHoursParseResult {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: `Enter a whole number of hours (0 to disable, or 1–${MAX_CONVERSATION_RETENTION_HOURS}).`,
+    };
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed > MAX_CONVERSATION_RETENTION_HOURS) {
+    return {
+      ok: false,
+      error: `Conversation auto-delete must be between 0 and ${MAX_CONVERSATION_RETENTION_HOURS} hours.`,
+    };
+  }
+  return { ok: true, hours: parsed };
+}
 
 export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
   const model = typeof input.geminiModelId === "string" ? input.geminiModelId.trim() : "";
@@ -66,6 +103,7 @@ export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
       typeof input.autoReviseBeforeSend === "boolean"
         ? input.autoReviseBeforeSend
         : DEFAULT_APP_SETTINGS.autoReviseBeforeSend,
+    conversationRetentionHours: normalizeRetentionHours(input.conversationRetentionHours),
   };
 }
 
@@ -84,6 +122,10 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
     spokenReadback: typeof obj.spokenReadback === "boolean" ? obj.spokenReadback : undefined,
     autoReviseBeforeSend:
       typeof obj.autoReviseBeforeSend === "boolean" ? obj.autoReviseBeforeSend : undefined,
+    conversationRetentionHours:
+      typeof obj.conversationRetentionHours === "number"
+        ? obj.conversationRetentionHours
+        : undefined,
   };
 }
 
@@ -127,6 +169,7 @@ export async function saveSettings(
     autoListen: normalized.autoListen,
     spokenReadback: normalized.spokenReadback,
     autoReviseBeforeSend: normalized.autoReviseBeforeSend,
+    conversationRetentionHours: normalized.conversationRetentionHours,
   });
   await Promise.all([
     adapter.setItemAsync(SETTINGS_PROFILE_STORAGE_KEY, serializedProfile),

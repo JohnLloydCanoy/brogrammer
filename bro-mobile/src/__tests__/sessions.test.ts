@@ -1,4 +1,5 @@
 import {
+  filterActiveSessions,
   formatActiveChatLabel,
   formatSessionLabel,
   sortSessionsNewestFirst,
@@ -47,5 +48,47 @@ describe("session picker helpers", () => {
     expect(formatActiveChatLabel(null, SESSIONS)).toBe("New Chat");
     expect(formatActiveChatLabel(SESSIONS[0].conversation_id, SESSIONS)).toBe("older prompt");
     expect(formatActiveChatLabel("99999999-xxxx", SESSIONS)).toBe("Chat 99999999");
+  });
+
+  it("filters expired sessions by updated_at using retentionHours (with 0=off and boundary kept)", () => {
+    const nowMs = Date.parse("2026-12-11T12:00:00Z");
+    const records: SessionRecord[] = [
+      {
+        conversation_id: "stale-25h",
+        created_at: "2026-12-10T10:00:00Z",
+        updated_at: "2026-12-10T11:00:00Z",
+      },
+      {
+        conversation_id: "exact-24h",
+        created_at: "2026-12-10T10:00:00Z",
+        updated_at: "2026-12-10T12:00:00Z",
+      },
+      {
+        conversation_id: "fresh-3h",
+        created_at: "2026-12-10T10:00:00Z",
+        updated_at: "2026-12-11T09:00:00Z",
+      },
+      {
+        conversation_id: "bad-ts",
+        created_at: "not-a-date",
+        updated_at: "not-a-date",
+      },
+    ];
+
+    expect(filterActiveSessions(records, 24, nowMs).map((s) => s.conversation_id)).toEqual([
+      "exact-24h",
+      "fresh-3h",
+      "bad-ts",
+    ]);
+    expect(filterActiveSessions(records, 2, nowMs).map((s) => s.conversation_id)).toEqual([
+      "bad-ts",
+    ]);
+    expect(filterActiveSessions(records, 0, nowMs).map((s) => s.conversation_id)).toEqual([
+      "stale-25h",
+      "exact-24h",
+      "fresh-3h",
+      "bad-ts",
+    ]);
+    expect(records).toHaveLength(4);
   });
 });

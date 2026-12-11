@@ -8,7 +8,7 @@ export const VOICE_CUES = {
   sendConfirm: "Are we confirming send?",
   sendConfirmPolished: "Prompt polished. Are we confirming send?",
   editPrompt: "Got it, what should I change?",
-  planMode: "Plan mode ready.",
+  planMode: "Ready to start a plan.",
   shellMode: "Switched to Shell mode.",
   agentMode: "Switched to Agent mode.",
   cleared: "Draft cleared, go ahead.",
@@ -77,10 +77,15 @@ export interface ProcessVoiceOptions {
   maxChoiceCount?: number;
 }
 
+export type MicVisualTone = "calm" | "active" | "caution" | "danger" | "muted";
+
 export interface MicStatusPill {
   label: string;
+  shortLabel: string;
   color: string;
   bgColor: string;
+  ringColor: string;
+  tone: MicVisualTone;
 }
 
 const SEND_TRIGGERS = new Set([
@@ -98,8 +103,15 @@ const CONFIRM_SEND_PHRASES = new Set([
   "yes i wanna send",
   "yeah i want to send",
   "yes i want to send it",
+  "yes i want to send that",
+  "yes i want to sent that",
+  "yes i wanna send that",
+  "yeah i want to send that",
   "yes send",
   "yes send it",
+  "yes send that",
+  "yes sent that",
+  "yeah send that",
   "confirm send",
 ]);
 
@@ -132,7 +144,17 @@ const AGENT_MODE_TRIGGERS = new Set([
   "agent mod",
 ]);
 
-const PLAN_MODE_PREFIXES = ["plan mode", "plain mode", "plant mode", "plan mod"] as const;
+const PLAN_MODE_PREFIXES = [
+  "start a plan",
+  "start plan",
+  "start a /plan",
+  "start /plan",
+  "start planning",
+  "plan mode",
+  "plain mode",
+  "plant mode",
+  "plan mod",
+] as const;
 
 const CLEAR_TRIGGERS = new Set(["clear", "clear draft", "clear all", "clear it", "start over"]);
 
@@ -267,9 +289,9 @@ export function getWhisperPrompt(flowState: VoiceFlowState): string {
   }
   switch (flowState) {
     case "normal":
-      return "Agent mode, Shell mode, Plan mode, Change model, Clear draft, Edit, Send it, Stop.";
+      return "Agent mode, Shell mode, Start a plan, Change model, Clear draft, Edit, Send it, Stop.";
     case "confirm_send":
-      return "Yes, I want to send. Yes, send it. Cancel. No.";
+      return "Yes, I want to send that. Yes, send that. Yes, send it. Cancel. No.";
     case "confirm_stop":
       return "Yes, I want to stop. Cancel. No.";
     case "confirm_stop_session":
@@ -515,7 +537,7 @@ function handlePlanModeSignal(
 ): VoiceTransitionResult {
   const extraPrompt = cleanedRaw
     .replace(
-      /^(?:(?:okay|ok|please|switch\s+to|go\s+to)\s+)*(?:plan|plain|plant)\s+(?:mode|mod)[.,!?;:'"()-]*\s*/i,
+      /^(?:(?:okay|ok|please|switch\s+to|go\s+to)\s+)*(?:start(?:\s+a)?\s+(?:planning\b|\/?plan\b(?:\s+(?:to|for)\b)?)|(?:plan|plain|plant)\s+(?:mode|mod))[.,!?;:'"()-]*\s*/i,
       "",
     )
     .trim();
@@ -766,6 +788,17 @@ const MODEL_STEP_PILL_LABELS: Record<ModelSelectionFlowState, string> = {
   select_executor_effort: "Executor Effort",
 };
 
+function makeMicPill(
+  label: string,
+  shortLabel: string,
+  color: string,
+  bgColor: string,
+  tone: MicVisualTone,
+  ringColor = color,
+): MicStatusPill {
+  return { label, shortLabel, color, bgColor, ringColor, tone };
+}
+
 export function getMicStatusPill(params: {
   recorderStatus: RecorderStatus;
   flowState: VoiceFlowState;
@@ -774,49 +807,38 @@ export function getMicStatusPill(params: {
   polishing?: boolean;
 }): MicStatusPill {
   if (params.speaking) {
-    return { label: "Speaking", color: "#38BDF8", bgColor: "#082F49" };
+    return makeMicPill("Speaking", "Speaking", "#38BDF8", "#082F49", "active");
   }
   if (params.recorderStatus === "paused") {
-    return { label: "Paused", color: "#94A3B8", bgColor: "#1E293B" };
+    return makeMicPill("Paused", "Paused", "#94A3B8", "#1E293B", "muted", "#64748B");
   }
   if (params.polishing || params.flowState === "polishing_send") {
-    return { label: "Polishing...", color: "#A78BFA", bgColor: "#2E1065" };
+    return makeMicPill("Polishing...", "Polishing", "#A78BFA", "#2E1065", "active");
   }
   const displaySec =
     params.remainingSec > 0 ? params.remainingSec : Math.round(CONFIRM_TIMEOUT_MS / 1000);
   if (isModelSelectionState(params.flowState)) {
-    return {
-      label: `${MODEL_STEP_PILL_LABELS[params.flowState]} (${displaySec}s)`,
-      color: "#FBBF24",
-      bgColor: "#451A03",
-    };
+    const label = `${MODEL_STEP_PILL_LABELS[params.flowState]} (${displaySec}s)`;
+    return makeMicPill(label, `Pick (${displaySec}s)`, "#FBBF24", "#451A03", "caution");
   }
   if (params.flowState === "confirm_send") {
-    return {
-      label: `Confirm Send (${displaySec}s)`,
-      color: "#FBBF24",
-      bgColor: "#451A03",
-    };
+    return makeMicPill(`Confirm Send (${displaySec}s)`, `Send (${displaySec}s)`, "#FBBF24", "#451A03", "caution");
   }
   if (params.flowState === "confirm_stop" || params.flowState === "confirm_stop_session") {
-    return {
-      label: `Confirm Stop (${displaySec}s)`,
-      color: "#FB7185",
-      bgColor: "#3F1D2B",
-    };
+    return makeMicPill(`Confirm Stop (${displaySec}s)`, `Stop (${displaySec}s)`, "#FB7185", "#3F1D2B", "danger");
   }
   if (params.flowState === "edit_instruction") {
-    return { label: "Edit Mode", color: "#C084FC", bgColor: "#2E1065" };
+    return makeMicPill("Edit Mode", "Edit", "#C084FC", "#2E1065", "active");
   }
   if (params.recorderStatus === "loading_model") {
-    return { label: "Loading Mic", color: "#FBBF24", bgColor: "#451A03" };
+    return makeMicPill("Loading Mic", "Loading", "#FBBF24", "#451A03", "caution");
   }
   if (
     params.recorderStatus === "listening" ||
     params.recorderStatus === "recording" ||
     params.recorderStatus === "transcribing"
   ) {
-    return { label: "Listening", color: "#34D399", bgColor: "#022C22" };
+    return makeMicPill("Listening", "Listening", "#34D399", "#022C22", "calm");
   }
-  return { label: "Mic Off", color: "#64748B", bgColor: "#1E293B" };
+  return makeMicPill("Mic Off", "Mic Off", "#64748B", "#1E293B", "muted", "#475569");
 }

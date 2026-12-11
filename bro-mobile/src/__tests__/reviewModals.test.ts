@@ -2,6 +2,7 @@ import {
   canRevertEditSummary,
   computeRemainingSeconds,
   fileStatusBadge,
+  shouldRenderEditSummary,
 } from "../services/reviewHelpers";
 import type { EditSummaryMessage, RevertResultMessage } from "../types/protocol";
 
@@ -43,6 +44,13 @@ describe("review card and confirm modal helpers", () => {
       message: "Transient error",
     };
     expect(canRevertEditSummary(SAMPLE_SUMMARY, revertedFail, false)).toBe(true);
+  });
+
+  it("hides empty EditSummaryCard when zero files changed", () => {
+    expect(shouldRenderEditSummary(SAMPLE_SUMMARY)).toBe(true);
+    expect(shouldRenderEditSummary({ ...SAMPLE_SUMMARY, files: [] })).toBe(false);
+    expect(shouldRenderEditSummary(undefined)).toBe(false);
+    expect(shouldRenderEditSummary(null)).toBe(false);
   });
 
   it("clamps confirmation countdown seconds at zero", () => {
