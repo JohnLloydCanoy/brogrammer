@@ -41,6 +41,9 @@ export function SettingsModal({
   const [geminiApiKey, setGeminiApiKey] = useState(settings.geminiApiKey);
   const [autoListen, setAutoListen] = useState(settings.autoListen);
   const [spokenReadback, setSpokenReadback] = useState(settings.spokenReadback);
+  const [autoReviseBeforeSend, setAutoReviseBeforeSend] = useState(
+    settings.autoReviseBeforeSend,
+  );
   const [showApiKey, setShowApiKey] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -56,6 +59,7 @@ export function SettingsModal({
     setGeminiApiKey(settings.geminiApiKey);
     setAutoListen(settings.autoListen);
     setSpokenReadback(settings.spokenReadback);
+    setAutoReviseBeforeSend(settings.autoReviseBeforeSend);
     setShowApiKey(false);
     setKeyStatus(null);
     setSaveError(null);
@@ -100,6 +104,7 @@ export function SettingsModal({
         geminiModelId,
         autoListen,
         spokenReadback,
+        autoReviseBeforeSend,
       });
       onClose();
     } catch (err) {
@@ -260,6 +265,21 @@ export function SettingsModal({
               <Switch
                 value={spokenReadback}
                 onValueChange={setSpokenReadback}
+                trackColor={{ false: "#334155", true: "#0284C7" }}
+                thumbColor="#F8FAFC"
+              />
+            </View>
+
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleCopy}>
+                <Text style={styles.label}>Auto-Revise Voice Prompts</Text>
+                <Text style={styles.helperText}>
+                  Clean Agent dictation and filter Shell chatter via Gemini Flash-Lite.
+                </Text>
+              </View>
+              <Switch
+                value={autoReviseBeforeSend}
+                onValueChange={setAutoReviseBeforeSend}
                 trackColor={{ false: "#334155", true: "#0284C7" }}
                 thumbColor="#F8FAFC"
               />
