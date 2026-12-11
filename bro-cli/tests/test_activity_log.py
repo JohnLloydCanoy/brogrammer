@@ -16,8 +16,10 @@ from bro_cli.activity_log import (
     preview_text,
     redact_secrets,
 )
+from bro_cli.agy_info import AgyInfoService
 from bro_cli.pairing import generate_api_key
 from bro_cli.server import create_app
+from bro_cli.state import load_usage_records
 
 
 def test_activity_log_formats_all_tags_plain_and_colored(monkeypatch) -> None:
@@ -158,3 +160,82 @@ def test_live_activity_log_end_to_end_events_and_redaction(tmp_path: Path, monke
     assert REDACTED in output
     for tag in ("PAIR", "WS", "IN", "RUN", "GUARD", "OUT", "SESS", "ERR"):
         assert f"[12:00:00] [{tag}]" in output
+
+
+def test_agent_activity_log_includes_model_quota_and_usage_record(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sys
+
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = tmp_path / "agent.ndjson"
+    fixture.write_text(
+        '{"event":"init","conversation_id":"conv-log-1","init":{}}\n'
+        '{"event":"result","result":{"conversation_id":"conv-log-1","status":"SUCCESS","response":"done"}}\n',
+        encoding="utf-8",
+    )
+    fake_agy = tmp_path / "fake_agy.py"
+    fake_agy.write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "for line in sys.stdin:\n"
+        "  if line.strip():\n"
+        "    print(Path(sys.argv[1]).read_text(encoding='utf-8').strip(), flush=True)\n",
+        encoding="utf-8",
+    )
+
+    from bro_cli.agent_runner import AgentRunner
+
+    async def fake_run(argv: list[str], _timeout: float) -> tuple[int, str, str]:
+        if argv[1] == "usage":
+            return 0, "Gemini Models\tFive Hour Limit Remaining\t48%\t2026-12-11T04:36:37Z\n", ""
+        return 0, "", ""
+
+    key = generate_api_key()
+    buf = io.StringIO()
+    log = ActivityLog(
+        stream=buf,
+        color=False,
+        secrets=(key,),
+        clock=lambda: datetime(2026, 12, 11, 9, 0, 0),
+    )
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_agy), str(fixture)],
+    )
+    client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            agent_runner=runner,
+            activity_log=log,
+            agy_info=AgyInfoService(run_cmd=fake_run),
+        )
+    )
+
+    with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "ag-q-1",
+                "mode": "agent",
+                "agent_mode": "safe",
+                "model": "gemini-4-neon-high",
+                "effort": "high",
+                "text": f"Check tests with key {key}",
+            }
+        )
+        while True:
+            frame = ws.receive_json()
+            if frame["type"] in ("done", "error"):
+                break
+
+    output = buf.getvalue()
+    assert "model=gemini-4-neon-high" in output
+    assert "[09:00:00] [QUOTA] Gemini Models 5h 48%" in output
+
+    records = load_usage_records()
+    assert len(records) == 1
+    assert records[0]["model"] == "gemini-4-neon-high"
+    assert records[0]["effort"] == "high"
+    assert key not in records[0]["prompt_preview"]
+    assert REDACTED in records[0]["prompt_preview"]

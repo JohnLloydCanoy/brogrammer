@@ -175,7 +175,9 @@ describe("disconnectSessionLocally escape hatch", () => {
     const userSettings = {
       displayName: "Alex",
       geminiApiKey: "AIzaPreserveAcrossLocalUnpair",
+      geminiBackupApiKey: "",
       geminiModelId: "gemini-3.5-flash-lite",
+      geminiFallbackModelId: "gemini-2.5-flash-lite",
       autoListen: true,
       spokenReadback: true,
       autoReviseBeforeSend: true,

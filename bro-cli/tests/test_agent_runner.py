@@ -17,7 +17,7 @@ from bro_cli.context_map import generate_context_map
 from bro_cli.pairing import generate_api_key
 from bro_cli.server import create_app
 from bro_cli.state import load_sessions
-from bro_cli.ws import CommandMessage
+from bro_cli.ws import CommandMessage, OrchestratorConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "shared" / "schemas" / "fixtures"
@@ -91,6 +91,43 @@ def test_build_agy_argv_modes_and_resume() -> None:
     assert "--dangerously-skip-permissions" in auto_argv
     assert "--sandbox" in auto_argv
     assert "--resume" in auto_argv and "conv-123" in auto_argv
+
+    # Smart --effort skips redundant flag when model ID already encodes effort.
+    embedded_argv = build_agy_argv(
+        "safe",
+        model="gemini-4-neon-high",
+        effort="high",
+        agy_bin="agy",
+    )
+    assert "--model" in embedded_argv and "gemini-4-neon-high" in embedded_argv
+    assert "--effort" not in embedded_argv
+
+    explicit_effort_argv = build_agy_argv(
+        "safe",
+        model="gemini-4-neon-medium",
+        effort="high",
+        agy_bin="agy",
+    )
+    assert "--effort" in explicit_effort_argv and "high" in explicit_effort_argv
+
+    orch_argv = build_agy_argv(
+        "safe",
+        conversation_id="conv-456",
+        model="gemini-pro-orchestrator",
+        orchestrator=OrchestratorConfig(
+            planner="Gemini 4 Neon (High)",
+            executor="Gemini 4 Hydrogen (Medium)",
+        ),
+        agy_bin="agy",
+    )
+    settings_idx = orch_argv.index("--settings")
+    assert json.loads(orch_argv[settings_idx + 1]) == {
+        "orchestrator": {
+            "planner": "Gemini 4 Neon (High)",
+            "executor": "Gemini 4 Hydrogen (Medium)",
+        }
+    }
+    assert "--resume" in orch_argv and "conv-456" in orch_argv
 
 
 def test_agent_runner_basic_and_multi_turn_reuse_with_context(
@@ -571,3 +608,97 @@ def test_plan_first_turn_keeps_slash_command_first(tmp_path: Path, monkeypatch) 
     content = sent["message"]["content"]
     assert content.startswith("/plan add login")
     assert "[Project files]" in content
+
+
+def test_agent_runner_respawns_with_resume_when_model_or_orchestrator_changes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    generate_context_map(tmp_path)
+
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    stdin_log = tmp_path / "stdin_switch.log"
+    spawns: list[tuple[AgentMode, str | None, str | None, str | None, OrchestratorConfig | None]] = []
+
+    def builder(
+        mode: AgentMode,
+        cid: str | None,
+        model: str | None,
+        effort: str | None,
+        orchestrator: OrchestratorConfig | None,
+    ) -> list[str]:
+        spawns.append((mode, cid, model, effort, orchestrator))
+        return [
+            sys.executable,
+            str(fake_script),
+            str(stdin_log),
+            str(FIXTURES_DIR / "agy-sample-basic.ndjson"),
+            str(FIXTURES_DIR / "agy-sample-tool-resume.ndjson"),
+        ]
+
+    runner = AgentRunner(tmp_path, argv_builder=builder)
+    _, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            r1 = await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="m-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="first",
+                    model="gemini-4-neon-medium",
+                    effort="medium",
+                ),
+                emit,
+            )
+            cid = r1.conversation_id
+            # Same model/effort reuses live process.
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="m-2",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="second",
+                    conversation_id=cid,
+                    model="gemini-4-neon-medium",
+                    effort="medium",
+                ),
+                emit,
+            )
+            # Switching to Orchestrator respawns with --resume without re-injecting project files.
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="m-3",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="third",
+                    conversation_id=cid,
+                    model="gemini-pro-orchestrator",
+                    orchestrator=OrchestratorConfig(
+                        planner="Gemini 4 Neon (High)",
+                        executor="Gemini 4 Hydrogen (Medium)",
+                    ),
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+
+    assert len(spawns) == 2
+    assert spawns[0][1:4] == (None, "gemini-4-neon-medium", "medium")
+    assert spawns[1][1] == "0dd98e4d-9140-4106-9a63-a2106abc5b1f"
+    assert spawns[1][2] == "gemini-pro-orchestrator"
+    assert spawns[1][4] is not None and spawns[1][4].planner == "Gemini 4 Neon (High)"
+
+    sent_lines = [json.loads(line) for line in stdin_log.read_text(encoding="utf-8").splitlines()]
+    assert len(sent_lines) == 3
+    assert "[Project files]" in sent_lines[0]["message"]["content"]
+    assert sent_lines[1]["message"]["content"] == "second"
+    assert sent_lines[2]["message"]["content"] == "third"

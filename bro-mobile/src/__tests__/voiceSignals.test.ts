@@ -8,6 +8,7 @@ import {
   formatPairingGreeting,
   getMicStatusPill,
   getWhisperPrompt,
+  parseSpokenChoiceNumber,
   processVoiceUtterance,
   stripWhisperNoiseTags,
 } from "../services/voiceSignals";
@@ -483,5 +484,69 @@ describe("pairing greeting and mic status pill", () => {
         remainingSec: 0,
       }).label,
     ).toBe("Paused");
+    expect(
+      getMicStatusPill({
+        recorderStatus: "listening",
+        flowState: "select_planner_model",
+        speaking: false,
+        remainingSec: 8,
+      }).label,
+    ).toBe("Pick Planner (8s)");
+  });
+});
+
+describe("zero-quota Change Model & accent-tolerant number voice matching", () => {
+  it("parses accent/phonetic numbers cleanly and rejects out-of-range choices", () => {
+    expect(parseSpokenChoiceNumber("one", 5)).toBe(1);
+    expect(parseSpokenChoiceNumber("won", 5)).toBe(1);
+    expect(parseSpokenChoiceNumber("to", 5)).toBe(2);
+    expect(parseSpokenChoiceNumber("Number tree please", 5)).toBe(3);
+    expect(parseSpokenChoiceNumber("option for", 5)).toBe(4);
+    expect(parseSpokenChoiceNumber("fibe", 5)).toBe(5);
+    expect(parseSpokenChoiceNumber("siks", 7)).toBe(6);
+    expect(parseSpokenChoiceNumber("seben", 7)).toBe(7);
+    expect(parseSpokenChoiceNumber("ate", 9)).toBe(8);
+    expect(parseSpokenChoiceNumber("nayn", 9)).toBe(9);
+    expect(parseSpokenChoiceNumber("eight", 4)).toBeNull();
+    expect(parseSpokenChoiceNumber("hello world", 9)).toBeNull();
+  });
+
+  it("handles Change model, Effort shortcuts, Whisper number biasing, and 10s timeouts", () => {
+    let state = createVoiceState("agent");
+    expect(getWhisperPrompt("normal")).toContain("Change model");
+    expect(getWhisperPrompt("select_model")).toBe(
+      "One, two, three, four, five, six, seven, eight, nine, cancel.",
+    );
+
+    const changeModel = processVoiceUtterance(state, "Change model", 1000);
+    expect(changeModel.effects).toEqual([{ type: "request_change_model" }]);
+
+    const effortShortcut = processVoiceUtterance(state, "Effort extra high", 1000);
+    expect(effortShortcut.effects).toEqual([{ type: "request_effort_shortcut", effort: "xhigh" }]);
+
+    const inSelect = { ...state, flowState: "select_model" as const, confirmExpiresAt: 11_000 };
+    const badPick = processVoiceUtterance(inSelect, "banana", 2000, { maxChoiceCount: 5 });
+    expect(badPick.nextState.flowState).toBe("select_model");
+    expect(badPick.nextState.draft).toBe("");
+    expect(badPick.notice).toBe('Heard: "banana"');
+
+    const goodPick = processVoiceUtterance(inSelect, "Option tree", 2000, { maxChoiceCount: 5 });
+    expect(goodPick.effects).toEqual([
+      { type: "select_voice_choice", step: "select_model", choiceIndex: 2 },
+    ]);
+
+    const cancelled = processVoiceUtterance(inSelect, "Cancel", 2000, { maxChoiceCount: 5 });
+    expect(cancelled.nextState.flowState).toBe("normal");
+    expect(cancelled.spokenCue).toBe(VOICE_CUES.cancelled);
+
+    // Timeout on select_model cancels back to normal; timeout on select_effort emits default effect.
+    const modelTimeout = expireVoiceConfirmation(inSelect, 12_000);
+    expect(modelTimeout?.nextState.flowState).toBe("normal");
+    expect(modelTimeout?.spokenCue).toBe(VOICE_CUES.modelSelectTimeout);
+
+    const effortState = { ...state, flowState: "select_effort" as const, confirmExpiresAt: 11_000 };
+    const effortTimeout = expireVoiceConfirmation(effortState, 12_000);
+    expect(effortTimeout?.nextState.flowState).toBe("normal");
+    expect(effortTimeout?.effects).toEqual([{ type: "timeout_voice_choice", step: "select_effort" }]);
   });
 });

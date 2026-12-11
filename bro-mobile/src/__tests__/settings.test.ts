@@ -6,9 +6,13 @@ jest.mock("expo-secure-store", () => ({
 
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_GEMINI_FALLBACK_MODEL_ID,
   DEFAULT_GEMINI_MODEL_ID,
   GEMINI_API_KEY_STORAGE_KEY,
+  GEMINI_BACKUP_API_KEY_STORAGE_KEY,
   clearGeminiApiKey,
+  clearGeminiBackupApiKey,
+  hasConfiguredGeminiKey,
   loadSettings,
   saveSettings,
   testGeminiApiKey,
@@ -37,15 +41,18 @@ describe("settings storage and isolation", () => {
     const { store } = createMemoryStore();
     expect(await loadSettings(store)).toEqual(DEFAULT_APP_SETTINGS);
     expect(DEFAULT_GEMINI_MODEL_ID).toBe("gemini-3.5-flash-lite");
+    expect(DEFAULT_GEMINI_FALLBACK_MODEL_ID).toBe("gemini-2.5-flash-lite");
   });
 
-  it("saves, normalizes, and loads settings and deletes empty API key", async () => {
+  it("saves, normalizes, and loads settings and deletes empty API keys", async () => {
     const { store, data } = createMemoryStore();
     const saved = await saveSettings(
       {
         displayName: "  Alex  ",
         geminiApiKey: "  AIzaTestKey123  ",
+        geminiBackupApiKey: "  AIzaBackupKey456  ",
         geminiModelId: "   ",
+        geminiFallbackModelId: "   ",
         autoListen: false,
         spokenReadback: true,
         autoReviseBeforeSend: false,
@@ -56,20 +63,25 @@ describe("settings storage and isolation", () => {
     expect(saved).toEqual({
       displayName: "Alex",
       geminiApiKey: "AIzaTestKey123",
+      geminiBackupApiKey: "AIzaBackupKey456",
       geminiModelId: "gemini-3.5-flash-lite",
+      geminiFallbackModelId: "gemini-2.5-flash-lite",
       autoListen: false,
       spokenReadback: true,
       autoReviseBeforeSend: false,
     });
     expect(await loadSettings(store)).toEqual(saved);
     expect(data.get(GEMINI_API_KEY_STORAGE_KEY)).toBe("AIzaTestKey123");
+    expect(data.get(GEMINI_BACKUP_API_KEY_STORAGE_KEY)).toBe("AIzaBackupKey456");
 
-    await saveSettings({ ...saved, geminiApiKey: "   " }, store);
+    await saveSettings({ ...saved, geminiApiKey: "   ", geminiBackupApiKey: "" }, store);
     expect(data.has(GEMINI_API_KEY_STORAGE_KEY)).toBe(false);
+    expect(data.has(GEMINI_BACKUP_API_KEY_STORAGE_KEY)).toBe(false);
     expect((await loadSettings(store)).geminiApiKey).toBe("");
+    expect((await loadSettings(store)).geminiBackupApiKey).toBe("");
   });
 
-  it("defaults autoReviseBeforeSend to true when loading legacy stored profiles", async () => {
+  it("defaults autoReviseBeforeSend and fallback model when loading legacy stored profiles", async () => {
     const { store } = createMemoryStore();
     await store.setItemAsync(
       "brogrammer_user_settings",
@@ -84,7 +96,9 @@ describe("settings storage and isolation", () => {
     expect(await loadSettings(store)).toEqual({
       displayName: "Legacy",
       geminiApiKey: "",
+      geminiBackupApiKey: "",
       geminiModelId: "gemini-3.5-flash-lite",
+      geminiFallbackModelId: "gemini-2.5-flash-lite",
       autoListen: false,
       spokenReadback: true,
       autoReviseBeforeSend: true,
@@ -97,13 +111,15 @@ describe("settings storage and isolation", () => {
     await expect(loadSettings(store)).rejects.toThrow("Stored user settings are corrupted.");
   });
 
-  it("clears only the Gemini API key while preserving profile and toggles", async () => {
+  it("clears primary or backup Gemini API key independently while preserving profile", async () => {
     const { store } = createMemoryStore();
     await saveSettings(
       {
         displayName: "Sam",
         geminiApiKey: "AIzaSecret999",
+        geminiBackupApiKey: "AIzaBackup777",
         geminiModelId: "gemini-2.5-flash-lite",
+        geminiFallbackModelId: "gemini-2.0-flash-lite",
         autoListen: false,
         spokenReadback: false,
       },
@@ -114,20 +130,28 @@ describe("settings storage and isolation", () => {
     expect(await loadSettings(store)).toEqual({
       displayName: "Sam",
       geminiApiKey: "",
+      geminiBackupApiKey: "AIzaBackup777",
       geminiModelId: "gemini-2.5-flash-lite",
+      geminiFallbackModelId: "gemini-2.0-flash-lite",
       autoListen: false,
       spokenReadback: false,
       autoReviseBeforeSend: true,
     });
+    expect(hasConfiguredGeminiKey(await loadSettings(store))).toBe(true);
+
+    await clearGeminiBackupApiKey(store);
+    expect(hasConfiguredGeminiKey(await loadSettings(store))).toBe(false);
   });
 
-  it("preserves all settings across clearPairing()", async () => {
+  it("preserves all settings and backup key across clearPairing()", async () => {
     const { store } = createMemoryStore();
     const qr: PairingQR = { ip: "192.168.1.53", port: 8765, key: "a".repeat(64) };
     const userSettings = {
       displayName: "Jordan",
       geminiApiKey: "AIzaKeepMeAcrossUnpair",
+      geminiBackupApiKey: "AIzaBackupAcrossUnpair",
       geminiModelId: "gemini-3.5-flash-lite",
+      geminiFallbackModelId: "gemini-2.5-flash-lite",
       autoListen: true,
       spokenReadback: false,
       autoReviseBeforeSend: false,

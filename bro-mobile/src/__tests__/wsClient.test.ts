@@ -95,8 +95,33 @@ describe("BrogrammerWsClient", () => {
         text: "git status",
       }),
     ).toBe(true);
+    expect(
+      client.sendCommand({
+        task_id: "t-2",
+        mode: "agent",
+        agent_mode: "auto",
+        text: "plan auth",
+        model: "gemini-pro-orchestrator",
+        orchestrator: {
+          planner: "Gemini 4 Neon (High)",
+          executor: "Gemini 4 Hydrogen (Medium)",
+        },
+      }),
+    ).toBe(true);
+    expect(JSON.parse(sockets[0].sent[1])).toEqual({
+      type: "command",
+      task_id: "t-2",
+      mode: "agent",
+      agent_mode: "auto",
+      text: "plan auth",
+      model: "gemini-pro-orchestrator",
+      orchestrator: {
+        planner: "Gemini 4 Neon (High)",
+        executor: "Gemini 4 Hydrogen (Medium)",
+      },
+    });
     expect(client.sendCancel("t-1")).toBe(true);
-    expect(JSON.parse(sockets[0].sent[1])).toEqual({ type: "cancel", task_id: "t-1" });
+    expect(JSON.parse(sockets[0].sent[2])).toEqual({ type: "cancel", task_id: "t-1" });
 
     // Deliver seq 1, duplicate seq 1, then seq 2.
     sockets[0].receive({ type: "ack", seq: 1, task_id: "t-1", session_boot_id: "boot-1" });

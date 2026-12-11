@@ -10,11 +10,13 @@ import {
   AGENT_POLISH_SYSTEM_PROMPT,
   DEFAULT_FALLBACK_SUMMARY,
   EDIT_REVISION_SYSTEM_PROMPT,
+  GEMINI_RATE_LIMIT_COOLDOWN_MS,
   MAX_POLISH_CONTEXT_FILES,
   REPLY_SUMMARY_SYSTEM_PROMPT,
   SHELL_POLISH_SYSTEM_PROMPT,
   buildFallbackSpokenSummary,
   polishDraftForSend,
+  resetGeminiFailoverState,
   reviseDraftWithGemini,
   selectRelevantContextFiles,
   speakCompletedEntry,
@@ -22,7 +24,10 @@ import {
   summarizeCliReplyForSpeech,
   type ReplySummaryInput,
 } from "../services/gemini";
-import { DEFAULT_GEMINI_MODEL_ID } from "../services/settings";
+import {
+  DEFAULT_GEMINI_FALLBACK_MODEL_ID,
+  DEFAULT_GEMINI_MODEL_ID,
+} from "../services/settings";
 import {
   ECHO_INTERRUPT_BUFFER_MS,
   ECHO_RESUME_BUFFER_MS,
@@ -39,6 +44,10 @@ function makeEntry(overrides: Partial<ReplySummaryInput> = {}): ReplySummaryInpu
 }
 
 describe("gemini draft revision (Flow B)", () => {
+  beforeEach(() => {
+    resetGeminiFailoverState();
+  });
+
   it("sends x-goog-api-key header, preserves no auto-send, and strips outer fences", async () => {
     let capturedUrl = "";
     let capturedInit: RequestInit | undefined;
@@ -165,6 +174,7 @@ describe("gemini draft revision (Flow B)", () => {
       expect(rateLimited.notice).not.toContain("secret-abc");
     }
 
+    resetGeminiFailoverState();
     const unauthorized = await reviseDraftWithGemini(
       {
         currentDraft: original,
@@ -182,6 +192,7 @@ describe("gemini draft revision (Flow B)", () => {
       reason: "unauthorized",
     });
 
+    resetGeminiFailoverState();
     const offline = await reviseDraftWithGemini(
       {
         currentDraft: original,
@@ -204,6 +215,10 @@ describe("gemini draft revision (Flow B)", () => {
 });
 
 describe("gemini CLI reply summarization and fallbacks", () => {
+  beforeEach(() => {
+    resetGeminiFailoverState();
+  });
+
   it("uses the v0.2.0 summarization pre-prompt and custom configured model ID", async () => {
     let capturedUrl = "";
     let capturedPrompt = "";
@@ -295,6 +310,7 @@ describe("gemini CLI reply summarization and fallbacks", () => {
     expect(rateLimited.reason).toBe("rate_limited");
     expect(rateLimited.text).toBe("3 passed in 0.42s.");
 
+    resetGeminiFailoverState();
     const offline = await summarizeCliReplyForSpeech(
       entry,
       { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
@@ -312,6 +328,7 @@ describe("gemini CLI reply summarization and fallbacks", () => {
 
 describe("spoken readback integration with EchoGuardedSpeaker", () => {
   beforeEach(() => {
+    resetGeminiFailoverState();
     jest.useFakeTimers();
     jest.clearAllMocks();
   });
@@ -463,6 +480,10 @@ describe("spoken readback integration with EchoGuardedSpeaker", () => {
 });
 
 describe("polishDraftForSend (Auto-Revise)", () => {
+  beforeEach(() => {
+    resetGeminiFailoverState();
+  });
+
   it("prioritizes matching context files and caps at 100 entries", () => {
     const allFiles = Array.from({ length: 130 }, (_, i) => `src/file${i}.ts`);
     allFiles[120] = "src/services/voiceSignals.ts";
@@ -650,6 +671,7 @@ describe("polishDraftForSend (Auto-Revise)", () => {
     );
     expect(rateLimited).toMatchObject({ ok: false, draft: "raw draft", reason: "rate_limited" });
 
+    resetGeminiFailoverState();
     const offline = await polishDraftForSend(
       {
         rawDraft: "raw draft",
@@ -664,5 +686,194 @@ describe("polishDraftForSend (Auto-Revise)", () => {
       },
     );
     expect(offline).toMatchObject({ ok: false, draft: "raw draft", reason: "offline" });
+  });
+});
+
+describe("gemini fault-tolerant failover chain and 60s cooldown", () => {
+  beforeEach(() => {
+    resetGeminiFailoverState();
+  });
+
+  it("fails over 429/503 to fallback model and backup key, respecting 60s cooldown", async () => {
+    let clock = 10_000;
+    const calls: Array<{ url: string; key: string }> = [];
+    const notices: string[] = [];
+
+    const mockFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      const key = ((init?.headers ?? {}) as Record<string, string>)["x-goog-api-key"] ?? "";
+      calls.push({ url, key });
+      if (key === "AIza-primary-secret" && url.includes(DEFAULT_GEMINI_MODEL_ID)) {
+        return { ok: false, status: 429 } as Response;
+      }
+      if (key === "AIza-primary-secret" && url.includes(DEFAULT_GEMINI_FALLBACK_MODEL_ID)) {
+        return { ok: false, status: 503 } as Response;
+      }
+      if (key === "AIza-backup-secret" && url.includes(DEFAULT_GEMINI_MODEL_ID)) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: "Check failing auth tests." }] } }],
+          }),
+        } as Response;
+      }
+      return { ok: false, status: 500 } as Response;
+    }) as typeof fetch;
+
+    const settings = {
+      geminiApiKey: "AIza-primary-secret",
+      geminiBackupApiKey: "AIza-backup-secret",
+      geminiModelId: DEFAULT_GEMINI_MODEL_ID,
+      geminiFallbackModelId: DEFAULT_GEMINI_FALLBACK_MODEL_ID,
+    };
+
+    const first = await polishDraftForSend(
+      {
+        rawDraft: "uh check failing auth tests",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings,
+      },
+      {
+        fetchFn: mockFetch,
+        nowMs: () => clock,
+        onFailover: (msg) => notices.push(msg),
+      },
+    );
+    expect(first).toEqual({
+      ok: true,
+      status: "polished",
+      draft: "Check failing auth tests.",
+    });
+    expect(calls.map((c) => c.key)).toEqual([
+      "AIza-primary-secret",
+      "AIza-primary-secret",
+      "AIza-backup-secret",
+    ]);
+    expect(calls[1].url).toContain(DEFAULT_GEMINI_FALLBACK_MODEL_ID);
+    expect(notices[0]).toBe("Switched Gemini helper to Backup API key.");
+    expect(notices[0]).not.toContain("AIza-backup-secret");
+
+    // During the 60s cooldown, primary endpoints are skipped without network requests.
+    calls.length = 0;
+    clock += GEMINI_RATE_LIMIT_COOLDOWN_MS - 5_000;
+    const second = await polishDraftForSend(
+      {
+        rawDraft: "run pytest",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings,
+      },
+      { fetchFn: mockFetch, nowMs: () => clock },
+    );
+    expect(second.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].key).toBe("AIza-backup-secret");
+
+    // Once 60s passes, primary endpoint is retried cleanly.
+    calls.length = 0;
+    clock += 10_000;
+    await polishDraftForSend(
+      {
+        rawDraft: "run pytest",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings,
+      },
+      { fetchFn: mockFetch, nowMs: () => clock },
+    );
+    expect(calls[0].key).toBe("AIza-primary-secret");
+  });
+
+  it("skips rejected primary key (401/403) across fallback model until settings reset", async () => {
+    const calls: Array<{ url: string; key: string }> = [];
+    const mockFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      const key = ((init?.headers ?? {}) as Record<string, string>)["x-goog-api-key"] ?? "";
+      calls.push({ url, key });
+      if (key === "AIza-bad-primary") {
+        return { ok: false, status: 403 } as Response;
+      }
+      if (url.includes(DEFAULT_GEMINI_MODEL_ID)) {
+        return { ok: false, status: 429 } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: "Updated config." }] } }],
+        }),
+      } as Response;
+    }) as typeof fetch;
+
+    const settings = {
+      geminiApiKey: "AIza-bad-primary",
+      geminiBackupApiKey: "AIza-good-backup",
+      geminiModelId: DEFAULT_GEMINI_MODEL_ID,
+      geminiFallbackModelId: DEFAULT_GEMINI_FALLBACK_MODEL_ID,
+    };
+
+    const res1 = await reviseDraftWithGemini(
+      {
+        currentDraft: "update config",
+        editInstruction: "polish",
+        mode: "agent",
+        settings,
+      },
+      { fetchFn: mockFetch, nowMs: () => 1_000 },
+    );
+    expect(res1).toEqual({ ok: true, draft: "Updated config." });
+    // Primary key hit 403 once, so its fallback model was skipped directly to backup key!
+    expect(calls.map((c) => c.key)).toEqual([
+      "AIza-bad-primary",
+      "AIza-good-backup",
+      "AIza-good-backup",
+    ]);
+
+    calls.length = 0;
+    await reviseDraftWithGemini(
+      {
+        currentDraft: "update config",
+        editInstruction: "polish",
+        mode: "agent",
+        settings,
+      },
+      { fetchFn: mockFetch, nowMs: () => 2_000 },
+    );
+    expect(calls.map((c) => c.key)).toEqual(["AIza-good-backup"]);
+
+    // Saving settings resets unauthorized status so primary key can be retried.
+    calls.length = 0;
+    resetGeminiFailoverState();
+    await reviseDraftWithGemini(
+      {
+        currentDraft: "update config",
+        editInstruction: "polish",
+        mode: "agent",
+        settings,
+      },
+      { fetchFn: mockFetch, nowMs: () => 100_000 },
+    );
+    expect(calls[0].key).toBe("AIza-bad-primary");
+  });
+
+  it("falls back locally without crashing when all endpoints fail during reply summary", async () => {
+    const entry = makeEntry({
+      segments: [{ stream: "stdout", data: "All 93 tests passed." }],
+    });
+    const result = await summarizeCliReplyForSpeech(
+      entry,
+      {
+        geminiApiKey: "AIza-primary",
+        geminiBackupApiKey: "AIza-backup",
+        geminiModelId: DEFAULT_GEMINI_MODEL_ID,
+        geminiFallbackModelId: DEFAULT_GEMINI_FALLBACK_MODEL_ID,
+      },
+      { fetchFn: (async () => ({ ok: false, status: 503 }) as Response) as typeof fetch },
+    );
+    expect(result.source).toBe("fallback");
+    expect(result.reason).toBe("rate_limited");
+    expect(result.text).toBe("All 93 tests passed.");
   });
 });
