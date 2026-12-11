@@ -1,12 +1,19 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentRef, type RefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import {
+  getMicButtonPresentation,
+  shouldShowBottomMicBar,
+  shouldShowDraftActions,
+  trySubmitComposerDraft,
+} from "../services/composerHelpers";
 import {
   getMaxCommandChars,
   replaceTrailingToken,
   suggestContextFiles,
-  validateCommand,
 } from "../services/validation";
 import type { RecorderStatus } from "../services/voiceLifecycle";
+import type { MicStatusPill, VoiceFlowState } from "../services/voiceSignals";
 import type { CommandMode } from "../types/protocol";
 
 interface CommandComposerProps {
@@ -14,14 +21,21 @@ interface CommandComposerProps {
   taskRunning: boolean;
   draft: string;
   onDraftChange: (next: string) => void;
+  micPill: MicStatusPill;
+  voiceFlowState?: VoiceFlowState;
+  speaking?: boolean;
   contextFiles?: readonly string[];
   bottomInset?: number;
   voiceStatus?: RecorderStatus;
   voiceError?: string | null;
   voiceNotice?: string | null;
   keyboardVisible?: boolean;
+  planCount?: number;
+  onOpenPlans?: () => void;
+  onOpenFileTree?: () => void;
+  inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
   onToggleMic?: () => void;
-  onSend: (cleanedText: string) => void;
+  onSend: (cleanedText: string) => boolean;
   onCancelTask: () => void;
 }
 
@@ -30,12 +44,19 @@ export function CommandComposer({
   taskRunning,
   draft,
   onDraftChange,
+  micPill,
+  voiceFlowState = "normal",
+  speaking = false,
   contextFiles = [],
   bottomInset = 0,
   voiceStatus = "idle",
   voiceError = null,
   voiceNotice = null,
   keyboardVisible = false,
+  planCount = 0,
+  onOpenPlans,
+  onOpenFileTree,
+  inputRef,
   onToggleMic,
   onSend,
   onCancelTask,
@@ -50,36 +71,26 @@ export function CommandComposer({
   );
 
   const activeError = validationError ?? voiceError;
-  const micActive =
-    voiceStatus === "listening" || voiceStatus === "recording" || voiceStatus === "transcribing";
-  const micAccessibilityLabel =
-    voiceStatus === "loading_model"
-      ? "Loading Mic"
-      : micActive
-        ? "Pause Mic"
-        : voiceStatus === "paused"
-          ? "Resume Mic"
-          : "Start Mic";
-  const micShortLabel =
-    voiceStatus === "loading_model"
-      ? "..."
-      : micActive
-        ? "Pause"
-        : voiceStatus === "paused"
-          ? "Resume"
-          : "Mic";
+  const showDraftActions = shouldShowDraftActions(draft, taskRunning);
+  const showBottomMicBar = shouldShowBottomMicBar(keyboardVisible);
+  const micView = getMicButtonPresentation({
+    micPill,
+    voiceStatus,
+    flowState: voiceFlowState,
+    speaking,
+    hasToggleHandler: Boolean(onToggleMic),
+  });
 
   function handleSend() {
-    if (taskRunning) {
-      return;
+    const outcome = trySubmitComposerDraft({ draft, mode, taskRunning, onSend });
+    setValidationError(outcome.error);
+    if (outcome.shouldClearDraft) {
+      onDraftChange("");
     }
-    const result = validateCommand(draft, mode);
-    if (!result.valid) {
-      setValidationError(result.error ?? "Invalid input.");
-      return;
-    }
+  }
+
+  function handleClearDraft() {
     setValidationError(null);
-    onSend(result.cleaned);
     onDraftChange("");
   }
 
@@ -116,6 +127,7 @@ export function CommandComposer({
 
       <View style={styles.inputBox}>
         <TextInput
+          ref={inputRef}
           style={styles.input}
           multiline
           maxLength={maxChars}
@@ -134,42 +146,123 @@ export function CommandComposer({
           }}
         />
         <View style={styles.inputFooter}>
-          {keyboardVisible && !taskRunning ? (
-            <Pressable
-              style={[styles.inlineSendBtn, !draft.trim() ? styles.disabledBtn : undefined]}
-              onPress={handleSend}
-              disabled={!draft.trim()}
-            >
-              <Text style={styles.inlineSendText}>Send</Text>
-            </Pressable>
-          ) : null}
-          <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
-            {draft.length} / {maxChars}
-          </Text>
+          <View style={styles.inputFooterLeft}>
+            {onOpenFileTree ? (
+              <Pressable
+                style={styles.fileTreeBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Browse project files"
+                onPress={onOpenFileTree}
+              >
+                <Ionicons name="folder-open-outline" size={14} color="#7DD3FC" />
+                <Text style={styles.fileTreeBtnText}>@</Text>
+              </Pressable>
+            ) : null}
+            <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
+              {draft.length} / {maxChars}
+            </Text>
+          </View>
+          <View style={styles.inputFooterActions}>
+            {showDraftActions ? (
+              <>
+                <Pressable
+                  style={styles.clearDraftBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear draft"
+                  onPress={handleClearDraft}
+                >
+                  <Ionicons name="close" size={16} color="#CBD5E1" />
+                </Pressable>
+                <Pressable
+                  style={styles.inlineSendBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send prompt"
+                  onPress={handleSend}
+                >
+                  <Text style={styles.inlineSendText}>Send</Text>
+                </Pressable>
+              </>
+            ) : taskRunning && !showBottomMicBar ? (
+              <Pressable
+                style={styles.inlineCancelBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel running task"
+                onPress={onCancelTask}
+              >
+                <Text style={styles.inlineSendText}>Cancel</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
       </View>
 
-      <View style={styles.actions}>
-        <Pressable
-          style={[
-            styles.circularMicBtn,
-            micActive ? styles.circularMicBtnActive : undefined,
-            !onToggleMic || voiceStatus === "loading_model" ? styles.disabledBtn : undefined,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel={micAccessibilityLabel}
-          onPress={onToggleMic}
-          disabled={!onToggleMic || voiceStatus === "loading_model"}
-        >
-          <Text style={styles.circularMicText}>{micShortLabel}</Text>
-        </Pressable>
-
-        {taskRunning ? (
-          <Pressable style={styles.cancelTaskBtn} onPress={onCancelTask}>
-            <Text style={styles.btnText}>Cancel Task</Text>
-          </Pressable>
-        ) : null}
-      </View>
+      {showBottomMicBar ? (
+        <View style={styles.bottomBar}>
+          <View style={styles.sideSlotLeft}>
+            {mode === "agent" && onOpenPlans ? (
+              <View style={styles.sideActionWrap}>
+                <Pressable
+                  style={[
+                    styles.circularPlansBtn,
+                    planCount > 0 ? styles.circularPlansBtnActive : undefined,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    planCount > 0
+                      ? `Open conversation plans (${planCount})`
+                      : "Open conversation plans"
+                  }
+                  onPress={onOpenPlans}
+                >
+                  <Ionicons
+                    name="document-text-outline"
+                    size={21}
+                    color={planCount > 0 ? "#38BDF8" : "#CBD5E1"}
+                  />
+                  {planCount > 0 ? (
+                    <View style={styles.plansBadge}>
+                      <Text style={styles.plansBadgeText}>
+                        {planCount > 9 ? "9+" : String(planCount)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+                <Text style={styles.sideSlotLabel}>Plans</Text>
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.centerMicSlot}>
+            <Pressable
+              style={[
+                styles.circularMicBtn,
+                { backgroundColor: micView.bgColor, borderColor: micView.ringColor },
+                micView.disabled ? styles.disabledBtn : undefined,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={micView.accessibilityLabel}
+              onPress={onToggleMic}
+              disabled={micView.disabled}
+            >
+              <Ionicons name={micView.iconName} size={26} color={micView.accentColor} />
+            </Pressable>
+            <Text style={[styles.micStatusLabel, { color: micView.accentColor }]} numberOfLines={1}>
+              {micView.label}
+            </Text>
+          </View>
+          <View style={styles.sideSlotRight}>
+            {taskRunning ? (
+              <Pressable
+                style={styles.cancelTaskBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel running task"
+                onPress={onCancelTask}
+              >
+                <Text style={styles.btnText}>Cancel</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -240,12 +333,54 @@ const styles = StyleSheet.create({
   inputFooter: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "flex-end",
+    justifyContent: "space-between",
     gap: 10,
     marginTop: 4,
   },
+  inputFooterLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  fileTreeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "#1E293B",
+    borderColor: "#334155",
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  fileTreeBtnText: {
+    color: "#7DD3FC",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  inputFooterActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  clearDraftBtn: {
+    backgroundColor: "#1E293B",
+    borderColor: "#334155",
+    borderWidth: 1,
+    borderRadius: 6,
+    width: 28,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   inlineSendBtn: {
     backgroundColor: "#0284C7",
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  inlineCancelBtn: {
+    backgroundColor: "#B91C1C",
     borderRadius: 6,
     paddingHorizontal: 12,
     paddingVertical: 5,
@@ -258,42 +393,90 @@ const styles = StyleSheet.create({
   counter: {
     color: "#64748B",
     fontSize: 11,
-    textAlign: "right",
   },
   counterOverLimit: {
     color: "#FB7185",
     fontWeight: "600",
   },
-  actions: {
+  bottomBar: {
     flexDirection: "row",
     alignItems: "center",
+    paddingTop: 2,
+  },
+  sideSlotLeft: {
+    flex: 1,
+    alignItems: "flex-start",
     justifyContent: "center",
-    gap: 14,
+  },
+  sideActionWrap: {
+    alignItems: "center",
+    gap: 4,
+  },
+  circularPlansBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#1E293B",
+    borderColor: "#334155",
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  circularPlansBtnActive: {
+    borderColor: "#38BDF8",
+  },
+  plansBadge: {
+    position: "absolute",
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#0284C7",
+    borderColor: "#111827",
+    borderWidth: 1.5,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  plansBadgeText: {
+    color: "#F8FAFC",
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  sideSlotLabel: {
+    color: "#94A3B8",
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  centerMicSlot: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  sideSlotRight: {
+    flex: 1,
+    alignItems: "flex-end",
+    justifyContent: "center",
   },
   circularMicBtn: {
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: "#1D4ED8",
-    borderColor: "#60A5FA",
-    borderWidth: 2,
+    borderWidth: 2.5,
     alignItems: "center",
     justifyContent: "center",
   },
-  circularMicBtnActive: {
-    backgroundColor: "#DC2626",
-    borderColor: "#FCA5A5",
-  },
-  circularMicText: {
-    color: "#F8FAFC",
-    fontSize: 13,
-    fontWeight: "700",
+  micStatusLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    letterSpacing: 0.2,
   },
   cancelTaskBtn: {
     backgroundColor: "#B91C1C",
     borderRadius: 999,
     paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     alignItems: "center",
   },
   disabledBtn: {
