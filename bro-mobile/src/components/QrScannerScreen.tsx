@@ -30,12 +30,14 @@ interface QrScannerScreenProps {
     options?: { pairingConfirmed: boolean },
   ) => void;
   initialError?: string | null;
+  retentionHours?: number;
   onOpenSettings?: () => void;
 }
 
 export function QrScannerScreen({
   onPaired,
   initialError = null,
+  retentionHours,
   onOpenSettings,
 }: QrScannerScreenProps) {
   const [permission, requestPermission] = useCameraPermissions();
@@ -56,7 +58,7 @@ export function QrScannerScreen({
     setBusy(true);
     setError(null);
     try {
-      const verified = await pairWithHost(qr);
+      const verified = await pairWithHost(qr, { maxAgeHours: retentionHours });
       onPaired(qr, verified, { pairingConfirmed: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Pairing failed.");
@@ -69,7 +71,7 @@ export function QrScannerScreen({
     setBusy(true);
     setError(null);
     try {
-      const verified = await probePairingHost(qr);
+      const verified = await probePairingHost(qr, { maxAgeHours: retentionHours });
       setPendingPair({ qr, host: verified });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Pairing failed.");
