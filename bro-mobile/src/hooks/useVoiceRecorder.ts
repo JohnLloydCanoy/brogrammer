@@ -6,12 +6,14 @@ export type { RecorderStatus } from "../services/voiceLifecycle";
 
 export interface UseVoiceRecorderOptions {
   continuous?: boolean;
+  getPrompt?: () => string;
 }
 
 export interface UseVoiceRecorderResult {
   status: RecorderStatus;
   isListening: boolean;
   isPaused: boolean;
+  isSpeechActive: boolean;
   elapsedMs: number;
   maxMs: number;
   error: string | null;
@@ -20,6 +22,7 @@ export interface UseVoiceRecorderResult {
   resume: () => Promise<void>;
   stop: () => Promise<string | null>;
   cancel: () => void;
+  setMutedForTts: (muted: boolean) => void;
 }
 
 export function useVoiceRecorder(
@@ -29,6 +32,8 @@ export function useVoiceRecorder(
   const continuous = Boolean(options.continuous);
   const onTranscribedRef = useRef(onTranscribed);
   onTranscribedRef.current = onTranscribed;
+  const getPromptRef = useRef(options.getPrompt);
+  getPromptRef.current = options.getPrompt;
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<number>(0);
@@ -36,6 +41,7 @@ export function useVoiceRecorder(
   const stopRef = useRef<() => Promise<string | null>>(async () => null);
 
   const [status, setStatus] = useState<RecorderStatus>("idle");
+  const [isSpeechActive, setIsSpeechActive] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,16 +53,22 @@ export function useVoiceRecorder(
   }, []);
 
   if (!controllerRef.current) {
-    controllerRef.current = new VoiceSessionController({
-      onStatusChange: setStatus,
-      onTranscribed: (text) => {
-        onTranscribedRef.current?.(text);
+    controllerRef.current = new VoiceSessionController(
+      {
+        onStatusChange: setStatus,
+        onTranscribed: (text) => {
+          onTranscribedRef.current?.(text);
+        },
+        onError: setError,
+        onSpeechStateChange: setIsSpeechActive,
+        onAutoStop: () => {
+          void stopRef.current();
+        },
       },
-      onError: setError,
-      onAutoStop: () => {
-        void stopRef.current();
+      {
+        getPrompt: () => getPromptRef.current?.() ?? "",
       },
-    });
+    );
   }
 
   const stop = useCallback(async (): Promise<string | null> => {
@@ -102,6 +114,10 @@ export function useVoiceRecorder(
     void controllerRef.current?.cancel();
   }, [clearTick]);
 
+  const setMutedForTts = useCallback((muted: boolean) => {
+    controllerRef.current?.setMutedForTts(muted);
+  }, []);
+
   useEffect(() => {
     return () => {
       clearTick();
@@ -111,8 +127,9 @@ export function useVoiceRecorder(
 
   return {
     status,
-    isListening: status === "listening" || status === "recording",
+    isListening: status === "listening" || status === "recording" || status === "transcribing",
     isPaused: status === "paused",
+    isSpeechActive,
     elapsedMs,
     maxMs: MAX_RECORDING_MS,
     error,
@@ -121,5 +138,6 @@ export function useVoiceRecorder(
     resume,
     stop,
     cancel,
+    setMutedForTts,
   };
 }
