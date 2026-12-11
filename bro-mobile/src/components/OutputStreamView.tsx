@@ -16,7 +16,7 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
       <View style={styles.empty}>
         <Text style={styles.emptyTitle}>Ready for voice or text</Text>
         <Text style={styles.emptySub}>
-          Tap Record Voice or type a command below to run on your laptop.
+          Speak hands-free and say &quot;Send it&quot;, or type a command below.
         </Text>
       </View>
     );
