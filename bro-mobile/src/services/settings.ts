@@ -13,6 +13,7 @@ export interface AppSettings {
   geminiModelId: string;
   autoListen: boolean;
   spokenReadback: boolean;
+  autoReviseBeforeSend: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -21,6 +22,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   geminiModelId: DEFAULT_GEMINI_MODEL_ID,
   autoListen: true,
   spokenReadback: true,
+  autoReviseBeforeSend: true,
 };
 
 export interface GeminiKeyTestResult {
@@ -49,6 +51,10 @@ export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
       typeof input.spokenReadback === "boolean"
         ? input.spokenReadback
         : DEFAULT_APP_SETTINGS.spokenReadback,
+    autoReviseBeforeSend:
+      typeof input.autoReviseBeforeSend === "boolean"
+        ? input.autoReviseBeforeSend
+        : DEFAULT_APP_SETTINGS.autoReviseBeforeSend,
   };
 }
 
@@ -63,6 +69,8 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
     geminiModelId: typeof obj.geminiModelId === "string" ? obj.geminiModelId : undefined,
     autoListen: typeof obj.autoListen === "boolean" ? obj.autoListen : undefined,
     spokenReadback: typeof obj.spokenReadback === "boolean" ? obj.spokenReadback : undefined,
+    autoReviseBeforeSend:
+      typeof obj.autoReviseBeforeSend === "boolean" ? obj.autoReviseBeforeSend : undefined,
   };
 }
 
@@ -90,6 +98,7 @@ export async function saveSettings(
     geminiModelId: normalized.geminiModelId,
     autoListen: normalized.autoListen,
     spokenReadback: normalized.spokenReadback,
+    autoReviseBeforeSend: normalized.autoReviseBeforeSend,
   });
   await adapter.setItemAsync(SETTINGS_PROFILE_STORAGE_KEY, serializedProfile);
   if (normalized.geminiApiKey) {
