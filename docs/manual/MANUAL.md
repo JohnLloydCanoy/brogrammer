@@ -1,6 +1,6 @@
 # Brogrammer User Manual
 
-**Applies to:** Brogrammer `v0.2.0`  
+**Applies to:** Brogrammer `v0.3.0`  
 **Last Updated:** `2026-12-11`  
 **Companion Docs:** [System Architecture](./ARCHITECTURE.md) · [README](../../README.md) · [Changelog](../../CHANGELOG.md) · [Releasing Guide](../../RELEASING.md)
 
@@ -14,7 +14,7 @@
 - **Laptop (Host):** `git` on `PATH` *(required)*; authenticated `agy` CLI on `PATH` *(optional — required for Agent Mode)*; Python `>= 3.11` *(only if installing from PyPI)*.
 - **Phone:** Android `7.0+` (API 24+) on the **same local Wi-Fi network** as your laptop; optional Gemini API key in **Settings** for Auto-Revise prompt polishing, `"Edit"` draft rewriting, and AI reply summaries.
 
-### Platform Support Matrix (`v0.2.0`)
+### Platform Support Matrix (`v0.3.0`)
 
 | Platform / Architecture | Standalone Binary | PyPI (`pipx` / `uv` / `pip`) | Mobile App |
 |---|---|---|---|
@@ -25,7 +25,7 @@
 | Linux `x86_64` (glibc) | Supported (`brogrammer-linux-amd64`) | Supported | — |
 | Linux `ARM64` / Alpine (`musl`) | Not supported | Supported | — |
 | Android | — | — | Supported (`brogrammer-mobile.apk`) |
-| iOS | — | — | Not supported in `v0.2.0` |
+| iOS | — | — | Not supported in `v0.3.0` |
 
 ---
 
@@ -98,18 +98,20 @@ brogrammer start -b         # Background (detached; use `brogrammer stop`)
 
 ## 4. Using the Mobile Workspace
 
-The workspace header shows your single-line truncated **project name**, connection status (`CONNECTED` / `RECONNECTING` / `DISCONNECTED`), host `ip:port`, **Settings**, and **End Session**. Paired sessions start in **Agent Mode** by default while keeping continuous listening active in both Agent Mode and Shell Mode. Directly below the header sits the voice control bar with a color-coded status pill (**Listening**, **Polishing...**, **Edit Mode**, **Confirm Send**, **Confirm Stop**, **Pick Model**, **Speaking**, **Paused**, **Mic Off**) on the left, a tappable quota pill (**`5h XX% · Wk XX%`** in Agent Mode) + **Speaker On** / **Muted** on the right, and a dedicated **`Model: Host Default ▾`** row under **`Chat: ...`** in Agent Mode. At the bottom sits the draft composer (showing neutral notices separately from red error banners) and a single **centered circular Mic button** (with **Cancel Task** when a task is running, and a compact **Send** button shown only while the Android soft keyboard is open). Both the composer and QR manual entry shift cleanly above the Android soft keyboard.
+The workspace opens in **Agent Mode** by default with continuous voice listening active:
+- **Minimalist Header:** Left **`≡`** menu drawer icon, centered **`[Model & Effort ▾]`** dropdown pill (switching models in Agent Mode, or a non-tappable **`Shell Mode`** label in Shell Mode), and right **`+`** (**New Chat**) icon. Centered directly underneath floats the borderless **`<project> ▾`** title—tap it anytime to browse your project's files.
+- **Slim Mode Toolbar:** Compact **`Shell` | `Agent`** and **`Safe` | `Full-Auto`** toggles right below the project title.
+- **Gemini-Style Conversation Feed:** Shows `Ask away, <DisplayName>!` when empty or after starting a `+ New Chat` / switching chats. Your prompts appear in right-aligned rounded bubbles (with **Reuse** to reload into the composer, and **Retry** if a turn errored). Agent replies render as formatted Markdown prose (`h1`–`h6`, tables, lists, callouts, monospace code blocks, long-press `selectable` text) with `[tool]` activity grouped into a collapsible 10–20 word **`Using tools...`** pill, a pulsing **`Thinking... Ns`** timer while running, smart sticky auto-scroll with a floating **`↓`** jump pill, instant **`Read Aloud ↔ Stop`** toggle, and collapsible **`Change Model`** cards for voice menus.
+- **Keyboard-Smart Composer & Balanced Bottom Bar:** Inside the draft box sit a compact **`@` / folder** project file browser button, character counter, and (whenever the draft is non-empty and idle) **`X`** (Clear All) + **`Send`** buttons even when the keyboard is closed. Below sits a 3-slot bottom bar that automatically collapses while the keyboard is open: circular **`Plans`** icon button on the left (in Agent Mode), a calm **center circular Mic / Status button** showing live state colors and captions, and **`Cancel`** on the right while a task is running. If sending fails while offline/disconnected, your draft stays safely intact.
 
-### 4.1 Settings Modal (Persistent Across Sessions)
-Tap **Settings** from either the QR scanner screen or the workspace header to configure:
-- **Display Name / Nickname:** Optional name used for a local spoken greeting after pairing (*"Paired and listening, `<Name>`."*).
-- **Gemini Flash-Lite Model ID:** Model ID used for Auto-Revise, `"Edit"` rewrites, and CLI reply summaries (default: `gemini-3.5-flash-lite`).
-- **Fallback Gemini Model ID:** Secondary model automatically tried on `429`/`503` rate limits before switching keys (default: `gemini-2.5-flash-lite`).
-- **Gemini API Key:** Enter your personal Gemini API key (`Show`/`Hide`), tap **Test Key** to verify connectivity against the selected model, or **Clear Key** to remove it. Stored separately from pairing credentials in `expo-secure-store`, so **End Session** and **Disconnect Locally** never wipe your settings.
-- **Backup Gemini API Key (Optional):** Optional secondary key (with **Show/Hide**, **Test Backup**, **Clear Backup**) used automatically if the primary key is rate-limited (`429`/`503`, `60s` cooldown) or rejected (`401`/`403`), showing only a quiet visual notice.
-- **Auto-Listen after Pairing:** Automatically starts continuous hands-free listening when you confirm QR pairing (default: on).
-- **Spoken Reply Readback:** Speaks a 1–2 sentence summary when `bro-cli` finishes a task (default: on).
-- **Auto-Revise Voice Prompts:** Automatically polishes rough Agent dictation (fixing grammar and `/context-map` filenames while preserving `/plan`) and filters unwanted background chatter in Shell Mode via Gemini Flash-Lite (default: on).
+### 4.1 `≡` Menu Drawer & Settings
+Tap **`≡`** (from the workspace top-left, or **Settings** on the QR scanner) to open `SettingsModal`:
+- **Paired Workspace Controls** *(shown when connected; hidden on the QR scanner)*: **Host IP/Port + Connection Status** (`CONNECTED` / `RECONNECTING` / `DISCONNECTED`), **Speaker On / Muted** toggle, live **5h & Weekly Quota** bars + reset timestamps (`Full` at `100%`), **Active Chat & Switcher**, and **End Session**.
+- **Conversation Auto-Delete (hours):** Automatically prunes chats whose last activity (`updated_at`) is older than the configured window (default **`24`** hours; set **`0`** to disable, max `8760` hours). Applies cleanly on both the mobile chat switcher and host `sessions.json` without touching `agy` internals.
+- **Display Name / Nickname:** Optional name used for empty feed greetings (*"Ask away, `<Name>`!"*) and pairing greeting (*"Paired and listening, `<Name>`."*).
+- **Gemini Flash-Lite Model ID & Fallback Model ID:** Primary model (`gemini-3.5-flash-lite`) and fallback model (`gemini-2.5-flash-lite`) tried on `429`/`503` rate limits before switching keys.
+- **Gemini API Key & Optional Backup Key:** Saved in Android Keystore (`expo-secure-store`) separate from pairing credentials (**Show/Hide**, **Test**, **Clear**), so **End Session** and **Disconnect Locally** never wipe your settings.
+- **Toggles:** **Auto-Listen after Pairing** (default: on), **Spoken Reply Readback** (default: on), and **Auto-Revise Voice Prompts** (default: on).
 
 ### 4.2 Hands-Free Voice, Auto-Revise & Signal Words
 - Continuous listening uses a **Hybrid VAD pipeline**: a `0.5s` rolling pre-speech buffer (preventing clipped opening syllables), `120 ms` minimum speech threshold, `1.2s` trailing-silence end-of-utterance detection (`15s` max per utterance), `whisper.rn`'s bundled Silero VAD filter, and state-aware Whisper `prompt` biasing (protected against prompt-echo hallucinations). While listening is active, `expo-keep-awake` keeps the screen awake; pausing or stopping releases the wake lock.
@@ -121,11 +123,11 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 
 | Signal Word / Aliases | Behavior | Spoken Cue (when unmuted) | Confirmation Required |
 |---|---|---|---|
-| `"Send"` / `"Send it"` / `"Send command"` / `"Sent"` / `"Sen"` | Polishes draft if needed, then prompts to confirm dispatching (blocked cleanly if a task is already running). | *"Are we confirming send?"* or *"Prompt polished. Are we confirming send?"* | Say `"Yes, send it"` / `"Yes, I want to send"` / `"Confirm send"` within `10s`, or tap the yellow **Confirm Send** pill |
-| `"Change model"` / `"Switch model"` | Fetches live `agy` models (`0` Gemini quota) and posts a numbered list in chat (`1. Host Default`, `2. ...`). Speak a number (accent-tolerant matching); picks model → effort (`10s` default: current/Medium), or 4-step **Orchestrator** (`Planner` → `Effort` → `Executor` → `Effort`; `10s` defaults: `Neon` / `Medium` / `Hydrogen` / `Medium`). Say `"Cancel"` anytime to abort. | *"Pick a model number, or say Cancel."* | Spoken number selection (`10s` per step) |
+| `"Send"` / `"Send it"` / `"Send command"` / `"Sent"` / `"Sen"` | Polishes draft if needed, then prompts to confirm dispatching (blocked cleanly if a task is already running). | *"Are we confirming send?"* or *"Prompt polished. Are we confirming send?"* | Say `"Yes, send it"` / `"Yes, send that"` / `"Yes, I want to send"` / `"Yes, I want to send that"` / `"Confirm send"` within `10s`, or tap the center **Confirm Send** button |
+| `"Change model"` / `"Switch model"` | Fetches live `agy` models (`0` Gemini quota) and posts a collapsible numbered card in chat (`1. Host Default`, `2. ...`). Speak a number (accent-tolerant matching); picks model → effort (`10s` default: current/Medium), or 4-step **Orchestrator** (`Planner` → `Effort` → `Executor` → `Effort`; `10s` defaults: `Neon` / `Medium` / `Hydrogen` / `Medium`). Say `"Cancel"` anytime to abort. | *"Pick a model number, or say Cancel."* | Spoken number selection (`10s` per step) |
 | `"Effort <level>"` (`low`/`medium`/`high`/`extra high`) | Changes the active standard model's effort hands-free (clamping to that model's max, e.g., `High` on Claude Opus). | *"Switched to `<Model>`."* | No |
 | `"Edit"` / `"Edit draft"` | Also works inside **Confirm Send**. Enters **Edit Mode** to capture a follow-up edit instruction, rewrites the draft via Gemini Flash-Lite (`never` auto-sends), or preserves the original draft with a non-blocking notice if offline/unconfigured/`429`. | *"Got it, what should I change?"* | No (review updated draft, then confirm via `"Send it"`) |
-| `"Plan mode"` (or `"Plain mode"`) | Formats the current or next spoken prompt as `/plan <prompt>` without auto-sending. | *"Plan mode ready."* | No |
+| `"Start a plan"` (aliases: `"Start plan"`, `"Plan mode"`) | Formats the current or next spoken prompt as `/plan <prompt>` without auto-sending. | *"Ready to start a plan."* | No |
 | `"Shell mode"` | Switches to **Shell Mode** (`500`-char limit) without pausing listening or sending. | *"Switched to Shell mode."* | No |
 | `"Agent mode"` | Switches to **Agent Mode** (`4,000`-char limit, default on pair) without sending. | *"Switched to Agent mode."* | No |
 | `"Clear"` / `"Clear draft"` / `"Start over"` | Clears the composer draft (also works during **Confirm Send** or **Polishing...**). | *"Draft cleared, go ahead."* | No |
@@ -133,42 +135,43 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 | `"Stop"` | Prompts to pause active listening or cancel a running task (stays paired). | *"Are you sure you want to stop?"* | Say `"YES, I want to stop"` / `"Yes, stop"` within `10s` |
 | `"Stop this session now"` | Prompts to end the session (stops host if connected, or unpairs locally, preserves Settings, returns to QR scanner). | *"Are you sure you want to stop this session now?"* | Say `"Yes, stop this session now"` within `10s` |
 
-> **Safety Rule:** No voice-transcribed command is ever sent without explicit confirmation (`"Send it"` → `"Yes, send it"` / `"Yes, I want to send"` or tapping the yellow **Confirm Send** pill; **Confirm Stop** remains voice-only). The `10s` countdown starts *after* Brogrammer finishes asking and pauses while Whisper is decoding, showing a neutral `Heard: "..."` hint if an answer isn't recognized.
+> **Safety Rule:** No voice-transcribed command is ever sent without explicit confirmation (`"Send it"` → `"Yes, send it"` / `"Yes, send that"` / `"Yes, I want to send"` / `"Yes, I want to send that"` or tapping the center **Confirm Send** button; **Confirm Stop** remains voice-only with urgent red signaling). The `10s` countdown starts *after* Brogrammer finishes asking and pauses while Whisper is decoding, showing a neutral `Heard: "..."` hint if an answer isn't recognized.
 
-- Tap the **centered circular Mic button** (`Pause` / `Resume` / `Mic`) at the bottom during calls or room chatter to mute the microphone and release the screen wake lock without leaving your session.
-- **Mode-Aware Limits & Manual Typing:** Drafts allow up to **500 characters** in **Shell Mode** and **4,000 characters** in **Agent Mode**, and **never auto-send**. Typing a word of 2+ characters shows up to 5 tappable file-path chips from `context-map.json`. Opening the keyboard reveals a compact **Send** button inside the input box for manual submission, or tap **Cancel Task** while running to stop the active command.
+- Tap the **centered circular Mic button** (calm emerald while **Listening**, slate when **Paused**, violet while **Polishing**, sky when **Speaking**) at the bottom during calls or side conversations to pause the microphone and release the screen wake lock without leaving your session.
+- **Mode-Aware Limits & Manual Typing:** Drafts allow up to **500 characters** in **Shell Mode** and **4,000 characters** in **Agent Mode**, and **never auto-send**. Typing a word of 2+ characters shows up to 5 tappable file-path chips from `context-map.json`, or tap the **`@` / folder** button to browse the full tree. Non-empty drafts show both **`X`** (Clear All) and **`Send`** even when the keyboard is closed; when the keyboard opens, the bottom Mic/Plans row collapses automatically to keep the chat spacious (while keeping an inline **`Cancel`** button if a task is running).
 
-### 4.3 Spoken CLI Reply Readback
+### 4.3 Spoken CLI Reply Readback & Manual Read Aloud
 - When a `bro-cli` command or Agent turn completes (`running -> false`) and **Spoken Reply Readback** is enabled:
-  - If a Gemini API key is configured, `bro-mobile` calls your configured Flash-Lite model to summarize the result into **1–2 short spoken sentences** without code blocks or raw file paths, and speaks it via Android TTS (`expo-speech`).
-  - If offline, unconfigured, or rate-limited (`429`), Brogrammer strips code blocks, markdown syntax, and raw file paths to speak a brief status line (or *"Task finished. Check screen for details."*).
-- **Echo-Loop Guard, Mute & Interrupt:** Continuous microphone input is gated internally during TTS playback (keeping the mic hardware warm without flipping your **Mic** button to `Resume`) and unmutes **600 ms** after playback finishes (**200 ms** if interrupted early) so Whisper never transcribes Brogrammer's own voice. Toggle **Speaker On** / **Muted** to silence speech, or tap the blue **Speaking** status pill while Brogrammer is talking to stop playback immediately.
+  - `[tool]` call lines are stripped before summarizing; if a Gemini API key is configured, `bro-mobile` calls your configured Flash-Lite model for **1–2 short spoken sentences** without code blocks or raw paths.
+  - If offline, unconfigured, or rate-limited (`429`), Brogrammer strips `[tool]` lines, code blocks, and markdown syntax to speak the first 1–2 meaningful sentences (or *"Task finished. Check screen for details."*).
+- **Instant Manual Read Aloud:** Tap **Read Aloud** on any Agent reply to start speaking clean prose immediately via `expo-speech` (zero network wait), or tap **Stop** (or the circular **Speaking** button) to stop right away. If **Speaker** is muted in the `≡` drawer, manual Read Aloud stays silent and shows a reminder notice.
+- **Echo-Loop Guard:** Continuous microphone input is gated internally during TTS playback (keeping the mic hardware warm without flipping your **Mic** button to `Paused`) and unmutes **600 ms** after playback finishes (**200 ms** if interrupted early).
 
 ### 4.4 Shell Mode
 - Runs commands in your OS shell (`powershell.exe` on Windows; `/bin/bash` or `/bin/sh` on macOS/Linux) with live output streaming.
 - Standalone `cd` persists across commands within the project root (bare `cd` resets to root).
 - Each command times out after **30 seconds** and runs non-interactively (interactive prompts, REPLs, and pagers are not supported).
 
-### 4.5 Agent Mode (`agy`) & Docs-Style `PlanCard`
+### 4.5 Agent Mode (`agy`), `Plans` Drawer & Project File Browser
 - Requires an authenticated `agy` CLI on your host. Each turn has a **5-minute** timeout and accepts prompts up to **4,000 characters**.
 - **Safe (default):** Blocks actions requiring extra permissions and prints a notice advising you to switch to **Full-Auto**.
 - **Full-Auto:** Runs without interactive permission blocks inside the `agy` sandbox.
-- **New vs. Past Chats:** Tap **Chat: ... | Switch** to start **+ New Chat** (automatically includes project file context on turn 1) or select a saved chat to resume its conversation on the host. *(Resuming a past chat does not replay earlier messages into the phone screen.)*
-- **Model, Effort & Orchestrator Switching:** Tap **Model: Host Default | Change** (or say **`"Change Model"`**) to pick **Host Default**, any grouped `agy` model + effort (`Low` → `XHigh`), or **Orchestrator** with separate **Planner** + **Planner Effort** and **Executor** + **Executor Effort** selections. Session-only (`--settings`) overrides keep your laptop's `~/.gemini/antigravity-cli/settings.json` untouched, preserve `--resume` chat memory, and automatically reset to **Host Default** on every new session.
-- **Live Quota Telemetry:** In Agent Mode, the top-bar **`5h XX% · Wk XX%`** pill tracks the quota bucket for your active model (`Gemini Models` vs `Claude and GPT models`, color-coded green / yellow `< 25%` / red `< 10%`) and refreshes automatically after every Agent turn. Tap it to inspect reset times (`Full` at `100%`) across both buckets.
-- **Docs-Style `PlanCard` Reader (`/plan`):** Running a `/plan ...` prompt captures the host's generated plan markdown (`implementation_plan.md` artifact or inline reply) into the message feed as a compact **`PlanCard`**. Tap **Open Plan** / the card to read the full plan in a formatted full-screen document view with styled headings, bullet and numbered lists, inline file/code chips, fenced code blocks, and callouts.
+- **New vs. Past Chats:** Tap **`+`** in the top-right to start a fresh chat (`Ask away, <DisplayName>!`), or open **`≡` → Active Chat** to switch between saved chats whose last update falls within your configured **Conversation Auto-Delete** window (`24h` default). *(Resuming a past chat continues host memory via `--resume` without replaying older messages onto the phone.)*
+- **Model, Effort & Orchestrator Switching:** Tap the centered **`[Model & Effort ▾]`** header pill (or say **`"Change Model"`**) to pick **Host Default**, any grouped `agy` model + effort (`Low` → `XHigh`), or **Orchestrator** with separate **Planner** and **Executor** selections. Session-only (`--settings`) overrides keep `~/.gemini/antigravity-cli/settings.json` untouched and reset to **Host Default** on every new session.
+- **Circular `Plans` Button, `Plans` Drawer & `PlanCard` (`Preview` ↔ `Raw MD`):** Running `/plan ...` captures the host's generated plan markdown into the feed's **`PlanCard`** and stores it per conversation until the session ends. Tap the circular **`Plans`** button beside the center Mic button in Agent Mode to open **`PlanDrawerModal`**: if empty, tap **`Start a /plan`** to pre-fill `/plan ` and start typing; when plans exist, switch revisions via top tabs, toggle **`Preview` ↔ `Raw MD`** via the header capsule, and tap **Approve** (marks `Approved`, closes modal, and sends implementation), **Change** (send `/plan` revision feedback), or **Disregard** (marks `Disregarded`).
+- **Project File Structure Modal:** Tap the floating **`<project> ▾`** title or the **`@` / folder** composer button to browse an expandable, searchable folder tree of indexed project files, refresh `/context-map`, and select one or more files/folders with **`Add to prompt`**, **`Explain`**, or **`Check`** (`@path` in Agent Mode, bare paths in Shell Mode).
 
 ### 4.6 Destructive Command Guardrails (Shell Mode)
 - **Blocked immediately:** Control characters, paths outside the project root, or `cd` escaping the project root.
 - **Requires phone confirmation (60s modal):** Destructive verbs (`rm`, `del`, `rmdir`, `remove-item`, `chmod`, `chown`, `sudo`, `su`), destructive `git` flags (`push --force`/`-f`/`--force-with-lease`, `reset --hard`, `clean -f`), shell chaining/redirection (`>`, `>>`, `&&`, `||`, `;`, `$(`, `` ` ``), and `..` traversal. Tap **Approve** or **Deny** before the countdown expires.
 
 ### 4.7 Edit Summary & One-Tap Revert (Agent Mode)
-- After a successful Agent turn in a Git repo, an **Edit Summary** card lists modified (`M`), added (`A`), and deleted (`D`) files.
+- When an Agent turn modifies files in a Git repo, an **Edit Summary** card lists modified (`M`), added (`A`), and deleted (`D`) files (read-only turns with `0` modified files stay clean with no empty summary card).
 - **Revert** runs immediately on tap (no extra confirmation) and rolls back **only** files that were clean before that turn. Files that already had uncommitted edits are flagged with a warning and skipped to protect your prior work.
 - Revert history holds the last **50** turns in memory and clears when the daemon restarts.
 
 ### 4.8 Ending a Session & Disconnect Locally
-- **Normal Shutdown:** Tap **End Session** and confirm — stops listening, releases the wake lock, shuts down the host daemon, clears saved pairing on the phone (preserving **Settings**), and returns to the QR scanner while keeping saved chat history on the laptop. You can also confirm `"Stop this session now"` by voice.
+- **Normal Shutdown:** Open **`≡` → End Session** and confirm — stops listening, releases the wake lock, flushes session-scoped `Plans`, shuts down the host daemon, clears saved pairing on the phone (preserving **Settings**), and returns to the QR scanner while keeping active chat history on the laptop (subject to retention pruning). You can also confirm `"Stop this session now"` by voice.
 - **Host Dead / Unreachable (Escape Hatch):** Tap **Disconnect / Unpair Locally** inside the **End Session** modal, or tap **Disconnect Locally** on the orange reconnect banner — immediately tears down local state, clears pairing credentials (preserving **Settings** and your Gemini API key), and returns to the QR scanner without waiting on the laptop.
 - **Laptop:** Press `Ctrl+C` (foreground) or run `brogrammer stop` (background).
 
@@ -199,13 +202,13 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 
 ---
 
-## 6. Security & Current Limits (`v0.2.0`)
+## 6. Security & Current Limits (`v0.3.0`)
 
-- **Use on Trusted Private Wi-Fi Only:** LAN traffic is unencrypted `http://` / `ws://` in `v0.2.0`; avoid public or untrusted networks.
+- **Use on Trusted Private Wi-Fi Only:** LAN traffic is unencrypted `http://` / `ws://` in `v0.3.0`; avoid public or untrusted networks.
 - **Optional Cloud Text Calls:** Spoken audio never leaves the phone. Only Auto-Revise prompt polishing, `"Edit"` draft rewrites, and CLI reply summaries contact Google's Gemini API over HTTPS (`x-goog-api-key`) when you configure an API key in **Settings**.
 - **Single Task & Single Phone:** One command/turn runs at a time, and only one phone should connect per daemon.
-- **English-Only Offline STT:** The bundled `tiny.en` model may mishear flags or code symbols; review drafts visually, use `"Edit"` or file autocomplete chips, and complete `"Send"` → `"Yes, I want to send"`.
-- **Stream vs. Plan Output View:** Regular command output displays as plain stream segments (auto-scrolling on new chunks, clearing on unpair/restart), while `/plan` turns render a formatted **`PlanCard`** document reader.
+- **English-Only Offline STT:** The bundled `tiny.en` model may mishear flags or code symbols; review drafts visually, use `"Edit"` or `@`/file-tree mentions, and complete `"Send"` → `"Yes, I want to send that"`.
+- **Streamed Output & Session-Scoped Plans:** Agent replies render as formatted Markdown prose with collapsible tool pills while active; `/plan` artifacts persist per conversation in the **`Plans`** drawer only for the duration of the connected session and clear on **End Session** / unpair (while older conversations expire automatically after your configured retention window, default `24h`).
 
 *(For internal mechanics and technical bottlenecks, see [ARCHITECTURE.md](./ARCHITECTURE.md).)*
 
