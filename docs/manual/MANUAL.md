@@ -85,7 +85,7 @@ brogrammer start            # Foreground with Live Activity Log (Ctrl+C to stop)
 brogrammer start --verbose  # Show raw Uvicorn access logs and debug output
 brogrammer start -b         # Background (detached; use `brogrammer stop`)
 ```
-- **Live Activity Log:** In the foreground, `brogrammer start` prints a clean, color-coded, timestamped event stream (`[HH:MM:SS] [TAG] message` for `HOST`, `PAIR`, `WS`, `SESS`, `IN`, `RUN`, `GUARD`, `OUT`, `ERR`) with noisy default Uvicorn access logs hidden unless `--verbose` (`-v`) is passed. Pairing keys, auth headers, and API keys are automatically `[REDACTED]` across logs.
+- **Live Activity Log:** In the foreground, `brogrammer start` prints a clean, color-coded, timestamped event stream (`[HH:MM:SS] [TAG] message` for `HOST`, `PAIR`, `WS`, `SESS`, `IN`, `RUN`, `GUARD`, `OUT`, `QUOTA`, `ERR`) with noisy default Uvicorn access logs hidden unless `--verbose` (`-v`) is passed. Agent turns show active `model/effort`, duration, files changed, and post-turn `[QUOTA]` snapshots, while pairing keys, auth headers, and API keys are automatically `[REDACTED]` across logs and `~/.brogrammer/usage-log.jsonl`.
 - **Windows Firewall:** On first launch, allow `brogrammer` / Python on **Private** networks for TCP port `8765`.
 - **Wrong IP detected (VPN / Docker / WSL):** Pass your laptop's Wi-Fi IP explicitly with `brogrammer start --host <WIFI-IP>`.
 
@@ -98,13 +98,15 @@ brogrammer start -b         # Background (detached; use `brogrammer stop`)
 
 ## 4. Using the Mobile Workspace
 
-The workspace header shows your single-line truncated **project name**, connection status (`CONNECTED` / `RECONNECTING` / `DISCONNECTED`), host `ip:port`, **Settings**, and **End Session**. Paired sessions start in **Agent Mode** by default while keeping continuous listening active in both Agent Mode and Shell Mode. Directly below the header sits the streamlined voice control bar with a color-coded status pill (**Listening**, **Polishing...**, **Edit Mode**, **Confirm Send**, **Confirm Stop**, **Speaking**, **Paused**, **Mic Off**) on the left and **Speaker On** / **Muted** on the right. At the bottom sits the draft composer (showing neutral notices separately from red error banners) and a single **centered circular Mic button** (with **Cancel Task** when a task is running, and a compact **Send** button shown only while the Android soft keyboard is open). Both the composer and QR manual entry shift cleanly above the Android soft keyboard.
+The workspace header shows your single-line truncated **project name**, connection status (`CONNECTED` / `RECONNECTING` / `DISCONNECTED`), host `ip:port`, **Settings**, and **End Session**. Paired sessions start in **Agent Mode** by default while keeping continuous listening active in both Agent Mode and Shell Mode. Directly below the header sits the voice control bar with a color-coded status pill (**Listening**, **Polishing...**, **Edit Mode**, **Confirm Send**, **Confirm Stop**, **Pick Model**, **Speaking**, **Paused**, **Mic Off**) on the left, a tappable quota pill (**`5h XX% · Wk XX%`** in Agent Mode) + **Speaker On** / **Muted** on the right, and a dedicated **`Model: Host Default ▾`** row under **`Chat: ...`** in Agent Mode. At the bottom sits the draft composer (showing neutral notices separately from red error banners) and a single **centered circular Mic button** (with **Cancel Task** when a task is running, and a compact **Send** button shown only while the Android soft keyboard is open). Both the composer and QR manual entry shift cleanly above the Android soft keyboard.
 
 ### 4.1 Settings Modal (Persistent Across Sessions)
 Tap **Settings** from either the QR scanner screen or the workspace header to configure:
 - **Display Name / Nickname:** Optional name used for a local spoken greeting after pairing (*"Paired and listening, `<Name>`."*).
 - **Gemini Flash-Lite Model ID:** Model ID used for Auto-Revise, `"Edit"` rewrites, and CLI reply summaries (default: `gemini-3.5-flash-lite`).
+- **Fallback Gemini Model ID:** Secondary model automatically tried on `429`/`503` rate limits before switching keys (default: `gemini-2.5-flash-lite`).
 - **Gemini API Key:** Enter your personal Gemini API key (`Show`/`Hide`), tap **Test Key** to verify connectivity against the selected model, or **Clear Key** to remove it. Stored separately from pairing credentials in `expo-secure-store`, so **End Session** and **Disconnect Locally** never wipe your settings.
+- **Backup Gemini API Key (Optional):** Optional secondary key (with **Show/Hide**, **Test Backup**, **Clear Backup**) used automatically if the primary key is rate-limited (`429`/`503`, `60s` cooldown) or rejected (`401`/`403`), showing only a quiet visual notice.
 - **Auto-Listen after Pairing:** Automatically starts continuous hands-free listening when you confirm QR pairing (default: on).
 - **Spoken Reply Readback:** Speaks a 1–2 sentence summary when `bro-cli` finishes a task (default: on).
 - **Auto-Revise Voice Prompts:** Automatically polishes rough Agent dictation (fixing grammar and `/context-map` filenames while preserving `/plan`) and filters unwanted background chatter in Shell Mode via Gemini Flash-Lite (default: on).
@@ -120,6 +122,8 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 | Signal Word / Aliases | Behavior | Spoken Cue (when unmuted) | Confirmation Required |
 |---|---|---|---|
 | `"Send"` / `"Send it"` / `"Send command"` / `"Sent"` / `"Sen"` | Polishes draft if needed, then prompts to confirm dispatching (blocked cleanly if a task is already running). | *"Are we confirming send?"* or *"Prompt polished. Are we confirming send?"* | Say `"Yes, send it"` / `"Yes, I want to send"` / `"Confirm send"` within `10s`, or tap the yellow **Confirm Send** pill |
+| `"Change model"` / `"Switch model"` | Fetches live `agy` models (`0` Gemini quota) and posts a numbered list in chat (`1. Host Default`, `2. ...`). Speak a number (accent-tolerant matching); picks model → effort (`10s` default: current/Medium), or 4-step **Orchestrator** (`Planner` → `Effort` → `Executor` → `Effort`; `10s` defaults: `Neon` / `Medium` / `Hydrogen` / `Medium`). Say `"Cancel"` anytime to abort. | *"Pick a model number, or say Cancel."* | Spoken number selection (`10s` per step) |
+| `"Effort <level>"` (`low`/`medium`/`high`/`extra high`) | Changes the active standard model's effort hands-free (clamping to that model's max, e.g., `High` on Claude Opus). | *"Switched to `<Model>`."* | No |
 | `"Edit"` / `"Edit draft"` | Also works inside **Confirm Send**. Enters **Edit Mode** to capture a follow-up edit instruction, rewrites the draft via Gemini Flash-Lite (`never` auto-sends), or preserves the original draft with a non-blocking notice if offline/unconfigured/`429`. | *"Got it, what should I change?"* | No (review updated draft, then confirm via `"Send it"`) |
 | `"Plan mode"` (or `"Plain mode"`) | Formats the current or next spoken prompt as `/plan <prompt>` without auto-sending. | *"Plan mode ready."* | No |
 | `"Shell mode"` | Switches to **Shell Mode** (`500`-char limit) without pausing listening or sending. | *"Switched to Shell mode."* | No |
@@ -150,6 +154,8 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 - **Safe (default):** Blocks actions requiring extra permissions and prints a notice advising you to switch to **Full-Auto**.
 - **Full-Auto:** Runs without interactive permission blocks inside the `agy` sandbox.
 - **New vs. Past Chats:** Tap **Chat: ... | Switch** to start **+ New Chat** (automatically includes project file context on turn 1) or select a saved chat to resume its conversation on the host. *(Resuming a past chat does not replay earlier messages into the phone screen.)*
+- **Model, Effort & Orchestrator Switching:** Tap **Model: Host Default | Change** (or say **`"Change Model"`**) to pick **Host Default**, any grouped `agy` model + effort (`Low` → `XHigh`), or **Orchestrator** with separate **Planner** + **Planner Effort** and **Executor** + **Executor Effort** selections. Session-only (`--settings`) overrides keep your laptop's `~/.gemini/antigravity-cli/settings.json` untouched, preserve `--resume` chat memory, and automatically reset to **Host Default** on every new session.
+- **Live Quota Telemetry:** In Agent Mode, the top-bar **`5h XX% · Wk XX%`** pill tracks the quota bucket for your active model (`Gemini Models` vs `Claude and GPT models`, color-coded green / yellow `< 25%` / red `< 10%`) and refreshes automatically after every Agent turn. Tap it to inspect reset times (`Full` at `100%`) across both buckets.
 - **Docs-Style `PlanCard` Reader (`/plan`):** Running a `/plan ...` prompt captures the host's generated plan markdown (`implementation_plan.md` artifact or inline reply) into the message feed as a compact **`PlanCard`**. Tap **Open Plan** / the card to read the full plan in a formatted full-screen document view with styled headings, bullet and numbered lists, inline file/code chips, fenced code blocks, and callouts.
 
 ### 4.6 Destructive Command Guardrails (Shell Mode)
@@ -177,12 +183,14 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 | `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`) | Start the host daemon, display the scrolling Live Activity Log (`--verbose` reveals Uvicorn/debug output), and print the pairing QR code. |
 | `brogrammer stop` | *(none)* | Stop the running daemon for the current directory and clean up runtime files. |
 | `brogrammer context-map` | *(none)* | Regenerate `<project>/.brogrammer/context-map.json`. |
+| `brogrammer stats` | `-d` / `--days` (`7`)<br>`-n` / `--recent` (`10`) | Show today & multi-day prompt rollups, success rate, average duration, top models/projects, and recent turns with redacted previews. |
 
 ### Local Files Created
 
 | Location | File | Purpose |
 |---|---|---|
 | `~/.brogrammer/` *(or `$BROGRAMMER_HOME`)* | `sessions.json` | Saved Agent chat IDs grouped by project path. |
+| | `usage-log.jsonl` | Per-turn accounting records (model, effort, duration, files, `<= 100`-char redacted preview) read by `brogrammer stats`. |
 | | `config.json` | Default host config (`default_port: 8765`). |
 | `<project>/.brogrammer/` | `daemon.pid`, `runtime.json` | Active daemon PID and host/port metadata (removed on clean stop). |
 | | `daemon.log` | Combined log file when started with `--background`. |
@@ -210,7 +218,7 @@ Tap **Settings** from either the QR scanner screen or the workspace header to co
 | *"Could not reach laptop host"* on QR scan | Firewall blocked port `8765`, Wi-Fi AP isolation is on, or a VPN/Docker/offline `127.0.0.1` IP was selected. | Allow `brogrammer` on **Private** networks; disable AP isolation; restart with `brogrammer start --host <WIFI-IP>`. |
 | *"Unauthorized"* or saved session fails on reopen | Host restarted and rotated its API key. | Scan the new QR code from `brogrammer start`. |
 | Stuck on `RECONNECTING` because laptop slept or crashed | Host daemon stopped or changed network without sending `session_ended`. | Tap **Disconnect Locally** on the reconnect banner (or **Disconnect / Unpair Locally** inside **End Session**) to return to the QR scanner without losing **Settings**. |
-| Voice `"Edit"` or Spoken Readback shows a fallback / rate-limit notice | No Gemini API key saved, phone lacks internet access, key rejected (`401`/`403`), or Gemini returned HTTP `429`. | `"Edit"` preserves your original draft automatically and readback uses a local clean-text summary; check **Settings → Test Key** or try again later. |
+| Voice `"Edit"`, Auto-Revise, or Spoken Readback shows a fallback / rate-limit notice | No Gemini API key saved, phone lacks internet access, key rejected (`401`/`403`), or all configured Gemini endpoints hit HTTP `429`/`503`. | Configure a **Backup Gemini API Key** and fallback model (`gemini-2.5-flash-lite`) in **Settings** for automatic failover, or run **Test Key** / **Test Backup**. Raw drafts and local readback always remain safe fallbacks. |
 | Agent Mode unavailable, or Safe Mode blocks actions | `agy` missing/unauthenticated, or action needs more permissions than Safe Mode allows. | Confirm `agy` works in your terminal; switch the mobile toolbar from **Safe** to **Full-Auto**. |
 | Voice ignores background noise or clips a whisper | Silero VAD dropped low-energy noise, mic permission was denied, or mic is busy in another app. | Check Android mic permission, tap **Pause Mic** during side conversations, speak clearly into the mic, or edit the draft directly. |
 | `brogrammer start -b` times out after 5s | Cold standalone binary unpack or large repo index exceeded 5s. | Inspect `<project>/.brogrammer/daemon.log` or run `brogrammer start` in the foreground. |
