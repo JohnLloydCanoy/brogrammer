@@ -73,18 +73,28 @@ describe("0.5s ring buffer and RMS utterance framing", () => {
     expect(snap[4][0]).toBe(7);
   });
 
-  it("frames speech by 1.2s silence, enforces 15s max cap, and drops <250ms clicks", () => {
+  it("frames speech by 1.2s silence, enforces 15s max cap, emits 128ms words, and drops <120ms clicks", () => {
     const framer = new HybridUtteranceFramer();
     expect(computePcm16Rms(makePcmChunk(100, 0))).toBe(0);
     expect(computePcm16Rms(makePcmChunk(100, 4000))).toBeGreaterThan(0.1);
 
-    // Short 100ms click followed by 1.2s silence must be dropped.
+    // Short 100ms click (<120ms) followed by 1.2s silence must be dropped.
     expect(framer.pushChunk(makePcmChunk(100, 3500))).toBeNull();
     for (let i = 0; i < 6; i += 1) {
       const res = framer.pushChunk(makePcmChunk(200, 0));
       expect(res).toBeNull();
     }
     expect(framer.isSpeaking).toBe(false);
+
+    // Crisp 1-word utterance (128ms = 1 AudioRecord chunk >= 120ms) must emit after 1.2s silence.
+    expect(framer.pushChunk(makePcmChunk(128, 3500))).toBeNull();
+    expect(framer.isSpeaking).toBe(true);
+    let shortEmitted = null;
+    for (let i = 0; i < 6; i += 1) {
+      shortEmitted = framer.pushChunk(makePcmChunk(200, 0));
+    }
+    expect(shortEmitted).not.toBeNull();
+    expect(shortEmitted?.reason).toBe("silence");
 
     // Valid speech: 200ms pre-speech + 400ms speech + 1200ms silence -> emits ~1800ms.
     framer.pushChunk(makePcmChunk(200, 10));
@@ -194,6 +204,107 @@ describe("Hybrid VAD continuous STT pipeline", () => {
 
     await engine.release();
   });
+
+  it("suppresses PCM & stale queued candidates via muteEpoch without stopping AudioRecord, and drops queued candidates on pause", async () => {
+    const listener: { onData: ((chunk: string) => void) | null } = { onData: null };
+    const stopAudioMock = jest.fn();
+    const fakeAudio: AudioPcmStreamModule = {
+      init: jest.fn(async () => {}),
+      start: jest.fn(),
+      stop: stopAudioMock,
+      on: (_event, cb) => {
+        listener.onData = cb;
+        return { remove: jest.fn() };
+      },
+    };
+
+    const firstWhisper: { resolve: ((val: { result: string }) => void) | null } = { resolve: null };
+    let callCount = 0;
+    const fakeWhisper: WhisperLikeContext = {
+      transcribeData: jest.fn(() => {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            promise: new Promise<{ result: string }>((resolve) => {
+              firstWhisper.resolve = resolve;
+            }),
+          };
+        }
+        return { promise: Promise.resolve({ result: "fresh utterance" }) };
+      }),
+      release: jest.fn(async () => {}),
+    };
+
+    const detectSpeechMock = jest.fn(async () => [{ t0: 0, t1: 50 }]);
+    const engine = new OfflineSttEngine({
+      audioStream: fakeAudio,
+      resolveModelPath: async () => "whisper.bin",
+      resolveVadModelPath: async () => "silero.bin",
+      initWhisperContext: async () => fakeWhisper,
+      initVadContext: async () => ({
+        detectSpeechData: detectSpeechMock,
+        release: jest.fn(async () => {}),
+      }),
+      requestMicPermission: async () => true,
+      framingOptions: {
+        preSpeechMs: 100,
+        silenceEndMs: 200,
+        minUtteranceMs: 100,
+        maxUtteranceMs: 5000,
+      },
+    });
+
+    const utterances: string[] = [];
+    const speechStates: boolean[] = [];
+    const transcribingStates: boolean[] = [];
+
+    await engine.startContinuous({
+      onUtterance: (res) => utterances.push(res.text),
+      onSpeechStateChange: (s) => speechStates.push(s),
+      onTranscribingChange: (t) => transcribingStates.push(t),
+    });
+
+    // Queue utterance #1 (whisper holds it mid-decode), plus start speaking #2.
+    listener.onData?.(bytesToBase64(makePcmChunk(150, 4500)));
+    listener.onData?.(bytesToBase64(makePcmChunk(200, 0)));
+    listener.onData?.(bytesToBase64(makePcmChunk(150, 4500)));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(transcribingStates).toEqual([true]);
+
+    // Muting for TTS resets active speech without calling audioStream.stop() and drops #1 on resolve.
+    engine.setMutedForTts(true);
+    expect(engine.isMutedForTts).toBe(true);
+    expect(stopAudioMock).not.toHaveBeenCalled();
+    expect(speechStates[speechStates.length - 1]).toBe(false);
+
+    // PCM chunks arriving while muted (e.g. TTS echo) must be dropped completely.
+    listener.onData?.(bytesToBase64(makePcmChunk(150, 4500)));
+    listener.onData?.(bytesToBase64(makePcmChunk(200, 0)));
+
+    firstWhisper.resolve?.({ result: "stale echo" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(utterances).toEqual([]);
+    expect(transcribingStates).toEqual([true, false]);
+
+    // Unmute -> clean speech emits normally.
+    engine.setMutedForTts(false);
+    listener.onData?.(bytesToBase64(makePcmChunk(150, 4500)));
+    listener.onData?.(bytesToBase64(makePcmChunk(200, 0)));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(utterances).toEqual(["fresh utterance"]);
+
+    // Queued candidate before pauseContinuous() must be dropped by muteEpoch.
+    detectSpeechMock.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve([{ t0: 0, t1: 50 }]), 20)),
+    );
+    listener.onData?.(bytesToBase64(makePcmChunk(150, 4500)));
+    listener.onData?.(bytesToBase64(makePcmChunk(200, 0)));
+    engine.pauseContinuous();
+    await new Promise((r) => setTimeout(r, 35));
+    expect(utterances).toEqual(["fresh utterance"]);
+
+    await engine.release();
+  });
 });
 
 describe("expo-keep-awake lifecycle in VoiceSessionController", () => {
@@ -230,12 +341,14 @@ describe("expo-keep-awake lifecycle in VoiceSessionController", () => {
     };
     const statuses: RecorderStatus[] = [];
     const errors: Array<string | null> = [];
+    const speechStates: boolean[] = [];
 
     const controller = new VoiceSessionController(
       {
         onStatusChange: (s) => statuses.push(s),
         onTranscribed: () => {},
         onError: (e) => errors.push(e),
+        onSpeechStateChange: (speaking) => speechStates.push(speaking),
       },
       { engine, keepAwake },
     );
@@ -244,8 +357,14 @@ describe("expo-keep-awake lifecycle in VoiceSessionController", () => {
     expect(controller.currentStatus).toBe("listening");
     expect(events).toEqual([`activate:${VOICE_KEEP_AWAKE_TAG}`]);
 
+    controller.setMutedForTts(true);
+    expect(engine.isMutedForTts).toBe(true);
+    controller.setMutedForTts(false);
+    expect(engine.isMutedForTts).toBe(false);
+
     await controller.pause();
     expect(controller.currentStatus).toBe("paused");
+    expect(speechStates[speechStates.length - 1]).toBe(false);
     expect(events).toEqual([
       `activate:${VOICE_KEEP_AWAKE_TAG}`,
       `deactivate:${VOICE_KEEP_AWAKE_TAG}`,

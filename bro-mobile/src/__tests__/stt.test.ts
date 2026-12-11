@@ -27,6 +27,7 @@ import {
   STT_BITS_PER_SAMPLE,
   STT_CHANNELS,
   STT_SAMPLE_RATE,
+  isWhisperPromptEcho,
   type WhisperLikeContext,
   type WhisperVadLikeContext,
 } from "../services/stt";
@@ -140,7 +141,7 @@ describe("OfflineSttEngine", () => {
       expect(transcribeDataMock).toHaveBeenCalledTimes(1);
       const [passedBuf, passedOpts] = transcribeDataMock.mock.calls[0] as unknown as [
         ArrayBuffer,
-        { language?: string },
+        { language?: string; prompt?: string },
       ];
       expect(passedBuf).toBeInstanceOf(ArrayBuffer);
       expect(Array.from(new Uint8Array(passedBuf))).toEqual(Array.from(pcmSample));
@@ -195,5 +196,95 @@ describe("OfflineSttEngine", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("passes dynamic prompt when non-empty, omits when empty, and filters prompt-echo hallucinations", async () => {
+    const listener: { onData: ((chunk: string) => void) | null } = { onData: null };
+    const fakeAudio: AudioPcmStreamModule = {
+      init: jest.fn(async () => {}),
+      start: jest.fn(),
+      stop: jest.fn(),
+      on: (_event, cb) => {
+        listener.onData = cb;
+        return { remove: jest.fn() };
+      },
+    };
+
+    const transcribeDataMock = jest
+      .fn()
+      .mockReturnValueOnce({
+        promise: Promise.resolve({
+          result: "Agent mode, Shell mode, Plan mode, Clear draft, Edit, Send it, Stop.",
+        }),
+      })
+      .mockReturnValueOnce({
+        promise: Promise.resolve({ result: "Yes, I want to send. Yes, send it." }),
+      })
+      .mockReturnValueOnce({
+        promise: Promise.resolve({ result: "Yes, send it." }),
+      })
+      .mockReturnValueOnce({
+        promise: Promise.resolve({ result: "also inspect tests" }),
+      });
+
+    let activePrompt = "Agent mode, Shell mode, Plan mode, Clear draft, Edit, Send it, Stop.";
+    const engine = new OfflineSttEngine({
+      audioStream: fakeAudio,
+      resolveModelPath: async () => "model.bin",
+      resolveVadModelPath: async () => "vad.bin",
+      initWhisperContext: async () => ({
+        transcribeData: transcribeDataMock,
+        release: async () => {},
+      }),
+      initVadContext: async () => ({
+        detectSpeechData: async () => [{ t0: 0, t1: 40 }],
+        release: async () => {},
+      }),
+      requestMicPermission: async () => true,
+      getPrompt: () => activePrompt,
+    });
+
+    const pcm = bytesToBase64(new Uint8Array(64).fill(5));
+
+    // 1. Full prompt echo in normal state is filtered out.
+    await engine.startRecording();
+    listener.onData?.(pcm);
+    const fullEcho = await engine.stopAndTranscribe();
+    expect(fullEcho.text).toBe("");
+    expect(transcribeDataMock.mock.calls[0]?.[1]).toEqual({
+      language: "en",
+      prompt: activePrompt,
+    });
+
+    // 2. Multi-clause echo in confirm_send is filtered out.
+    activePrompt = "Yes, I want to send. Yes, send it. Cancel. No.";
+    await engine.startRecording();
+    listener.onData?.(pcm);
+    const multiClauseEcho = await engine.stopAndTranscribe();
+    expect(multiClauseEcho.text).toBe("");
+    expect(transcribeDataMock.mock.calls[1]?.[1]).toEqual({
+      language: "en",
+      prompt: activePrompt,
+    });
+
+    // 3. Single legitimate confirmation phrase passes through intact.
+    await engine.startRecording();
+    listener.onData?.(pcm);
+    const validConfirm = await engine.stopAndTranscribe();
+    expect(validConfirm.text).toBe("Yes, send it.");
+
+    // 4. Empty prompt omits prompt option completely.
+    activePrompt = "   ";
+    await engine.startRecording();
+    listener.onData?.(pcm);
+    const noPrompt = await engine.stopAndTranscribe();
+    expect(noPrompt.text).toBe("also inspect tests");
+    expect(transcribeDataMock.mock.calls[3]?.[1]).toEqual({ language: "en" });
+
+    expect(isWhisperPromptEcho("Cancel. No.", "Yes, I want to send. Cancel. No.")).toBe(true);
+    expect(isWhisperPromptEcho("Agent mode, Shell mode, Plan mode", "Agent mode, Shell mode, Plan mode, Clear draft")).toBe(true);
+    expect(isWhisperPromptEcho("Send it.", "Agent mode, Shell mode, Plan mode, Clear draft, Edit, Send it, Stop.")).toBe(false);
+    expect(isWhisperPromptEcho("Agent mode", "Agent mode, Shell mode, Plan mode")).toBe(false);
+    await engine.release();
   });
 });

@@ -2,6 +2,7 @@ jest.mock("expo-speech");
 
 import type { SpeechOptions } from "expo-speech";
 import {
+  ECHO_INTERRUPT_BUFFER_MS,
   ECHO_RESUME_BUFFER_MS,
   EchoGuardedSpeaker,
   type SpeechEngineAdapter,
@@ -16,134 +17,157 @@ describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
     jest.useRealTimers();
   });
 
-  it("pauses mic before speaking and resumes only after onDone + buffer", async () => {
+  it("mutes mic synchronously before stop/speak and unmutes + calls onFinished after 600ms tail", async () => {
     const events: string[] = [];
     let lastOpts: SpeechOptions | undefined;
-    let listening = true;
+    let micMuted = false;
 
     const speech: SpeechEngineAdapter = {
       speak: jest.fn((text, opts) => {
         events.push(`speak:${text}`);
         lastOpts = opts;
       }),
-      stop: jest.fn(async () => {}),
+      stop: jest.fn(async () => {
+        events.push("speech.stop");
+      }),
     };
 
     const speaker = new EchoGuardedSpeaker({
       speech,
-      isListening: () => listening,
-      pauseMic: async () => {
-        listening = false;
-        events.push("pauseMic");
-      },
-      resumeMic: async () => {
-        listening = true;
-        events.push("resumeMic");
+      setMicMutedForTts: (muted) => {
+        micMuted = muted;
+        events.push(`mute:${muted}`);
       },
       onSpeakingChange: (speaking) => events.push(`speaking:${speaking}`),
     });
 
-    await speaker.speak("Are we confirming send?");
+    const onFinished = jest.fn(() => events.push("onFinished"));
+    await speaker.speak("Are we confirming send?", { onFinished });
+
     expect(events).toEqual([
-      "pauseMic",
+      "mute:true",
+      "speech.stop",
       "speaking:true",
       "speak:Are we confirming send?",
     ]);
-    expect(listening).toBe(false);
+    expect(micMuted).toBe(true);
     expect(speaker.isSpeaking).toBe(true);
+    expect(onFinished).not.toHaveBeenCalled();
 
-    // Finish TTS playback; mic must wait for the 400ms echo buffer.
     lastOpts?.onDone?.();
     expect(speaker.isSpeaking).toBe(false);
-    expect(listening).toBe(false);
+    expect(micMuted).toBe(true);
+    expect(onFinished).not.toHaveBeenCalled();
 
     await jest.advanceTimersByTimeAsync(ECHO_RESUME_BUFFER_MS - 1);
-    expect(listening).toBe(false);
+    expect(micMuted).toBe(true);
+    expect(onFinished).not.toHaveBeenCalled();
 
     await jest.advanceTimersByTimeAsync(1);
-    expect(listening).toBe(true);
-    expect(events[events.length - 1]).toBe("resumeMic");
+    expect(micMuted).toBe(false);
+    expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(events.slice(-2)).toEqual(["mute:false", "onFinished"]);
 
     await speaker.dispose();
   });
 
-  it("respects mute toggle and interrupts active playback cleanly", async () => {
+  it("uses 200ms tail guard on interrupt(), preserves onFinished, and handles muted speech immediately", async () => {
     let lastOpts: SpeechOptions | undefined;
-    let listening = true;
+    let micMuted = false;
     const speakMock = jest.fn((_text: string, opts?: SpeechOptions) => {
       lastOpts = opts;
     });
     const stopMock = jest.fn(async () => {});
-    const pauseMock = jest.fn(async () => {
-      listening = false;
-    });
-    const resumeMock = jest.fn(async () => {
-      listening = true;
+    const setMutedMock = jest.fn((muted: boolean) => {
+      micMuted = muted;
     });
 
     const speaker = new EchoGuardedSpeaker({
       speech: { speak: speakMock, stop: stopMock },
-      isListening: () => listening,
-      pauseMic: pauseMock,
-      resumeMic: resumeMock,
+      setMicMutedForTts: setMutedMock,
     });
 
+    // When speaker is muted, speak() fires onFinished immediately without muting mic.
     await speaker.setMuted(true);
-    await speaker.speak("Should stay silent");
+    const mutedFinished = jest.fn();
+    await speaker.speak("Should stay silent", { onFinished: mutedFinished });
     expect(speakMock).not.toHaveBeenCalled();
-    expect(pauseMock).not.toHaveBeenCalled();
+    expect(setMutedMock).not.toHaveBeenCalled();
+    expect(mutedFinished).toHaveBeenCalledTimes(1);
 
-    // Unmute, speak, then mute mid-utterance -> stops speech and resumes mic.
+    // Unmute, speak, then mute mid-utterance -> stops speech and unmutes after 200ms interrupt tail.
     await speaker.setMuted(false);
-    await speaker.speak("Hello");
+    const interruptedFinished = jest.fn();
+    await speaker.speak("Are we confirming send?", { onFinished: interruptedFinished });
     expect(speakMock).toHaveBeenCalledTimes(1);
-    expect(listening).toBe(false);
+    expect(micMuted).toBe(true);
 
     await speaker.setMuted(true);
     expect(stopMock).toHaveBeenCalled();
     expect(speaker.isSpeaking).toBe(false);
-    expect(listening).toBe(true);
+    expect(micMuted).toBe(true);
+    expect(interruptedFinished).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(ECHO_INTERRUPT_BUFFER_MS - 1);
+    expect(micMuted).toBe(true);
+    expect(interruptedFinished).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(micMuted).toBe(false);
+    expect(interruptedFinished).toHaveBeenCalledTimes(1);
 
     // Stale onDone from interrupted utterance does nothing.
     lastOpts?.onDone?.();
     await jest.advanceTimersByTimeAsync(1000);
-    expect(resumeMock).toHaveBeenCalledTimes(1);
+    expect(setMutedMock).toHaveBeenCalledTimes(2);
+    expect(interruptedFinished).toHaveBeenCalledTimes(1);
 
     await speaker.dispose();
   });
 
-  it("recovers cleanly on TTS errors and cancels pending timers on dispose", async () => {
-    let lastOpts: SpeechOptions | undefined;
-    let listening = true;
-    const resumeMock = jest.fn(async () => {
-      listening = true;
+  it("discards superseded cue callback, recovers on TTS error, and cancels timers on dispose", async () => {
+    const callbacks: SpeechOptions[] = [];
+    let micMuted = false;
+    const setMutedMock = jest.fn((muted: boolean) => {
+      micMuted = muted;
     });
 
     const speaker = new EchoGuardedSpeaker({
       speech: {
         speak: (_text, opts) => {
-          lastOpts = opts;
+          if (opts) callbacks.push(opts);
         },
         stop: async () => {},
       },
-      isListening: () => listening,
-      pauseMic: async () => {
-        listening = false;
-      },
-      resumeMic: resumeMock,
+      setMicMutedForTts: setMutedMock,
     });
 
-    await speaker.speak("Cue one");
-    lastOpts?.onError?.(new Error("TTS failed"));
+    // Supersede Cue A with Cue B before Cue A finishes.
+    const finishedA = jest.fn();
+    const finishedB = jest.fn();
+    await speaker.speak("Cue A", { onFinished: finishedA });
+    await speaker.speak("Cue B", { onFinished: finishedB });
+    expect(micMuted).toBe(true);
+
+    callbacks[0]?.onDone?.();
+    await jest.advanceTimersByTimeAsync(ECHO_RESUME_BUFFER_MS);
+    expect(finishedA).not.toHaveBeenCalled();
+    expect(micMuted).toBe(true);
+
+    callbacks[1]?.onError?.(new Error("TTS failed"));
     expect(speaker.isSpeaking).toBe(false);
     await jest.advanceTimersByTimeAsync(ECHO_RESUME_BUFFER_MS);
-    expect(resumeMock).toHaveBeenCalledTimes(1);
+    expect(micMuted).toBe(false);
+    expect(finishedA).not.toHaveBeenCalled();
+    expect(finishedB).toHaveBeenCalledTimes(1);
 
-    // Dispose before buffer fires must not resume mic after unmount.
-    await speaker.speak("Cue two");
-    lastOpts?.onStopped?.();
+    // Dispose before buffer fires must unmute cleanly without calling pending onFinished.
+    const finishedC = jest.fn();
+    await speaker.speak("Cue C", { onFinished: finishedC });
+    callbacks[2]?.onStopped?.();
     await speaker.dispose();
+    expect(micMuted).toBe(false);
     await jest.advanceTimersByTimeAsync(ECHO_RESUME_BUFFER_MS * 2);
-    expect(resumeMock).toHaveBeenCalledTimes(1);
+    expect(finishedC).not.toHaveBeenCalled();
   });
 });

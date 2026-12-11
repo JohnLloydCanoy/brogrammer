@@ -7,18 +7,27 @@ jest.mock("expo-secure-store", () => ({
 import * as Speech from "expo-speech";
 import type { SpeechOptions } from "expo-speech";
 import {
+  AGENT_POLISH_SYSTEM_PROMPT,
   DEFAULT_FALLBACK_SUMMARY,
   EDIT_REVISION_SYSTEM_PROMPT,
+  MAX_POLISH_CONTEXT_FILES,
   REPLY_SUMMARY_SYSTEM_PROMPT,
+  SHELL_POLISH_SYSTEM_PROMPT,
   buildFallbackSpokenSummary,
+  polishDraftForSend,
   reviseDraftWithGemini,
+  selectRelevantContextFiles,
   speakCompletedEntry,
   stripForSpeech,
   summarizeCliReplyForSpeech,
   type ReplySummaryInput,
 } from "../services/gemini";
 import { DEFAULT_GEMINI_MODEL_ID } from "../services/settings";
-import { ECHO_RESUME_BUFFER_MS, EchoGuardedSpeaker } from "../services/speechCue";
+import {
+  ECHO_INTERRUPT_BUFFER_MS,
+  ECHO_RESUME_BUFFER_MS,
+  EchoGuardedSpeaker,
+} from "../services/speechCue";
 
 function makeEntry(overrides: Partial<ReplySummaryInput> = {}): ReplySummaryInput {
   return {
@@ -311,14 +320,9 @@ describe("spoken readback integration with EchoGuardedSpeaker", () => {
     jest.useRealTimers();
   });
 
-  it("pauses mic before speaking reply summary and resumes after onDone + buffer", async () => {
-    let listening = true;
-    const pauseMic = jest.fn(async () => {
-      listening = false;
-    });
-    const resumeMic = jest.fn(async () => {
-      listening = true;
-    });
+  it("mutes mic before speaking reply summary and unmutes after onDone + buffer", async () => {
+    let micMuted = false;
+    const muteCalls: boolean[] = [];
     const spokenOptions: SpeechOptions[] = [];
     const speakFn = jest.fn((_text: string, opts?: SpeechOptions) => {
       if (opts) spokenOptions.push(opts);
@@ -327,9 +331,10 @@ describe("spoken readback integration with EchoGuardedSpeaker", () => {
 
     const speaker = new EchoGuardedSpeaker({
       speech: { speak: speakFn, stop: stopFn },
-      isListening: () => listening,
-      pauseMic,
-      resumeMic,
+      setMicMutedForTts: (muted) => {
+        micMuted = muted;
+        muteCalls.push(muted);
+      },
     });
 
     const result = await speakCompletedEntry(
@@ -357,20 +362,20 @@ describe("spoken readback integration with EchoGuardedSpeaker", () => {
     );
 
     expect(result?.text).toBe("All twelve tests passed cleanly.");
-    expect(pauseMic).toHaveBeenCalledTimes(1);
+    expect(micMuted).toBe(true);
+    expect(muteCalls).toEqual([true]);
     expect(speakFn).toHaveBeenCalledWith(
       "All twelve tests passed cleanly.",
       expect.any(Object),
     );
-    expect(resumeMic).not.toHaveBeenCalled();
 
     spokenOptions[0]?.onDone?.();
     jest.advanceTimersByTime(ECHO_RESUME_BUFFER_MS - 50);
-    expect(resumeMic).not.toHaveBeenCalled();
+    expect(micMuted).toBe(true);
 
     jest.advanceTimersByTime(50);
-    await Promise.resolve();
-    expect(resumeMic).toHaveBeenCalledTimes(1);
+    expect(micMuted).toBe(false);
+    expect(muteCalls).toEqual([true, false]);
     await speaker.dispose();
   });
 
@@ -378,9 +383,7 @@ describe("spoken readback integration with EchoGuardedSpeaker", () => {
     const speakSpy = jest.spyOn(Speech, "speak");
     const fetchMock = jest.fn() as unknown as typeof fetch;
     const speaker = new EchoGuardedSpeaker({
-      isListening: () => true,
-      pauseMic: async () => {},
-      resumeMic: async () => {},
+      setMicMutedForTts: () => {},
     });
 
     const disabled = await speakCompletedEntry(
@@ -418,23 +421,19 @@ describe("spoken readback integration with EchoGuardedSpeaker", () => {
     await speaker.dispose();
   });
 
-  it("supports tap-to-stop interrupt during readback without losing mic resume", async () => {
-    let listening = true;
-    const pauseMic = jest.fn(async () => {
-      listening = false;
-    });
-    const resumeMic = jest.fn(async () => {
-      listening = true;
-    });
+  it("supports tap-to-stop interrupt during readback without losing mic unmute", async () => {
+    let micMuted = false;
+    const muteCalls: boolean[] = [];
     const stopFn = jest.fn(async () => {});
     const speaker = new EchoGuardedSpeaker({
       speech: {
         speak: () => {},
         stop: stopFn,
       },
-      isListening: () => listening,
-      pauseMic,
-      resumeMic,
+      setMicMutedForTts: (muted) => {
+        micMuted = muted;
+        muteCalls.push(muted);
+      },
     });
 
     await speakCompletedEntry({
@@ -448,12 +447,222 @@ describe("spoken readback integration with EchoGuardedSpeaker", () => {
     });
 
     expect(speaker.isSpeaking).toBe(true);
-    expect(pauseMic).toHaveBeenCalledTimes(1);
+    expect(micMuted).toBe(true);
+    expect(muteCalls).toEqual([true]);
 
     await speaker.interrupt();
     expect(speaker.isSpeaking).toBe(false);
     expect(stopFn).toHaveBeenCalledTimes(2);
-    expect(resumeMic).toHaveBeenCalledTimes(1);
+    expect(micMuted).toBe(true);
+
+    jest.advanceTimersByTime(ECHO_INTERRUPT_BUFFER_MS);
+    expect(micMuted).toBe(false);
+    expect(muteCalls).toEqual([true, false]);
     await speaker.dispose();
+  });
+});
+
+describe("polishDraftForSend (Auto-Revise)", () => {
+  it("prioritizes matching context files and caps at 100 entries", () => {
+    const allFiles = Array.from({ length: 130 }, (_, i) => `src/file${i}.ts`);
+    allFiles[120] = "src/services/voiceSignals.ts";
+    allFiles[125] = "src/services/gemini.ts";
+
+    const selected = selectRelevantContextFiles("check voice signals and gemini", allFiles);
+    expect(selected).toHaveLength(MAX_POLISH_CONTEXT_FILES);
+    expect(selected[0]).toBe("src/services/voiceSignals.ts");
+    expect(selected[1]).toBe("src/services/gemini.ts");
+  });
+
+  it("polishes Agent Mode dictation with context files, preserves /plan prefix, and clamps at 4000 chars", async () => {
+    let capturedBody: Record<string, unknown> | null = null;
+    const mockFetch: typeof fetch = (async (_url, init) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: '"Inspect voiceSignals.ts for confirmation timing bugs."' }],
+              },
+            },
+          ],
+        }),
+      } as Response;
+    }) as typeof fetch;
+
+    const res = await polishDraftForSend(
+      {
+        rawDraft: "/plan uhh check voice signals dot tee ess for timer bug",
+        mode: "agent",
+        projectName: "brogrammer",
+        contextFiles: ["README.md", "bro-mobile/src/services/voiceSignals.ts"],
+        settings: { geminiApiKey: "AIza-key", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      { fetchFn: mockFetch },
+    );
+
+    expect(res).toEqual({
+      ok: true,
+      status: "polished",
+      draft: "/plan Inspect voiceSignals.ts for confirmation timing bugs.",
+    });
+    const sysText = (
+      capturedBody as unknown as { systemInstruction: { parts: Array<{ text: string }> } }
+    ).systemInstruction.parts[0].text;
+    expect(sysText).toBe(AGENT_POLISH_SYSTEM_PROMPT);
+    const userJson = JSON.parse(
+      (
+        capturedBody as unknown as { contents: Array<{ parts: Array<{ text: string }> }> }
+      ).contents[0].parts[0].text,
+    );
+    expect(userJson.project_name).toBe("brogrammer");
+    expect(userJson.project_files[0]).toBe("bro-mobile/src/services/voiceSignals.ts");
+  });
+
+  it("normalizes Shell Mode commands, rejects NO_COMMAND chatter, preserves raw on empty error, and caps at 500 chars", async () => {
+    let replyText = "```\ngit log\n--oneline\n```";
+    const mockFetch: typeof fetch = (async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        systemInstruction: { parts: Array<{ text: string }> };
+      };
+      expect(body.systemInstruction.parts[0].text).toBe(SHELL_POLISH_SYSTEM_PROMPT);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: replyText }] } }],
+        }),
+      } as Response;
+    }) as typeof fetch;
+
+    const cleanShell = await polishDraftForSend(
+      {
+        rawDraft: "uhh git log dash dash oneline",
+        mode: "shell",
+        projectName: "brogrammer",
+        settings: { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      { fetchFn: mockFetch },
+    );
+    expect(cleanShell).toEqual({
+      ok: true,
+      status: "polished",
+      draft: "git log --oneline",
+    });
+
+    replyText = "NO_COMMAND";
+    const noCmd = await polishDraftForSend(
+      {
+        rawDraft: "hey pass me the water",
+        mode: "shell",
+        projectName: "brogrammer",
+        settings: { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      { fetchFn: mockFetch },
+    );
+    expect(noCmd).toEqual({
+      ok: true,
+      status: "no_command",
+      draft: "",
+      notice: "Ignored non-command speech.",
+    });
+
+    replyText = "x".repeat(700);
+    const cappedShell = await polishDraftForSend(
+      {
+        rawDraft: "echo x",
+        mode: "shell",
+        projectName: "brogrammer",
+        settings: { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      { fetchFn: mockFetch },
+    );
+    expect(cappedShell.ok).toBe(true);
+    if (cappedShell.ok) {
+      expect(cappedShell.draft).toHaveLength(500);
+    }
+
+    // True empty API response keeps original draft instead of clearing.
+    replyText = "   ";
+    const emptyErr = await polishDraftForSend(
+      {
+        rawDraft: "git status",
+        mode: "shell",
+        projectName: "brogrammer",
+        settings: { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      { fetchFn: mockFetch },
+    );
+    expect(emptyErr).toMatchObject({
+      ok: false,
+      draft: "git status",
+      reason: "error",
+    });
+  });
+
+  it("handles AbortSignal cancellation and unconfigured/429/offline fallbacks cleanly", async () => {
+    const controller = new AbortController();
+    const abortedFetch: typeof fetch = ((_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      })) as typeof fetch;
+
+    const pending = polishDraftForSend(
+      {
+        rawDraft: "keep raw draft",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings: { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      { fetchFn: abortedFetch, signal: controller.signal },
+    );
+    controller.abort();
+    expect(await pending).toEqual({
+      ok: false,
+      draft: "keep raw draft",
+      reason: "aborted",
+      notice: "",
+    });
+
+    const unconfigured = await polishDraftForSend({
+      rawDraft: "raw draft",
+      mode: "agent",
+      projectName: "brogrammer",
+      settings: { geminiApiKey: "", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+    });
+    expect(unconfigured).toMatchObject({ ok: false, draft: "raw draft", reason: "unconfigured" });
+
+    const rateLimited = await polishDraftForSend(
+      {
+        rawDraft: "raw draft",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings: { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      { fetchFn: (async () => ({ ok: false, status: 429 }) as Response) as typeof fetch },
+    );
+    expect(rateLimited).toMatchObject({ ok: false, draft: "raw draft", reason: "rate_limited" });
+
+    const offline = await polishDraftForSend(
+      {
+        rawDraft: "raw draft",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings: { geminiApiKey: "k", geminiModelId: DEFAULT_GEMINI_MODEL_ID },
+      },
+      {
+        fetchFn: (async () => {
+          throw new Error("Network down");
+        }) as typeof fetch,
+      },
+    );
+    expect(offline).toMatchObject({ ok: false, draft: "raw draft", reason: "offline" });
   });
 });

@@ -178,6 +178,7 @@ describe("disconnectSessionLocally escape hatch", () => {
       geminiModelId: "gemini-3.5-flash-lite",
       autoListen: true,
       spokenReadback: true,
+      autoReviseBeforeSend: true,
     };
 
     await savePairing(VALID_QR, store);

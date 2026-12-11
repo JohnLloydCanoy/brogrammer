@@ -48,6 +48,7 @@ describe("settings storage and isolation", () => {
         geminiModelId: "   ",
         autoListen: false,
         spokenReadback: true,
+        autoReviseBeforeSend: false,
       },
       store,
     );
@@ -58,6 +59,7 @@ describe("settings storage and isolation", () => {
       geminiModelId: "gemini-3.5-flash-lite",
       autoListen: false,
       spokenReadback: true,
+      autoReviseBeforeSend: false,
     });
     expect(await loadSettings(store)).toEqual(saved);
     expect(data.get(GEMINI_API_KEY_STORAGE_KEY)).toBe("AIzaTestKey123");
@@ -65,6 +67,28 @@ describe("settings storage and isolation", () => {
     await saveSettings({ ...saved, geminiApiKey: "   " }, store);
     expect(data.has(GEMINI_API_KEY_STORAGE_KEY)).toBe(false);
     expect((await loadSettings(store)).geminiApiKey).toBe("");
+  });
+
+  it("defaults autoReviseBeforeSend to true when loading legacy stored profiles", async () => {
+    const { store } = createMemoryStore();
+    await store.setItemAsync(
+      "brogrammer_user_settings",
+      JSON.stringify({
+        displayName: "Legacy",
+        geminiModelId: "gemini-3.5-flash-lite",
+        autoListen: false,
+        spokenReadback: true,
+      }),
+    );
+
+    expect(await loadSettings(store)).toEqual({
+      displayName: "Legacy",
+      geminiApiKey: "",
+      geminiModelId: "gemini-3.5-flash-lite",
+      autoListen: false,
+      spokenReadback: true,
+      autoReviseBeforeSend: true,
+    });
   });
 
   it("throws explicitly when stored settings JSON is corrupted", async () => {
@@ -93,6 +117,7 @@ describe("settings storage and isolation", () => {
       geminiModelId: "gemini-2.5-flash-lite",
       autoListen: false,
       spokenReadback: false,
+      autoReviseBeforeSend: true,
     });
   });
 
@@ -105,6 +130,7 @@ describe("settings storage and isolation", () => {
       geminiModelId: "gemini-3.5-flash-lite",
       autoListen: true,
       spokenReadback: false,
+      autoReviseBeforeSend: false,
     };
 
     await savePairing(qr, store);

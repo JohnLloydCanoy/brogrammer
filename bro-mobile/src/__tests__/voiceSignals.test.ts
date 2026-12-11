@@ -1,11 +1,15 @@
 import {
   CONFIRM_TIMEOUT_MS,
   VOICE_CUES,
+  armVoiceConfirmation,
+  confirmSendManually,
   createVoiceState,
   expireVoiceConfirmation,
   formatPairingGreeting,
   getMicStatusPill,
+  getWhisperPrompt,
   processVoiceUtterance,
+  stripWhisperNoiseTags,
 } from "../services/voiceSignals";
 
 describe("voice signal-word state machine", () => {
@@ -168,6 +172,244 @@ describe("voice signal-word state machine", () => {
     expect(lateConfirm.effects).toEqual([]);
     expect(lateConfirm.spokenCue).toBe(VOICE_CUES.confirmTimeout);
   });
+
+  it("provides state-aware Whisper prompts without confirmation phrases in normal mode", () => {
+    const normalPrompt = getWhisperPrompt("normal");
+    expect(normalPrompt).toContain("Send it");
+    expect(normalPrompt.toLowerCase()).not.toContain("yes, i want to send");
+
+    expect(getWhisperPrompt("confirm_send")).toContain("Yes, send it");
+    expect(getWhisperPrompt("confirm_stop")).toContain("Yes, I want to stop");
+    expect(getWhisperPrompt("confirm_stop_session")).toContain("Yes, stop this session now");
+    expect(getWhisperPrompt("edit_instruction")).toBe("");
+    expect(getWhisperPrompt("polishing_send")).toBe("");
+  });
+
+  it("strips Whisper noise tags before draft/signals and scopes prefixes strictly to signals", () => {
+    expect(stripWhisperNoiseTags("  [BLANK_AUDIO]   (clicking)  ")).toBe("");
+    expect(stripWhisperNoiseTags("[BLANK_AUDIO] check auth.ts (typing)")).toBe("check auth.ts");
+
+    let state = createVoiceState("agent");
+    // Standalone noise tags are ignored.
+    const noiseOnly = processVoiceUtterance(state, "[BLANK_AUDIO] (coughing)", 1000);
+    expect(noiseOnly.nextState).toEqual(state);
+    expect(noiseOnly.effects).toEqual([]);
+
+    // Noise tag before dictation strips cleanly.
+    const cleanDict = processVoiceUtterance(state, "[BLANK_AUDIO] check auth.ts", 2000);
+    state = cleanDict.nextState;
+    expect(state.draft).toBe("check auth.ts");
+
+    // Prefix stripped for signal matching, NOT for normal dictation.
+    const normalPlease = processVoiceUtterance(state, "Please switch to the auth branch", 3000);
+    state = normalPlease.nextState;
+    expect(state.mode).toBe("agent");
+    expect(state.draft).toBe("check auth.ts Please switch to the auth branch");
+
+    const switchCmd = processVoiceUtterance(state, "Okay please switch to shell mode", 4000);
+    state = switchCmd.nextState;
+    expect(state.mode).toBe("shell");
+    expect(switchCmd.effects).toEqual([{ type: "set_mode", mode: "shell" }]);
+
+    // Prefix + Plan alias formats cleanly.
+    const planAlias = processVoiceUtterance(
+      createVoiceState("agent"),
+      "Okay plain mode add login",
+      5000,
+    );
+    expect(planAlias.nextState.draft).toBe("/plan add login");
+    expect(planAlias.effects).toEqual([{ type: "set_draft", draft: "/plan add login" }]);
+
+    // Noise tag before Send triggers confirmation cleanly.
+    const tagSend = processVoiceUtterance(state, "[BLANK_AUDIO] Send", 6000);
+    expect(tagSend.nextState.flowState).toBe("confirm_send");
+  });
+
+  it("handles 2-word triggers, safe phonetic aliases, and rejects sun/sand as Send", () => {
+    let state = createVoiceState("agent");
+
+    // Mode phonetic aliases.
+    state = processVoiceUtterance(state, "shall mode", 1000).nextState;
+    expect(state.mode).toBe("shell");
+    state = processVoiceUtterance(state, "asian mode", 2000).nextState;
+    expect(state.mode).toBe("agent");
+
+    // Dictate draft; "sun" and "sand" must NOT trigger Send.
+    state = processVoiceUtterance(state, "check weather", 3000).nextState;
+    state = processVoiceUtterance(state, "sun", 3100).nextState;
+    expect(state.flowState).toBe("normal");
+    state = processVoiceUtterance(state, "sand", 3200).nextState;
+    expect(state.flowState).toBe("normal");
+    expect(state.draft).toBe("check weather sun sand");
+
+    // "sen" triggers confirm_send when draft is non-empty (never auto-sends).
+    const senPrompt = processVoiceUtterance(state, "Sen!", 4000);
+    expect(senPrompt.nextState.flowState).toBe("confirm_send");
+    expect(senPrompt.effects).toEqual([]);
+
+    // "Never mind" cancels back to normal.
+    const neverMind = processVoiceUtterance(senPrompt.nextState, "Never mind", 5000);
+    expect(neverMind.nextState.flowState).toBe("normal");
+    expect(neverMind.spokenCue).toBe(VOICE_CUES.cancelled);
+
+    // "send it" / "send command" + confirmation variants ("yes i wanna send", "yes send it", "confirm send").
+    for (const trigger of ["Send it", "Send command"]) {
+      for (const confirm of ["Yes, I wanna send", "Yes, send it", "Confirm send"]) {
+        const ask = processVoiceUtterance(neverMind.nextState, trigger, 6000);
+        expect(ask.nextState.flowState).toBe("confirm_send");
+        const ok = processVoiceUtterance(ask.nextState, confirm, 7000);
+        expect(ok.effects).toEqual([
+          { type: "dispatch_command", text: "check weather sun sand", mode: "agent" },
+        ]);
+      }
+    }
+
+    // "Clear draft" wipes draft.
+    const cleared = processVoiceUtterance(neverMind.nextState, "Clear draft", 8000);
+    expect(cleared.nextState.draft).toBe("");
+    expect(cleared.spokenCue).toBe(VOICE_CUES.cleared);
+  });
+
+  it("allows Edit and Clear draft during confirm_send and blocks Send while taskRunning", () => {
+    const base = processVoiceUtterance(createVoiceState("agent"), "inspect api", 1000).nextState;
+
+    // Edit inside confirm_send transitions straight to edit_instruction.
+    const ask1 = processVoiceUtterance(base, "Send it", 2000).nextState;
+    const toEdit = processVoiceUtterance(ask1, "Edit", 3000);
+    expect(toEdit.nextState.flowState).toBe("edit_instruction");
+    expect(toEdit.nextState.confirmExpiresAt).toBeNull();
+    expect(toEdit.spokenCue).toBe(VOICE_CUES.editPrompt);
+
+    // Clear draft inside confirm_send wipes draft and returns to normal.
+    const toClear = processVoiceUtterance(ask1, "Clear draft", 3000);
+    expect(toClear.nextState.flowState).toBe("normal");
+    expect(toClear.nextState.draft).toBe("");
+    expect(toClear.effects).toEqual([{ type: "set_draft", draft: "" }]);
+    expect(toClear.spokenCue).toBe(VOICE_CUES.cleared);
+
+    // taskRunning blocks Send trigger without losing draft.
+    const blockedTrigger = processVoiceUtterance(base, "Send it", 4000, { taskRunning: true });
+    expect(blockedTrigger.nextState.flowState).toBe("normal");
+    expect(blockedTrigger.nextState.draft).toBe("inspect api");
+    expect(blockedTrigger.effects).toEqual([]);
+    expect(blockedTrigger.spokenCue).toBe(VOICE_CUES.taskAlreadyRunning);
+
+    // taskRunning also blocks dispatch if task started while in confirm_send.
+    const blockedConfirm = processVoiceUtterance(ask1, "Yes, send it", 4000, { taskRunning: true });
+    expect(blockedConfirm.nextState.flowState).toBe("normal");
+    expect(blockedConfirm.nextState.draft).toBe("inspect api");
+    expect(blockedConfirm.effects).toEqual([]);
+    expect(blockedConfirm.spokenCue).toBe(VOICE_CUES.taskAlreadyRunning);
+  });
+
+  it("defaults createVoiceState to agent mode and manages polishing_send lifecycle", () => {
+    const initial = createVoiceState();
+    expect(initial.mode).toBe("agent");
+
+    const withDraft = processVoiceUtterance(initial, "check auth module", 1000).nextState;
+    const startPolish = processVoiceUtterance(withDraft, "Send it", 2000, {
+      shouldPolishOnSend: true,
+    });
+    expect(startPolish.nextState.flowState).toBe("polishing_send");
+    expect(startPolish.nextState.confirmExpiresAt).toBeNull();
+    expect(startPolish.spokenCue).toBeUndefined();
+    expect(startPolish.effects).toEqual([
+      { type: "request_polish_for_send", draft: "check auth module", mode: "agent" },
+    ]);
+
+    // Ignores random chatter while polishing_send is active.
+    const ignored = processVoiceUtterance(startPolish.nextState, "hello world", 2500);
+    expect(ignored.nextState).toEqual(startPolish.nextState);
+    expect(ignored.effects).toEqual([]);
+
+    // Accepts Cancel while polishing_send.
+    const cancelled = processVoiceUtterance(startPolish.nextState, "Cancel", 3000);
+    expect(cancelled.nextState.flowState).toBe("normal");
+    expect(cancelled.nextState.draft).toBe("check auth module");
+    expect(cancelled.effects).toEqual([{ type: "cancel_polish" }]);
+    expect(cancelled.spokenCue).toBe(VOICE_CUES.cancelled);
+
+    // Accepts Clear draft while polishing_send.
+    const cleared = processVoiceUtterance(startPolish.nextState, "Clear draft", 3000);
+    expect(cleared.nextState.flowState).toBe("normal");
+    expect(cleared.nextState.draft).toBe("");
+    expect(cleared.effects).toEqual([
+      { type: "cancel_polish" },
+      { type: "set_draft", draft: "" },
+    ]);
+    expect(cleared.spokenCue).toBe(VOICE_CUES.cleared);
+  });
+
+  it("defers confirmation arming until post-TTS, pauses expiry during decode, reports Heard: on mismatch, and supports manual pill confirm", () => {
+    const base = processVoiceUtterance(createVoiceState("agent"), "check tests", 1000).nextState;
+
+    // Defer timer arming until TTS finishes.
+    const deferred = processVoiceUtterance(base, "Send it", 2000, { deferConfirmTimer: true });
+    expect(deferred.nextState.flowState).toBe("confirm_send");
+    expect(deferred.nextState.confirmExpiresAt).toBeNull();
+    expect(expireVoiceConfirmation(deferred.nextState, 50_000)).toBeNull();
+
+    // Pre-arm pill renders 10s rather than 1s when remainingSec === 0.
+    expect(
+      getMicStatusPill({
+        recorderStatus: "listening",
+        flowState: "confirm_send",
+        speaking: false,
+        remainingSec: 0,
+      }).label,
+    ).toBe("Confirm Send (10s)");
+
+    // armVoiceConfirmation sets 10s deadline once TTS completes (and no-ops if already armed or normal).
+    const armed = armVoiceConfirmation(deferred.nextState, 4000);
+    expect(armed.confirmExpiresAt).toBe(4000 + CONFIRM_TIMEOUT_MS);
+    expect(armVoiceConfirmation(armed, 9000)).toBe(armed);
+    expect(armVoiceConfirmation(base, 4000)).toBe(base);
+
+    // Mismatched confirmation utterance returns neutral Heard: notice without leaving confirm_send.
+    const mismatch = processVoiceUtterance(armed, "Yes maybe", 6000);
+    expect(mismatch.nextState.flowState).toBe("confirm_send");
+    expect(mismatch.notice).toBe('Heard: "Yes maybe"');
+    expect(mismatch.effects).toEqual([]);
+
+    // Active Whisper decode (pauseExpiry: true) still accepts valid confirmation at/after deadline.
+    const decodedConfirm = processVoiceUtterance(
+      armed,
+      "Yes, send it",
+      4000 + CONFIRM_TIMEOUT_MS + 100,
+      { pauseExpiry: true },
+    );
+    expect(decodedConfirm.effects).toEqual([
+      { type: "dispatch_command", text: "check tests", mode: "agent" },
+    ]);
+    expect(decodedConfirm.nextState.flowState).toBe("normal");
+    expect(decodedConfirm.nextState.draft).toBe("");
+
+    // Default (pauseExpiry: false) still expires late confirmations.
+    const expiredConfirm = processVoiceUtterance(
+      armed,
+      "Yes, send it",
+      4000 + CONFIRM_TIMEOUT_MS + 100,
+    );
+    expect(expiredConfirm.effects).toEqual([]);
+    expect(expiredConfirm.spokenCue).toBe(VOICE_CUES.confirmTimeout);
+
+    // Tap-to-confirm pill works in confirm_send, respects taskRunning, and no-ops in confirm_stop/normal.
+    const blockedTap = confirmSendManually(armed, true);
+    expect(blockedTap.effects).toEqual([]);
+    expect(blockedTap.nextState.draft).toBe("check tests");
+    expect(blockedTap.spokenCue).toBe(VOICE_CUES.taskAlreadyRunning);
+
+    const manualTap = confirmSendManually(armed, false);
+    expect(manualTap.effects).toEqual([
+      { type: "dispatch_command", text: "check tests", mode: "agent" },
+    ]);
+    expect(manualTap.nextState.flowState).toBe("normal");
+    expect(manualTap.nextState.draft).toBe("");
+
+    const askStop = processVoiceUtterance(base, "Stop", 2000).nextState;
+    expect(confirmSendManually(askStop).effects).toEqual([]);
+    expect(confirmSendManually(base).effects).toEqual([]);
+  });
 });
 
 describe("pairing greeting and mic status pill", () => {
@@ -184,6 +426,23 @@ describe("pairing greeting and mic status pill", () => {
         remainingSec: 0,
       }).label,
     ).toBe("Listening");
+    expect(
+      getMicStatusPill({
+        recorderStatus: "listening",
+        flowState: "normal",
+        speaking: false,
+        remainingSec: 0,
+        polishing: true,
+      }).label,
+    ).toBe("Polishing...");
+    expect(
+      getMicStatusPill({
+        recorderStatus: "listening",
+        flowState: "polishing_send",
+        speaking: false,
+        remainingSec: 0,
+      }).label,
+    ).toBe("Polishing...");
     expect(
       getMicStatusPill({
         recorderStatus: "listening",
