@@ -1,12 +1,18 @@
 import type { FeedEntry } from "../hooks/useBrogrammerSession";
 import type { CommandMode } from "../types/protocol";
-import { DEFAULT_GEMINI_MODEL_ID, type AppSettings } from "./settings";
+import {
+  DEFAULT_GEMINI_FALLBACK_MODEL_ID,
+  DEFAULT_GEMINI_MODEL_ID,
+  hasConfiguredGeminiKey,
+  type AppSettings,
+} from "./settings";
 import type { EchoGuardedSpeaker } from "./speechCue";
 import { getMaxCommandChars } from "./validation";
 
 export const GEMINI_REQUEST_TIMEOUT_MS = 12_000;
 export const GEMINI_POLISH_TIMEOUT_MS = 6_000;
 export const IDLE_POLISH_DEBOUNCE_MS = 2_000;
+export const GEMINI_RATE_LIMIT_COOLDOWN_MS = 60_000;
 export const SHELL_NO_COMMAND_SENTINEL = "NO_COMMAND";
 export const MAX_POLISH_CONTEXT_FILES = 100;
 const MAX_REPLY_INPUT_CHARS = 3500;
@@ -38,12 +44,16 @@ export const REPLY_SUMMARY_SYSTEM_PROMPT =
 
 export const DEFAULT_FALLBACK_SUMMARY = "Task finished. Check screen for details.";
 
-export type GeminiSettingsSlice = Pick<AppSettings, "geminiApiKey" | "geminiModelId">;
+export type GeminiSettingsSlice = Pick<AppSettings, "geminiApiKey" | "geminiModelId"> &
+  Partial<Pick<AppSettings, "geminiBackupApiKey" | "geminiFallbackModelId">>;
 
 export interface GeminiCallOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   signal?: AbortSignal;
+  nowMs?: () => number;
+  onFailover?: (notice: string) => void;
+  failoverTracker?: GeminiFailoverTracker;
 }
 
 export type GeminiFailureReason =
@@ -74,9 +84,125 @@ export type ReplySummaryInput = Pick<
   "mode" | "commandText" | "segments" | "editSummary" | "planDocument" | "exitCode" | "error"
 >;
 
-type GenerateContentResult =
+type SingleAttemptResult =
   | { ok: true; text: string }
+  | {
+      ok: false;
+      reason: GeminiFailureReason | "aborted";
+      notice: string;
+      httpStatus?: number;
+    };
+
+type GenerateContentResult =
+  | { ok: true; text: string; failoverNotice?: string }
   | { ok: false; reason: GeminiFailureReason | "aborted"; notice: string };
+
+interface GeminiEndpointCandidate {
+  apiKey: string;
+  modelId: string;
+  isBackupKey: boolean;
+  isFallbackModel: boolean;
+}
+
+export class GeminiFailoverTracker {
+  private readonly cooldowns = new Map<string, number>();
+  private readonly unauthorizedKeys = new Set<string>();
+
+  private endpointKey(apiKey: string, modelId: string): string {
+    return `${apiKey}\0${modelId}`;
+  }
+
+  isUnauthorized(apiKey: string): boolean {
+    return this.unauthorizedKeys.has(apiKey);
+  }
+
+  markUnauthorized(apiKey: string): void {
+    this.unauthorizedKeys.add(apiKey);
+  }
+
+  isCoolingDown(apiKey: string, modelId: string, now: number): boolean {
+    const key = this.endpointKey(apiKey, modelId);
+    const expiresAt = this.cooldowns.get(key);
+    if (expiresAt === undefined) {
+      return false;
+    }
+    if (now >= expiresAt) {
+      this.cooldowns.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  markCooldown(
+    apiKey: string,
+    modelId: string,
+    now: number,
+    durationMs: number = GEMINI_RATE_LIMIT_COOLDOWN_MS,
+  ): void {
+    this.cooldowns.set(this.endpointKey(apiKey, modelId), now + durationMs);
+  }
+
+  reset(): void {
+    this.cooldowns.clear();
+    this.unauthorizedKeys.clear();
+  }
+}
+
+const defaultFailoverTracker = new GeminiFailoverTracker();
+
+export function resetGeminiFailoverState(): void {
+  defaultFailoverTracker.reset();
+}
+
+function buildGeminiFailoverCandidates(settings: GeminiSettingsSlice): GeminiEndpointCandidate[] {
+  const primaryKey = settings.geminiApiKey.trim();
+  const backupKey = settings.geminiBackupApiKey?.trim() ?? "";
+  const primaryModel = settings.geminiModelId.trim() || DEFAULT_GEMINI_MODEL_ID;
+  const rawFallback = settings.geminiFallbackModelId?.trim();
+  const fallbackModel =
+    rawFallback !== undefined ? rawFallback : DEFAULT_GEMINI_FALLBACK_MODEL_ID;
+
+  const keys: Array<{ key: string; isBackupKey: boolean }> = [];
+  if (primaryKey) {
+    keys.push({ key: primaryKey, isBackupKey: false });
+  }
+  if (backupKey && backupKey !== primaryKey) {
+    keys.push({ key: backupKey, isBackupKey: primaryKey.length > 0 });
+  }
+
+  const models: Array<{ modelId: string; isFallbackModel: boolean }> = [
+    { modelId: primaryModel, isFallbackModel: false },
+  ];
+  if (fallbackModel && fallbackModel !== primaryModel) {
+    models.push({ modelId: fallbackModel, isFallbackModel: true });
+  }
+
+  const candidates: GeminiEndpointCandidate[] = [];
+  for (const keyEntry of keys) {
+    for (const modelEntry of models) {
+      candidates.push({
+        apiKey: keyEntry.key,
+        modelId: modelEntry.modelId,
+        isBackupKey: keyEntry.isBackupKey,
+        isFallbackModel: modelEntry.isFallbackModel,
+      });
+    }
+  }
+  return candidates;
+}
+
+function formatFailoverNotice(candidate: GeminiEndpointCandidate): string | undefined {
+  if (candidate.isBackupKey && candidate.isFallbackModel) {
+    return `Switched Gemini helper to Backup API key (${candidate.modelId}).`;
+  }
+  if (candidate.isBackupKey) {
+    return "Switched Gemini helper to Backup API key.";
+  }
+  if (candidate.isFallbackModel) {
+    return `Switched Gemini helper to fallback model (${candidate.modelId}).`;
+  }
+  return undefined;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -103,18 +229,20 @@ function extractGeminiCandidateText(payload: unknown): string {
   return chunks.join("\n").trim();
 }
 
-function mapHttpFailure(status: number, modelId: string): GenerateContentResult {
-  if (status === 429) {
+function mapHttpFailure(status: number, modelId: string): SingleAttemptResult {
+  if (status === 429 || status === 503) {
     return {
       ok: false,
       reason: "rate_limited",
-      notice: "Gemini rate limit reached (HTTP 429).",
+      httpStatus: status,
+      notice: `Gemini rate limit reached (HTTP ${status}).`,
     };
   }
   if (status === 401 || status === 403) {
     return {
       ok: false,
       reason: "unauthorized",
+      httpStatus: status,
       notice: "Gemini API key was rejected. Check Settings.",
     };
   }
@@ -122,12 +250,14 @@ function mapHttpFailure(status: number, modelId: string): GenerateContentResult 
     return {
       ok: false,
       reason: "error",
+      httpStatus: status,
       notice: `Gemini model "${modelId}" was not found. Check Settings.`,
     };
   }
   return {
     ok: false,
     reason: "error",
+    httpStatus: status,
     notice: `Gemini request failed (HTTP ${status}).`,
   };
 }
@@ -190,25 +320,17 @@ export function selectRelevantContextFiles(
   return [...matched.map((item) => item.path), ...unmatched].slice(0, limit);
 }
 
-async function callGeminiGenerateContent(
+async function requestGeminiGenerateContent(
   systemPrompt: string,
   userPayload: string,
-  settings: GeminiSettingsSlice,
+  apiKey: string,
+  modelId: string,
   options?: GeminiCallOptions,
-): Promise<GenerateContentResult> {
-  const apiKey = settings.geminiApiKey.trim();
-  if (!apiKey) {
-    return {
-      ok: false,
-      reason: "unconfigured",
-      notice: "Add a Gemini API key in Settings to enable Gemini.",
-    };
-  }
+): Promise<SingleAttemptResult> {
   if (options?.signal?.aborted) {
     return { ok: false, reason: "aborted", notice: "" };
   }
 
-  const modelId = settings.geminiModelId.trim() || DEFAULT_GEMINI_MODEL_ID;
   const fetchFn = options?.fetchFn ?? fetch;
   const timeoutMs = options?.timeoutMs ?? GEMINI_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
@@ -273,6 +395,97 @@ async function callGeminiGenerateContent(
   }
 }
 
+function resolveExhaustedFailoverResult(
+  lastFailure: SingleAttemptResult | null,
+  skippedCooldown: boolean,
+  skippedUnauthorized: boolean,
+): GenerateContentResult {
+  if (lastFailure && !lastFailure.ok) {
+    return lastFailure;
+  }
+  if (skippedCooldown) {
+    return {
+      ok: false,
+      reason: "rate_limited",
+      notice: "All configured Gemini endpoints are cooling down. Try again shortly.",
+    };
+  }
+  if (skippedUnauthorized) {
+    return {
+      ok: false,
+      reason: "unauthorized",
+      notice: "Gemini API key was rejected. Check Settings.",
+    };
+  }
+  return {
+    ok: false,
+    reason: "error",
+    notice: "All Gemini endpoints failed.",
+  };
+}
+
+async function callGeminiGenerateContent(
+  systemPrompt: string,
+  userPayload: string,
+  settings: GeminiSettingsSlice,
+  options?: GeminiCallOptions,
+): Promise<GenerateContentResult> {
+  const candidates = buildGeminiFailoverCandidates(settings);
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      reason: "unconfigured",
+      notice: "Add a Gemini API key in Settings to enable Gemini.",
+    };
+  }
+
+  const tracker = options?.failoverTracker ?? defaultFailoverTracker;
+  const now = options?.nowMs ? options.nowMs() : Date.now();
+  let lastFailure: SingleAttemptResult | null = null;
+  let skippedCooldown = false;
+  let skippedUnauthorized = false;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    if (tracker.isUnauthorized(candidate.apiKey)) {
+      skippedUnauthorized = true;
+      continue;
+    }
+    if (tracker.isCoolingDown(candidate.apiKey, candidate.modelId, now)) {
+      skippedCooldown = true;
+      continue;
+    }
+
+    const attempt = await requestGeminiGenerateContent(
+      systemPrompt,
+      userPayload,
+      candidate.apiKey,
+      candidate.modelId,
+      options,
+    );
+    if (attempt.ok) {
+      const notice = i > 0 ? formatFailoverNotice(candidate) : undefined;
+      if (notice) {
+        options?.onFailover?.(notice);
+      }
+      return { ok: true, text: attempt.text, failoverNotice: notice };
+    }
+    if (attempt.reason === "aborted" || attempt.reason === "offline") {
+      return attempt;
+    }
+    lastFailure = attempt;
+    if (attempt.httpStatus === 429 || attempt.httpStatus === 503) {
+      tracker.markCooldown(candidate.apiKey, candidate.modelId, now);
+    } else if (attempt.httpStatus === 401 || attempt.httpStatus === 403) {
+      tracker.markUnauthorized(candidate.apiKey);
+    } else if (attempt.httpStatus !== 404) {
+      return attempt;
+    }
+  }
+
+  return resolveExhaustedFailoverResult(lastFailure, skippedCooldown, skippedUnauthorized);
+}
+
 /** Revise the composer draft with Gemini Flash-Lite without ever auto-sending or losing the original draft. */
 export async function reviseDraftWithGemini(
   params: {
@@ -283,7 +496,7 @@ export async function reviseDraftWithGemini(
   },
   options?: GeminiCallOptions,
 ): Promise<DraftRevisionResult> {
-  if (!params.settings.geminiApiKey.trim()) {
+  if (!hasConfiguredGeminiKey(params.settings)) {
     return {
       ok: false,
       draft: params.currentDraft,
@@ -342,7 +555,7 @@ export async function polishDraftForSend(
   },
   options?: GeminiCallOptions,
 ): Promise<PolishDraftResult> {
-  if (!params.settings.geminiApiKey.trim()) {
+  if (!hasConfiguredGeminiKey(params.settings)) {
     return {
       ok: false,
       draft: params.rawDraft,
@@ -488,7 +701,7 @@ export async function summarizeCliReplyForSpeech(
   settings: GeminiSettingsSlice,
   options?: GeminiCallOptions,
 ): Promise<ReplySummaryResult> {
-  if (!settings.geminiApiKey.trim()) {
+  if (!hasConfiguredGeminiKey(settings)) {
     return {
       text: buildFallbackSpokenSummary(entry),
       source: "fallback",
@@ -518,15 +731,20 @@ export async function summarizeCliReplyForSpeech(
       text: buildFallbackSpokenSummary(entry),
       source: "fallback",
       reason: "error",
+      notice: result.failoverNotice,
     };
   }
-  return { text: cleaned, source: "gemini" };
+  return {
+    text: cleaned,
+    source: "gemini",
+    ...(result.failoverNotice ? { notice: result.failoverNotice } : {}),
+  };
 }
 
 export async function speakCompletedEntry(
   params: {
     entry: ReplySummaryInput;
-    settings: Pick<AppSettings, "geminiApiKey" | "geminiModelId" | "spokenReadback">;
+    settings: GeminiSettingsSlice & Pick<AppSettings, "spokenReadback">;
     speaker: Pick<EchoGuardedSpeaker, "isMuted" | "speak">;
     isStillActive?: () => boolean;
     onNotice?: (notice: string) => void;

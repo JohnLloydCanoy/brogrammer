@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { getKeyboardAvoidingConfig } from "../services/layout";
 import {
+  DEFAULT_GEMINI_FALLBACK_MODEL_ID,
   DEFAULT_GEMINI_MODEL_ID,
   testGeminiApiKey,
   type AppSettings,
@@ -25,6 +26,7 @@ interface SettingsModalProps {
   loadError?: string | null;
   onSave: (next: AppSettings) => Promise<void>;
   onClearApiKey: () => Promise<void>;
+  onClearBackupApiKey: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -34,20 +36,28 @@ export function SettingsModal({
   loadError = null,
   onSave,
   onClearApiKey,
+  onClearBackupApiKey,
   onClose,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState(settings.displayName);
   const [geminiModelId, setGeminiModelId] = useState(settings.geminiModelId);
+  const [geminiFallbackModelId, setGeminiFallbackModelId] = useState(
+    settings.geminiFallbackModelId,
+  );
   const [geminiApiKey, setGeminiApiKey] = useState(settings.geminiApiKey);
+  const [geminiBackupApiKey, setGeminiBackupApiKey] = useState(settings.geminiBackupApiKey);
   const [autoListen, setAutoListen] = useState(settings.autoListen);
   const [spokenReadback, setSpokenReadback] = useState(settings.spokenReadback);
   const [autoReviseBeforeSend, setAutoReviseBeforeSend] = useState(
     settings.autoReviseBeforeSend,
   );
   const [showApiKey, setShowApiKey] = useState(false);
+  const [showBackupApiKey, setShowBackupApiKey] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
+  const [testingBackupKey, setTestingBackupKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [keyStatus, setKeyStatus] = useState<GeminiKeyTestResult | null>(null);
+  const [backupKeyStatus, setBackupKeyStatus] = useState<GeminiKeyTestResult | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -56,17 +66,21 @@ export function SettingsModal({
     }
     setDisplayName(settings.displayName);
     setGeminiModelId(settings.geminiModelId);
+    setGeminiFallbackModelId(settings.geminiFallbackModelId);
     setGeminiApiKey(settings.geminiApiKey);
+    setGeminiBackupApiKey(settings.geminiBackupApiKey);
     setAutoListen(settings.autoListen);
     setSpokenReadback(settings.spokenReadback);
     setAutoReviseBeforeSend(settings.autoReviseBeforeSend);
     setShowApiKey(false);
+    setShowBackupApiKey(false);
     setKeyStatus(null);
+    setBackupKeyStatus(null);
     setSaveError(null);
   }, [visible, settings]);
 
   const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
-  const busy = saving || testingKey;
+  const busy = saving || testingKey || testingBackupKey;
 
   async function handleTestKey() {
     setTestingKey(true);
@@ -76,6 +90,17 @@ export function SettingsModal({
       setKeyStatus(result);
     } finally {
       setTestingKey(false);
+    }
+  }
+
+  async function handleTestBackupKey() {
+    setTestingBackupKey(true);
+    setBackupKeyStatus(null);
+    try {
+      const result = await testGeminiApiKey(geminiBackupApiKey, geminiModelId);
+      setBackupKeyStatus(result);
+    } finally {
+      setTestingBackupKey(false);
     }
   }
 
@@ -94,6 +119,23 @@ export function SettingsModal({
     }
   }
 
+  async function handleClearBackupKey() {
+    setSaving(true);
+    setSaveError(null);
+    setBackupKeyStatus(null);
+    try {
+      await onClearBackupApiKey();
+      setGeminiBackupApiKey("");
+      setBackupKeyStatus({ ok: true, message: "Stored Backup Gemini API key cleared." });
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Could not clear Backup Gemini API key.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleSave() {
     setSaving(true);
     setSaveError(null);
@@ -101,7 +143,9 @@ export function SettingsModal({
       await onSave({
         displayName,
         geminiApiKey,
+        geminiBackupApiKey,
         geminiModelId,
+        geminiFallbackModelId,
         autoListen,
         spokenReadback,
         autoReviseBeforeSend,
@@ -173,6 +217,22 @@ export function SettingsModal({
             </View>
 
             <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Fallback Gemini Model ID</Text>
+              <TextInput
+                style={styles.input}
+                placeholder={DEFAULT_GEMINI_FALLBACK_MODEL_ID}
+                placeholderTextColor="#64748B"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={geminiFallbackModelId}
+                onChangeText={setGeminiFallbackModelId}
+              />
+              <Text style={styles.helperText}>
+                Used automatically on 429/503. Default: {DEFAULT_GEMINI_FALLBACK_MODEL_ID}
+              </Text>
+            </View>
+
+            <View style={styles.fieldGroup}>
               <View style={styles.labelRow}>
                 <Text style={styles.label}>Gemini API Key</Text>
                 <Text style={styles.helperText}>
@@ -235,6 +295,74 @@ export function SettingsModal({
                     style={keyStatus.ok ? styles.statusOkText : styles.statusFailText}
                   >
                     {keyStatus.message}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <View style={styles.labelRow}>
+                <Text style={styles.label}>Backup Gemini API Key (Optional)</Text>
+                <Text style={styles.helperText}>
+                  {geminiBackupApiKey.trim() ? "Backup entered" : "Not configured"}
+                </Text>
+              </View>
+              <View style={styles.keyRow}>
+                <TextInput
+                  style={[styles.input, styles.keyInput]}
+                  placeholder="AIza... (optional failover key)"
+                  placeholderTextColor="#64748B"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry={!showBackupApiKey}
+                  value={geminiBackupApiKey}
+                  onChangeText={(value) => {
+                    setBackupKeyStatus(null);
+                    setGeminiBackupApiKey(value);
+                  }}
+                />
+                <Pressable
+                  style={styles.revealBtn}
+                  onPress={() => setShowBackupApiKey((prev) => !prev)}
+                >
+                  <Text style={styles.revealBtnText}>{showBackupApiKey ? "Hide" : "Show"}</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.keyActions}>
+                <Pressable
+                  style={[styles.actionBtn, styles.testBtn, busy ? styles.disabledBtn : undefined]}
+                  onPress={() => void handleTestBackupKey()}
+                  disabled={busy}
+                >
+                  <Text style={styles.actionBtnText}>
+                    {testingBackupKey ? "Testing..." : "Test Backup"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.actionBtn,
+                    styles.clearBtn,
+                    busy ? styles.disabledBtn : undefined,
+                  ]}
+                  onPress={() => void handleClearBackupKey()}
+                  disabled={busy}
+                >
+                  <Text style={styles.clearBtnText}>Clear Backup</Text>
+                </Pressable>
+              </View>
+
+              {backupKeyStatus ? (
+                <View
+                  style={[
+                    styles.statusBanner,
+                    backupKeyStatus.ok ? styles.statusOk : styles.statusFail,
+                  ]}
+                >
+                  <Text
+                    style={backupKeyStatus.ok ? styles.statusOkText : styles.statusFailText}
+                  >
+                    {backupKeyStatus.message}
                   </Text>
                 </View>
               ) : null}

@@ -1,9 +1,11 @@
 import type {
   ContextMapResponse,
   HealthResponse,
+  ModelsResponse,
   PairVerifyResponse,
   PairingQR,
   SessionsResponse,
+  UsageResponse,
 } from "../types/protocol";
 import { savePairing, type PairingStoreAdapter } from "./storage";
 
@@ -135,6 +137,28 @@ export function fetchContextMap(
   fetchFn: typeof fetch = fetch,
 ): Promise<ContextMapResponse> {
   return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
+}
+
+export function fetchModels(
+  qr: PairingQR,
+  options?: { refresh?: boolean; timeoutMs?: number; fetchFn?: typeof fetch },
+): Promise<ModelsResponse> {
+  const path = options?.refresh ? "/models?refresh=true" : "/models";
+  return requestJson<ModelsResponse>(
+    qr,
+    path,
+    "GET",
+    options?.timeoutMs ?? 10_000,
+    options?.fetchFn ?? fetch,
+  );
+}
+
+export function fetchUsage(
+  qr: PairingQR,
+  timeoutMs = 10_000,
+  fetchFn: typeof fetch = fetch,
+): Promise<UsageResponse> {
+  return requestJson<UsageResponse>(qr, "/usage", "GET", timeoutMs, fetchFn);
 }
 
 export async function probePairingHost(

@@ -1,4 +1,4 @@
-import type { CommandMode } from "../types/protocol";
+import type { CommandMode, EffortLevel } from "../types/protocol";
 import { getMaxCommandChars } from "./validation";
 import type { RecorderStatus } from "./voiceLifecycle";
 
@@ -16,10 +16,20 @@ export const VOICE_CUES = {
   stopConfirm: "Are you sure you want to stop?",
   stopSessionConfirm: "Are you sure you want to stop this session now?",
   confirmTimeout: "Confirmation timed out, back to listening.",
+  modelSelectTimeout: "Model selection timed out, back to listening.",
+  modelsUnavailable: "Could not load models from laptop.",
   emptyDraft: "Your draft is empty.",
   taskAlreadyRunning: "A task is already running. Wait or say Stop.",
   noShellCommand: "No shell command detected.",
 } as const;
+
+export type ModelSelectionFlowState =
+  | "select_model"
+  | "select_effort"
+  | "select_planner_model"
+  | "select_planner_effort"
+  | "select_executor_model"
+  | "select_executor_effort";
 
 export type VoiceFlowState =
   | "normal"
@@ -27,7 +37,8 @@ export type VoiceFlowState =
   | "edit_instruction"
   | "confirm_send"
   | "confirm_stop"
-  | "confirm_stop_session";
+  | "confirm_stop_session"
+  | ModelSelectionFlowState;
 
 export type VoiceEffect =
   | { type: "set_draft"; draft: string }
@@ -37,7 +48,11 @@ export type VoiceEffect =
   | { type: "cancel_polish" }
   | { type: "request_edit_revision"; currentDraft: string; editInstruction: string }
   | { type: "stop_active" }
-  | { type: "stop_session_now" };
+  | { type: "stop_session_now" }
+  | { type: "request_change_model" }
+  | { type: "request_effort_shortcut"; effort: EffortLevel }
+  | { type: "select_voice_choice"; step: ModelSelectionFlowState; choiceIndex: number }
+  | { type: "timeout_voice_choice"; step: ModelSelectionFlowState };
 
 export interface VoiceStateSnapshot {
   flowState: VoiceFlowState;
@@ -59,6 +74,7 @@ export interface ProcessVoiceOptions {
   shouldPolishOnSend?: boolean;
   deferConfirmTimer?: boolean;
   pauseExpiry?: boolean;
+  maxChoiceCount?: number;
 }
 
 export interface MicStatusPill {
@@ -124,10 +140,134 @@ const CANCEL_TRIGGERS = new Set(["cancel", "no", "never mind", "nevermind"]);
 
 const EDIT_TRIGGERS = new Set(["edit", "edit draft", "edit it"]);
 
+const CHANGE_MODEL_TRIGGERS = new Set([
+  "change model",
+  "change models",
+  "switch model",
+  "switch models",
+  "select model",
+  "pick model",
+]);
+
+const EFFORT_SHORTCUT_MAP: Record<string, EffortLevel> = {
+  "effort none": "none",
+  "effort low": "low",
+  "effort medium": "medium",
+  "effort med": "medium",
+  "effort high": "high",
+  "effort extra high": "xhigh",
+  "effort xhigh": "xhigh",
+  "effort x high": "xhigh",
+  "effort max": "max",
+};
+
+const SPOKEN_CHOICE_TOKEN_MAP: Record<string, number> = {
+  "1": 1,
+  one: 1,
+  won: 1,
+  wan: 1,
+  juan: 1,
+  first: 1,
+  "2": 2,
+  two: 2,
+  to: 2,
+  too: 2,
+  tu: 2,
+  second: 2,
+  "3": 3,
+  three: 3,
+  tree: 3,
+  free: 3,
+  tri: 3,
+  third: 3,
+  "4": 4,
+  four: 4,
+  for: 4,
+  fore: 4,
+  por: 4,
+  fourth: 4,
+  "5": 5,
+  five: 5,
+  fibe: 5,
+  fifth: 5,
+  "6": 6,
+  six: 6,
+  sex: 6,
+  siks: 6,
+  sixth: 6,
+  "7": 7,
+  seven: 7,
+  seben: 7,
+  seventh: 7,
+  "8": 8,
+  eight: 8,
+  ate: 8,
+  eit: 8,
+  eighth: 8,
+  "9": 9,
+  nine: 9,
+  nayn: 9,
+  ninth: 9,
+};
+
+const CHOICE_FILLER_TOKENS = new Set([
+  "number",
+  "option",
+  "pick",
+  "choose",
+  "select",
+  "choice",
+  "please",
+  "the",
+  "uh",
+  "um",
+]);
+
+export function isModelSelectionState(flowState: VoiceFlowState): flowState is ModelSelectionFlowState {
+  return (
+    flowState === "select_model" ||
+    flowState === "select_effort" ||
+    flowState === "select_planner_model" ||
+    flowState === "select_planner_effort" ||
+    flowState === "select_executor_model" ||
+    flowState === "select_executor_effort"
+  );
+}
+
+export function parseSpokenChoiceNumber(raw: string, maxChoice = 9): number | null {
+  const normalized = normalizeUtterance(raw);
+  if (!normalized) {
+    return null;
+  }
+  const tokens = normalized.split(" ").filter((token) => !CHOICE_FILLER_TOKENS.has(token));
+  if (tokens.length === 0 || tokens.length > 2) {
+    return null;
+  }
+  let matched: number | null = null;
+  for (const token of tokens) {
+    const val = SPOKEN_CHOICE_TOKEN_MAP[token] ?? null;
+    if (val !== null) {
+      if (matched !== null && matched !== val) {
+        return null;
+      }
+      matched = val;
+    } else if (tokens.length > 1) {
+      return null;
+    }
+  }
+  if (matched === null || matched < 1 || matched > maxChoice) {
+    return null;
+  }
+  return matched;
+}
+
 export function getWhisperPrompt(flowState: VoiceFlowState): string {
+  if (isModelSelectionState(flowState)) {
+    return "One, two, three, four, five, six, seven, eight, nine, cancel.";
+  }
   switch (flowState) {
     case "normal":
-      return "Agent mode, Shell mode, Plan mode, Clear draft, Edit, Send it, Stop.";
+      return "Agent mode, Shell mode, Plan mode, Change model, Clear draft, Edit, Send it, Stop.";
     case "confirm_send":
       return "Yes, I want to send. Yes, send it. Cancel. No.";
     case "confirm_stop":
@@ -197,11 +337,15 @@ function isAwaitingConfirmation(flowState: VoiceFlowState): boolean {
   );
 }
 
+function isAwaitingTimedState(flowState: VoiceFlowState): boolean {
+  return isAwaitingConfirmation(flowState) || isModelSelectionState(flowState);
+}
+
 export function armVoiceConfirmation(
   state: VoiceStateSnapshot,
   now: number,
 ): VoiceStateSnapshot {
-  if (!isAwaitingConfirmation(state.flowState) || state.confirmExpiresAt !== null) {
+  if (!isAwaitingTimedState(state.flowState) || state.confirmExpiresAt !== null) {
     return state;
   }
   return { ...state, confirmExpiresAt: now + CONFIRM_TIMEOUT_MS };
@@ -245,11 +389,32 @@ export function expireVoiceConfirmation(
   now: number,
 ): VoiceTransitionResult | null {
   if (
-    !isAwaitingConfirmation(state.flowState) ||
+    !isAwaitingTimedState(state.flowState) ||
     state.confirmExpiresAt === null ||
     now < state.confirmExpiresAt
   ) {
     return null;
+  }
+  if (state.flowState === "select_model") {
+    return {
+      nextState: {
+        ...state,
+        flowState: "normal",
+        confirmExpiresAt: null,
+      },
+      effects: [],
+      spokenCue: VOICE_CUES.modelSelectTimeout,
+    };
+  }
+  if (isModelSelectionState(state.flowState)) {
+    return {
+      nextState: {
+        ...state,
+        flowState: "normal",
+        confirmExpiresAt: null,
+      },
+      effects: [{ type: "timeout_voice_choice", step: state.flowState }],
+    };
   }
   return {
     nextState: {
@@ -462,6 +627,22 @@ function handleNormalUtterance(
       spokenCue: VOICE_CUES.cleared,
     };
   }
+  if (CHANGE_MODEL_TRIGGERS.has(signal)) {
+    if (taskRunning) {
+      return { nextState: state, effects: [], spokenCue: VOICE_CUES.taskAlreadyRunning };
+    }
+    return { nextState: state, effects: [{ type: "request_change_model" }] };
+  }
+  const shortcutEffort = EFFORT_SHORTCUT_MAP[signal];
+  if (shortcutEffort) {
+    if (taskRunning) {
+      return { nextState: state, effects: [], spokenCue: VOICE_CUES.taskAlreadyRunning };
+    }
+    return {
+      nextState: state,
+      effects: [{ type: "request_effort_shortcut", effort: shortcutEffort }],
+    };
+  }
   if (CANCEL_TRIGGERS.has(signal)) {
     return { nextState: state, effects: [], spokenCue: VOICE_CUES.cancelled };
   }
@@ -502,6 +683,31 @@ export function processVoiceUtterance(
 
   if (isAwaitingConfirmation(state.flowState)) {
     return handleConfirmationUtterance(state, cleanedRaw, signal, taskRunning);
+  }
+
+  if (isModelSelectionState(state.flowState)) {
+    if (CANCEL_TRIGGERS.has(signal)) {
+      return {
+        nextState: { ...state, flowState: "normal", confirmExpiresAt: null },
+        effects: [],
+        spokenCue: VOICE_CUES.cancelled,
+      };
+    }
+    const maxChoice = options?.maxChoiceCount ?? 9;
+    const picked = parseSpokenChoiceNumber(cleanedRaw, maxChoice);
+    if (picked !== null) {
+      return {
+        nextState: { ...state, confirmExpiresAt: null },
+        effects: [
+          {
+            type: "select_voice_choice",
+            step: state.flowState,
+            choiceIndex: picked - 1,
+          },
+        ],
+      };
+    }
+    return { nextState: state, effects: [], notice: `Heard: "${cleanedRaw}"` };
   }
 
   if (state.flowState === "polishing_send") {
@@ -551,6 +757,15 @@ export function processVoiceUtterance(
   return handleNormalUtterance(state, cleanedRaw, signal, now, options);
 }
 
+const MODEL_STEP_PILL_LABELS: Record<ModelSelectionFlowState, string> = {
+  select_model: "Pick Model",
+  select_effort: "Pick Effort",
+  select_planner_model: "Pick Planner",
+  select_planner_effort: "Planner Effort",
+  select_executor_model: "Pick Executor",
+  select_executor_effort: "Executor Effort",
+};
+
 export function getMicStatusPill(params: {
   recorderStatus: RecorderStatus;
   flowState: VoiceFlowState;
@@ -569,6 +784,13 @@ export function getMicStatusPill(params: {
   }
   const displaySec =
     params.remainingSec > 0 ? params.remainingSec : Math.round(CONFIRM_TIMEOUT_MS / 1000);
+  if (isModelSelectionState(params.flowState)) {
+    return {
+      label: `${MODEL_STEP_PILL_LABELS[params.flowState]} (${displaySec}s)`,
+      color: "#FBBF24",
+      bgColor: "#451A03",
+    };
+  }
   if (params.flowState === "confirm_send") {
     return {
       label: `Confirm Send (${displaySec}s)`,

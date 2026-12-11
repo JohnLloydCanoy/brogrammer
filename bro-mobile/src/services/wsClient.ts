@@ -1,7 +1,9 @@
 import type {
   AgentMode,
   CommandMode,
+  EffortLevel,
   HealthResponse,
+  OrchestratorConfig,
   PairingQR,
   WsClientMessage,
   WsServerMessage,
@@ -126,6 +128,9 @@ export class BrogrammerWsClient {
     agent_mode: AgentMode;
     text: string;
     conversation_id?: string;
+    model?: string;
+    effort?: EffortLevel;
+    orchestrator?: OrchestratorConfig;
   }): boolean {
     const payload: WsClientMessage = {
       type: "command",
@@ -134,6 +139,9 @@ export class BrogrammerWsClient {
       agent_mode: params.agent_mode,
       text: params.text,
       ...(params.conversation_id ? { conversation_id: params.conversation_id } : {}),
+      ...(params.model ? { model: params.model } : {}),
+      ...(params.effort ? { effort: params.effort } : {}),
+      ...(params.orchestrator ? { orchestrator: params.orchestrator } : {}),
     };
     return this.send(payload);
   }

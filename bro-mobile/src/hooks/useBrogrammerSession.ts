@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchContextMap, fetchSessions } from "../services/api";
+import { fetchContextMap, fetchModels, fetchSessions, fetchUsage } from "../services/api";
+import {
+  DEFAULT_MODEL_SELECTION,
+  toCommandModelFields,
+  type ModelSelection,
+} from "../services/models";
 import { applyDoneToFeedEntries } from "../services/planMarkdown";
 import { BrogrammerWsClient, type WsConnectionStatus } from "../services/wsClient";
 import type {
@@ -7,11 +12,13 @@ import type {
   CommandMode,
   ConfirmRequestMessage,
   EditSummaryMessage,
+  ModelOption,
   OutputStream,
   PairVerifyResponse,
   PairingQR,
   RevertResultMessage,
   SessionRecord,
+  UsageResponse,
   WsServerMessage,
 } from "../types/protocol";
 
@@ -31,6 +38,7 @@ export interface FeedEntry {
   exitCode?: number;
   error?: string;
   running: boolean;
+  localSystem?: boolean;
 }
 
 export interface UseBrogrammerSessionResult {
@@ -43,13 +51,24 @@ export interface UseBrogrammerSessionResult {
   contextFiles: string[];
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
+  models: ModelOption[];
+  modelsLoading: boolean;
+  modelsError: string | null;
+  usage: UsageResponse | null;
+  usageLoading: boolean;
+  usageError: string | null;
+  modelSelection: ModelSelection;
+  setModelSelection: (next: ModelSelection) => void;
   sendCommand: (text: string, mode: CommandMode, agentMode: AgentMode) => boolean;
+  appendLocalInfo: (title: string, body: string) => void;
   cancelActiveTask: () => void;
   respondConfirm: (actionId: string, approved: boolean) => void;
   revertTask: (taskId: string) => void;
   endSession: () => void;
   disconnectLocally: () => void;
   refreshMetadata: () => Promise<void>;
+  refreshModels: (refresh?: boolean) => Promise<ModelOption[]>;
+  refreshUsage: () => Promise<UsageResponse | null>;
 }
 
 export function useBrogrammerSession(
@@ -70,6 +89,52 @@ export function useBrogrammerSession(
   const [sessions, setSessions] = useState<SessionRecord[]>(initialHost.sessions);
   const [contextFiles, setContextFiles] = useState<string[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [usage, setUsage] = useState<UsageResponse | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState<string | null>(null);
+  // Session-scoped model selection: intentionally resets to Host Default on every new session.
+  const [modelSelection, setModelSelection] = useState<ModelSelection>(DEFAULT_MODEL_SELECTION);
+
+  const modelsRef = useRef<ModelOption[]>(models);
+  modelsRef.current = models;
+  const modelSelectionRef = useRef<ModelSelection>(modelSelection);
+  modelSelectionRef.current = modelSelection;
+
+  const refreshModels = useCallback(
+    async (refresh = false): Promise<ModelOption[]> => {
+      setModelsLoading(true);
+      setModelsError(null);
+      try {
+        const res = await fetchModels(qr, { refresh });
+        setModels(res.models);
+        return res.models;
+      } catch (err) {
+        setModelsError(err instanceof Error ? err.message : "Could not load models.");
+        return modelsRef.current;
+      } finally {
+        setModelsLoading(false);
+      }
+    },
+    [qr],
+  );
+
+  const refreshUsage = useCallback(async (): Promise<UsageResponse | null> => {
+    setUsageLoading(true);
+    setUsageError(null);
+    try {
+      const res = await fetchUsage(qr);
+      setUsage(res);
+      return res;
+    } catch (err) {
+      setUsageError(err instanceof Error ? err.message : "Could not load quota usage.");
+      return null;
+    } finally {
+      setUsageLoading(false);
+    }
+  }, [qr]);
 
   const refreshMetadata = useCallback(async () => {
     const [sessResult, mapResult] = await Promise.allSettled([
@@ -134,6 +199,7 @@ export function useBrogrammerSession(
         setActiveTaskId((cur) => (cur === msg.task_id ? null : cur));
         setPendingConfirm((cur) => (cur?.task_id === msg.task_id ? null : cur));
         setEntries((prev) => applyDoneToFeedEntries(prev, msg));
+        void refreshUsage();
         return;
       }
       if (msg.type === "error") {
@@ -157,7 +223,7 @@ export function useBrogrammerSession(
         onEndedRef.current?.();
       }
     },
-    [refreshMetadata],
+    [refreshMetadata, refreshUsage],
   );
 
   useEffect(() => {
@@ -168,17 +234,21 @@ export function useBrogrammerSession(
         setActiveTaskId(null);
         setPendingConfirm(null);
         void refreshMetadata();
+        void refreshModels(false);
+        void refreshUsage();
       },
     });
     clientRef.current = client;
     client.connect();
     void refreshMetadata();
+    void refreshModels(false);
+    void refreshUsage();
 
     return () => {
       client.disconnect();
       clientRef.current = null;
     };
-  }, [qr, initialHost.session_boot_id, handleServerMessage, refreshMetadata]);
+  }, [qr, initialHost.session_boot_id, handleServerMessage, refreshMetadata, refreshModels, refreshUsage]);
 
   const sendCommand = useCallback(
     (text: string, mode: CommandMode, agentMode: AgentMode): boolean => {
@@ -188,12 +258,14 @@ export function useBrogrammerSession(
       }
       taskCounterRef.current += 1;
       const taskId = `task-${Date.now()}-${taskCounterRef.current}`;
+      const modelFields = mode === "agent" ? toCommandModelFields(modelSelectionRef.current) : {};
       const ok = client.sendCommand({
         task_id: taskId,
         mode,
         agent_mode: agentMode,
         text,
         conversation_id: mode === "agent" ? (activeConversationId ?? undefined) : undefined,
+        ...modelFields,
       });
       if (!ok) {
         return false;
@@ -213,6 +285,22 @@ export function useBrogrammerSession(
     },
     [activeTaskId, activeConversationId],
   );
+
+  const appendLocalInfo = useCallback((title: string, body: string) => {
+    taskCounterRef.current += 1;
+    const localId = `local-${Date.now()}-${taskCounterRef.current}`;
+    setEntries((prev) => [
+      ...prev,
+      {
+        taskId: localId,
+        mode: "agent",
+        commandText: title,
+        segments: [{ stream: "agent", data: body }],
+        running: false,
+        localSystem: true,
+      },
+    ]);
+  }, []);
 
   const cancelActiveTask = useCallback(() => {
     if (activeTaskId) {
@@ -255,12 +343,23 @@ export function useBrogrammerSession(
     contextFiles,
     activeConversationId,
     setActiveConversationId,
+    models,
+    modelsLoading,
+    modelsError,
+    usage,
+    usageLoading,
+    usageError,
+    modelSelection,
+    setModelSelection,
     sendCommand,
+    appendLocalInfo,
     cancelActiveTask,
     respondConfirm,
     revertTask,
     endSession,
     disconnectLocally,
     refreshMetadata,
+    refreshModels,
+    refreshUsage,
   };
 }

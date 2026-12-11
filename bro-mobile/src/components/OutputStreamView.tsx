@@ -37,10 +37,14 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
             <Text
               style={[
                 styles.modeBadge,
-                entry.mode === "agent" ? styles.agentBadge : styles.shellBadge,
+                entry.localSystem
+                  ? styles.localBadge
+                  : entry.mode === "agent"
+                    ? styles.agentBadge
+                    : styles.shellBadge,
               ]}
             >
-              {entry.mode.toUpperCase()}
+              {entry.localSystem ? "MODEL" : entry.mode.toUpperCase()}
             </Text>
             <Text style={styles.commandText}>{entry.commandText}</Text>
           </View>
@@ -71,7 +75,7 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
 
           {entry.editSummary && renderEditCard ? renderEditCard(entry) : null}
 
-          {entry.error ? (
+          {entry.localSystem ? null : entry.error ? (
             <Text style={styles.errorLine}>Error: {entry.error}</Text>
           ) : entry.exitCode !== undefined ? (
             <Text
@@ -144,6 +148,10 @@ const styles = StyleSheet.create({
   agentBadge: {
     backgroundColor: "#1E1B4B",
     color: "#C4B5FD",
+  },
+  localBadge: {
+    backgroundColor: "#082F49",
+    color: "#38BDF8",
   },
   commandText: {
     flex: 1,

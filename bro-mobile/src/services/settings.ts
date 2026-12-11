@@ -2,15 +2,19 @@ import * as SecureStore from "expo-secure-store";
 import type { PairingStoreAdapter } from "./storage";
 
 export const DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash-lite";
+export const DEFAULT_GEMINI_FALLBACK_MODEL_ID = "gemini-2.5-flash-lite";
 export const SETTINGS_PROFILE_STORAGE_KEY = "brogrammer_user_settings";
 export const GEMINI_API_KEY_STORAGE_KEY = "brogrammer_gemini_api_key";
+export const GEMINI_BACKUP_API_KEY_STORAGE_KEY = "brogrammer_gemini_backup_api_key";
 
 const GEMINI_TEST_TIMEOUT_MS = 8000;
 
 export interface AppSettings {
   displayName: string;
   geminiApiKey: string;
+  geminiBackupApiKey: string;
   geminiModelId: string;
+  geminiFallbackModelId: string;
   autoListen: boolean;
   spokenReadback: boolean;
   autoReviseBeforeSend: boolean;
@@ -19,7 +23,9 @@ export interface AppSettings {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   displayName: "",
   geminiApiKey: "",
+  geminiBackupApiKey: "",
   geminiModelId: DEFAULT_GEMINI_MODEL_ID,
+  geminiFallbackModelId: DEFAULT_GEMINI_FALLBACK_MODEL_ID,
   autoListen: true,
   spokenReadback: true,
   autoReviseBeforeSend: true,
@@ -39,10 +45,15 @@ const defaultSettingsAdapter: PairingStoreAdapter = {
 
 export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
   const model = typeof input.geminiModelId === "string" ? input.geminiModelId.trim() : "";
+  const fallbackModel =
+    typeof input.geminiFallbackModelId === "string" ? input.geminiFallbackModelId.trim() : "";
   return {
     displayName: typeof input.displayName === "string" ? input.displayName.trim() : "",
     geminiApiKey: typeof input.geminiApiKey === "string" ? input.geminiApiKey.trim() : "",
+    geminiBackupApiKey:
+      typeof input.geminiBackupApiKey === "string" ? input.geminiBackupApiKey.trim() : "",
     geminiModelId: model || DEFAULT_GEMINI_MODEL_ID,
+    geminiFallbackModelId: fallbackModel || DEFAULT_GEMINI_FALLBACK_MODEL_ID,
     autoListen:
       typeof input.autoListen === "boolean"
         ? input.autoListen
@@ -67,6 +78,8 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
   return {
     displayName: typeof obj.displayName === "string" ? obj.displayName : undefined,
     geminiModelId: typeof obj.geminiModelId === "string" ? obj.geminiModelId : undefined,
+    geminiFallbackModelId:
+      typeof obj.geminiFallbackModelId === "string" ? obj.geminiFallbackModelId : undefined,
     autoListen: typeof obj.autoListen === "boolean" ? obj.autoListen : undefined,
     spokenReadback: typeof obj.spokenReadback === "boolean" ? obj.spokenReadback : undefined,
     autoReviseBeforeSend:
@@ -77,15 +90,29 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
 export async function loadSettings(
   adapter: PairingStoreAdapter = defaultSettingsAdapter,
 ): Promise<AppSettings> {
-  const [rawProfile, rawKey] = await Promise.all([
+  const [rawProfile, rawKey, rawBackupKey] = await Promise.all([
     adapter.getItemAsync(SETTINGS_PROFILE_STORAGE_KEY),
     adapter.getItemAsync(GEMINI_API_KEY_STORAGE_KEY),
+    adapter.getItemAsync(GEMINI_BACKUP_API_KEY_STORAGE_KEY),
   ]);
   const profile = rawProfile ? parseStoredProfile(rawProfile) : {};
   return normalizeSettings({
     ...profile,
     geminiApiKey: rawKey ?? "",
+    geminiBackupApiKey: rawBackupKey ?? "",
   });
+}
+
+async function persistOptionalSecret(
+  storageKey: string,
+  value: string,
+  adapter: PairingStoreAdapter,
+): Promise<void> {
+  if (value) {
+    await adapter.setItemAsync(storageKey, value);
+  } else {
+    await adapter.deleteItemAsync(storageKey);
+  }
 }
 
 export async function saveSettings(
@@ -96,16 +123,20 @@ export async function saveSettings(
   const serializedProfile = JSON.stringify({
     displayName: normalized.displayName,
     geminiModelId: normalized.geminiModelId,
+    geminiFallbackModelId: normalized.geminiFallbackModelId,
     autoListen: normalized.autoListen,
     spokenReadback: normalized.spokenReadback,
     autoReviseBeforeSend: normalized.autoReviseBeforeSend,
   });
-  await adapter.setItemAsync(SETTINGS_PROFILE_STORAGE_KEY, serializedProfile);
-  if (normalized.geminiApiKey) {
-    await adapter.setItemAsync(GEMINI_API_KEY_STORAGE_KEY, normalized.geminiApiKey);
-  } else {
-    await adapter.deleteItemAsync(GEMINI_API_KEY_STORAGE_KEY);
-  }
+  await Promise.all([
+    adapter.setItemAsync(SETTINGS_PROFILE_STORAGE_KEY, serializedProfile),
+    persistOptionalSecret(GEMINI_API_KEY_STORAGE_KEY, normalized.geminiApiKey, adapter),
+    persistOptionalSecret(
+      GEMINI_BACKUP_API_KEY_STORAGE_KEY,
+      normalized.geminiBackupApiKey,
+      adapter,
+    ),
+  ]);
   return normalized;
 }
 
@@ -113,6 +144,18 @@ export async function clearGeminiApiKey(
   adapter: PairingStoreAdapter = defaultSettingsAdapter,
 ): Promise<void> {
   await adapter.deleteItemAsync(GEMINI_API_KEY_STORAGE_KEY);
+}
+
+export async function clearGeminiBackupApiKey(
+  adapter: PairingStoreAdapter = defaultSettingsAdapter,
+): Promise<void> {
+  await adapter.deleteItemAsync(GEMINI_BACKUP_API_KEY_STORAGE_KEY);
+}
+
+export function hasConfiguredGeminiKey(
+  settings: Pick<AppSettings, "geminiApiKey"> & { geminiBackupApiKey?: string },
+): boolean {
+  return Boolean(settings.geminiApiKey.trim() || settings.geminiBackupApiKey?.trim());
 }
 
 function mapGeminiHttpError(status: number, model: string): GeminiKeyTestResult {

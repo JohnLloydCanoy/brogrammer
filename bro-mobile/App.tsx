@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -15,10 +15,12 @@ import { ConfirmActionModal } from "./src/components/ConfirmActionModal";
 import { EditSummaryCard } from "./src/components/EditSummaryCard";
 import { EndSessionModal } from "./src/components/EndSessionModal";
 import { ModeToolbar } from "./src/components/ModeToolbar";
+import { ModelPickerModal } from "./src/components/ModelPickerModal";
 import { OutputStreamView } from "./src/components/OutputStreamView";
 import { QrScannerScreen } from "./src/components/QrScannerScreen";
 import { SessionPickerModal } from "./src/components/SessionPickerModal";
 import { SettingsModal } from "./src/components/SettingsModal";
+import { UsageModal } from "./src/components/UsageModal";
 import { useBrogrammerSession } from "./src/hooks/useBrogrammerSession";
 import { useKeyboardVisible } from "./src/hooks/useKeyboardVisible";
 import { useVoiceRecorder } from "./src/hooks/useVoiceRecorder";
@@ -26,6 +28,7 @@ import { verifyPairing } from "./src/services/api";
 import {
   IDLE_POLISH_DEBOUNCE_MS,
   polishDraftForSend,
+  resetGeminiFailoverState,
   reviseDraftWithGemini,
   speakCompletedEntry,
 } from "./src/services/gemini";
@@ -35,6 +38,17 @@ import {
   getSafeAreaPadding,
 } from "./src/services/layout";
 import {
+  formatModelSelectionLabel,
+  formatQuotaPill,
+  groupModelOptions,
+  resolveEffortShortcut,
+  selectQuotaBucketForSelection,
+  startVoiceModelMenu,
+  stepVoiceModelMenu,
+  type VoiceMenuStepOutput,
+  type VoiceModelMenuContext,
+} from "./src/services/models";
+import {
   shouldAutoStartListening,
   shouldShowReconnectBanner,
 } from "./src/services/pairingFlow";
@@ -42,6 +56,8 @@ import { formatActiveChatLabel } from "./src/services/sessions";
 import {
   DEFAULT_APP_SETTINGS,
   clearGeminiApiKey,
+  clearGeminiBackupApiKey,
+  hasConfiguredGeminiKey,
   loadSettings,
   saveSettings,
   type AppSettings,
@@ -58,6 +74,7 @@ import {
   formatPairingGreeting,
   getMicStatusPill,
   getWhisperPrompt,
+  isModelSelectionState,
   processVoiceUtterance,
   type VoiceEffect,
   type VoiceFlowState,
@@ -99,6 +116,8 @@ function SessionWorkspace({
   const [polishing, setPolishing] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [usageModalOpen, setUsageModalOpen] = useState(false);
   const [endModalOpen, setEndModalOpen] = useState(false);
 
   const voiceFlowRef = useRef(voiceFlow);
@@ -120,6 +139,9 @@ function SessionWorkspace({
   const lastPolishedModeRef = useRef<CommandMode | null>(null);
   const draftUpdatedByVoiceRef = useRef(false);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
+  const voiceMenuRef = useRef<VoiceModelMenuContext | null>(null);
+
+  const modelFamilies = useMemo(() => groupModelOptions(session.models), [session.models]);
 
   const cancelPendingPolish = useCallback(
     (options?: { resetLastPolished?: boolean }) => {
@@ -177,6 +199,7 @@ function SessionWorkspace({
       const controller = new AbortController();
       polishAbortRef.current = controller;
       setPolishing(true);
+      let failoverNotice: string | null = null;
       try {
         const res = await polishDraftForSend(
           {
@@ -186,7 +209,15 @@ function SessionWorkspace({
             contextFiles: sessionRef.current.contextFiles,
             settings: settingsRef.current,
           },
-          { signal: controller.signal },
+          {
+            signal: controller.signal,
+            onFailover: (notice) => {
+              failoverNotice = notice;
+              if (mountedRef.current && requestId === polishRequestIdRef.current) {
+                setVoiceNotice(notice);
+              }
+            },
+          },
         );
         if (
           !mountedRef.current ||
@@ -227,11 +258,11 @@ function SessionWorkspace({
               planPrefixArmed: false,
               confirmExpiresAt: null,
             }));
-            setVoiceNotice("Prompt polished.");
+            setVoiceNotice(failoverNotice ?? "Prompt polished.");
             speakConfirmationCue(VOICE_CUES.sendConfirmPolished, "confirm_send");
           } else {
             setVoiceFlow((prev) => ({ ...prev, draft: res.draft, planPrefixArmed: false }));
-            setVoiceNotice("Prompt revised.");
+            setVoiceNotice(failoverNotice ?? "Prompt revised.");
           }
           return;
         }
@@ -258,6 +289,48 @@ function SessionWorkspace({
     },
     [cancelPendingPolish, paired.host.project_name, speakConfirmationCue],
   );
+
+  const applyVoiceMenuStep = useCallback(
+    (out: VoiceMenuStepOutput) => {
+      voiceMenuRef.current = out.context;
+      if (out.feedTitle && out.feedBody) {
+        sessionRef.current.appendLocalInfo(out.feedTitle, out.feedBody);
+      }
+      if (out.appliedSelection) {
+        sessionRef.current.setModelSelection(out.appliedSelection);
+        setVoiceNotice(`Model: ${formatModelSelectionLabel(out.appliedSelection)}`);
+      }
+      setVoiceFlow((prev) => ({
+        ...prev,
+        flowState: out.nextFlowState,
+        confirmExpiresAt: null,
+      }));
+      if (isModelSelectionState(out.nextFlowState)) {
+        speakConfirmationCue(out.spokenCue, out.nextFlowState);
+      } else if (out.spokenCue) {
+        void speakerRef.current?.speak(out.spokenCue);
+      }
+    },
+    [speakConfirmationCue],
+  );
+
+  const startVoiceModelMenuFlow = useCallback(async () => {
+    setVoiceNotice("Fetching live agy models...");
+    const rawModels = await sessionRef.current.refreshModels(true);
+    if (!mountedRef.current) {
+      return;
+    }
+    const families = groupModelOptions(rawModels);
+    if (families.length === 0) {
+      voiceMenuRef.current = null;
+      setVoiceFlow((prev) => ({ ...prev, flowState: "normal", confirmExpiresAt: null }));
+      setVoiceNotice(VOICE_CUES.modelsUnavailable);
+      void speakerRef.current?.speak(VOICE_CUES.modelsUnavailable);
+      return;
+    }
+    setVoiceNotice(null);
+    applyVoiceMenuStep(startVoiceModelMenu(families));
+  }, [applyVoiceMenuStep]);
 
   const applyEffects = useCallback(
     (effects: readonly VoiceEffect[]) => {
@@ -300,12 +373,20 @@ function SessionWorkspace({
           const baseDraft = effect.currentDraft;
           const activeMode = voiceFlowRef.current.mode;
           setVoiceNotice("Revising draft with Gemini...");
-          void reviseDraftWithGemini({
-            currentDraft: baseDraft,
-            editInstruction: effect.editInstruction,
-            mode: activeMode,
-            settings: settingsRef.current,
-          }).then((res) => {
+          let failoverNotice: string | null = null;
+          void reviseDraftWithGemini(
+            {
+              currentDraft: baseDraft,
+              editInstruction: effect.editInstruction,
+              mode: activeMode,
+              settings: settingsRef.current,
+            },
+            {
+              onFailover: (notice) => {
+                failoverNotice = notice;
+              },
+            },
+          ).then((res) => {
             if (
               !mountedRef.current ||
               requestId !== editRequestIdRef.current ||
@@ -319,12 +400,50 @@ function SessionWorkspace({
               lastPolishedModeRef.current = activeMode;
               setDraft(res.draft);
               setVoiceFlow((prev) => ({ ...prev, draft: res.draft }));
-              setVoiceNotice("Draft updated. Review or say Send.");
+              setVoiceNotice(failoverNotice ?? "Draft updated. Review or say Send.");
               void speakerRef.current?.speak("Draft updated. Review or say Send.");
             } else {
               setVoiceNotice(res.notice);
             }
           });
+        } else if (effect.type === "request_change_model") {
+          cancelPendingPolish({ resetLastPolished: true });
+          void startVoiceModelMenuFlow();
+        } else if (effect.type === "request_effort_shortcut") {
+          const families = groupModelOptions(sessionRef.current.models);
+          const resolved = resolveEffortShortcut(
+            sessionRef.current.modelSelection,
+            families,
+            effect.effort,
+          );
+          if (resolved.ok) {
+            sessionRef.current.setModelSelection(resolved.nextSelection);
+            setVoiceNotice(`Model: ${formatModelSelectionLabel(resolved.nextSelection)}`);
+          } else {
+            setVoiceNotice(resolved.spokenCue);
+          }
+          void speakerRef.current?.speak(resolved.spokenCue);
+        } else if (effect.type === "select_voice_choice") {
+          const ctx = voiceMenuRef.current;
+          if (!ctx) {
+            setVoiceFlow((prev) => ({ ...prev, flowState: "normal", confirmExpiresAt: null }));
+            continue;
+          }
+          applyVoiceMenuStep(
+            stepVoiceModelMenu(
+              ctx,
+              sessionRef.current.modelSelection,
+              effect.step,
+              effect.choiceIndex,
+            ),
+          );
+        } else if (effect.type === "timeout_voice_choice") {
+          const ctx = voiceMenuRef.current;
+          if (ctx) {
+            applyVoiceMenuStep(
+              stepVoiceModelMenu(ctx, sessionRef.current.modelSelection, effect.step, null),
+            );
+          }
         } else if (effect.type === "stop_active") {
           if (sessionRef.current.activeTaskId !== null) {
             sessionRef.current.cancelActiveTask();
@@ -343,7 +462,7 @@ function SessionWorkspace({
         }
       }
     },
-    [cancelPendingPolish, runDraftPolish],
+    [applyVoiceMenuStep, cancelPendingPolish, runDraftPolish, startVoiceModelMenuFlow],
   );
 
   const handleVoiceUtterance = useCallback(
@@ -356,23 +475,28 @@ function SessionWorkspace({
         lastPolishedModeRef.current === current.mode;
       const shouldPolishOnSend =
         settingsRef.current.autoReviseBeforeSend &&
-        Boolean(settingsRef.current.geminiApiKey.trim()) &&
+        hasConfiguredGeminiKey(settingsRef.current) &&
         !alreadyPolished;
       const transition = processVoiceUtterance(current, utterance, now, {
         taskRunning: sessionRef.current.activeTaskId !== null,
         shouldPolishOnSend,
         deferConfirmTimer: true,
         pauseExpiry: recorderRef.current.status === "transcribing",
+        maxChoiceCount: voiceMenuRef.current?.maxChoiceCount,
       });
       setVoiceFlow(transition.nextState);
       setVoiceNotice(transition.notice ?? null);
+      if (transition.nextState.flowState === "normal" && !isModelSelectionState(current.flowState)) {
+        voiceMenuRef.current = null;
+      }
       applyEffects(transition.effects);
       if (transition.spokenCue) {
         const nextFlow = transition.nextState.flowState;
         if (
           nextFlow === "confirm_send" ||
           nextFlow === "confirm_stop" ||
-          nextFlow === "confirm_stop_session"
+          nextFlow === "confirm_stop_session" ||
+          isModelSelectionState(nextFlow)
         ) {
           speakConfirmationCue(transition.spokenCue, nextFlow);
         } else {
@@ -417,11 +541,15 @@ function SessionWorkspace({
     for (const entry of newlyCompleted) {
       spokenTaskIdsRef.current.add(entry.taskId);
     }
+    const speakable = newlyCompleted.filter((entry) => !entry.localSystem);
+    if (speakable.length === 0) {
+      return;
+    }
     const speaker = speakerRef.current;
     if (!speaker) {
       return;
     }
-    const latestEntry = newlyCompleted[newlyCompleted.length - 1];
+    const latestEntry = speakable[speakable.length - 1];
     void speakCompletedEntry({
       entry: latestEntry,
       settings: settingsRef.current,
@@ -463,13 +591,14 @@ function SessionWorkspace({
       const expired = expireVoiceConfirmation(voiceFlowRef.current, now);
       if (expired) {
         setVoiceFlow(expired.nextState);
+        applyEffects(expired.effects);
         if (expired.spokenCue) {
           void speakerRef.current?.speak(expired.spokenCue);
         }
       }
     }, 250);
     return () => clearInterval(timer);
-  }, [voiceFlow.confirmExpiresAt]);
+  }, [voiceFlow.confirmExpiresAt, applyEffects]);
 
   useEffect(() => {
     if (recorder.isSpeechActive || recorder.status === "transcribing") {
@@ -484,7 +613,7 @@ function SessionWorkspace({
       !draftUpdatedByVoiceRef.current ||
       voiceFlow.flowState !== "normal" ||
       !settings.autoReviseBeforeSend ||
-      !settings.geminiApiKey.trim() ||
+      !hasConfiguredGeminiKey(settings) ||
       !draft.trim() ||
       alreadyPolished ||
       polishing
@@ -509,6 +638,7 @@ function SessionWorkspace({
     recorder.status,
     settings.autoReviseBeforeSend,
     settings.geminiApiKey,
+    settings.geminiBackupApiKey,
     polishing,
     cancelPendingPolish,
     runDraftPolish,
@@ -546,6 +676,12 @@ function SessionWorkspace({
     session.activeConversationId,
     session.sessions,
   );
+  const activeModelLabel = formatModelSelectionLabel(session.modelSelection);
+  const activeQuotaBucket = selectQuotaBucketForSelection(
+    session.modelSelection,
+    session.usage,
+  );
+  const quotaPill = mode === "agent" ? formatQuotaPill(activeQuotaBucket) : null;
   const statusColor =
     session.status === "connected"
       ? "#34D399"
@@ -613,12 +749,30 @@ function SessionWorkspace({
         >
           <Text style={[styles.statusPillText, { color: micPill.color }]}>{micPill.label}</Text>
         </Pressable>
-        <Pressable
-          style={[styles.muteBtn, speakerMuted ? styles.muteBtnMuted : undefined]}
-          onPress={handleToggleMute}
-        >
-          <Text style={styles.muteBtnText}>{speakerMuted ? "Muted" : "Speaker On"}</Text>
-        </Pressable>
+        <View style={styles.voiceBarRight}>
+          {quotaPill ? (
+            <Pressable
+              style={[
+                styles.quotaPill,
+                { backgroundColor: quotaPill.bgColor, borderColor: quotaPill.color },
+              ]}
+              onPress={() => {
+                void session.refreshUsage();
+                setUsageModalOpen(true);
+              }}
+            >
+              <Text style={[styles.quotaPillText, { color: quotaPill.color }]} numberOfLines={1}>
+                {quotaPill.label}
+              </Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            style={[styles.muteBtn, speakerMuted ? styles.muteBtnMuted : undefined]}
+            onPress={handleToggleMute}
+          >
+            <Text style={styles.muteBtnText}>{speakerMuted ? "Muted" : "Speaker On"}</Text>
+          </Pressable>
+        </View>
       </View>
 
       {shouldShowReconnectBanner(session.status) ? (
@@ -646,6 +800,7 @@ function SessionWorkspace({
         mode={mode}
         agentMode={agentMode}
         activeChatLabel={activeChatLabel}
+        activeModelLabel={activeModelLabel}
         disabled={session.activeTaskId !== null}
         onModeChange={(nextMode) => {
           cancelPendingPolish({ resetLastPolished: true });
@@ -660,6 +815,10 @@ function SessionWorkspace({
         onOpenSessions={() => {
           void session.refreshMetadata();
           setPickerOpen(true);
+        }}
+        onOpenModels={() => {
+          void session.refreshModels(false);
+          setModelPickerOpen(true);
         }}
       />
 
@@ -708,6 +867,26 @@ function SessionWorkspace({
         onSelect={session.setActiveConversationId}
         onRefresh={() => void session.refreshMetadata()}
         onClose={() => setPickerOpen(false)}
+      />
+
+      <ModelPickerModal
+        visible={modelPickerOpen}
+        families={modelFamilies}
+        selection={session.modelSelection}
+        loading={session.modelsLoading}
+        error={session.modelsError}
+        onSelect={session.setModelSelection}
+        onRefresh={() => void session.refreshModels(true)}
+        onClose={() => setModelPickerOpen(false)}
+      />
+
+      <UsageModal
+        visible={usageModalOpen}
+        usage={session.usage}
+        loading={session.usageLoading}
+        error={session.usageError}
+        onRefresh={() => void session.refreshUsage()}
+        onClose={() => setUsageModalOpen(false)}
       />
 
       <ConfirmActionModal
@@ -799,11 +978,19 @@ export default function App() {
     const saved = await saveSettings(next);
     setSettings(saved);
     setSettingsLoadError(null);
+    resetGeminiFailoverState();
   }
 
   async function handleClearApiKey() {
     await clearGeminiApiKey();
     setSettings((prev) => ({ ...prev, geminiApiKey: "" }));
+    resetGeminiFailoverState();
+  }
+
+  async function handleClearBackupApiKey() {
+    await clearGeminiBackupApiKey();
+    setSettings((prev) => ({ ...prev, geminiBackupApiKey: "" }));
+    resetGeminiFailoverState();
   }
 
   if (booting) {
@@ -850,6 +1037,7 @@ export default function App() {
         loadError={settingsLoadError}
         onSave={handleSaveSettings}
         onClearApiKey={handleClearApiKey}
+        onClearBackupApiKey={handleClearBackupApiKey}
         onClose={() => setSettingsOpen(false)}
       />
     </>
@@ -979,6 +1167,23 @@ const styles = StyleSheet.create({
   },
   statusPillText: {
     fontSize: 11,
+    fontWeight: "700",
+  },
+  voiceBarRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 1,
+  },
+  quotaPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    flexShrink: 1,
+  },
+  quotaPillText: {
+    fontSize: 10,
     fontWeight: "700",
   },
   muteBtn: {
