@@ -37,7 +37,7 @@ export interface SttTranscriptionResult {
 export interface WhisperLikeContext {
   transcribeData(
     data: string | ArrayBuffer,
-    options?: { language?: string },
+    options?: { language?: string; prompt?: string },
   ): { promise: Promise<{ result: string }> };
   release(): Promise<void>;
 }
@@ -67,7 +67,41 @@ export interface SttDependencies {
   requestMicPermission?: () => Promise<boolean>;
   vadOptions?: VadOptions;
   framingOptions?: FramingOptions;
+  getPrompt?: () => string;
   now?: () => number;
+}
+
+function normalizePromptComparison(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[.,!?;:'"()-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function isWhisperPromptEcho(rawText: string, rawPrompt: string): boolean {
+  const normText = normalizePromptComparison(rawText);
+  const normPrompt = normalizePromptComparison(rawPrompt);
+  if (!normText || !normPrompt) {
+    return false;
+  }
+  if (normText === normPrompt) {
+    return true;
+  }
+  if (!normPrompt.includes(normText)) {
+    return false;
+  }
+  const sentenceParts = rawPrompt
+    .split(/[.;!?]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const rawClauses =
+    sentenceParts.length > 1
+      ? sentenceParts
+      : rawPrompt.split(/,+/).map((part) => part.trim()).filter(Boolean);
+  const clauses = rawClauses.map(normalizePromptComparison).filter(Boolean);
+  const matchedClauses = new Set(clauses.filter((clause) => normText.includes(clause)));
+  return matchedClauses.size >= 2;
 }
 
 async function resolveBundledAssetPath(assetModule: number, label: string): Promise<string> {
@@ -121,6 +155,7 @@ export class OfflineSttEngine {
   private readonly requestMicPermission: () => Promise<boolean>;
   private readonly vadOptions?: VadOptions;
   private readonly framer: HybridUtteranceFramer;
+  private readonly getPrompt?: () => string;
   private readonly now: () => number;
 
   private whisperCtx: WhisperLikeContext | null = null;
@@ -133,6 +168,8 @@ export class OfflineSttEngine {
   private continuousCallbacks: ContinuousSttCallbacks | null = null;
   private maxTimer: ReturnType<typeof setTimeout> | null = null;
   private transcriptionQueue: Promise<SttTranscriptionResult | null> = Promise.resolve(null);
+  private ttsMuted = false;
+  private muteEpoch = 0;
 
   constructor(deps: SttDependencies = {}) {
     this.audioStream = deps.audioStream ?? AudioRecord;
@@ -143,7 +180,26 @@ export class OfflineSttEngine {
     this.requestMicPermission = deps.requestMicPermission ?? defaultRequestMicPermission;
     this.vadOptions = deps.vadOptions;
     this.framer = new HybridUtteranceFramer(deps.framingOptions);
+    this.getPrompt = deps.getPrompt;
     this.now = deps.now ?? (() => Date.now());
+  }
+
+  get isMutedForTts(): boolean {
+    return this.ttsMuted;
+  }
+
+  setMutedForTts(muted: boolean): void {
+    if (muted) {
+      this.ttsMuted = true;
+      this.muteEpoch += 1;
+      const wasSpeaking = this.framer.isSpeaking;
+      this.framer.reset();
+      if (wasSpeaking) {
+        this.continuousCallbacks?.onSpeechStateChange?.(false);
+      }
+      return;
+    }
+    this.ttsMuted = false;
   }
 
   async init(): Promise<void> {
@@ -252,6 +308,9 @@ export class OfflineSttEngine {
     this.framer.reset();
 
     await this.startPcmCapture((bytes) => {
+      if (this.ttsMuted) {
+        return;
+      }
       const wasSpeaking = this.framer.isSpeaking;
       const candidate = this.framer.pushChunk(bytes);
       const nowSpeaking = this.framer.isSpeaking;
@@ -269,6 +328,7 @@ export class OfflineSttEngine {
     if (!this.recording || !this.continuous) {
       return;
     }
+    this.muteEpoch += 1;
     const wasSpeaking = this.framer.isSpeaking;
     this.stopCapture();
     this.framer.reset();
@@ -306,6 +366,7 @@ export class OfflineSttEngine {
   }
 
   cancelRecording(): void {
+    this.muteEpoch += 1;
     if (!this.recording) {
       this.chunks = [];
       this.framer.reset();
@@ -321,6 +382,7 @@ export class OfflineSttEngine {
 
   async release(): Promise<void> {
     this.cancelRecording();
+    this.ttsMuted = false;
     await this.transcriptionQueue;
     if (this.whisperCtx) {
       await this.whisperCtx.release();
@@ -345,7 +407,13 @@ export class OfflineSttEngine {
     candidate: UtteranceCandidate,
     callbacks: ContinuousSttCallbacks,
   ): void {
+    const capturedEpoch = this.muteEpoch;
+    const isSuppressed = (): boolean => this.ttsMuted || capturedEpoch !== this.muteEpoch;
+
     void this.enqueueWork(async () => {
+      if (isSuppressed()) {
+        return null;
+      }
       try {
         if (!this.vadCtx || !this.whisperCtx) {
           throw new Error("Whisper or VAD context is not initialized.");
@@ -354,6 +422,9 @@ export class OfflineSttEngine {
           candidate.pcm16Buffer,
           this.vadOptions,
         );
+        if (isSuppressed()) {
+          return null;
+        }
         if (segments.length === 0) {
           callbacks.onNoiseDropped?.(candidate.durationMs);
           return null;
@@ -361,6 +432,9 @@ export class OfflineSttEngine {
         callbacks.onTranscribingChange?.(true);
         try {
           const res = await this.transcribePcmBuffer(candidate.pcm16Buffer);
+          if (isSuppressed()) {
+            return null;
+          }
           if (res.text) {
             callbacks.onUtterance(res);
           }
@@ -369,6 +443,9 @@ export class OfflineSttEngine {
           callbacks.onTranscribingChange?.(false);
         }
       } catch (err) {
+        if (isSuppressed()) {
+          return null;
+        }
         const error = err instanceof Error ? err : new Error("Offline transcription failed.");
         callbacks.onError?.(error);
         return null;
@@ -381,10 +458,13 @@ export class OfflineSttEngine {
       throw new Error("Whisper context is not initialized.");
     }
     const startMs = this.now();
+    const prompt = this.getPrompt?.().trim() ?? "";
+    const options = prompt ? { language: "en", prompt } : { language: "en" };
     // whisper.rn@0.7.4 JSI decodes ArrayBuffer via decodePcm16 (int16 little-endian PCM).
-    const { promise } = this.whisperCtx.transcribeData(pcm16Buffer, { language: "en" });
+    const { promise } = this.whisperCtx.transcribeData(pcm16Buffer, options);
     const result = await promise;
-    const text = result.result.replace(/\s+/g, " ").trim();
+    const rawText = result.result.replace(/\s+/g, " ").trim();
+    const text = prompt && isWhisperPromptEcho(rawText, prompt) ? "" : rawText;
     return { text, durationMs: Math.max(0, this.now() - startMs) };
   }
 
