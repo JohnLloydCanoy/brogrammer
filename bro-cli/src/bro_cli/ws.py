@@ -7,15 +7,32 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal, Union
 
 from fastapi import WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+
+from bro_cli.activity_log import ActivityLog, preview_text
 
 logger = logging.getLogger(__name__)
 
 REPLAY_BUFFER_SIZE = 500
+SHELL_MAX_CHARS = 500
+AGENT_MAX_CHARS = 4000
+
+EffortLevel = Literal["none", "low", "medium", "high", "xhigh", "max"]
 
 
 class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class OrchestratorConfig(_StrictModel):
+    planner: str | None = Field(default=None, min_length=1, max_length=128)
+    executor: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def _require_at_least_one(self) -> OrchestratorConfig:
+        if self.planner is None and self.executor is None:
+            raise ValueError("orchestrator must specify planner and/or executor")
+        return self
 
 
 class CommandMessage(_StrictModel):
@@ -23,8 +40,17 @@ class CommandMessage(_StrictModel):
     task_id: str = Field(min_length=1)
     mode: Literal["shell", "agent"]
     agent_mode: Literal["safe", "auto"]
-    text: str = Field(min_length=1, max_length=500)
+    text: str = Field(min_length=1, max_length=AGENT_MAX_CHARS)
     conversation_id: str | None = Field(default=None, min_length=1)
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    effort: EffortLevel | None = None
+    orchestrator: OrchestratorConfig | None = None
+
+    @model_validator(mode="after")
+    def _enforce_shell_limit(self) -> CommandMessage:
+        if self.mode == "shell" and len(self.text) > SHELL_MAX_CHARS:
+            raise ValueError(f"shell commands are limited to {SHELL_MAX_CHARS} characters")
+        return self
 
 
 class ConfirmResponseMessage(_StrictModel):
@@ -92,6 +118,7 @@ class WsSessionManager:
         confirm_handler: ConfirmHandler | None = None,
         revert_handler: RevertHandler | None = None,
         on_end_session: EndSessionCallback | None = None,
+        activity_log: ActivityLog | None = None,
     ) -> None:
         self.session_boot_id = session_boot_id
         self._seq = 0
@@ -104,6 +131,7 @@ class WsSessionManager:
         self._confirm_handler = confirm_handler
         self._revert_handler = revert_handler
         self._on_end_session = on_end_session
+        self._activity_log = activity_log if activity_log is not None else ActivityLog(enabled=False)
 
     @property
     def current_seq(self) -> int:
@@ -120,6 +148,27 @@ class WsSessionManager:
         if self._socket is websocket:
             self._socket = None
 
+    def _log_outbound_frame(self, frame: dict[str, Any]) -> None:
+        frame_type = frame.get("type")
+        task_id = frame.get("task_id") or "task"
+        if frame_type == "done":
+            plan_note = ", plan attached" if frame.get("plan_document") else ""
+            self._activity_log.log(
+                "OUT", f"Task {task_id} done (exit={frame.get('exit_code')}{plan_note})"
+            )
+        elif frame_type == "edit_summary":
+            files = frame.get("files") or []
+            self._activity_log.log("OUT", f"Task {task_id} edit summary ({len(files)} file(s))")
+        elif frame_type == "revert_result":
+            outcome = "reverted" if frame.get("reverted") else "not reverted"
+            self._activity_log.log(
+                "OUT", f"Task {task_id} {outcome}: {frame.get('message', '')}"
+            )
+        elif frame_type == "error":
+            raw_task_id = frame.get("task_id")
+            prefix = f"{raw_task_id}: " if raw_task_id else ""
+            self._activity_log.log("ERR", f"{prefix}{frame.get('message', 'unknown error')}")
+
     async def emit(self, frame: dict[str, Any]) -> dict[str, Any]:
         async with self._send_lock:
             self._seq += 1
@@ -131,7 +180,8 @@ class WsSessionManager:
                 except (WebSocketDisconnect, RuntimeError) as exc:
                     logger.debug("WS send failed; buffered seq=%d: %s", self._seq, exc)
                     self._socket = None
-            return stamped
+        self._log_outbound_frame(stamped)
+        return stamped
 
     async def replay_since(self, last_seq: int) -> int:
         async with self._send_lock:
@@ -165,7 +215,10 @@ class WsSessionManager:
             return True
 
         if isinstance(msg, ResumeStreamMessage):
-            await self.replay_since(msg.last_seq)
+            sent = await self.replay_since(msg.last_seq)
+            self._activity_log.log(
+                "WS", f"Resumed stream from seq={msg.last_seq} (replayed {sent} frame(s))"
+            )
             return True
         if isinstance(msg, CommandMessage):
             await self._handle_command(msg)
@@ -194,6 +247,7 @@ class WsSessionManager:
             return
 
         self._active_task_id = msg.task_id
+        self._activity_log.log("IN", f"[{msg.mode}] ({msg.task_id}) {preview_text(msg.text)}")
         await self.emit(
             {
                 "type": "ack",
@@ -210,6 +264,9 @@ class WsSessionManager:
             nonlocal terminal_sent
             if frame.get("type") in ("done", "error"):
                 terminal_sent = True
+                if self._active_task_id == msg.task_id:
+                    self._active_task_id = None
+                    self._active_task = None
             return await self.emit(frame)
 
         try:
@@ -235,6 +292,7 @@ class WsSessionManager:
                 self._active_task = None
 
     async def _handle_cancel(self, msg: CancelMessage) -> None:
+        self._activity_log.log("IN", f"Cancel requested ({msg.task_id})")
         if self._active_task is not None and self._active_task_id == msg.task_id:
             self._active_task.cancel()
             return
@@ -247,6 +305,8 @@ class WsSessionManager:
         )
 
     async def _handle_confirm(self, msg: ConfirmResponseMessage) -> None:
+        decision = "approved" if msg.approved else "denied"
+        self._activity_log.log("IN", f"Confirm {decision} ({msg.action_id})")
         if self._confirm_handler is not None and await self._confirm_handler(msg):
             return
         await self.emit(
@@ -257,6 +317,7 @@ class WsSessionManager:
         )
 
     async def _handle_revert(self, msg: RevertChangesMessage) -> None:
+        self._activity_log.log("IN", f"Revert requested ({msg.task_id})")
         if self._revert_handler is not None:
             await self._revert_handler(msg, self.emit)
             return
@@ -270,6 +331,7 @@ class WsSessionManager:
         )
 
     async def _handle_end_session(self) -> None:
+        self._activity_log.log("SESS", "Session ended by mobile client")
         if self._active_task is not None and not self._active_task.done():
             self._active_task.cancel()
             try:

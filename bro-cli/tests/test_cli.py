@@ -5,7 +5,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from bro_cli.cli import _daemon_start_cmd, app
+from bro_cli.cli import _daemon_start_cmd, app, build_uvicorn_config
 from bro_cli.daemon import is_running, pid_file_path, read_pid, remove_pid, stop_daemon, write_pid
 
 runner = CliRunner()
@@ -27,6 +27,7 @@ def test_start_help_lists_required_options() -> None:
     assert "--background" in result.output
     assert "--host" in result.output
     assert "--port" in result.output
+    assert "--verbose" in result.output
 
 
 def test_stop_without_running_daemon(tmp_path: Path, monkeypatch) -> None:
@@ -100,4 +101,40 @@ def test_daemon_start_cmd_unfrozen_and_frozen(monkeypatch) -> None:
         "--host",
         "192.168.1.50",
     ]
+
+
+def test_daemon_start_cmd_forwards_verbose(monkeypatch) -> None:
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert _daemon_start_cmd(8765, None, verbose=True) == [
+        sys.executable,
+        "-m",
+        "bro_cli",
+        "start",
+        "--port",
+        "8765",
+        "--verbose",
+    ]
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert _daemon_start_cmd(8765, None, verbose=True) == [
+        sys.executable,
+        "start",
+        "--port",
+        "8765",
+        "--verbose",
+    ]
+
+
+def test_build_uvicorn_config_verbose_toggle(tmp_path: Path) -> None:
+    from bro_cli.pairing import generate_api_key
+    from bro_cli.server import create_app
+
+    fast_app = create_app(tmp_path, api_key=generate_api_key())
+    quiet_cfg = build_uvicorn_config(fast_app, "127.0.0.1", 8765, verbose=False)
+    assert quiet_cfg.access_log is False
+    assert quiet_cfg.log_level == "warning"
+
+    verbose_cfg = build_uvicorn_config(fast_app, "127.0.0.1", 8765, verbose=True)
+    assert verbose_cfg.access_log is True
+    assert verbose_cfg.log_level == "debug"
 

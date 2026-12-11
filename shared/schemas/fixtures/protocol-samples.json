@@ -29,6 +29,46 @@
         "project_root": "brogrammer",
         "generated_at": "2026-12-03T12:00:00Z",
         "files": ["brogrammer-idea.md", "shared/schemas/rest.schema.json"]
+      },
+      "ModelsResponse": {
+        "fetched_at": "2026-12-11T03:00:00Z",
+        "models": [
+          {
+            "id": "gemini-4-neon-medium",
+            "display_name": "Gemini 4 Neon (Medium)"
+          },
+          {
+            "id": "gemini-pro-orchestrator",
+            "display_name": "Orchestrator (Carbon)"
+          }
+        ]
+      },
+      "UsageResponse": {
+        "fetched_at": "2026-12-11T03:00:00Z",
+        "buckets": [
+          {
+            "group": "Gemini Models",
+            "five_hour": {
+              "remaining_percent": 48,
+              "reset_at": "2026-12-11T04:36:37Z"
+            },
+            "weekly": {
+              "remaining_percent": 49,
+              "reset_at": "2026-12-13T08:14:22Z"
+            }
+          },
+          {
+            "group": "Claude and GPT models",
+            "five_hour": {
+              "remaining_percent": 100,
+              "reset_at": null
+            },
+            "weekly": {
+              "remaining_percent": 55,
+              "reset_at": "2026-12-17T03:27:23Z"
+            }
+          }
+        ]
       }
     },
     "invalid": {
@@ -40,6 +80,26 @@
       "HealthResponse": {
         "status": "down",
         "session_boot_id": "boot-001"
+      },
+      "ModelsResponse": {
+        "fetched_at": "2026-12-11T03:00:00Z",
+        "models": [
+          {
+            "id": "gemini-4-neon-medium"
+          }
+        ]
+      },
+      "UsageResponse": {
+        "fetched_at": "2026-12-11T03:00:00Z",
+        "buckets": [
+          {
+            "group": "Gemini Models",
+            "five_hour": {
+              "remaining_percent": 101
+            },
+            "weekly": null
+          }
+        ]
       }
     }
   },
@@ -59,6 +119,28 @@
         "agent_mode": "auto",
         "text": "fix the auth bug",
         "conversation_id": "0dd98e4d-9140-4106-9a63-a2106abc5b1f"
+      },
+      {
+        "type": "command",
+        "task_id": "task-3",
+        "mode": "agent",
+        "agent_mode": "safe",
+        "text": "audit the auth handler",
+        "model": "gemini-4-neon-high",
+        "effort": "high"
+      },
+      {
+        "type": "command",
+        "task_id": "task-4",
+        "mode": "agent",
+        "agent_mode": "auto",
+        "text": "/plan refactor the voice pipeline",
+        "conversation_id": "0dd98e4d-9140-4106-9a63-a2106abc5b1f",
+        "model": "gemini-pro-orchestrator",
+        "orchestrator": {
+          "planner": "Gemini 4 Neon (Medium)",
+          "executor": "Gemini 4 Hydrogen (Medium)"
+        }
       },
       {
         "type": "confirm_response",
@@ -103,6 +185,30 @@
       {
         "type": "end_session",
         "extra": true
+      },
+      {
+        "type": "command",
+        "task_id": "task-5",
+        "mode": "agent",
+        "agent_mode": "safe",
+        "text": "check quota",
+        "effort": "turbo"
+      },
+      {
+        "type": "command",
+        "task_id": "task-6",
+        "mode": "agent",
+        "agent_mode": "safe",
+        "text": "check quota",
+        "orchestrator": {}
+      },
+      {
+        "type": "command",
+        "task_id": "task-7",
+        "mode": "agent",
+        "agent_mode": "safe",
+        "text": "check quota",
+        "model": ""
       }
     ]
   },
@@ -155,6 +261,13 @@
         "exit_code": 0
       },
       {
+        "type": "done",
+        "seq": 6,
+        "task_id": "task-3",
+        "exit_code": 0,
+        "plan_document": "# Plan\n\n1. Update ws.py limits"
+      },
+      {
         "type": "error",
         "seq": 7,
         "task_id": "task-1",
@@ -183,6 +296,20 @@
         "task_id": "task-1",
         "stream": "unknown",
         "data": "hi"
+      },
+      {
+        "type": "done",
+        "seq": 9,
+        "task_id": "task-3",
+        "exit_code": 0,
+        "plan_document": ""
+      },
+      {
+        "type": "done",
+        "seq": 9,
+        "task_id": "task-3",
+        "exit_code": 0,
+        "plan_document": 42
       }
     ]
   }

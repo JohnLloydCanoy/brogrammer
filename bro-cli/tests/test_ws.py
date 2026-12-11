@@ -213,3 +213,69 @@ def test_ws_end_session_invokes_callback_and_closes(tmp_path: Path) -> None:
             ws.receive_json()
 
     assert shutdown_called
+
+
+def test_ws_command_length_limits_are_mode_aware(tmp_path: Path) -> None:
+    key = generate_api_key()
+
+    async def fake_runner(msg: CommandMessage, emit: EmitFn) -> None:
+        await emit({"type": "done", "task_id": msg.task_id, "exit_code": 0})
+
+    app = create_app(tmp_path, api_key=key, command_handler=fake_runner)
+    client = TestClient(app)
+
+    with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
+        # Agent mode allows up to 4000 characters.
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "t-agent-ok",
+                "mode": "agent",
+                "agent_mode": "safe",
+                "text": "x" * 4000,
+            }
+        )
+        assert _assert_valid_server_frame(ws.receive_json())["type"] == "ack"
+        assert _assert_valid_server_frame(ws.receive_json())["type"] == "done"
+
+        # Agent mode rejects 4001 characters.
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "t-agent-over",
+                "mode": "agent",
+                "agent_mode": "safe",
+                "text": "x" * 4001,
+            }
+        )
+        agent_err = _assert_valid_server_frame(ws.receive_json())
+        assert agent_err["type"] == "error"
+        assert agent_err["task_id"] == "t-agent-over"
+
+        # Shell mode allows up to 500 characters.
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "t-shell-ok",
+                "mode": "shell",
+                "agent_mode": "safe",
+                "text": "x" * 500,
+            }
+        )
+        assert _assert_valid_server_frame(ws.receive_json())["type"] == "ack"
+        assert _assert_valid_server_frame(ws.receive_json())["type"] == "done"
+
+        # Shell mode rejects 501 characters with mode-specific error.
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "t-shell-over",
+                "mode": "shell",
+                "agent_mode": "safe",
+                "text": "x" * 501,
+            }
+        )
+        shell_err = _assert_valid_server_frame(ws.receive_json())
+        assert shell_err["type"] == "error"
+        assert shell_err["task_id"] == "t-shell-over"
+        assert "shell commands are limited to 500 characters" in shell_err["message"]

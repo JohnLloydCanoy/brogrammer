@@ -1,18 +1,26 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useVoiceRecorder } from "../hooks/useVoiceRecorder";
 import {
-  MAX_COMMAND_CHARS,
+  getMaxCommandChars,
   replaceTrailingToken,
   suggestContextFiles,
   validateCommand,
 } from "../services/validation";
+import type { RecorderStatus } from "../services/voiceLifecycle";
 import type { CommandMode } from "../types/protocol";
 
 interface CommandComposerProps {
   mode: CommandMode;
   taskRunning: boolean;
+  draft: string;
+  onDraftChange: (next: string) => void;
   contextFiles?: readonly string[];
+  bottomInset?: number;
+  voiceStatus?: RecorderStatus;
+  voiceError?: string | null;
+  voiceNotice?: string | null;
+  keyboardVisible?: boolean;
+  onToggleMic?: () => void;
   onSend: (cleanedText: string) => void;
   onCancelTask: () => void;
 }
@@ -20,29 +28,46 @@ interface CommandComposerProps {
 export function CommandComposer({
   mode,
   taskRunning,
+  draft,
+  onDraftChange,
   contextFiles = [],
+  bottomInset = 0,
+  voiceStatus = "idle",
+  voiceError = null,
+  voiceNotice = null,
+  keyboardVisible = false,
+  onToggleMic,
   onSend,
   onCancelTask,
 }: CommandComposerProps) {
-  const [draft, setDraft] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
-
-  const recorder = useVoiceRecorder((transcribed) => {
-    setValidationError(null);
-    setDraft((prev) => {
-      const merged = prev.trim() ? `${prev.trimEnd()} ${transcribed}` : transcribed;
-      return merged.slice(0, MAX_COMMAND_CHARS);
-    });
-  });
+  const maxChars = getMaxCommandChars(mode);
+  const isOverLimit = draft.length > maxChars;
 
   const suggestions = useMemo(
     () => suggestContextFiles(draft, contextFiles, 5),
     [draft, contextFiles],
   );
 
-  const activeError = validationError ?? recorder.error;
-  const elapsedSec = (recorder.elapsedMs / 1000).toFixed(1);
-  const maxSec = (recorder.maxMs / 1000).toFixed(0);
+  const activeError = validationError ?? voiceError;
+  const micActive =
+    voiceStatus === "listening" || voiceStatus === "recording" || voiceStatus === "transcribing";
+  const micAccessibilityLabel =
+    voiceStatus === "loading_model"
+      ? "Loading Mic"
+      : micActive
+        ? "Pause Mic"
+        : voiceStatus === "paused"
+          ? "Resume Mic"
+          : "Start Mic";
+  const micShortLabel =
+    voiceStatus === "loading_model"
+      ? "..."
+      : micActive
+        ? "Pause"
+        : voiceStatus === "paused"
+          ? "Resume"
+          : "Mic";
 
   function handleSend() {
     if (taskRunning) {
@@ -55,22 +80,18 @@ export function CommandComposer({
     }
     setValidationError(null);
     onSend(result.cleaned);
-    setDraft("");
-  }
-
-  function handleMicPress() {
-    if (recorder.status === "recording") {
-      void recorder.stop();
-    } else if (recorder.status === "idle") {
-      void recorder.start();
-    }
+    onDraftChange("");
   }
 
   return (
-    <View style={styles.wrapper}>
+    <View style={[styles.wrapper, bottomInset > 0 ? { paddingBottom: 12 + bottomInset } : undefined]}>
       {activeError ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{activeError}</Text>
+        </View>
+      ) : voiceNotice ? (
+        <View style={styles.noticeBanner}>
+          <Text style={styles.noticeText}>{voiceNotice}</Text>
         </View>
       ) : null}
 
@@ -78,13 +99,14 @@ export function CommandComposer({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chipRow}
         >
           {suggestions.map((file) => (
             <Pressable
               key={file}
               style={styles.chip}
-              onPress={() => setDraft((prev) => replaceTrailingToken(prev, file))}
+              onPress={() => onDraftChange(replaceTrailingToken(draft, file))}
             >
               <Text style={styles.chipText}>{file}</Text>
             </Pressable>
@@ -96,7 +118,7 @@ export function CommandComposer({
         <TextInput
           style={styles.input}
           multiline
-          maxLength={MAX_COMMAND_CHARS}
+          maxLength={maxChars}
           placeholder={
             mode === "shell"
               ? "Speak or type a shell command (e.g. git status)..."
@@ -108,51 +130,45 @@ export function CommandComposer({
           value={draft}
           onChangeText={(value) => {
             setValidationError(null);
-            setDraft(value);
+            onDraftChange(value);
           }}
         />
-        <Text style={styles.counter}>
-          {draft.length} / {MAX_COMMAND_CHARS}
-        </Text>
+        <View style={styles.inputFooter}>
+          {keyboardVisible && !taskRunning ? (
+            <Pressable
+              style={[styles.inlineSendBtn, !draft.trim() ? styles.disabledBtn : undefined]}
+              onPress={handleSend}
+              disabled={!draft.trim()}
+            >
+              <Text style={styles.inlineSendText}>Send</Text>
+            </Pressable>
+          ) : null}
+          <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
+            {draft.length} / {maxChars}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.actions}>
         <Pressable
           style={[
-            styles.micBtn,
-            recorder.status === "recording" ? styles.micBtnRecording : undefined,
+            styles.circularMicBtn,
+            micActive ? styles.circularMicBtnActive : undefined,
+            !onToggleMic || voiceStatus === "loading_model" ? styles.disabledBtn : undefined,
           ]}
-          onPress={handleMicPress}
-          disabled={recorder.status === "loading_model" || recorder.status === "transcribing"}
+          accessibilityRole="button"
+          accessibilityLabel={micAccessibilityLabel}
+          onPress={onToggleMic}
+          disabled={!onToggleMic || voiceStatus === "loading_model"}
         >
-          <Text style={styles.btnText}>
-            {recorder.status === "loading_model"
-              ? "Loading Whisper..."
-              : recorder.status === "recording"
-                ? `Stop (${elapsedSec}s / ${maxSec}s)`
-                : recorder.status === "transcribing"
-                  ? "Transcribing..."
-                  : "Record Voice"}
-          </Text>
+          <Text style={styles.circularMicText}>{micShortLabel}</Text>
         </Pressable>
 
-        {recorder.status === "recording" ? (
-          <Pressable style={styles.cancelRecBtn} onPress={recorder.cancel}>
-            <Text style={styles.btnText}>Discard</Text>
-          </Pressable>
-        ) : taskRunning ? (
+        {taskRunning ? (
           <Pressable style={styles.cancelTaskBtn} onPress={onCancelTask}>
-            <Text style={styles.btnText}>Cancel</Text>
+            <Text style={styles.btnText}>Cancel Task</Text>
           </Pressable>
-        ) : (
-          <Pressable
-            style={[styles.sendBtn, !draft.trim() ? styles.disabledBtn : undefined]}
-            onPress={handleSend}
-            disabled={!draft.trim()}
-          >
-            <Text style={styles.btnText}>Send</Text>
-          </Pressable>
-        )}
+        ) : null}
       </View>
     </View>
   );
@@ -176,6 +192,18 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: "#FDA4AF",
+    fontSize: 12,
+  },
+  noticeBanner: {
+    backgroundColor: "#0F172A",
+    borderColor: "#38BDF8",
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  noticeText: {
+    color: "#BAE6FD",
     fontSize: 12,
   },
   chipRow: {
@@ -209,47 +237,63 @@ const styles = StyleSheet.create({
     maxHeight: 110,
     textAlignVertical: "top",
   },
+  inputFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 10,
+    marginTop: 4,
+  },
+  inlineSendBtn: {
+    backgroundColor: "#0284C7",
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  inlineSendText: {
+    color: "#F8FAFC",
+    fontSize: 12,
+    fontWeight: "600",
+  },
   counter: {
     color: "#64748B",
     fontSize: 11,
     textAlign: "right",
   },
+  counterOverLimit: {
+    color: "#FB7185",
+    fontWeight: "600",
+  },
   actions: {
     flexDirection: "row",
-    gap: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
   },
-  micBtn: {
-    flex: 1,
+  circularMicBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     backgroundColor: "#1D4ED8",
-    borderRadius: 8,
-    paddingVertical: 11,
+    borderColor: "#60A5FA",
+    borderWidth: 2,
     alignItems: "center",
+    justifyContent: "center",
   },
-  micBtnRecording: {
+  circularMicBtnActive: {
     backgroundColor: "#DC2626",
+    borderColor: "#FCA5A5",
   },
-  sendBtn: {
-    minWidth: 92,
-    backgroundColor: "#0284C7",
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 18,
-    alignItems: "center",
+  circularMicText: {
+    color: "#F8FAFC",
+    fontSize: 13,
+    fontWeight: "700",
   },
   cancelTaskBtn: {
-    minWidth: 92,
     backgroundColor: "#B91C1C",
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 18,
-    alignItems: "center",
-  },
-  cancelRecBtn: {
-    minWidth: 92,
-    backgroundColor: "#475569",
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
     alignItems: "center",
   },
   disabledBtn: {

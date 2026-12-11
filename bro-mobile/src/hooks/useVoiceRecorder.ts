@@ -1,32 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_RECORDING_MS, OfflineSttEngine } from "../services/stt";
+import { MAX_RECORDING_MS } from "../services/stt";
+import { VoiceSessionController, type RecorderStatus } from "../services/voiceLifecycle";
 
-export type RecorderStatus = "idle" | "loading_model" | "recording" | "transcribing";
+export type { RecorderStatus } from "../services/voiceLifecycle";
+
+export interface UseVoiceRecorderOptions {
+  continuous?: boolean;
+  getPrompt?: () => string;
+}
 
 export interface UseVoiceRecorderResult {
   status: RecorderStatus;
+  isListening: boolean;
+  isPaused: boolean;
+  isSpeechActive: boolean;
   elapsedMs: number;
   maxMs: number;
   error: string | null;
   start: () => Promise<void>;
+  pause: () => Promise<void>;
+  resume: () => Promise<void>;
   stop: () => Promise<string | null>;
   cancel: () => void;
+  setMutedForTts: (muted: boolean) => void;
 }
 
 export function useVoiceRecorder(
   onTranscribed?: (text: string) => void,
+  options: UseVoiceRecorderOptions = {},
 ): UseVoiceRecorderResult {
-  const engineRef = useRef<OfflineSttEngine | null>(null);
+  const continuous = Boolean(options.continuous);
+  const onTranscribedRef = useRef(onTranscribed);
+  onTranscribedRef.current = onTranscribed;
+  const getPromptRef = useRef(options.getPrompt);
+  getPromptRef.current = options.getPrompt;
+
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<number>(0);
+  const controllerRef = useRef<VoiceSessionController | null>(null);
+  const stopRef = useRef<() => Promise<string | null>>(async () => null);
 
   const [status, setStatus] = useState<RecorderStatus>("idle");
+  const [isSpeechActive, setIsSpeechActive] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
-
-  if (!engineRef.current) {
-    engineRef.current = new OfflineSttEngine();
-  }
 
   const clearTick = useCallback(() => {
     if (timerRef.current) {
@@ -35,74 +52,92 @@ export function useVoiceRecorder(
     }
   }, []);
 
+  if (!controllerRef.current) {
+    controllerRef.current = new VoiceSessionController(
+      {
+        onStatusChange: setStatus,
+        onTranscribed: (text) => {
+          onTranscribedRef.current?.(text);
+        },
+        onError: setError,
+        onSpeechStateChange: setIsSpeechActive,
+        onAutoStop: () => {
+          void stopRef.current();
+        },
+      },
+      {
+        getPrompt: () => getPromptRef.current?.() ?? "",
+      },
+    );
+  }
+
   const stop = useCallback(async (): Promise<string | null> => {
-    const engine = engineRef.current;
-    if (!engine) {
-      return null;
-    }
     clearTick();
-    setStatus("transcribing");
-    try {
-      const { text } = await engine.stopAndTranscribe();
-      setStatus("idle");
-      setElapsedMs(0);
-      if (text && onTranscribed) {
-        onTranscribed(text);
-      }
-      return text;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Offline transcription failed.");
-      setStatus("idle");
-      setElapsedMs(0);
+    setElapsedMs(0);
+    const controller = controllerRef.current;
+    if (!controller) {
       return null;
     }
-  }, [clearTick, onTranscribed]);
+    return controller.stop();
+  }, [clearTick]);
+  stopRef.current = stop;
 
   const start = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || status !== "idle") {
+    const controller = controllerRef.current;
+    if (!controller || (status !== "idle" && status !== "paused")) {
       return;
     }
-    setError(null);
-    setStatus("loading_model");
-    try {
-      await engine.startRecording(() => {
-        void stop();
-      });
+    await controller.start(continuous, () => {
+      void stopRef.current();
+    });
+    if (!continuous && controller.currentStatus === "recording") {
       startedAtRef.current = Date.now();
       setElapsedMs(0);
-      setStatus("recording");
       timerRef.current = setInterval(() => {
         setElapsedMs(Math.min(MAX_RECORDING_MS, Date.now() - startedAtRef.current));
       }, 100);
-    } catch (err) {
-      clearTick();
-      setError(err instanceof Error ? err.message : "Could not start recording.");
-      setStatus("idle");
     }
-  }, [clearTick, status, stop]);
+  }, [continuous, status]);
+
+  const pause = useCallback(async () => {
+    clearTick();
+    await controllerRef.current?.pause();
+  }, [clearTick]);
+
+  const resume = useCallback(async () => {
+    await controllerRef.current?.resume();
+  }, []);
 
   const cancel = useCallback(() => {
     clearTick();
-    engineRef.current?.cancelRecording();
-    setStatus("idle");
     setElapsedMs(0);
+    void controllerRef.current?.cancel();
   }, [clearTick]);
+
+  const setMutedForTts = useCallback((muted: boolean) => {
+    controllerRef.current?.setMutedForTts(muted);
+  }, []);
 
   useEffect(() => {
     return () => {
       clearTick();
-      void engineRef.current?.release();
+      void controllerRef.current?.release();
     };
   }, [clearTick]);
 
   return {
     status,
+    isListening: status === "listening" || status === "recording" || status === "transcribing",
+    isPaused: status === "paused",
+    isSpeechActive,
     elapsedMs,
     maxMs: MAX_RECORDING_MS,
     error,
     start,
+    pause,
+    resume,
     stop,
     cancel,
+    setMutedForTts,
   };
 }

@@ -69,6 +69,73 @@
           "items": { "type": "string", "minLength": 1 }
         }
       }
+    },
+    "ModelOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "display_name"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    },
+    "ModelsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fetched_at", "models"],
+      "properties": {
+        "fetched_at": { "type": "string", "format": "date-time" },
+        "models": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ModelOption" }
+        }
+      }
+    },
+    "UsageWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["remaining_percent"],
+      "properties": {
+        "remaining_percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "reset_at": {
+          "anyOf": [
+            { "type": "string", "format": "date-time" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "UsageBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group", "five_hour", "weekly"],
+      "properties": {
+        "group": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "five_hour": {
+          "anyOf": [
+            { "$ref": "#/$defs/UsageWindow" },
+            { "type": "null" }
+          ]
+        },
+        "weekly": {
+          "anyOf": [
+            { "$ref": "#/$defs/UsageWindow" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "UsageResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fetched_at", "buckets"],
+      "properties": {
+        "fetched_at": { "type": "string", "format": "date-time" },
+        "buckets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UsageBucket" }
+        }
+      }
     }
   }
 }

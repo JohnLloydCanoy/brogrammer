@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import logging
 import os
 import sys
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 import typer
 import uvicorn
 
 from bro_cli import __version__
+from bro_cli.activity_log import ActivityLog, configure_verbose_logging
 from bro_cli.checks import check_prerequisites
 from bro_cli.context_map import generate_context_map, install_pre_commit_hook
 from bro_cli.daemon import (
@@ -32,6 +38,7 @@ from bro_cli.server import create_app
 from bro_cli.state import (
     init_global_state,
     init_project_state,
+    load_usage_records,
     read_runtime_info,
     remove_runtime_info,
     write_runtime_info,
@@ -47,14 +54,33 @@ app = typer.Typer(
 )
 
 
-def _daemon_start_cmd(port: int, host: str | None) -> list[str]:
+def _daemon_start_cmd(port: int, host: str | None, verbose: bool = False) -> list[str]:
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "start", "--port", str(port)]
     else:
         cmd = [sys.executable, "-m", "bro_cli", "start", "--port", str(port)]
     if host:
         cmd.extend(["--host", host])
+    if verbose:
+        cmd.append("--verbose")
     return cmd
+
+
+def build_uvicorn_config(
+    fast_app: Any,
+    bind_host: str,
+    port: int,
+    *,
+    verbose: bool = False,
+) -> uvicorn.Config:
+    """Build Uvicorn configuration with access/debug logs suppressed unless verbose."""
+    return uvicorn.Config(
+        fast_app,
+        host=bind_host,
+        port=port,
+        access_log=verbose,
+        log_level="debug" if verbose else "warning",
+    )
 
 
 def _run_server(
@@ -65,14 +91,19 @@ def _run_server(
     api_key: str,
     *,
     show_qr: bool,
+    verbose: bool = False,
 ) -> None:
+    activity_log = ActivityLog(secrets=(api_key,))
+    configure_verbose_logging(verbose, secrets=(api_key,))
+
     def _on_startup() -> None:
         # Write runtime.json before daemon.pid so --background parent sees resolved host/port.
         write_runtime_info(project_root, host=advertise_host, port=port, pid=os.getpid())
         write_pid(project_root, os.getpid())
-        typer.echo(
+        activity_log.log(
+            "HOST",
             f"Brogrammer v{__version__} listening on {advertise_host}:{port} "
-            f"(project: {project_root.name}, PID: {os.getpid()})"
+            f"(project: {project_root.name}, PID: {os.getpid()})",
         )
         if show_qr:
             typer.echo(format_pairing_notice(PairingInfo(ip=advertise_host, port=port, key=api_key)))
@@ -88,19 +119,15 @@ def _run_server(
         api_key=api_key,
         on_startup=_on_startup,
         on_end_session=_request_shutdown,
+        activity_log=activity_log,
     )
-    config = uvicorn.Config(
-        fast_app,
-        host=bind_host,
-        port=port,
-        access_log=False,
-        log_level="warning",
-    )
+    config = build_uvicorn_config(fast_app, bind_host, port, verbose=verbose)
     server = uvicorn.Server(config)
     server_ref.append(server)
     try:
         server.run()
     finally:
+        activity_log.log("HOST", "Host daemon stopped.")
         remove_pid(project_root)
         remove_runtime_info(project_root)
 
@@ -125,6 +152,12 @@ def start(
         min=1,
         max=65535,
         help="Port to bind the local server (default: 8765).",
+    ),
+    verbose: bool = typer.Option(
+        False,
+        "--verbose",
+        "-v",
+        help="Show raw Uvicorn access logs and debug output.",
     ),
 ) -> None:
     """Start the Brogrammer host daemon in the current project directory."""
@@ -155,7 +188,7 @@ def start(
         api_key = generate_api_key()
         remove_pid(project_root)
         remove_runtime_info(project_root)
-        cmd = _daemon_start_cmd(port, host)
+        cmd = _daemon_start_cmd(port, host, verbose=verbose)
         child_env = {**os.environ, _API_KEY_ENV: api_key, _DAEMON_CHILD_ENV: "1"}
         proc = spawn_background(cmd, cwd=project_root, env=child_env)
         try:
@@ -195,6 +228,7 @@ def start(
         port=resolved_port,
         api_key=api_key,
         show_qr=not is_daemon_child,
+        verbose=verbose,
     )
 
 
@@ -214,3 +248,126 @@ def stop() -> None:
     typer.echo(message, err=not stopped)
     if not stopped:
         raise typer.Exit(code=1)
+
+
+def _parse_utc_timestamp(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    normalized = raw.strip().replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError as exc:
+        logger.warning("Skipping invalid usage timestamp %r: %s", raw, exc)
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _record_model_label(record: dict[str, Any]) -> str:
+    orch = record.get("orchestrator")
+    if isinstance(orch, dict) and orch:
+        planner = orch.get("planner") or "default"
+        executor = orch.get("executor") or "default"
+        return f"Orchestrator ({planner} -> {executor})"
+    model = record.get("model")
+    effort = record.get("effort")
+    if isinstance(model, str) and model:
+        if isinstance(effort, str) and effort and not model.lower().endswith(f"-{effort.lower()}"):
+            return f"{model} ({effort})"
+        return model
+    if record.get("mode") == "shell":
+        return "shell"
+    if isinstance(effort, str) and effort:
+        return f"Host Default ({effort})"
+    return "Host Default"
+
+
+def _summarize_window(label: str, items: list[dict[str, Any]]) -> str:
+    count = len(items)
+    if count == 0:
+        return f"{label}: 0 prompts"
+    ok_count = sum(1 for item in items if item.get("status") == "ok")
+    rate = round((ok_count / count) * 100)
+    total_ms = sum(int(item.get("duration_ms") or 0) for item in items)
+    avg_sec = (total_ms / count) / 1000.0
+    files = sum(int(item.get("files_changed") or 0) for item in items)
+    return f"{label}: {count} prompt(s) | {rate}% ok | avg {avg_sec:.1f}s | {files} file(s)"
+
+
+def format_usage_stats(
+    records: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    days: int = 7,
+    recent: int = 10,
+) -> str:
+    """Format Today, N-day rollup, model/project breakdown, and recent turns."""
+    if not records:
+        return "No Brogrammer usage recorded yet."
+
+    ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    today_date = ref_now.date()
+    cutoff = ref_now - timedelta(days=days)
+
+    parsed_rows: list[tuple[datetime | None, dict[str, Any]]] = [
+        (_parse_utc_timestamp(row.get("timestamp")), row) for row in records
+    ]
+    today_items = [row for dt, row in parsed_rows if dt is not None and dt.date() == today_date]
+    window_rows = [(dt, row) for dt, row in parsed_rows if dt is None or dt >= cutoff]
+    window_items = [row for _, row in window_rows]
+
+    model_counts = Counter(_record_model_label(row) for row in window_items)
+    project_counts = Counter(str(row.get("project") or "unknown") for row in window_items)
+    top_models = ", ".join(f"{name} ({cnt})" for name, cnt in model_counts.most_common(3)) or "none"
+    top_projects = (
+        ", ".join(f"{name} ({cnt})" for name, cnt in project_counts.most_common(3)) or "none"
+    )
+
+    lines = [
+        _summarize_window("Today", today_items),
+        _summarize_window(f"Last {days}d", window_items),
+        f"Top models: {top_models}",
+        f"Top projects: {top_projects}",
+        "",
+        "Recent turns:",
+    ]
+
+    status_map = {"ok": "OK", "error": "ERR", "canceled": "CANC"}
+    for dt, row in reversed(window_rows[-recent:]):
+        hhmm = dt.astimezone().strftime("%H:%M") if dt is not None else "--:--"
+        project = str(row.get("project") or "unknown")[:18]
+        model_label = _record_model_label(row)
+        dur_sec = int(row.get("duration_ms") or 0) / 1000.0
+        status_label = status_map.get(str(row.get("status") or ""), "ERR")
+        files = int(row.get("files_changed") or 0)
+        preview = str(row.get("prompt_preview") or "").strip()
+        preview_part = f'  "{preview}"' if preview else ""
+        lines.append(
+            f"  {hhmm}  {project}  {model_label}  {dur_sec:.1f}s  {status_label}  "
+            f"{files} file(s){preview_part}"
+        )
+    return "\n".join(lines)
+
+
+@app.command()
+def stats(
+    days: int = typer.Option(
+        7,
+        "--days",
+        "-d",
+        min=1,
+        max=365,
+        help="Number of days to summarize.",
+    ),
+    recent: int = typer.Option(
+        10,
+        "--recent",
+        "-n",
+        min=1,
+        max=50,
+        help="Number of recent turns to display.",
+    ),
+) -> None:
+    """Show today & 7-day Brogrammer usage statistics from ~/.brogrammer/usage-log.jsonl."""
+    typer.echo(format_usage_stats(load_usage_records(), days=days, recent=recent))

@@ -5,6 +5,7 @@ interface EndSessionModalProps {
   projectName: string;
   onCancel: () => void;
   onConfirmEnd: () => void;
+  onDisconnectLocally: () => void;
 }
 
 export function EndSessionModal({
@@ -12,6 +13,7 @@ export function EndSessionModal({
   projectName,
   onCancel,
   onConfirmEnd,
+  onDisconnectLocally,
 }: EndSessionModalProps) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
@@ -28,6 +30,15 @@ export function EndSessionModal({
             </Pressable>
             <Pressable style={styles.confirmBtn} onPress={onConfirmEnd}>
               <Text style={styles.btnText}>End Session</Text>
+            </Pressable>
+          </View>
+          <View style={styles.localSection}>
+            <Text style={styles.localHint}>
+              Host asleep or unreachable? Unpair locally right away—your Settings and Gemini API
+              key are preserved.
+            </Text>
+            <Pressable style={styles.localBtn} onPress={onDisconnectLocally}>
+              <Text style={styles.localBtnText}>Disconnect / Unpair Locally</Text>
             </Pressable>
           </View>
         </View>
@@ -85,5 +96,29 @@ const styles = StyleSheet.create({
     color: "#F8FAFC",
     fontSize: 14,
     fontWeight: "700",
+  },
+  localSection: {
+    borderTopColor: "#1E293B",
+    borderTopWidth: 1,
+    paddingTop: 12,
+    gap: 8,
+  },
+  localHint: {
+    color: "#94A3B8",
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  localBtn: {
+    backgroundColor: "#1E293B",
+    borderColor: "#475569",
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  localBtnText: {
+    color: "#FCA5A5",
+    fontSize: 13,
+    fontWeight: "600",
   },
 });

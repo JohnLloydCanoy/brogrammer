@@ -174,14 +174,25 @@ describe("mobile end-to-end protocol integration", () => {
     sockets[1].emitServer(revertResult);
     expect(canRevertEditSummary(summary, revertResult, false)).toBe(false);
 
+    const planDone: WsServerMessage = {
+      type: "done",
+      seq: 5,
+      task_id: "t-e2e",
+      exit_code: 0,
+      plan_document: "# Plan\n\n1. Verify auth flow",
+    };
+    sockets[1].emitServer(planDone);
+
     client.sendEndSession();
-    sockets[1].emitServer({ type: "session_ended", seq: 5 });
+    sockets[1].emitServer({ type: "session_ended", seq: 6 });
     expect(received.map((m) => m.type)).toEqual([
       "ack",
       "confirm_request",
       "edit_summary",
       "revert_result",
+      "done",
       "session_ended",
     ]);
+    expect(received[4]).toEqual(planDone);
   });
 });

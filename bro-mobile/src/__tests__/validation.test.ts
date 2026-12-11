@@ -1,5 +1,7 @@
 import {
-  MAX_COMMAND_CHARS,
+  MAX_AGENT_COMMAND_CHARS,
+  MAX_SHELL_COMMAND_CHARS,
+  getMaxCommandChars,
   hasBalancedQuotes,
   hasEmptyPipeChain,
   replaceTrailingToken,
@@ -9,16 +11,25 @@ import {
 } from "../services/validation";
 
 describe("mode-aware command validation", () => {
-  it("enforces non-empty and <= 500 char cap across both modes", () => {
+  it("enforces non-empty and mode-specific limits (500 shell / 4000 agent)", () => {
+    expect(getMaxCommandChars("shell")).toBe(MAX_SHELL_COMMAND_CHARS);
+    expect(getMaxCommandChars("agent")).toBe(MAX_AGENT_COMMAND_CHARS);
+    expect(MAX_SHELL_COMMAND_CHARS).toBe(500);
+    expect(MAX_AGENT_COMMAND_CHARS).toBe(4000);
+
     expect(validateCommand("   ", "shell").valid).toBe(false);
     expect(validateCommand("   ", "agent").valid).toBe(false);
 
-    const exact500 = "a".repeat(MAX_COMMAND_CHARS);
-    const over500 = "a".repeat(MAX_COMMAND_CHARS + 1);
+    const exact500 = "a".repeat(MAX_SHELL_COMMAND_CHARS);
+    const over500 = "a".repeat(MAX_SHELL_COMMAND_CHARS + 1);
+    const exact4000 = "a".repeat(MAX_AGENT_COMMAND_CHARS);
+    const over4000 = "a".repeat(MAX_AGENT_COMMAND_CHARS + 1);
+
     expect(validateCommand(exact500, "shell").valid).toBe(true);
-    expect(validateCommand(exact500, "agent").valid).toBe(true);
     expect(validateCommand(over500, "shell").valid).toBe(false);
-    expect(validateCommand(over500, "agent").valid).toBe(false);
+    expect(validateCommand(over500, "agent").valid).toBe(true);
+    expect(validateCommand(exact4000, "agent").valid).toBe(true);
+    expect(validateCommand(over4000, "agent").valid).toBe(false);
   });
 
   it("checks balanced quotes and empty pipe chains in Shell Mode", () => {

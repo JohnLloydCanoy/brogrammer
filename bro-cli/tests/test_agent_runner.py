@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
@@ -14,7 +17,7 @@ from bro_cli.context_map import generate_context_map
 from bro_cli.pairing import generate_api_key
 from bro_cli.server import create_app
 from bro_cli.state import load_sessions
-from bro_cli.ws import CommandMessage
+from bro_cli.ws import CommandMessage, OrchestratorConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "shared" / "schemas" / "fixtures"
@@ -88,6 +91,43 @@ def test_build_agy_argv_modes_and_resume() -> None:
     assert "--dangerously-skip-permissions" in auto_argv
     assert "--sandbox" in auto_argv
     assert "--resume" in auto_argv and "conv-123" in auto_argv
+
+    # Smart --effort skips redundant flag when model ID already encodes effort.
+    embedded_argv = build_agy_argv(
+        "safe",
+        model="gemini-4-neon-high",
+        effort="high",
+        agy_bin="agy",
+    )
+    assert "--model" in embedded_argv and "gemini-4-neon-high" in embedded_argv
+    assert "--effort" not in embedded_argv
+
+    explicit_effort_argv = build_agy_argv(
+        "safe",
+        model="gemini-4-neon-medium",
+        effort="high",
+        agy_bin="agy",
+    )
+    assert "--effort" in explicit_effort_argv and "high" in explicit_effort_argv
+
+    orch_argv = build_agy_argv(
+        "safe",
+        conversation_id="conv-456",
+        model="gemini-pro-orchestrator",
+        orchestrator=OrchestratorConfig(
+            planner="Gemini 4 Neon (High)",
+            executor="Gemini 4 Hydrogen (Medium)",
+        ),
+        agy_bin="agy",
+    )
+    settings_idx = orch_argv.index("--settings")
+    assert json.loads(orch_argv[settings_idx + 1]) == {
+        "orchestrator": {
+            "planner": "Gemini 4 Neon (High)",
+            "executor": "Gemini 4 Hydrogen (Medium)",
+        }
+    }
+    assert "--resume" in orch_argv and "conv-456" in orch_argv
 
 
 def test_agent_runner_basic_and_multi_turn_reuse_with_context(
@@ -369,3 +409,296 @@ def test_agent_runner_surfaces_safe_mode_denied_actions(tmp_path: Path, monkeypa
     assert "[tool error] run_command: permission check failed" in stderr_text
     assert "Blocked in Safe mode (Bash requires permission)" in stderr_text
     assert frames[-1]["type"] == "done"
+
+
+def _write_plan_fixture(
+    path: Path, conversation_id: str = "conv-plan", response: str = "Inline plan reply\n"
+) -> Path:
+    path.write_text(
+        "\n".join(
+            [
+                json.dumps({"event": "init", "conversation_id": conversation_id, "init": {}}),
+                json.dumps(
+                    {
+                        "event": "result",
+                        "result": {
+                            "conversation_id": conversation_id,
+                            "status": "SUCCESS",
+                            "response": response,
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize("artifact_name", ["implementation_plan.md", "login_plan.md"])
+def test_agent_runner_attaches_plan_artifact_to_done(
+    tmp_path: Path, monkeypatch, artifact_name: str
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "conv-plan"
+    conv_dir.mkdir(parents=True)
+    plan_file = conv_dir / artifact_name
+    plan_file.write_text("# Plan\n\n1. Step one\n", encoding="utf-8")
+    walkthrough_file = conv_dir / "walkthrough.md"
+    walkthrough_file.write_text("# Walkthrough\n", encoding="utf-8")
+    now = time.time()
+    os.utime(plan_file, (now + 10, now + 10))
+    os.utime(walkthrough_file, (now + 20, now + 20))
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+        agy_brain_dir=brain_dir,
+    )
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="p-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/plan add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+    assert frames[-1]["type"] == "done"
+    assert frames[-1]["plan_document"] == "# Plan\n\n1. Step one\n"
+
+
+def test_agent_runner_plan_falls_back_to_inline_reply(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "conv-plan"
+    conv_dir.mkdir(parents=True)
+    stale_plan = conv_dir / "implementation_plan.md"
+    stale_plan.write_text("# Stale Plan\n", encoding="utf-8")
+    stale_ts = time.time() - 3600
+    os.utime(stale_plan, (stale_ts, stale_ts))
+
+    def make_runner(target_brain: Path) -> AgentRunner:
+        return AgentRunner(
+            tmp_path,
+            argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+            agy_brain_dir=target_brain,
+        )
+
+    async def run_once(target_brain: Path, task_id: str) -> list[dict[str, Any]]:
+        runner = make_runner(target_brain)
+        frames, emit = _collect_frames()
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id=task_id,
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/plan add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+        return frames
+
+    stale_frames = asyncio.run(run_once(brain_dir, "p-stale"))
+    assert stale_frames[-1]["plan_document"] == "Inline plan reply\n"
+
+    missing_frames = asyncio.run(run_once(tmp_path / "missing-brain", "p-missing"))
+    assert missing_frames[-1]["plan_document"] == "Inline plan reply\n"
+
+
+def test_agent_runner_non_plan_turn_omits_plan_document(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "conv-plan"
+    conv_dir.mkdir(parents=True)
+    plan_file = conv_dir / "implementation_plan.md"
+    plan_file.write_text("# Plan\n", encoding="utf-8")
+    future_ts = time.time() + 10
+    os.utime(plan_file, (future_ts, future_ts))
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+        agy_brain_dir=brain_dir,
+    )
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="p-non-plan",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+    assert frames[-1]["type"] == "done"
+    assert "plan_document" not in frames[-1]
+
+
+def test_plan_first_turn_keeps_slash_command_first(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    generate_context_map(tmp_path)
+
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    stdin_log = tmp_path / "stdin.log"
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [
+            sys.executable,
+            str(fake_script),
+            str(stdin_log),
+            str(fixture),
+        ],
+        agy_brain_dir=tmp_path / "brain",
+    )
+    _, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="p-ctx",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/plan add login",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+    sent = json.loads(stdin_log.read_text(encoding="utf-8").splitlines()[0])
+    content = sent["message"]["content"]
+    assert content.startswith("/plan add login")
+    assert "[Project files]" in content
+
+
+def test_agent_runner_respawns_with_resume_when_model_or_orchestrator_changes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    generate_context_map(tmp_path)
+
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    stdin_log = tmp_path / "stdin_switch.log"
+    spawns: list[tuple[AgentMode, str | None, str | None, str | None, OrchestratorConfig | None]] = []
+
+    def builder(
+        mode: AgentMode,
+        cid: str | None,
+        model: str | None,
+        effort: str | None,
+        orchestrator: OrchestratorConfig | None,
+    ) -> list[str]:
+        spawns.append((mode, cid, model, effort, orchestrator))
+        return [
+            sys.executable,
+            str(fake_script),
+            str(stdin_log),
+            str(FIXTURES_DIR / "agy-sample-basic.ndjson"),
+            str(FIXTURES_DIR / "agy-sample-tool-resume.ndjson"),
+        ]
+
+    runner = AgentRunner(tmp_path, argv_builder=builder)
+    _, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            r1 = await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="m-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="first",
+                    model="gemini-4-neon-medium",
+                    effort="medium",
+                ),
+                emit,
+            )
+            cid = r1.conversation_id
+            # Same model/effort reuses live process.
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="m-2",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="second",
+                    conversation_id=cid,
+                    model="gemini-4-neon-medium",
+                    effort="medium",
+                ),
+                emit,
+            )
+            # Switching to Orchestrator respawns with --resume without re-injecting project files.
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="m-3",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="third",
+                    conversation_id=cid,
+                    model="gemini-pro-orchestrator",
+                    orchestrator=OrchestratorConfig(
+                        planner="Gemini 4 Neon (High)",
+                        executor="Gemini 4 Hydrogen (Medium)",
+                    ),
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+
+    assert len(spawns) == 2
+    assert spawns[0][1:4] == (None, "gemini-4-neon-medium", "medium")
+    assert spawns[1][1] == "0dd98e4d-9140-4106-9a63-a2106abc5b1f"
+    assert spawns[1][2] == "gemini-pro-orchestrator"
+    assert spawns[1][4] is not None and spawns[1][4].planner == "Gemini 4 Neon (High)"
+
+    sent_lines = [json.loads(line) for line in stdin_log.read_text(encoding="utf-8").splitlines()]
+    assert len(sent_lines) == 3
+    assert "[Project files]" in sent_lines[0]["message"]["content"]
+    assert sent_lines[1]["message"]["content"] == "second"
+    assert sent_lines[2]["message"]["content"] == "third"

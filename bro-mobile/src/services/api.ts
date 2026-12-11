@@ -1,9 +1,11 @@
 import type {
   ContextMapResponse,
   HealthResponse,
+  ModelsResponse,
   PairVerifyResponse,
   PairingQR,
   SessionsResponse,
+  UsageResponse,
 } from "../types/protocol";
 import { savePairing, type PairingStoreAdapter } from "./storage";
 
@@ -137,13 +139,42 @@ export function fetchContextMap(
   return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
 }
 
+export function fetchModels(
+  qr: PairingQR,
+  options?: { refresh?: boolean; timeoutMs?: number; fetchFn?: typeof fetch },
+): Promise<ModelsResponse> {
+  const path = options?.refresh ? "/models?refresh=true" : "/models";
+  return requestJson<ModelsResponse>(
+    qr,
+    path,
+    "GET",
+    options?.timeoutMs ?? 10_000,
+    options?.fetchFn ?? fetch,
+  );
+}
+
+export function fetchUsage(
+  qr: PairingQR,
+  timeoutMs = 10_000,
+  fetchFn: typeof fetch = fetch,
+): Promise<UsageResponse> {
+  return requestJson<UsageResponse>(qr, "/usage", "GET", timeoutMs, fetchFn);
+}
+
+export async function probePairingHost(
+  qr: PairingQR,
+  deps?: { fetchFn?: typeof fetch },
+): Promise<PairVerifyResponse> {
+  const fetchFn = deps?.fetchFn ?? fetch;
+  await fetchHealth(qr, 2000, fetchFn);
+  return verifyPairing(qr, 3000, fetchFn);
+}
+
 export async function pairWithHost(
   qr: PairingQR,
   deps?: { fetchFn?: typeof fetch; storage?: PairingStoreAdapter },
 ): Promise<PairVerifyResponse> {
-  const fetchFn = deps?.fetchFn ?? fetch;
-  await fetchHealth(qr, 2000, fetchFn);
-  const verified = await verifyPairing(qr, 3000, fetchFn);
+  const verified = await probePairingHost(qr, { fetchFn: deps?.fetchFn });
   await savePairing(qr, deps?.storage);
   return verified;
 }

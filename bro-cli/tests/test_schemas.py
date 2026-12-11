@@ -43,14 +43,7 @@ def test_protocol_samples_match_shared_schemas() -> None:
     client_validator = Draft202012Validator(client_schema)
     for msg in samples["ws_client"]["valid"]:
         client_validator.validate(msg)
-    overflow_msg = {
-        "type": "command",
-        "task_id": "overflow",
-        "mode": "shell",
-        "agent_mode": "safe",
-        "text": "x" * 501,
-    }
-    for msg in [*samples["ws_client"]["invalid"], overflow_msg]:
+    for msg in samples["ws_client"]["invalid"]:
         with pytest.raises(ValidationError):
             client_validator.validate(msg)
 
@@ -60,6 +53,131 @@ def test_protocol_samples_match_shared_schemas() -> None:
     for msg in samples["ws_server"]["invalid"]:
         with pytest.raises(ValidationError):
             server_validator.validate(msg)
+
+
+def test_command_text_max_length_is_4000_chars() -> None:
+    client_schema = json.loads((SCHEMAS_DIR / "ws-client.schema.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(client_schema)
+    base = {"type": "command", "task_id": "limit", "mode": "agent", "agent_mode": "safe"}
+    validator.validate({**base, "text": "x" * 4000})
+    with pytest.raises(ValidationError):
+        validator.validate({**base, "text": "x" * 4001})
+
+
+def test_command_model_effort_and_orchestrator_constraints() -> None:
+    client_schema = json.loads((SCHEMAS_DIR / "ws-client.schema.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(client_schema)
+    base = {
+        "type": "command",
+        "task_id": "opt",
+        "mode": "agent",
+        "agent_mode": "safe",
+        "text": "check status",
+    }
+
+    for effort in ("none", "low", "medium", "high", "xhigh", "max"):
+        validator.validate({**base, "effort": effort})
+
+    validator.validate({**base, "model": "m" * 128})
+    validator.validate({**base, "orchestrator": {"planner": "Gemini 4 Neon (Medium)"}})
+    validator.validate({**base, "orchestrator": {"executor": "Gemini 4 Hydrogen (Medium)"}})
+    validator.validate(
+        {
+            **base,
+            "model": "gemini-pro-orchestrator",
+            "orchestrator": {
+                "planner": "Gemini 4 Neon (High)",
+                "executor": "Gemini 4 Hydrogen (High)",
+            },
+        }
+    )
+
+    for invalid_payload in (
+        {**base, "model": ""},
+        {**base, "model": "m" * 129},
+        {**base, "effort": "turbo"},
+        {**base, "orchestrator": {}},
+        {**base, "orchestrator": {"planner": ""}},
+        {**base, "orchestrator": {"planner": "p" * 129}},
+        {**base, "orchestrator": {"planner": "Gemini 4 Neon (Medium)", "extra": "x"}},
+    ):
+        with pytest.raises(ValidationError):
+            validator.validate(invalid_payload)
+
+
+def test_models_and_usage_response_edge_cases() -> None:
+    rest_schema = json.loads((SCHEMAS_DIR / "rest.schema.json").read_text(encoding="utf-8"))
+    models_validator = Draft202012Validator(
+        {
+            "$schema": rest_schema["$schema"],
+            "$defs": rest_schema["$defs"],
+            "$ref": "#/$defs/ModelsResponse",
+        }
+    )
+    usage_validator = Draft202012Validator(
+        {
+            "$schema": rest_schema["$schema"],
+            "$defs": rest_schema["$defs"],
+            "$ref": "#/$defs/UsageResponse",
+        }
+    )
+
+    models_validator.validate({"fetched_at": "2026-12-11T03:00:00Z", "models": []})
+    usage_validator.validate(
+        {
+            "fetched_at": "2026-12-11T03:00:00Z",
+            "buckets": [
+                {
+                    "group": "Gemini Models",
+                    "five_hour": {"remaining_percent": 0, "reset_at": "2026-12-11T08:00:00Z"},
+                    "weekly": {"remaining_percent": 100, "reset_at": None},
+                },
+                {
+                    "group": "Claude and GPT models",
+                    "five_hour": {"remaining_percent": 100},
+                    "weekly": None,
+                },
+            ],
+        }
+    )
+
+    with pytest.raises(ValidationError):
+        models_validator.validate(
+            {
+                "fetched_at": "2026-12-11T03:00:00Z",
+                "models": [{"id": "gemini-4-neon-medium"}],
+            }
+        )
+    with pytest.raises(ValidationError):
+        models_validator.validate(
+            {
+                "fetched_at": "2026-12-11T03:00:00Z",
+                "models": [],
+                "extra": True,
+            }
+        )
+
+    for bad_percent in (-1, 101):
+        with pytest.raises(ValidationError):
+            usage_validator.validate(
+                {
+                    "fetched_at": "2026-12-11T03:00:00Z",
+                    "buckets": [
+                        {
+                            "group": "Gemini Models",
+                            "five_hour": {"remaining_percent": bad_percent},
+                            "weekly": None,
+                        }
+                    ],
+                }
+            )
+    with pytest.raises(ValidationError):
+        usage_validator.validate(
+            {
+                "fetched_at": "2026-12-11T03:00:00Z",
+                "buckets": [{"group": "Gemini Models", "five_hour": None, "weekly": None, "extra": 1}],
+            }
+        )
 
 
 def test_agy_ndjson_fixtures_are_valid_and_sanitized() -> None:

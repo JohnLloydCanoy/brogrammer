@@ -13,6 +13,8 @@ describe("Brogrammer Expo Dev Build configuration", () => {
     expect(pkgJson.dependencies["expo-dev-client"]).toBeDefined();
     expect(pkgJson.dependencies["expo-build-properties"]).toBeDefined();
     expect(pkgJson.dependencies["expo-updates"]).toBeDefined();
+    expect(pkgJson.dependencies["expo-speech"]).toBeDefined();
+    expect(pkgJson.dependencies["expo-keep-awake"]).toBeDefined();
     expect(pkgJson.scripts["eas-build-pre-install"]).toBe("npm run setup:whisper");
   });
 
@@ -38,5 +40,9 @@ describe("Brogrammer Expo Dev Build configuration", () => {
       resolver: { assetExts: string[] };
     };
     expect(metroConfig.resolver.assetExts).toContain("bin");
+  });
+
+  it("configures Android softwareKeyboardLayoutMode to resize", () => {
+    expect(appJson.expo.android.softwareKeyboardLayoutMode).toBe("resize");
   });
 });

@@ -1,6 +1,7 @@
 import { useRef, type ComponentRef } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { FeedEntry } from "../hooks/useBrogrammerSession";
+import { PlanCard } from "./PlanCard";
 
 interface OutputStreamViewProps {
   entries: readonly FeedEntry[];
@@ -15,7 +16,7 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
       <View style={styles.empty}>
         <Text style={styles.emptyTitle}>Ready for voice or text</Text>
         <Text style={styles.emptySub}>
-          Tap Record Voice or type a command below to run on your laptop.
+          Speak hands-free and say &quot;Send it&quot;, or type a command below.
         </Text>
       </View>
     );
@@ -26,6 +27,8 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
       ref={scrollRef}
       style={styles.scroll}
       contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
     >
       {entries.map((entry) => (
@@ -34,10 +37,14 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
             <Text
               style={[
                 styles.modeBadge,
-                entry.mode === "agent" ? styles.agentBadge : styles.shellBadge,
+                entry.localSystem
+                  ? styles.localBadge
+                  : entry.mode === "agent"
+                    ? styles.agentBadge
+                    : styles.shellBadge,
               ]}
             >
-              {entry.mode.toUpperCase()}
+              {entry.localSystem ? "MODEL" : entry.mode.toUpperCase()}
             </Text>
             <Text style={styles.commandText}>{entry.commandText}</Text>
           </View>
@@ -64,9 +71,11 @@ export function OutputStreamView({ entries, renderEditCard }: OutputStreamViewPr
             <Text style={styles.runningHint}>Running...</Text>
           ) : null}
 
+          {entry.planDocument ? <PlanCard markdown={entry.planDocument} /> : null}
+
           {entry.editSummary && renderEditCard ? renderEditCard(entry) : null}
 
-          {entry.error ? (
+          {entry.localSystem ? null : entry.error ? (
             <Text style={styles.errorLine}>Error: {entry.error}</Text>
           ) : entry.exitCode !== undefined ? (
             <Text
@@ -139,6 +148,10 @@ const styles = StyleSheet.create({
   agentBadge: {
     backgroundColor: "#1E1B4B",
     color: "#C4B5FD",
+  },
+  localBadge: {
+    backgroundColor: "#082F49",
+    color: "#38BDF8",
   },
   commandText: {
     flex: 1,

@@ -2,6 +2,38 @@ export type CommandMode = "shell" | "agent";
 export type AgentMode = "safe" | "auto";
 export type OutputStream = "stdout" | "stderr" | "agent";
 export type FileChangeStatus = "modified" | "added" | "deleted";
+export type EffortLevel = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface OrchestratorConfig {
+  planner?: string;
+  executor?: string;
+}
+
+export interface ModelOption {
+  id: string;
+  display_name: string;
+}
+
+export interface ModelsResponse {
+  fetched_at: string;
+  models: ModelOption[];
+}
+
+export interface UsageWindow {
+  remaining_percent: number;
+  reset_at?: string | null;
+}
+
+export interface UsageBucket {
+  group: string;
+  five_hour: UsageWindow | null;
+  weekly: UsageWindow | null;
+}
+
+export interface UsageResponse {
+  fetched_at: string;
+  buckets: UsageBucket[];
+}
 
 export interface PairingQR {
   ip: string;
@@ -44,6 +76,9 @@ export interface CommandMessage {
   agent_mode: AgentMode;
   text: string;
   conversation_id?: string;
+  model?: string;
+  effort?: EffortLevel;
+  orchestrator?: OrchestratorConfig;
 }
 
 export interface ConfirmResponseMessage {
@@ -131,6 +166,7 @@ export interface DoneMessage {
   seq: number;
   task_id: string;
   exit_code: number;
+  plan_document?: string;
 }
 
 export interface ErrorMessage {

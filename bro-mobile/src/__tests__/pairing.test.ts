@@ -7,6 +7,8 @@ jest.mock("expo-secure-store", () => ({
 import {
   PairingError,
   fetchHealth,
+  fetchModels,
+  fetchUsage,
   pairWithHost,
   parsePairingQR,
   verifyPairing,
@@ -118,5 +120,47 @@ describe("pairWithHost REST flow", () => {
       code: "unreachable",
       message: expect.stringContaining("Check same Wi-Fi / Firewall"),
     });
+  });
+
+  it("fetches /models (with optional refresh=true) and /usage endpoints with Bearer auth", async () => {
+    const requestedUrls: string[] = [];
+    const mockFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${VALID_KEY}`);
+      if (url.includes("/models")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            fetched_at: "2026-12-11T03:00:00Z",
+            models: [{ id: "gemini-4-neon-high", display_name: "Gemini 4 Neon (High)" }],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          fetched_at: "2026-12-11T03:00:00Z",
+          buckets: [
+            {
+              group: "Gemini Models",
+              five_hour: { remaining_percent: 48, reset_at: "2026-12-11T04:36:37Z" },
+              weekly: { remaining_percent: 49, reset_at: "2026-12-13T08:14:22Z" },
+            },
+          ],
+        }),
+      } as Response;
+    }) as typeof fetch;
+
+    const models = await fetchModels(VALID_QR, { refresh: true, fetchFn: mockFetch });
+    expect(models.models).toHaveLength(1);
+    const usage = await fetchUsage(VALID_QR, 5000, mockFetch);
+    expect(usage.buckets[0].five_hour?.remaining_percent).toBe(48);
+    expect(requestedUrls).toEqual([
+      "http://192.168.1.53:8765/models?refresh=true",
+      "http://192.168.1.53:8765/usage",
+    ]);
   });
 });

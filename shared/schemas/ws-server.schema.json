@@ -95,7 +95,8 @@
         "type": { "const": "done" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
-        "exit_code": { "type": "integer" }
+        "exit_code": { "type": "integer" },
+        "plan_document": { "type": "string", "minLength": 1 }
       }
     },
     "ErrorMessage": {

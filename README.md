@@ -1,3 +1,5 @@
+![Brogrammer Banner](docs/brogrammer/banner.svg)
+
 # Brogrammer
 
 Voice-controlled mobile-to-laptop development bridge over local Wi-Fi. Speak shell commands or AI coding prompts on your Android phone with offline Whisper speech-to-text while keeping your laptop free for foreground work.
