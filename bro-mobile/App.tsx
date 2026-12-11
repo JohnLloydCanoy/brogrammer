@@ -23,7 +23,12 @@ import { useBrogrammerSession } from "./src/hooks/useBrogrammerSession";
 import { useKeyboardVisible } from "./src/hooks/useKeyboardVisible";
 import { useVoiceRecorder } from "./src/hooks/useVoiceRecorder";
 import { verifyPairing } from "./src/services/api";
-import { reviseDraftWithGemini, speakCompletedEntry } from "./src/services/gemini";
+import {
+  IDLE_POLISH_DEBOUNCE_MS,
+  polishDraftForSend,
+  reviseDraftWithGemini,
+  speakCompletedEntry,
+} from "./src/services/gemini";
 import {
   getKeyboardAvoidingConfig,
   getKeyboardAwareBottomPadding,
@@ -45,12 +50,17 @@ import { EchoGuardedSpeaker } from "./src/services/speechCue";
 import { clearPairing, loadPairing } from "./src/services/storage";
 import { validateCommand } from "./src/services/validation";
 import {
+  VOICE_CUES,
+  armVoiceConfirmation,
+  confirmSendManually,
   createVoiceState,
   expireVoiceConfirmation,
   formatPairingGreeting,
   getMicStatusPill,
+  getWhisperPrompt,
   processVoiceUtterance,
   type VoiceEffect,
+  type VoiceFlowState,
 } from "./src/services/voiceSignals";
 import type {
   AgentMode,
@@ -79,13 +89,14 @@ function SessionWorkspace({
   onOpenSettings: () => void;
 }) {
   const session = useBrogrammerSession(paired.qr, paired.host, onUnpair);
-  const [mode, setMode] = useState<CommandMode>("shell");
+  const [mode, setMode] = useState<CommandMode>("agent");
   const [agentMode, setAgentMode] = useState<AgentMode>("safe");
   const [draft, setDraft] = useState("");
-  const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("shell"));
+  const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("agent"));
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [polishing, setPolishing] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [endModalOpen, setEndModalOpen] = useState(false);
@@ -102,27 +113,184 @@ function SessionWorkspace({
   settingsRef.current = settings;
   const mountedRef = useRef(true);
   const editRequestIdRef = useRef(0);
+  const polishRequestIdRef = useRef(0);
+  const polishAbortRef = useRef<AbortController | null>(null);
+  const idlePolishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPolishedDraftRef = useRef<string | null>(null);
+  const lastPolishedModeRef = useRef<CommandMode | null>(null);
+  const draftUpdatedByVoiceRef = useRef(false);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
 
-  const updateDraft = useCallback((nextDraft: string) => {
-    setDraft(nextDraft);
-    setVoiceFlow((prev) => ({ ...prev, draft: nextDraft }));
+  const cancelPendingPolish = useCallback(
+    (options?: { resetLastPolished?: boolean }) => {
+      if (idlePolishTimerRef.current !== null) {
+        clearTimeout(idlePolishTimerRef.current);
+        idlePolishTimerRef.current = null;
+      }
+      if (polishAbortRef.current) {
+        polishAbortRef.current.abort();
+        polishAbortRef.current = null;
+      }
+      polishRequestIdRef.current += 1;
+      setPolishing(false);
+      if (options?.resetLastPolished) {
+        lastPolishedDraftRef.current = null;
+        lastPolishedModeRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const handleManualDraftChange = useCallback(
+    (nextDraft: string) => {
+      draftUpdatedByVoiceRef.current = false;
+      cancelPendingPolish({ resetLastPolished: true });
+      setDraft(nextDraft);
+      setVoiceFlow((prev) => ({
+        ...prev,
+        draft: nextDraft,
+        flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
+      }));
+    },
+    [cancelPendingPolish],
+  );
+
+  const speakConfirmationCue = useCallback((cue: string, expectedFlow: VoiceFlowState) => {
+    void speakerRef.current?.speak(cue, {
+      onFinished: () => {
+        if (!mountedRef.current || voiceFlowRef.current.flowState !== expectedFlow) {
+          return;
+        }
+        const armedAt = Date.now();
+        setNowMs(armedAt);
+        setVoiceFlow((prev) =>
+          prev.flowState === expectedFlow ? armVoiceConfirmation(prev, armedAt) : prev,
+        );
+      },
+    });
   }, []);
+
+  const runDraftPolish = useCallback(
+    async (baseDraft: string, targetMode: CommandMode, forSend: boolean) => {
+      cancelPendingPolish();
+      const requestId = polishRequestIdRef.current;
+      const controller = new AbortController();
+      polishAbortRef.current = controller;
+      setPolishing(true);
+      try {
+        const res = await polishDraftForSend(
+          {
+            rawDraft: baseDraft,
+            mode: targetMode,
+            projectName: paired.host.project_name,
+            contextFiles: sessionRef.current.contextFiles,
+            settings: settingsRef.current,
+          },
+          { signal: controller.signal },
+        );
+        if (
+          !mountedRef.current ||
+          requestId !== polishRequestIdRef.current ||
+          voiceFlowRef.current.draft !== baseDraft ||
+          voiceFlowRef.current.mode !== targetMode
+        ) {
+          return;
+        }
+        if (res.ok && res.status === "no_command") {
+          lastPolishedDraftRef.current = null;
+          lastPolishedModeRef.current = null;
+          draftUpdatedByVoiceRef.current = false;
+          setDraft("");
+          setVoiceFlow((prev) => ({
+            ...prev,
+            flowState: "normal",
+            draft: "",
+            planPrefixArmed: false,
+            confirmExpiresAt: null,
+          }));
+          setVoiceNotice(forSend ? VOICE_CUES.noShellCommand : res.notice);
+          if (forSend) {
+            void speakerRef.current?.speak(VOICE_CUES.noShellCommand);
+          }
+          return;
+        }
+        if (res.ok) {
+          lastPolishedDraftRef.current = res.draft;
+          lastPolishedModeRef.current = targetMode;
+          draftUpdatedByVoiceRef.current = false;
+          setDraft(res.draft);
+          if (forSend) {
+            setVoiceFlow((prev) => ({
+              ...prev,
+              flowState: "confirm_send",
+              draft: res.draft,
+              planPrefixArmed: false,
+              confirmExpiresAt: null,
+            }));
+            setVoiceNotice("Prompt polished.");
+            speakConfirmationCue(VOICE_CUES.sendConfirmPolished, "confirm_send");
+          } else {
+            setVoiceFlow((prev) => ({ ...prev, draft: res.draft, planPrefixArmed: false }));
+            setVoiceNotice("Prompt revised.");
+          }
+          return;
+        }
+        if (res.reason !== "aborted") {
+          draftUpdatedByVoiceRef.current = false;
+          setVoiceNotice(res.notice);
+          if (forSend) {
+            setVoiceFlow((prev) => ({
+              ...prev,
+              flowState: "confirm_send",
+              confirmExpiresAt: null,
+            }));
+            speakConfirmationCue(VOICE_CUES.sendConfirm, "confirm_send");
+          }
+        }
+      } finally {
+        if (polishAbortRef.current === controller) {
+          polishAbortRef.current = null;
+        }
+        if (mountedRef.current && requestId === polishRequestIdRef.current) {
+          setPolishing(false);
+        }
+      }
+    },
+    [cancelPendingPolish, paired.host.project_name, speakConfirmationCue],
+  );
 
   const applyEffects = useCallback(
     (effects: readonly VoiceEffect[]) => {
       for (const effect of effects) {
         if (effect.type === "set_draft") {
           setDraft(effect.draft);
+          const hasText = effect.draft.trim().length > 0;
+          draftUpdatedByVoiceRef.current = hasText;
+          if (!hasText) {
+            cancelPendingPolish({ resetLastPolished: true });
+          }
         } else if (effect.type === "set_mode") {
+          cancelPendingPolish({ resetLastPolished: true });
           setMode(effect.mode);
+        } else if (effect.type === "cancel_polish") {
+          cancelPendingPolish();
+        } else if (effect.type === "request_polish_for_send") {
+          void runDraftPolish(effect.draft, effect.mode, true);
         } else if (effect.type === "dispatch_command") {
+          if (sessionRef.current.activeTaskId !== null) {
+            setDraft(effect.text);
+            setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
+            setVoiceNotice(VOICE_CUES.taskAlreadyRunning);
+            continue;
+          }
           const check = validateCommand(effect.text, effect.mode);
           if (!check.valid) {
             setDraft(effect.text);
             setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
             setVoiceNotice(check.error ?? "Command failed validation.");
           } else {
+            cancelPendingPolish({ resetLastPolished: true });
+            draftUpdatedByVoiceRef.current = false;
             setDraft("");
             sessionRef.current.sendCommand(check.cleaned, effect.mode, agentModeRef.current);
             setVoiceNotice(null);
@@ -146,7 +314,11 @@ function SessionWorkspace({
               return;
             }
             if (res.ok) {
-              updateDraft(res.draft);
+              draftUpdatedByVoiceRef.current = false;
+              lastPolishedDraftRef.current = res.draft;
+              lastPolishedModeRef.current = activeMode;
+              setDraft(res.draft);
+              setVoiceFlow((prev) => ({ ...prev, draft: res.draft }));
               setVoiceNotice("Draft updated. Review or say Send.");
               void speakerRef.current?.speak("Draft updated. Review or say Send.");
             } else {
@@ -160,6 +332,7 @@ function SessionWorkspace({
             void recorderRef.current.stop();
           }
         } else if (effect.type === "stop_session_now") {
+          cancelPendingPolish({ resetLastPolished: true });
           void speakerRef.current?.dispose();
           void recorderRef.current.stop();
           if (sessionRef.current.status === "connected") {
@@ -170,33 +343,56 @@ function SessionWorkspace({
         }
       }
     },
-    [updateDraft],
+    [cancelPendingPolish, runDraftPolish],
   );
 
   const handleVoiceUtterance = useCallback(
     (utterance: string) => {
       const now = Date.now();
       setNowMs(now);
-      const transition = processVoiceUtterance(voiceFlowRef.current, utterance, now);
+      const current = voiceFlowRef.current;
+      const alreadyPolished =
+        lastPolishedDraftRef.current === current.draft &&
+        lastPolishedModeRef.current === current.mode;
+      const shouldPolishOnSend =
+        settingsRef.current.autoReviseBeforeSend &&
+        Boolean(settingsRef.current.geminiApiKey.trim()) &&
+        !alreadyPolished;
+      const transition = processVoiceUtterance(current, utterance, now, {
+        taskRunning: sessionRef.current.activeTaskId !== null,
+        shouldPolishOnSend,
+        deferConfirmTimer: true,
+        pauseExpiry: recorderRef.current.status === "transcribing",
+      });
       setVoiceFlow(transition.nextState);
-      setVoiceNotice(null);
+      setVoiceNotice(transition.notice ?? null);
       applyEffects(transition.effects);
       if (transition.spokenCue) {
-        void speakerRef.current?.speak(transition.spokenCue);
+        const nextFlow = transition.nextState.flowState;
+        if (
+          nextFlow === "confirm_send" ||
+          nextFlow === "confirm_stop" ||
+          nextFlow === "confirm_stop_session"
+        ) {
+          speakConfirmationCue(transition.spokenCue, nextFlow);
+        } else {
+          void speakerRef.current?.speak(transition.spokenCue);
+        }
       }
     },
-    [applyEffects],
+    [applyEffects, speakConfirmationCue],
   );
 
-  const recorder = useVoiceRecorder(handleVoiceUtterance, { continuous: true });
+  const recorder = useVoiceRecorder(handleVoiceUtterance, {
+    continuous: true,
+    getPrompt: () => getWhisperPrompt(voiceFlowRef.current.flowState),
+  });
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
 
   if (!speakerRef.current) {
     speakerRef.current = new EchoGuardedSpeaker({
-      isListening: () => recorderRef.current.isListening,
-      pauseMic: () => recorderRef.current.pause(),
-      resumeMic: () => recorderRef.current.resume(),
+      setMicMutedForTts: (muted) => recorderRef.current.setMutedForTts(muted),
       onSpeakingChange: setSpeaking,
       onError: (err) => setVoiceNotice(err.message),
     });
@@ -206,9 +402,10 @@ function SessionWorkspace({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      cancelPendingPolish();
       void speakerRef.current?.dispose();
     };
-  }, []);
+  }, [cancelPendingPolish]);
 
   useEffect(() => {
     const newlyCompleted = session.entries.filter(
@@ -249,8 +446,19 @@ function SessionWorkspace({
     if (voiceFlow.confirmExpiresAt === null) {
       return;
     }
+    let lastTick = Date.now();
     const timer = setInterval(() => {
       const now = Date.now();
+      const deltaMs = Math.max(0, now - lastTick);
+      lastTick = now;
+      if (recorderRef.current.status === "transcribing") {
+        setVoiceFlow((prev) =>
+          prev.confirmExpiresAt !== null
+            ? { ...prev, confirmExpiresAt: prev.confirmExpiresAt + deltaMs }
+            : prev,
+        );
+        return;
+      }
       setNowMs(now);
       const expired = expireVoiceConfirmation(voiceFlowRef.current, now);
       if (expired) {
@@ -262,6 +470,49 @@ function SessionWorkspace({
     }, 250);
     return () => clearInterval(timer);
   }, [voiceFlow.confirmExpiresAt]);
+
+  useEffect(() => {
+    if (recorder.isSpeechActive || recorder.status === "transcribing") {
+      if (voiceFlowRef.current.flowState !== "polishing_send") {
+        cancelPendingPolish();
+      }
+      return;
+    }
+    const alreadyPolished =
+      lastPolishedDraftRef.current === draft && lastPolishedModeRef.current === mode;
+    if (
+      !draftUpdatedByVoiceRef.current ||
+      voiceFlow.flowState !== "normal" ||
+      !settings.autoReviseBeforeSend ||
+      !settings.geminiApiKey.trim() ||
+      !draft.trim() ||
+      alreadyPolished ||
+      polishing
+    ) {
+      return;
+    }
+    idlePolishTimerRef.current = setTimeout(() => {
+      idlePolishTimerRef.current = null;
+      void runDraftPolish(draft, mode, false);
+    }, IDLE_POLISH_DEBOUNCE_MS);
+    return () => {
+      if (idlePolishTimerRef.current !== null) {
+        clearTimeout(idlePolishTimerRef.current);
+        idlePolishTimerRef.current = null;
+      }
+    };
+  }, [
+    draft,
+    mode,
+    voiceFlow.flowState,
+    recorder.isSpeechActive,
+    recorder.status,
+    settings.autoReviseBeforeSend,
+    settings.geminiApiKey,
+    polishing,
+    cancelPendingPolish,
+    runDraftPolish,
+  ]);
 
   function handleToggleMic() {
     if (recorder.status === "paused") {
@@ -288,6 +539,7 @@ function SessionWorkspace({
     flowState: voiceFlow.flowState,
     speaking,
     remainingSec,
+    polishing,
   });
 
   const activeChatLabel = formatActiveChatLabel(
@@ -313,8 +565,10 @@ function SessionWorkspace({
     >
       <View style={[styles.header, { paddingTop: safeArea.paddingTop }]}>
         <View style={styles.headerLeft}>
-          <Text style={styles.projectTitle}>{paired.host.project_name}</Text>
-          <Text style={[styles.statusText, { color: statusColor }]}>
+          <Text style={styles.projectTitle} numberOfLines={1} ellipsizeMode="tail">
+            {paired.host.project_name}
+          </Text>
+          <Text style={[styles.statusText, { color: statusColor }]} numberOfLines={1} ellipsizeMode="tail">
             {session.status.toUpperCase()} • {paired.qr.ip}:{paired.qr.port}
           </Text>
         </View>
@@ -331,39 +585,40 @@ function SessionWorkspace({
       <View style={styles.voiceBar}>
         <Pressable
           style={[styles.statusPill, { backgroundColor: micPill.bgColor, borderColor: micPill.color }]}
-          accessibilityLabel={speaking ? "Speaking. Tap to stop." : micPill.label}
+          accessibilityLabel={
+            speaking
+              ? "Speaking. Tap to stop."
+              : voiceFlow.flowState === "confirm_send"
+                ? "Confirm Send. Tap to send now."
+                : micPill.label
+          }
           onPress={() => {
             if (speaking) {
               void speakerRef.current?.interrupt();
+              return;
+            }
+            if (voiceFlowRef.current.flowState === "confirm_send") {
+              const confirmed = confirmSendManually(
+                voiceFlowRef.current,
+                sessionRef.current.activeTaskId !== null,
+              );
+              setVoiceFlow(confirmed.nextState);
+              setVoiceNotice(null);
+              applyEffects(confirmed.effects);
+              if (confirmed.spokenCue) {
+                void speakerRef.current?.speak(confirmed.spokenCue);
+              }
             }
           }}
         >
           <Text style={[styles.statusPillText, { color: micPill.color }]}>{micPill.label}</Text>
         </Pressable>
-        <View style={styles.voiceActions}>
-          <Pressable
-            style={[
-              styles.voiceBtn,
-              recorder.isListening ? styles.voiceBtnActive : undefined,
-            ]}
-            onPress={handleToggleMic}
-            disabled={recorder.status === "loading_model"}
-          >
-            <Text style={styles.voiceBtnText}>
-              {recorder.status === "paused"
-                ? "Resume Mic"
-                : recorder.isListening
-                  ? "Pause Mic"
-                  : "Start Mic"}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[styles.muteBtn, speakerMuted ? styles.muteBtnMuted : undefined]}
-            onPress={handleToggleMute}
-          >
-            <Text style={styles.muteBtnText}>{speakerMuted ? "Muted" : "Speaker On"}</Text>
-          </Pressable>
-        </View>
+        <Pressable
+          style={[styles.muteBtn, speakerMuted ? styles.muteBtnMuted : undefined]}
+          onPress={handleToggleMute}
+        >
+          <Text style={styles.muteBtnText}>{speakerMuted ? "Muted" : "Speaker On"}</Text>
+        </Pressable>
       </View>
 
       {shouldShowReconnectBanner(session.status) ? (
@@ -376,6 +631,7 @@ function SessionWorkspace({
           <Pressable
             style={styles.reconnectUnpairBtn}
             onPress={() => {
+              cancelPendingPolish({ resetLastPolished: true });
               void speakerRef.current?.dispose();
               void recorder.stop();
               session.disconnectLocally();
@@ -392,8 +648,13 @@ function SessionWorkspace({
         activeChatLabel={activeChatLabel}
         disabled={session.activeTaskId !== null}
         onModeChange={(nextMode) => {
+          cancelPendingPolish({ resetLastPolished: true });
           setMode(nextMode);
-          setVoiceFlow((prev) => ({ ...prev, mode: nextMode }));
+          setVoiceFlow((prev) => ({
+            ...prev,
+            mode: nextMode,
+            flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
+          }));
         }}
         onAgentModeChange={setAgentMode}
         onOpenSessions={() => {
@@ -420,13 +681,21 @@ function SessionWorkspace({
         mode={mode}
         taskRunning={session.activeTaskId !== null}
         draft={draft}
-        onDraftChange={updateDraft}
+        onDraftChange={handleManualDraftChange}
         contextFiles={session.contextFiles}
         bottomInset={bottomInset}
         voiceStatus={recorder.status}
-        voiceError={recorder.error ?? voiceNotice}
+        voiceError={recorder.error}
+        voiceNotice={voiceNotice}
+        keyboardVisible={keyboardVisible}
         onToggleMic={handleToggleMic}
         onSend={(text) => {
+          draftUpdatedByVoiceRef.current = false;
+          cancelPendingPolish({ resetLastPolished: true });
+          setVoiceFlow((prev) => ({
+            ...prev,
+            flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
+          }));
           session.sendCommand(text, mode, agentMode);
         }}
         onCancelTask={session.cancelActiveTask}
@@ -452,12 +721,14 @@ function SessionWorkspace({
         onCancel={() => setEndModalOpen(false)}
         onConfirmEnd={() => {
           setEndModalOpen(false);
+          cancelPendingPolish({ resetLastPolished: true });
           void speakerRef.current?.dispose();
           void recorder.stop();
           session.endSession();
         }}
         onDisconnectLocally={() => {
           setEndModalOpen(false);
+          cancelPendingPolish({ resetLastPolished: true });
           void speakerRef.current?.dispose();
           void recorder.stop();
           session.disconnectLocally();
@@ -607,9 +878,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 10,
   },
   headerLeft: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   headerActions: {
@@ -705,28 +978,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   statusPillText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  voiceActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  voiceBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-  },
-  voiceBtnActive: {
-    backgroundColor: "#1D4ED8",
-    borderColor: "#38BDF8",
-  },
-  voiceBtnText: {
-    color: "#F8FAFC",
     fontSize: 11,
     fontWeight: "700",
   },
