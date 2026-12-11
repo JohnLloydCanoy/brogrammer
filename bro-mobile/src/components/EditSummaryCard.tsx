@@ -1,5 +1,9 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { canRevertEditSummary, fileStatusBadge } from "../services/reviewHelpers";
+import {
+  canRevertEditSummary,
+  fileStatusBadge,
+  shouldRenderEditSummary,
+} from "../services/reviewHelpers";
 import type { EditSummaryMessage, RevertResultMessage } from "../types/protocol";
 
 interface EditSummaryCardProps {
@@ -15,6 +19,9 @@ export function EditSummaryCard({
   reverting,
   onRevert,
 }: EditSummaryCardProps) {
+  if (!shouldRenderEditSummary(summary)) {
+    return null;
+  }
   const showRevert = canRevertEditSummary(summary, revertResult, reverting);
 
   return (
