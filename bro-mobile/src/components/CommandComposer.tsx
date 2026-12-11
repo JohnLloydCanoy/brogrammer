@@ -18,6 +18,8 @@ interface CommandComposerProps {
   bottomInset?: number;
   voiceStatus?: RecorderStatus;
   voiceError?: string | null;
+  voiceNotice?: string | null;
+  keyboardVisible?: boolean;
   onToggleMic?: () => void;
   onSend: (cleanedText: string) => void;
   onCancelTask: () => void;
@@ -32,6 +34,8 @@ export function CommandComposer({
   bottomInset = 0,
   voiceStatus = "idle",
   voiceError = null,
+  voiceNotice = null,
+  keyboardVisible = false,
   onToggleMic,
   onSend,
   onCancelTask,
@@ -48,6 +52,22 @@ export function CommandComposer({
   const activeError = validationError ?? voiceError;
   const micActive =
     voiceStatus === "listening" || voiceStatus === "recording" || voiceStatus === "transcribing";
+  const micAccessibilityLabel =
+    voiceStatus === "loading_model"
+      ? "Loading Mic"
+      : micActive
+        ? "Pause Mic"
+        : voiceStatus === "paused"
+          ? "Resume Mic"
+          : "Start Mic";
+  const micShortLabel =
+    voiceStatus === "loading_model"
+      ? "..."
+      : micActive
+        ? "Pause"
+        : voiceStatus === "paused"
+          ? "Resume"
+          : "Mic";
 
   function handleSend() {
     if (taskRunning) {
@@ -68,6 +88,10 @@ export function CommandComposer({
       {activeError ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{activeError}</Text>
+        </View>
+      ) : voiceNotice ? (
+        <View style={styles.noticeBanner}>
+          <Text style={styles.noticeText}>{voiceNotice}</Text>
         </View>
       ) : null}
 
@@ -109,41 +133,42 @@ export function CommandComposer({
             onDraftChange(value);
           }}
         />
-        <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
-          {draft.length} / {maxChars}
-        </Text>
+        <View style={styles.inputFooter}>
+          {keyboardVisible && !taskRunning ? (
+            <Pressable
+              style={[styles.inlineSendBtn, !draft.trim() ? styles.disabledBtn : undefined]}
+              onPress={handleSend}
+              disabled={!draft.trim()}
+            >
+              <Text style={styles.inlineSendText}>Send</Text>
+            </Pressable>
+          ) : null}
+          <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
+            {draft.length} / {maxChars}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.actions}>
         <Pressable
-          style={[styles.micBtn, micActive ? styles.micBtnRecording : undefined]}
+          style={[
+            styles.circularMicBtn,
+            micActive ? styles.circularMicBtnActive : undefined,
+            !onToggleMic || voiceStatus === "loading_model" ? styles.disabledBtn : undefined,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={micAccessibilityLabel}
           onPress={onToggleMic}
           disabled={!onToggleMic || voiceStatus === "loading_model"}
         >
-          <Text style={styles.btnText}>
-            {voiceStatus === "loading_model"
-              ? "Loading Mic..."
-              : micActive
-                ? "Pause Mic"
-                : voiceStatus === "paused"
-                  ? "Resume Mic"
-                  : "Start Mic"}
-          </Text>
+          <Text style={styles.circularMicText}>{micShortLabel}</Text>
         </Pressable>
 
         {taskRunning ? (
           <Pressable style={styles.cancelTaskBtn} onPress={onCancelTask}>
-            <Text style={styles.btnText}>Cancel</Text>
+            <Text style={styles.btnText}>Cancel Task</Text>
           </Pressable>
-        ) : (
-          <Pressable
-            style={[styles.sendBtn, !draft.trim() ? styles.disabledBtn : undefined]}
-            onPress={handleSend}
-            disabled={!draft.trim()}
-          >
-            <Text style={styles.btnText}>Send</Text>
-          </Pressable>
-        )}
+        ) : null}
       </View>
     </View>
   );
@@ -167,6 +192,18 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: "#FDA4AF",
+    fontSize: 12,
+  },
+  noticeBanner: {
+    backgroundColor: "#0F172A",
+    borderColor: "#38BDF8",
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  noticeText: {
+    color: "#BAE6FD",
     fontSize: 12,
   },
   chipRow: {
@@ -200,6 +237,24 @@ const styles = StyleSheet.create({
     maxHeight: 110,
     textAlignVertical: "top",
   },
+  inputFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 10,
+    marginTop: 4,
+  },
+  inlineSendBtn: {
+    backgroundColor: "#0284C7",
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  inlineSendText: {
+    color: "#F8FAFC",
+    fontSize: 12,
+    fontWeight: "600",
+  },
   counter: {
     color: "#64748B",
     fontSize: 11,
@@ -211,32 +266,34 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: "row",
-    gap: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
   },
-  micBtn: {
-    flex: 1,
+  circularMicBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     backgroundColor: "#1D4ED8",
-    borderRadius: 8,
-    paddingVertical: 11,
+    borderColor: "#60A5FA",
+    borderWidth: 2,
     alignItems: "center",
+    justifyContent: "center",
   },
-  micBtnRecording: {
+  circularMicBtnActive: {
     backgroundColor: "#DC2626",
+    borderColor: "#FCA5A5",
   },
-  sendBtn: {
-    minWidth: 92,
-    backgroundColor: "#0284C7",
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 18,
-    alignItems: "center",
+  circularMicText: {
+    color: "#F8FAFC",
+    fontSize: 13,
+    fontWeight: "700",
   },
   cancelTaskBtn: {
-    minWidth: 92,
     backgroundColor: "#B91C1C",
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 18,
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
     alignItems: "center",
   },
   disabledBtn: {
