@@ -4,7 +4,7 @@ export const PCM_BYTES_PER_MS = (PCM_SAMPLE_RATE * PCM_BYTES_PER_SAMPLE) / 1000;
 export const PRE_SPEECH_BUFFER_MS = 500;
 export const SILENCE_END_MS = 1200;
 export const MAX_UTTERANCE_MS = 15000;
-export const MIN_UTTERANCE_MS = 250;
+export const MIN_UTTERANCE_MS = 120;
 export const DEFAULT_RMS_THRESHOLD = 0.015;
 
 export interface UtteranceCandidate {
