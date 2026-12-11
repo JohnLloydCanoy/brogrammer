@@ -6,6 +6,20 @@ import {
   type ModelSelection,
 } from "../services/models";
 import { applyDoneToFeedEntries } from "../services/planMarkdown";
+import {
+  DEFAULT_CONVERSATION_RETENTION_HOURS,
+  filterActiveSessions,
+} from "../services/sessions";
+import {
+  appendOutputChunkToEntries,
+  getPlansForConversation,
+  recordPlanFromDone,
+  rekeyDraftPlans,
+  updatePlanStatus,
+  type ConversationPlanRecord,
+  type PlanStatus,
+  type PlansByConversation,
+} from "../services/sessionState";
 import { BrogrammerWsClient, type WsConnectionStatus } from "../services/wsClient";
 import type {
   AgentMode,
@@ -51,6 +65,9 @@ export interface UseBrogrammerSessionResult {
   contextFiles: string[];
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
+  startNewChat: () => void;
+  activePlans: ConversationPlanRecord[];
+  setPlanStatus: (planId: string, status: PlanStatus) => void;
   models: ModelOption[];
   modelsLoading: boolean;
   modelsError: string | null;
@@ -75,20 +92,27 @@ export function useBrogrammerSession(
   qr: PairingQR,
   initialHost: PairVerifyResponse,
   onSessionEnded?: () => void,
+  retentionHours: number = DEFAULT_CONVERSATION_RETENTION_HOURS,
 ): UseBrogrammerSessionResult {
   const clientRef = useRef<BrogrammerWsClient | null>(null);
   const taskCounterRef = useRef(0);
   const onEndedRef = useRef(onSessionEnded);
   onEndedRef.current = onSessionEnded;
+  const retentionHoursRef = useRef(retentionHours);
+  retentionHoursRef.current = retentionHours;
 
   const [status, setStatus] = useState<WsConnectionStatus>("connecting");
   const [entries, setEntries] = useState<FeedEntry[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [revertingTaskIds, setRevertingTaskIds] = useState<Set<string>>(() => new Set());
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmRequestMessage | null>(null);
-  const [sessions, setSessions] = useState<SessionRecord[]>(initialHost.sessions);
+  const [sessions, setSessions] = useState<SessionRecord[]>(() =>
+    filterActiveSessions(initialHost.sessions, retentionHours),
+  );
   const [contextFiles, setContextFiles] = useState<string[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeConversationId, setActiveConversationIdState] = useState<string | null>(null);
+  const activeConversationIdRef = useRef<string | null>(null);
+  const [plansByConversation, setPlansByConversation] = useState<PlansByConversation>({});
   const [models, setModels] = useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -137,17 +161,22 @@ export function useBrogrammerSession(
   }, [qr]);
 
   const refreshMetadata = useCallback(async () => {
+    const activeRetention = retentionHoursRef.current;
     const [sessResult, mapResult] = await Promise.allSettled([
-      fetchSessions(qr),
+      fetchSessions(qr, 3000, fetch, activeRetention),
       fetchContextMap(qr),
     ]);
     if (sessResult.status === "fulfilled") {
-      setSessions(sessResult.value.sessions);
+      setSessions(filterActiveSessions(sessResult.value.sessions, retentionHoursRef.current));
     }
     if (mapResult.status === "fulfilled") {
       setContextFiles(mapResult.value.files);
     }
   }, [qr]);
+
+  useEffect(() => {
+    setSessions((prev) => filterActiveSessions(prev, retentionHours));
+  }, [retentionHours]);
 
   const handleServerMessage = useCallback(
     (msg: WsServerMessage) => {
@@ -156,16 +185,7 @@ export function useBrogrammerSession(
         return;
       }
       if (msg.type === "output_chunk") {
-        setEntries((prev) =>
-          prev.map((entry) =>
-            entry.taskId === msg.task_id
-              ? {
-                  ...entry,
-                  segments: [...entry.segments, { stream: msg.stream, data: msg.data }],
-                }
-              : entry,
-          ),
-        );
+        setEntries((prev) => appendOutputChunkToEntries(prev, msg));
         return;
       }
       if (msg.type === "confirm_request") {
@@ -173,7 +193,9 @@ export function useBrogrammerSession(
         return;
       }
       if (msg.type === "edit_summary") {
-        setActiveConversationId(msg.conversation_id);
+        activeConversationIdRef.current = msg.conversation_id;
+        setActiveConversationIdState(msg.conversation_id);
+        setPlansByConversation((prev) => rekeyDraftPlans(prev, msg.conversation_id));
         setEntries((prev) =>
           prev.map((entry) =>
             entry.taskId === msg.task_id ? { ...entry, editSummary: msg } : entry,
@@ -199,6 +221,11 @@ export function useBrogrammerSession(
         setActiveTaskId((cur) => (cur === msg.task_id ? null : cur));
         setPendingConfirm((cur) => (cur?.task_id === msg.task_id ? null : cur));
         setEntries((prev) => applyDoneToFeedEntries(prev, msg));
+        if (typeof msg.plan_document === "string" && msg.plan_document.trim()) {
+          setPlansByConversation((prev) =>
+            recordPlanFromDone(prev, activeConversationIdRef.current, msg),
+          );
+        }
         void refreshUsage();
         return;
       }
@@ -220,6 +247,10 @@ export function useBrogrammerSession(
       if (msg.type === "session_ended") {
         setActiveTaskId(null);
         setPendingConfirm(null);
+        setEntries([]);
+        setPlansByConversation({});
+        activeConversationIdRef.current = null;
+        setActiveConversationIdState(null);
         onEndedRef.current?.();
       }
     },
@@ -320,7 +351,26 @@ export function useBrogrammerSession(
     }
   }, []);
 
+  const selectConversation = useCallback((nextId: string | null) => {
+    if (nextId !== activeConversationIdRef.current || nextId === null) {
+      activeConversationIdRef.current = nextId;
+      setActiveConversationIdState(nextId);
+      setEntries([]);
+    }
+  }, []);
+
+  const startNewChat = useCallback(() => {
+    selectConversation(null);
+  }, [selectConversation]);
+
+  const setPlanStatus = useCallback((planId: string, nextStatus: PlanStatus) => {
+    setPlansByConversation((prev) =>
+      updatePlanStatus(prev, activeConversationIdRef.current, planId, nextStatus),
+    );
+  }, []);
+
   const endSession = useCallback(() => {
+    setPlansByConversation({});
     clientRef.current?.sendEndSession();
   }, []);
 
@@ -330,8 +380,13 @@ export function useBrogrammerSession(
     setPendingConfirm(null);
     setRevertingTaskIds(new Set());
     setEntries([]);
+    setPlansByConversation({});
+    activeConversationIdRef.current = null;
+    setActiveConversationIdState(null);
     onEndedRef.current?.();
   }, []);
+
+  const activePlans = getPlansForConversation(plansByConversation, activeConversationId);
 
   return {
     status,
@@ -342,7 +397,10 @@ export function useBrogrammerSession(
     sessions,
     contextFiles,
     activeConversationId,
-    setActiveConversationId,
+    setActiveConversationId: selectConversation,
+    startNewChat,
+    activePlans,
+    setPlanStatus,
     models,
     modelsLoading,
     modelsError,
