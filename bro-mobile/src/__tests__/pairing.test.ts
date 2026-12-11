@@ -8,9 +8,11 @@ import {
   PairingError,
   fetchHealth,
   fetchModels,
+  fetchSessions,
   fetchUsage,
   pairWithHost,
   parsePairingQR,
+  probePairingHost,
   verifyPairing,
 } from "../services/api";
 import { clearPairing, loadPairing, savePairing, type PairingStoreAdapter } from "../services/storage";
@@ -162,5 +164,58 @@ describe("pairWithHost REST flow", () => {
       "http://192.168.1.53:8765/models?refresh=true",
       "http://192.168.1.53:8765/usage",
     ]);
+  });
+
+  it("forwards optional max_age_hours on /pair/verify and /sessions and rejects invalid values", async () => {
+    const urls: string[] = [];
+    const mockFetch: typeof fetch = (async (input) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.endsWith("/health")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "ok", session_boot_id: "boot-1" }),
+        } as Response;
+      }
+      if (url.includes("/pair/verify")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            project_name: "brogrammer",
+            session_boot_id: "boot-1",
+            sessions: [],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ sessions: [] }),
+      } as Response;
+    }) as typeof fetch;
+
+    const store = createMemoryStore();
+    await verifyPairing(VALID_QR, 3000, mockFetch, 24);
+    await fetchSessions(VALID_QR, 3000, mockFetch, 0);
+    await probePairingHost(VALID_QR, { fetchFn: mockFetch, maxAgeHours: 12 });
+    await pairWithHost(VALID_QR, { fetchFn: mockFetch, storage: store, maxAgeHours: 48 });
+
+    expect(urls).toEqual([
+      "http://192.168.1.53:8765/pair/verify?max_age_hours=24",
+      "http://192.168.1.53:8765/sessions?max_age_hours=0",
+      "http://192.168.1.53:8765/health",
+      "http://192.168.1.53:8765/pair/verify?max_age_hours=12",
+      "http://192.168.1.53:8765/health",
+      "http://192.168.1.53:8765/pair/verify?max_age_hours=48",
+    ]);
+
+    await expect(async () => verifyPairing(VALID_QR, 3000, mockFetch, -1)).rejects.toThrow(
+      RangeError,
+    );
+    await expect(async () => fetchSessions(VALID_QR, 3000, mockFetch, Number.NaN)).rejects.toThrow(
+      RangeError,
+    );
   });
 });

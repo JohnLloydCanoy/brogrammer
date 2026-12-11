@@ -15,6 +15,7 @@ describe("Brogrammer Expo Dev Build configuration", () => {
     expect(pkgJson.dependencies["expo-updates"]).toBeDefined();
     expect(pkgJson.dependencies["expo-speech"]).toBeDefined();
     expect(pkgJson.dependencies["expo-keep-awake"]).toBeDefined();
+    expect(pkgJson.dependencies["@expo/vector-icons"]).toBeDefined();
     expect(pkgJson.scripts["eas-build-pre-install"]).toBe("npm run setup:whisper");
   });
 

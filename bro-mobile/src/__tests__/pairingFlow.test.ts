@@ -181,6 +181,7 @@ describe("disconnectSessionLocally escape hatch", () => {
       autoListen: true,
       spokenReadback: true,
       autoReviseBeforeSend: true,
+      conversationRetentionHours: 24,
     };
 
     await savePairing(VALID_QR, store);

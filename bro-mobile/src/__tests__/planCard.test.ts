@@ -3,6 +3,7 @@ import {
   buildPlanPreview,
   closePlanReader,
   createPlanReaderState,
+  extractAgentToolActivity,
   isLikelyFilePath,
   openPlanReader,
   parseInlineSpans,
@@ -138,6 +139,90 @@ describe("planMarkdown parser and inline spans", () => {
       { type: "callout", variant: "important" },
       { type: "callout", variant: "quote" },
     ]);
+  });
+
+  it("parses h5/h6 headings, Markdown tables, and strips bare file:/// URIs", () => {
+    const md = [
+      "##### Sub-detail",
+      "###### Tiny note",
+      "",
+      "Intro paragraph before table.",
+      "| File | Status |",
+      "| --- | --- |",
+      "| `App.tsx` | **Ready** |",
+      "| [notes.md](file:///C:/repo/notes.md) | Done |",
+      "",
+      "See file:///C:/Users/Dev/My%20App/App.tsx#L12-L20 for details.",
+    ].join("\n");
+
+    const blocks = parsePlanMarkdown(md);
+    expect(blocks.map((b) => b.type)).toEqual([
+      "heading",
+      "heading",
+      "paragraph",
+      "table",
+      "paragraph",
+    ]);
+    expect(blocks[0]).toMatchObject({ type: "heading", level: 5, plainText: "Sub-detail" });
+    expect(blocks[1]).toMatchObject({ type: "heading", level: 6, plainText: "Tiny note" });
+
+    const table = blocks[3];
+    expect(table.type).toBe("table");
+    if (table.type === "table") {
+      expect(table.headers).toHaveLength(2);
+      expect(table.rows).toHaveLength(2);
+      expect(table.rows[0][0]).toEqual([{ type: "code", text: "App.tsx", isFilePath: true }]);
+      expect(table.rows[1][0]).toEqual([
+        { type: "link", label: "notes.md", url: "file:///C:/repo/notes.md" },
+      ]);
+    }
+
+    const stripped = stripInlineMarkdown(
+      "Check file:///C:/Users/Dev/My%20App/App.tsx#L12-L20 and [**guide**](file:///docs/guide.md).",
+    );
+    expect(stripped).toBe("Check App.tsx and guide.");
+    expect(stripped).not.toContain("file:///");
+  });
+
+  it("extracts [tool] lines cleanly while keeping [tool error] warnings and capping summary words", () => {
+    const raw = [
+      "[tool] read_file",
+      "Checking project.[tool] grep_search",
+      "[tool] edit_file",
+      "[tool error] run_command: exit 1",
+      "Updated the handler cleanly.",
+    ].join("\n");
+
+    const extracted = extractAgentToolActivity(raw);
+    expect(extracted.tools).toEqual(["read_file", "grep_search", "edit_file"]);
+    expect(extracted.cleanMarkdown).toBe(
+      "Checking project.\n[tool error] run_command: exit 1\nUpdated the handler cleanly.",
+    );
+    expect(extracted.cleanMarkdown).not.toContain("[tool] ");
+    expect(extracted.summaryLine).toBe(
+      "Using tools for reading files, searching files, and editing files (3 calls).",
+    );
+    expect(extracted.summaryLine!.split(/\s+/).length).toBeLessThanOrEqual(20);
+
+    const manyTools = extractAgentToolActivity(
+      [
+        "[tool] read_file",
+        "[tool] edit_file",
+        "[tool] run_command",
+        "[tool] grep_search",
+        "[tool] search_web",
+        "[tool] custom_alpha_beta_gamma",
+        "Done.",
+      ].join("\n"),
+    );
+    expect(manyTools.summaryLine).not.toBeNull();
+    expect(manyTools.summaryLine!.split(/\s+/).length).toBeLessThanOrEqual(20);
+
+    expect(extractAgentToolActivity("Plain reply only.")).toEqual({
+      cleanMarkdown: "Plain reply only.",
+      tools: [],
+      summaryLine: null,
+    });
   });
 });
 
