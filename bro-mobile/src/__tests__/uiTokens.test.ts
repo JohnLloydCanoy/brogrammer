@@ -1,8 +1,12 @@
 import {
+  BUTTON_SIZE_STYLES,
   COLORS,
+  COMMON_UI,
+  TYPOGRAPHY,
   getButtonVariantStyle,
+  type ButtonSize,
   type ButtonVariant,
-} from "../components/ui/tokens";
+} from "../theme";
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace("#", "");
@@ -26,7 +30,7 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-describe("ui/tokens", () => {
+describe("theme", () => {
   it("exports the exact official Brogrammer brand palette hexes", () => {
     expect(COLORS.bg).toBe("#0B132B");
     expect(COLORS.surface).toBe("#1C2541");
@@ -70,5 +74,18 @@ describe("ui/tokens", () => {
       expect(value.trim().length).toBeGreaterThan(0);
       expect(key.length).toBeGreaterThan(0);
     }
+  });
+
+  it("defines button sizes, typography tokens, and shared COMMON_UI styles", () => {
+    const sizes: ButtonSize[] = ["sm", "md"];
+    for (const size of sizes) {
+      expect(BUTTON_SIZE_STYLES[size].paddingVertical).toBeGreaterThan(0);
+      expect(BUTTON_SIZE_STYLES[size].paddingHorizontal).toBeGreaterThan(0);
+      expect(BUTTON_SIZE_STYLES[size].fontSize).toBeGreaterThan(0);
+    }
+    expect(TYPOGRAPHY.mono).toBe("monospace");
+    expect(COMMON_UI.screen.backgroundColor).toBe(COLORS.bgDeep);
+    expect(COMMON_UI.errorBanner.backgroundColor).toBe(COLORS.dangerBg);
+    expect(COMMON_UI.countPillText.color).toBe(COLORS.accent);
   });
 });
