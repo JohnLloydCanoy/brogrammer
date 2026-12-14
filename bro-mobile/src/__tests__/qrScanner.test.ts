@@ -122,7 +122,6 @@ describe("evaluateQrScanDetection", () => {
     expect(result).toEqual({
       status: "aligned",
       qr: VALID_QR,
-      message: "QR aligned — tap Scan",
     });
   });
 
@@ -137,7 +136,6 @@ describe("evaluateQrScanDetection", () => {
     expect(result).toEqual({
       status: "misaligned",
       qr: null,
-      message: "Center QR code inside the square",
     });
   });
 
@@ -152,7 +150,6 @@ describe("evaluateQrScanDetection", () => {
     expect(result).toEqual({
       status: "invalid_qr",
       qr: null,
-      message: "Not a Brogrammer QR code",
     });
   });
 
@@ -167,7 +164,6 @@ describe("getScanFrameVisualState", () => {
     const aligned = {
       status: "aligned" as const,
       qr: VALID_QR,
-      message: "QR aligned — tap Scan",
     };
     expect(getScanFrameVisualState(aligned, { busy: false, confirming: false })).toEqual({
       borderColor: SCAN_BORDER_COLORS.aligned,
@@ -186,7 +182,7 @@ describe("getScanFrameVisualState", () => {
     });
     expect(
       getScanFrameVisualState(
-        { status: "invalid_qr", qr: null, message: "Not a Brogrammer QR code" },
+        { status: "invalid_qr", qr: null },
         { busy: false, confirming: false },
       ),
     ).toEqual({

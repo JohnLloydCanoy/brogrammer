@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { pairWithHost, parsePairingQR, probePairingHost } from "../services/api";
+import { probePairingHost } from "../services/api";
 import { confirmPendingPairing, type PendingPairingTarget } from "../services/pairingFlow";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
 
@@ -21,10 +21,9 @@ export interface UsePairingFlowResult {
   probeQr: (qr: PairingQR) => Promise<void>;
   confirmPendingPair: () => Promise<void>;
   cancelPendingPair: () => void;
-  pairManual: (ip: string, portInput: string, key: string) => Promise<void>;
 }
 
-/** Coordinate QR probing, manual form pairing, and pairing confirmation for ScanningScreen. */
+/** Coordinate QR probing and pairing confirmation for ScanningScreen. */
 export function usePairingFlow({
   initialError = null,
   retentionHours,
@@ -75,33 +74,6 @@ export function usePairingFlow({
     }
   }, [confirming]);
 
-  const pairManual = useCallback(
-    async (ip: string, portInput: string, key: string) => {
-      if (busy) {
-        return;
-      }
-      let qr: PairingQR;
-      try {
-        qr = parsePairingQR(JSON.stringify({ ip, port: Number(portInput), key }));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Invalid host details.");
-        return;
-      }
-
-      setBusy(true);
-      setError(null);
-      try {
-        const verified = await pairWithHost(qr, { maxAgeHours: retentionHours });
-        onPaired(qr, verified, { pairingConfirmed: true });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Pairing failed.");
-      } finally {
-        setBusy(false);
-      }
-    },
-    [busy, onPaired, retentionHours],
-  );
-
   return {
     busy,
     confirming,
@@ -110,6 +82,5 @@ export function usePairingFlow({
     probeQr,
     confirmPendingPair,
     cancelPendingPair,
-    pairManual,
   };
 }

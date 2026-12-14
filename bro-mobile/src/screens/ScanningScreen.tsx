@@ -1,13 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
   type LayoutChangeEvent,
 } from "react-native";
@@ -17,7 +13,6 @@ import { PairConfirmModal } from "../components/modals/PairConfirmModal";
 import { Button } from "../components/ui";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { usePairingFlow } from "../hooks/usePairingFlow";
-import { getKeyboardAvoidingConfig } from "../services/layout";
 import {
   ALIGNMENT_HOLD_MS,
   IDLE_QR_ALIGNMENT,
@@ -56,15 +51,11 @@ export function ScanningScreen({
     probeQr,
     confirmPendingPair,
     cancelPendingPair,
-    pairManual,
   } = usePairingFlow({ initialError, retentionHours, onPaired });
 
-  const [manualMode, setManualMode] = useState(false);
-  const [manualForm, setManualForm] = useState({ ip: "", port: "8765", key: "" });
   const [cameraViewport, setCameraViewport] = useState<CameraViewportSize>({ width: 0, height: 0 });
   const [alignment, setAlignment] = useState<QrScanAlignment>(IDLE_QR_ALIGNMENT);
   const staleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const { bottomInset, safeArea } = useBottomInset();
 
   function clearAlignmentResetTimer() {
@@ -77,13 +68,10 @@ export function ScanningScreen({
   useEffect(() => clearAlignmentResetTimer, []);
 
   useEffect(() => {
-    if (manualMode || busy || pendingPair !== null) {
+    if (busy || pendingPair !== null) {
       clearAlignmentResetTimer();
-      if (manualMode) {
-        setAlignment(IDLE_QR_ALIGNMENT);
-      }
     }
-  }, [manualMode, busy, pendingPair]);
+  }, [busy, pendingPair]);
 
   function handleCameraLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
@@ -117,12 +105,6 @@ export function ScanningScreen({
     busy,
     confirming: pendingPair !== null,
   });
-  const hintTop =
-    scanFrame !== null
-      ? scanFrame.y + scanFrame.size + 44 <= cameraViewport.height
-        ? scanFrame.y + scanFrame.size + 12
-        : Math.max(8, scanFrame.y - 36)
-      : 0;
   const scrimRects = scanFrame
     ? [
         { top: 0, left: 0, right: 0, height: scanFrame.y },
@@ -138,14 +120,12 @@ export function ScanningScreen({
     : [];
 
   return (
-    <KeyboardAvoidingView
+    <View
       style={[
         COMMON_UI.screen,
         styles.container,
         { paddingTop: safeArea.paddingTop, paddingBottom: 12 + bottomInset },
       ]}
-      behavior={keyboardConfig.behavior}
-      keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
     >
       <View style={styles.headerRow}>
         <Text style={styles.title}>Pair with Laptop</Text>
@@ -175,48 +155,7 @@ export function ScanningScreen({
         </View>
       ) : null}
 
-      {manualMode ? (
-        <ScrollView
-          style={styles.formScroll}
-          contentContainerStyle={styles.form}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          <TextInput
-            style={COMMON_UI.input}
-            placeholder="Host IP (e.g. 192.168.1.53)"
-            placeholderTextColor={COLORS.textSubtle}
-            autoCapitalize="none"
-            value={manualForm.ip}
-            onChangeText={(ip) => setManualForm((prev) => ({ ...prev, ip }))}
-          />
-          <TextInput
-            style={COMMON_UI.input}
-            placeholder="Port (8765)"
-            placeholderTextColor={COLORS.textSubtle}
-            keyboardType="number-pad"
-            value={manualForm.port}
-            onChangeText={(port) => setManualForm((prev) => ({ ...prev, port }))}
-          />
-          <TextInput
-            style={COMMON_UI.input}
-            placeholder="64-char API key"
-            placeholderTextColor={COLORS.textSubtle}
-            autoCapitalize="none"
-            secureTextEntry
-            value={manualForm.key}
-            onChangeText={(key) => setManualForm((prev) => ({ ...prev, key }))}
-          />
-          <Button
-            label={busy ? "Pairing..." : "Connect"}
-            variant="primary"
-            fullWidth
-            loading={busy}
-            disabled={busy}
-            onPress={() => void pairManual(manualForm.ip, manualForm.port, manualForm.key)}
-          />
-        </ScrollView>
-      ) : !permission?.granted ? (
+      {!permission?.granted ? (
         <View style={styles.permissionBox}>
           <Text style={styles.permissionText}>
             Camera access is required to scan the Brogrammer pairing QR code.
@@ -271,23 +210,6 @@ export function ScanningScreen({
                     />
                   ))}
                 </View>
-                <View style={[styles.hintRow, { top: hintTop }]}>
-                  <View
-                    style={[
-                      styles.hintPill,
-                      alignment.status === "aligned" ? styles.hintPillAligned : undefined,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.hintText,
-                        alignment.status === "aligned" ? styles.hintTextAligned : undefined,
-                      ]}
-                    >
-                      {alignment.message}
-                    </Text>
-                  </View>
-                </View>
               </View>
             ) : null}
             {busy ? (
@@ -310,20 +232,13 @@ export function ScanningScreen({
         </>
       )}
 
-      <Button
-        label={manualMode ? "Use QR Scanner" : "Enter Host Manually"}
-        variant="ghost"
-        fullWidth
-        onPress={() => setManualMode((v) => !v)}
-      />
-
       <PairConfirmModal
         pending={pendingPair}
         saving={confirming}
         onCancel={cancelPendingPair}
         onConfirm={() => void confirmPendingPair()}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -413,31 +328,6 @@ const styles = StyleSheet.create({
     borderRightWidth: 4,
     borderBottomRightRadius: 12,
   },
-  hintRow: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    alignItems: "center",
-  },
-  hintPill: {
-    backgroundColor: COLORS.overlayPill,
-    borderColor: COLORS.overlayBorder,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-  },
-  hintPillAligned: {
-    borderColor: COLORS.overlaySuccessBorder,
-  },
-  hintText: {
-    color: COLORS.textBody,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  hintTextAligned: {
-    color: COLORS.successText,
-  },
   scanActionRow: {
     marginBottom: 4,
   },
@@ -461,14 +351,5 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 14,
     textAlign: "center",
-  },
-  formScroll: {
-    flex: 1,
-  },
-  form: {
-    flexGrow: 1,
-    gap: 12,
-    paddingTop: 12,
-    paddingBottom: 16,
   },
 });

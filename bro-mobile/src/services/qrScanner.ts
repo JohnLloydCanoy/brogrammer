@@ -51,7 +51,6 @@ export type QrScanAlignmentStatus = "idle" | "misaligned" | "invalid_qr" | "alig
 export interface QrScanAlignment {
   status: QrScanAlignmentStatus;
   qr: PairingQR | null;
-  message: string;
 }
 
 export interface ScanFrameVisualState {
@@ -63,7 +62,6 @@ export interface ScanFrameVisualState {
 export const IDLE_QR_ALIGNMENT: QrScanAlignment = {
   status: "idle",
   qr: null,
-  message: "Align QR code inside the square",
 };
 
 /** Compute a centered square viewfinder inside the camera preview dimensions. */
@@ -175,7 +173,6 @@ export function evaluateQrScanDetection(
     return {
       status: "misaligned",
       qr: null,
-      message: "Hold steady and align QR inside the square",
     };
   }
 
@@ -184,7 +181,6 @@ export function evaluateQrScanDetection(
     return {
       status: "misaligned",
       qr: null,
-      message: "Hold steady and align QR inside the square",
     };
   }
 
@@ -192,7 +188,6 @@ export function evaluateQrScanDetection(
     return {
       status: "misaligned",
       qr: null,
-      message: "Center QR code inside the square",
     };
   }
 
@@ -201,7 +196,6 @@ export function evaluateQrScanDetection(
     return {
       status: "aligned",
       qr,
-      message: "QR aligned — tap Scan",
     };
   } catch (err) {
     if (!(err instanceof PairingError)) {
@@ -210,7 +204,6 @@ export function evaluateQrScanDetection(
     return {
       status: "invalid_qr",
       qr: null,
-      message: "Not a Brogrammer QR code",
     };
   }
 }

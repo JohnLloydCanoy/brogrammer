@@ -90,7 +90,7 @@ brogrammer start -b         # Background (detached; use `brogrammer stop`)
 - **Wrong IP detected (VPN / Docker / WSL):** Pass your laptop's Wi-Fi IP explicitly with `brogrammer start --host <WIFI-IP>`.
 
 ### 3.2 Pair Your Phone
-1. Open **Brogrammer** on Android (same Wi-Fi) and tap **Settings** if you want to set your display name or Gemini API key before pairing, or scan the terminal QR code (or tap **Enter Host Manually** for IP, port, and API key).
+1. Open **Brogrammer** on Android (same Wi-Fi) and tap **Settings** if you want to set your display name or Gemini API key before pairing, or scan the terminal QR code.
 2. After scanning, review the **"Pair with this Device and Project"** confirmation modal showing the target project name, host `ip:port`, and saved session count, then tap **Pair**.
 3. Once confirmed, Brogrammer saves pairing credentials in encrypted Android storage and automatically starts hands-free continuous listening (when **Auto-Listen after Pairing** is enabled in **Settings**). *(Restarting the host generates a new API key, so re-scan the new QR code.)*
 
