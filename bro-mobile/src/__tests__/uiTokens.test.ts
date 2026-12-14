@@ -63,4 +63,12 @@ describe("ui/tokens", () => {
       expect(contrastRatio(style.bg, style.text)).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it("exports non-empty color strings for every semantic token", () => {
+    for (const [key, value] of Object.entries(COLORS)) {
+      expect(typeof value).toBe("string");
+      expect(value.trim().length).toBeGreaterThan(0);
+      expect(key.length).toBeGreaterThan(0);
+    }
+  });
 });
