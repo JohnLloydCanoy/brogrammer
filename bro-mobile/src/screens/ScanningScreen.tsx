@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Pressable,
   StyleSheet,
   Text,
@@ -34,6 +35,7 @@ export interface ScanningScreenProps {
   initialError?: string | null;
   retentionHours?: number;
   onOpenSettings?: () => void;
+  onBack?: () => void;
 }
 
 export function ScanningScreen({
@@ -41,6 +43,7 @@ export function ScanningScreen({
   initialError = null,
   retentionHours,
   onOpenSettings,
+  onBack,
 }: ScanningScreenProps) {
   const [permission, requestPermission] = useCameraPermissions();
   const {
@@ -72,6 +75,20 @@ export function ScanningScreen({
       clearAlignmentResetTimer();
     }
   }, [busy, pendingPair]);
+
+  useEffect(() => {
+    if (!onBack) {
+      return;
+    }
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (pendingPair !== null) {
+        return false;
+      }
+      onBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onBack, pendingPair]);
 
   function handleCameraLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
@@ -120,41 +137,7 @@ export function ScanningScreen({
     : [];
 
   return (
-    <View
-      style={[
-        COMMON_UI.screen,
-        styles.container,
-        { paddingTop: safeArea.paddingTop, paddingBottom: 12 + bottomInset },
-      ]}
-    >
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Pair with Laptop</Text>
-        {onOpenSettings ? (
-          <Pressable
-            onPress={onOpenSettings}
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.settingsButton,
-              pressed ? styles.settingsButtonPressed : undefined,
-            ]}
-          >
-            <Ionicons name="settings-outline" size={22} color={COLORS.textBody} />
-          </Pressable>
-        ) : null}
-      </View>
-      <Text style={styles.subtitle}>
-        Run `brogrammer start` on your laptop, align the QR inside the square until it turns green,
-        then tap Scan.
-      </Text>
-
-      {error ? (
-        <View style={[COMMON_UI.errorBanner, styles.errorBox]}>
-          <Text style={COMMON_UI.errorText}>{error}</Text>
-        </View>
-      ) : null}
-
+    <View style={COMMON_UI.screen}>
       {!permission?.granted ? (
         <View style={styles.permissionBox}>
           <Text style={styles.permissionText}>
@@ -167,70 +150,127 @@ export function ScanningScreen({
           />
         </View>
       ) : (
-        <>
-          <View style={styles.cameraWrapper} onLayout={handleCameraLayout}>
-            <CameraView
-              style={styles.camera}
-              facing="back"
-              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={busy || pendingPair !== null ? undefined : handleBarcodeScanned}
-            />
-            {scanFrame !== null && !busy ? (
-              <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                {scrimRects.map((rect, index) => (
-                  <View key={index} style={[styles.scrim, rect]} />
+        <View style={styles.cameraWrapper} onLayout={handleCameraLayout}>
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+            onBarcodeScanned={busy || pendingPair !== null ? undefined : handleBarcodeScanned}
+          />
+          {scanFrame !== null && !busy ? (
+            <View style={StyleSheet.absoluteFill} pointerEvents="none">
+              {scrimRects.map((rect, index) => (
+                <View key={index} style={[styles.scrim, rect]} />
+              ))}
+              <View
+                style={[
+                  styles.scanSquare,
+                  {
+                    left: scanFrame.x,
+                    top: scanFrame.y,
+                    width: scanFrame.size,
+                    height: scanFrame.size,
+                    borderColor: scanVisual.borderColor,
+                    backgroundColor: scanVisual.fillTint,
+                    borderWidth: alignment.status === "aligned" ? 3 : 2,
+                  },
+                ]}
+              >
+                {[
+                  styles.cornerTopLeft,
+                  styles.cornerTopRight,
+                  styles.cornerBottomLeft,
+                  styles.cornerBottomRight,
+                ].map((cornerStyle, index) => (
+                  <View
+                    key={index}
+                    style={[
+                      styles.cornerAccent,
+                      cornerStyle,
+                      { borderColor: scanVisual.borderColor },
+                    ]}
+                  />
                 ))}
-                <View
-                  style={[
-                    styles.scanSquare,
-                    {
-                      left: scanFrame.x,
-                      top: scanFrame.y,
-                      width: scanFrame.size,
-                      height: scanFrame.size,
-                      borderColor: scanVisual.borderColor,
-                      backgroundColor: scanVisual.fillTint,
-                      borderWidth: alignment.status === "aligned" ? 3 : 2,
-                    },
-                  ]}
-                >
-                  {[
-                    styles.cornerTopLeft,
-                    styles.cornerTopRight,
-                    styles.cornerBottomLeft,
-                    styles.cornerBottomRight,
-                  ].map((cornerStyle, index) => (
-                    <View
-                      key={index}
-                      style={[
-                        styles.cornerAccent,
-                        cornerStyle,
-                        { borderColor: scanVisual.borderColor },
-                      ]}
-                    />
-                  ))}
-                </View>
               </View>
-            ) : null}
-            {busy ? (
-              <View style={[StyleSheet.absoluteFill, styles.busyOverlay]}>
-                <ActivityIndicator size="large" color={COLORS.info} />
-                <Text style={styles.busyText}>Verifying host over LAN...</Text>
-              </View>
-            ) : null}
-          </View>
-          <View style={styles.scanActionRow}>
-            <Button
-              label="Scan"
-              variant="primary"
-              fullWidth
-              loading={busy}
-              disabled={!scanVisual.canScan}
-              onPress={handleManualScanPress}
-            />
-          </View>
-        </>
+            </View>
+          ) : null}
+          {busy ? (
+            <View style={[StyleSheet.absoluteFill, styles.busyOverlay]}>
+              <ActivityIndicator size="large" color={COLORS.info} />
+              <Text style={styles.busyText}>Verifying host over LAN...</Text>
+            </View>
+          ) : null}
+        </View>
       )}
+
+      <View style={[styles.topOverlay, { top: safeArea.paddingTop + 8 }]} pointerEvents="box-none">
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Home"
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.circleIconButton,
+              pressed ? styles.circleIconButtonPressed : undefined,
+            ]}
+          >
+            <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
+          </Pressable>
+        ) : (
+          <View style={styles.circleIconSpacer} />
+        )}
+        {onOpenSettings ? (
+          <Pressable
+            onPress={onOpenSettings}
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.circleIconButton,
+              pressed ? styles.circleIconButtonPressed : undefined,
+            ]}
+          >
+            <Ionicons name="settings-outline" size={22} color={COLORS.textPrimary} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {error ? (
+        <View style={[COMMON_UI.errorBanner, styles.errorOverlay, { top: safeArea.paddingTop + 60 }]}>
+          <Text style={COMMON_UI.errorText}>{error}</Text>
+        </View>
+      ) : null}
+
+      {permission?.granted ? (
+        <View style={[styles.bottomOverlay, { bottom: 24 + bottomInset }]} pointerEvents="box-none">
+          <Pressable
+            onPress={handleManualScanPress}
+            disabled={!scanVisual.canScan}
+            accessibilityRole="button"
+            accessibilityLabel="Scan QR code"
+            accessibilityState={{ disabled: !scanVisual.canScan, busy }}
+            style={({ pressed }) => [
+              styles.scanIconButton,
+              {
+                borderColor: scanVisual.canScan ? COLORS.qrAligned : COLORS.overlayBorder,
+              },
+              !scanVisual.canScan ? styles.scanIconButtonDisabled : undefined,
+              pressed && scanVisual.canScan ? styles.scanIconButtonPressed : undefined,
+            ]}
+          >
+            {busy ? (
+              <ActivityIndicator size="small" color={COLORS.textPrimary} />
+            ) : (
+              <Ionicons
+                name="scan-outline"
+                size={28}
+                color={scanVisual.canScan ? COLORS.qrAligned : COLORS.textPrimary}
+              />
+            )}
+          </Pressable>
+        </View>
+      ) : null}
 
       <PairConfirmModal
         pending={pendingPair}
@@ -243,49 +283,40 @@ export function ScanningScreen({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 20,
-  },
-  headerRow: {
+  topOverlay: {
+    position: "absolute",
+    left: 16,
+    right: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 6,
-    gap: 12,
   },
-  settingsButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  circleIconButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: COLORS.overlayPill,
+    borderColor: COLORS.overlayBorder,
+    borderWidth: 1,
   },
-  settingsButtonPressed: {
+  circleIconButtonPressed: {
     opacity: 0.72,
   },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 24,
-    fontWeight: "700",
+  circleIconSpacer: {
+    width: 42,
+    height: 42,
   },
-  subtitle: {
-    color: COLORS.textMuted,
-    fontSize: 14,
-    marginBottom: 16,
-  },
-  errorBox: {
+  errorOverlay: {
+    position: "absolute",
+    left: 16,
+    right: 16,
     padding: 12,
-    marginBottom: 14,
   },
   cameraWrapper: {
     flex: 1,
-    borderRadius: 12,
-    overflow: "hidden",
-    backgroundColor: COLORS.surfaceCard,
-    marginBottom: 12,
-  },
-  camera: {
-    flex: 1,
+    backgroundColor: COLORS.bgDeep,
   },
   scrim: {
     position: "absolute",
@@ -328,8 +359,26 @@ const styles = StyleSheet.create({
     borderRightWidth: 4,
     borderBottomRightRadius: 12,
   },
-  scanActionRow: {
-    marginBottom: 4,
+  bottomOverlay: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
+  scanIconButton: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.overlayPill,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scanIconButtonDisabled: {
+    opacity: 0.45,
+  },
+  scanIconButtonPressed: {
+    opacity: 0.78,
   },
   busyOverlay: {
     backgroundColor: COLORS.overlayCard,
@@ -345,6 +394,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 24,
     gap: 16,
   },
   permissionText: {

@@ -4,6 +4,7 @@ import { StatusBar } from "expo-status-bar";
 import { COLORS, COMMON_UI } from "./src/theme";
 import { useAppBoot } from "./src/hooks/useAppBoot";
 import { ChatScreen } from "./src/screens/ChatScreen";
+import { Home } from "./src/screens/Home";
 import { ScanningScreen } from "./src/screens/ScanningScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
 
@@ -23,6 +24,7 @@ export default function App() {
     handleTestApiKey,
   } = useAppBoot();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   if (booting) {
     return (
@@ -37,12 +39,24 @@ export default function App() {
   if (!paired) {
     return (
       <>
-        <ScanningScreen
-          initialError={bootError}
-          retentionHours={settings.conversationRetentionHours}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onPaired={handlePaired}
-        />
+        {scannerOpen ? (
+          <ScanningScreen
+            initialError={bootError}
+            retentionHours={settings.conversationRetentionHours}
+            onBack={() => setScannerOpen(false)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onPaired={(qr, host, options) => {
+              setScannerOpen(false);
+              handlePaired(qr, host, options);
+            }}
+          />
+        ) : (
+          <Home
+            error={bootError}
+            onStartScan={() => setScannerOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
         <SettingsScreen
           visible={settingsOpen}
           settings={settings}
@@ -64,7 +78,10 @@ export default function App() {
       settings={settings}
       settingsLoadError={settingsLoadError}
       autoStartListening={autoStartListening}
-      onUnpair={() => void handleUnpair()}
+      onUnpair={() => {
+        setScannerOpen(false);
+        void handleUnpair();
+      }}
       onSaveSettings={handleSaveSettings}
       onTestApiKey={handleTestApiKey}
       onClearApiKey={handleClearApiKey}
