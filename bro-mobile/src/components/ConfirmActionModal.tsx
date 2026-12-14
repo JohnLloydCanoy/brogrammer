@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, StyleSheet, Text, View } from "react-native";
+import { Button, COLORS, RADII } from "./ui";
 import { computeRemainingSeconds } from "../services/reviewHelpers";
 import type { ConfirmRequestMessage } from "../types/protocol";
 
@@ -48,19 +49,19 @@ export function ConfirmActionModal({ request, onRespond }: ConfirmActionModalPro
           <Text style={styles.reason}>{request.reason}</Text>
 
           <View style={styles.actions}>
-            <Pressable
-              style={styles.denyBtn}
+            <Button
+              label="Deny"
+              variant="secondary"
+              flex
               onPress={() => onRespond(request.action_id, false)}
-            >
-              <Text style={styles.btnText}>Deny</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.approveBtn, expired ? styles.disabled : undefined]}
+            />
+            <Button
+              label="Approve"
+              variant="danger"
+              flex
               disabled={expired}
               onPress={() => onRespond(request.action_id, true)}
-            >
-              <Text style={styles.btnText}>Approve</Text>
-            </Pressable>
+            />
           </View>
         </View>
       </View>
@@ -71,17 +72,17 @@ export function ConfirmActionModal({ request, onRespond }: ConfirmActionModalPro
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.78)",
+    backgroundColor: COLORS.backdrop,
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
   },
   dialog: {
     width: "100%",
-    backgroundColor: "#111827",
-    borderColor: "#D97706",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.warning,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: RADII.md,
     padding: 18,
     gap: 14,
   },
@@ -91,48 +92,26 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   title: {
-    color: "#FDE68A",
+    color: COLORS.warningSoft,
     fontSize: 16,
     fontWeight: "700",
   },
   timer: {
-    color: "#FBBF24",
+    color: COLORS.warning,
     fontSize: 15,
     fontWeight: "700",
     fontFamily: "monospace",
   },
   timerExpired: {
-    color: "#FB7185",
+    color: COLORS.dangerSoft,
   },
   reason: {
-    color: "#E2E8F0",
+    color: COLORS.textPrimary,
     fontSize: 14,
     lineHeight: 20,
   },
   actions: {
     flexDirection: "row",
     gap: 10,
-  },
-  denyBtn: {
-    flex: 1,
-    backgroundColor: "#334155",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  approveBtn: {
-    flex: 1,
-    backgroundColor: "#DC2626",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  disabled: {
-    opacity: 0.4,
-  },
-  btnText: {
-    color: "#F8FAFC",
-    fontSize: 14,
-    fontWeight: "700",
   },
 });

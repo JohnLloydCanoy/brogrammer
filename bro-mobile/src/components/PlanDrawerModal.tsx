@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { Button, COLORS, RADII } from "./ui";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
   getKeyboardAvoidingConfig,
@@ -146,7 +147,7 @@ export function PlanDrawerModal({
       >
         <View style={[styles.header, { paddingTop: safeArea.paddingTop }]}>
           <View style={styles.headerLeft}>
-            <Ionicons name="document-text-outline" size={20} color="#38BDF8" />
+            <Ionicons name="document-text-outline" size={20} color={COLORS.accent} />
             <Text style={styles.headerTitle}>Plans</Text>
             {badgeCount > 0 ? (
               <View style={styles.countPill}>
@@ -185,33 +186,31 @@ export function PlanDrawerModal({
                 </Text>
               </Pressable>
             ) : null}
-            <Pressable
-              style={styles.closeBtn}
-              accessibilityRole="button"
+            <Button
+              label="Close"
+              variant="ghost"
+              size="sm"
               accessibilityLabel="Close plans drawer"
               onPress={onClose}
-            >
-              <Text style={styles.closeBtnText}>Close</Text>
-            </Pressable>
+            />
           </View>
         </View>
 
         {!selectedPlan ? (
           <View style={styles.emptyWrap}>
             <View style={styles.emptyCard}>
-              <Ionicons name="document-text-outline" size={44} color="#64748B" />
+              <Ionicons name="document-text-outline" size={44} color={COLORS.textMuted} />
               <Text style={styles.emptyTitle}>No plans in this conversation yet</Text>
               <Text style={styles.emptyHint}>
                 Plans generated during this chat appear here and are cleared when the session ends.
               </Text>
-              <Pressable
-                style={styles.startPlanBtn}
-                accessibilityRole="button"
+              <Button
+                label="Start a /plan"
+                variant="primary"
                 accessibilityLabel="Start a plan"
                 onPress={onStartPlan}
-              >
-                <Text style={styles.startPlanBtnText}>Start a /plan</Text>
-              </Pressable>
+                style={styles.startPlanSpacing}
+              />
             </View>
           </View>
         ) : (
@@ -297,74 +296,59 @@ export function PlanDrawerModal({
                     setCommentDraft(text);
                   }}
                   placeholder="Describe what to change in this plan..."
-                  placeholderTextColor="#64748B"
+                  placeholderTextColor={COLORS.textMuted}
                 />
                 <View style={styles.commentActions}>
-                  <Pressable
-                    style={styles.commentCancelBtn}
+                  <Button
+                    label="Cancel"
+                    variant="secondary"
+                    size="sm"
                     onPress={() => {
                       setCommentOpen(false);
                       setCommentDraft("");
                       setActionError(null);
                     }}
-                  >
-                    <Text style={styles.closeBtnText}>Cancel</Text>
-                  </Pressable>
-                  <Pressable
-                    style={[
-                      styles.commentSendBtn,
-                      taskRunning || !commentDraft.trim() ? styles.disabledBtn : undefined,
-                    ]}
-                    accessibilityRole="button"
+                  />
+                  <Button
+                    label="Send Revision"
+                    variant="primary"
+                    size="sm"
                     accessibilityLabel="Send plan revision"
                     disabled={taskRunning || !commentDraft.trim()}
                     onPress={handleSubmitRevision}
-                  >
-                    <Text style={styles.actionBtnText}>Send Revision</Text>
-                  </Pressable>
+                  />
                 </View>
               </View>
             ) : null}
 
             <View style={[styles.footerActions, { paddingBottom: bottomInset + 10 }]}>
-              <Pressable
-                style={[
-                  styles.approveBtn,
-                  taskRunning || selectedPlan.status === "approved"
-                    ? styles.disabledBtn
-                    : undefined,
-                ]}
-                accessibilityRole="button"
+              <Button
+                label="Approve"
+                variant="primary"
+                flex
                 accessibilityLabel="Approve plan"
                 disabled={taskRunning || selectedPlan.status === "approved"}
                 onPress={handleApprove}
-              >
-                <Text style={styles.actionBtnText}>Approve</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.changeBtn, taskRunning ? styles.disabledBtn : undefined]}
-                accessibilityRole="button"
+              />
+              <Button
+                label="Change"
+                variant="secondary"
+                flex
                 accessibilityLabel="Request changes to plan"
                 disabled={taskRunning}
                 onPress={() => {
                   setActionError(null);
                   setCommentOpen((cur) => !cur);
                 }}
-              >
-                <Text style={styles.actionBtnText}>Change</Text>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.disregardBtn,
-                  selectedPlan.status === "disregarded" ? styles.disabledBtn : undefined,
-                ]}
-                accessibilityRole="button"
+              />
+              <Button
+                label="Disregard"
+                variant="danger"
+                flex
                 accessibilityLabel="Disregard plan"
                 disabled={selectedPlan.status === "disregarded"}
                 onPress={handleDisregard}
-              >
-                <Text style={styles.disregardBtnText}>Disregard</Text>
-              </Pressable>
+              />
             </View>
           </>
         )}
@@ -376,11 +360,11 @@ export function PlanDrawerModal({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#0B0F17",
+    backgroundColor: COLORS.bg,
   },
   header: {
-    backgroundColor: "#111827",
-    borderBottomColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderBottomColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
     paddingHorizontal: 16,
     paddingBottom: 12,
@@ -395,20 +379,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerTitle: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 17,
     fontWeight: "700",
   },
   countPill: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
   countPillText: {
-    color: "#7DD3FC",
+    color: COLORS.accent,
     fontSize: 11,
     fontWeight: "700",
   },
@@ -420,36 +404,23 @@ const styles = StyleSheet.create({
   viewCapsule: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0B0F17",
-    borderColor: "#334155",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     padding: 2,
   },
   capsuleSegment: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: "600",
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
   },
   capsuleSegmentActive: {
-    backgroundColor: "#1D4ED8",
-    color: "#F8FAFC",
-  },
-  closeBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  closeBtnText: {
-    color: "#E2E8F0",
-    fontSize: 12,
-    fontWeight: "600",
+    backgroundColor: COLORS.accent,
+    color: COLORS.textOnAccent,
   },
   emptyWrap: {
     flex: 1,
@@ -460,8 +431,8 @@ const styles = StyleSheet.create({
   emptyCard: {
     width: "100%",
     maxWidth: 360,
-    backgroundColor: "#111827",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderRadius: 14,
     padding: 24,
@@ -469,32 +440,25 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   emptyTitle: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 16,
     fontWeight: "700",
     textAlign: "center",
   },
   emptyHint: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 13,
     lineHeight: 19,
     textAlign: "center",
   },
-  startPlanBtn: {
+  startPlanSpacing: {
     marginTop: 6,
-    backgroundColor: "#0284C7",
-    borderRadius: 999,
-    paddingVertical: 11,
+    borderRadius: RADII.pill,
     paddingHorizontal: 22,
   },
-  startPlanBtnText: {
-    color: "#F8FAFC",
-    fontSize: 14,
-    fontWeight: "700",
-  },
   revisionRowWrap: {
-    backgroundColor: "#0F172A",
-    borderBottomColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderBottomColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
   },
   revisionRow: {
@@ -503,28 +467,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   revisionTab: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     paddingHorizontal: 12,
     paddingVertical: 5,
   },
   revisionTabActive: {
-    backgroundColor: "#1E3A8A",
-    borderColor: "#38BDF8",
+    backgroundColor: COLORS.surfaceAlt,
+    borderColor: COLORS.accent,
   },
   revisionTabText: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 12,
     fontWeight: "600",
   },
   revisionTabTextActive: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
   },
   metaBar: {
-    backgroundColor: "#0F172A",
-    borderBottomColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderBottomColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -535,13 +499,13 @@ const styles = StyleSheet.create({
   },
   planTitle: {
     flex: 1,
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "700",
   },
   statusBadge: {
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     paddingHorizontal: 10,
     paddingVertical: 3,
   },
@@ -557,14 +521,14 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   rawBox: {
-    backgroundColor: "#0F172A",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderRadius: 10,
     padding: 12,
   },
   rawText: {
-    color: "#E2E8F0",
+    color: COLORS.textPrimary,
     fontFamily: "monospace",
     fontSize: 12,
     lineHeight: 18,
@@ -575,17 +539,17 @@ const styles = StyleSheet.create({
     backgroundColor: "#3F1D2B",
     borderColor: "#F43F5E",
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: RADII.sm,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
   errorText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerSoft,
     fontSize: 12,
   },
   commentPanel: {
-    backgroundColor: "#111827",
-    borderTopColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderTopColor: COLORS.surfaceAlt,
     borderTopWidth: 1,
     paddingHorizontal: 14,
     paddingTop: 10,
@@ -593,11 +557,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   commentInput: {
-    backgroundColor: "#0B0F17",
-    borderColor: "#334155",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 8,
-    color: "#F8FAFC",
+    borderRadius: RADII.sm,
+    color: COLORS.textPrimary,
     fontSize: 13,
     minHeight: 56,
     maxHeight: 120,
@@ -610,64 +574,14 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     gap: 8,
   },
-  commentCancelBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-  },
-  commentSendBtn: {
-    backgroundColor: "#0284C7",
-    borderRadius: 6,
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-  },
   footerActions: {
-    backgroundColor: "#111827",
-    borderTopColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderTopColor: COLORS.surfaceAlt,
     borderTopWidth: 1,
     paddingHorizontal: 14,
     paddingTop: 10,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-  },
-  approveBtn: {
-    flex: 1,
-    backgroundColor: "#059669",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  changeBtn: {
-    flex: 1,
-    backgroundColor: "#0284C7",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  disregardBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    alignItems: "center",
-  },
-  actionBtnText: {
-    color: "#F8FAFC",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  disregardBtnText: {
-    color: "#CBD5E1",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  disabledBtn: {
-    opacity: 0.45,
   },
 });

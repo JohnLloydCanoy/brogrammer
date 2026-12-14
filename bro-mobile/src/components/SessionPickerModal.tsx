@@ -1,4 +1,5 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Button, COLORS, RADII } from "./ui";
 import { formatSessionLabel, sortSessionsNewestFirst } from "../services/sessions";
 import type { SessionRecord } from "../types/protocol";
 
@@ -28,12 +29,8 @@ export function SessionPickerModal({
           <View style={styles.header}>
             <Text style={styles.title}>Agent Chats</Text>
             <View style={styles.headerActions}>
-              <Pressable onPress={onRefresh} style={styles.linkBtn}>
-                <Text style={styles.linkText}>Refresh</Text>
-              </Pressable>
-              <Pressable onPress={onClose} style={styles.linkBtn}>
-                <Text style={styles.closeText}>Close</Text>
-              </Pressable>
+              <Button label="Refresh" variant="ghost" size="sm" onPress={onRefresh} />
+              <Button label="Close" variant="ghost" size="sm" onPress={onClose} />
             </View>
           </View>
 
@@ -86,13 +83,13 @@ export function SessionPickerModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.7)",
+    backgroundColor: COLORS.backdrop,
     justifyContent: "flex-end",
   },
   sheet: {
-    backgroundColor: "#111827",
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: RADII.lg,
+    borderTopRightRadius: RADII.lg,
     maxHeight: "75%",
     padding: 16,
     gap: 10,
@@ -103,26 +100,13 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   title: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 18,
     fontWeight: "700",
   },
   headerActions: {
     flexDirection: "row",
-    gap: 14,
-  },
-  linkBtn: {
-    paddingVertical: 4,
-  },
-  linkText: {
-    color: "#38BDF8",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  closeText: {
-    color: "#94A3B8",
-    fontSize: 13,
-    fontWeight: "600",
+    gap: 8,
   },
   list: {
     maxHeight: 340,
@@ -132,32 +116,32 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   item: {
-    backgroundColor: "#0B0F17",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderRadius: 10,
     padding: 12,
     gap: 4,
   },
   itemActive: {
-    borderColor: "#38BDF8",
+    borderColor: COLORS.accent,
   },
   newChatTitle: {
-    color: "#38BDF8",
+    color: COLORS.accent,
     fontSize: 14,
     fontWeight: "700",
   },
   itemTitle: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: "600",
   },
   meta: {
-    color: "#64748B",
+    color: COLORS.textMuted,
     fontSize: 11,
   },
   emptyText: {
-    color: "#64748B",
+    color: COLORS.textMuted,
     fontSize: 13,
     textAlign: "center",
     paddingVertical: 20,

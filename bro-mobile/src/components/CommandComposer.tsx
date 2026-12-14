@@ -1,10 +1,13 @@
 import { useMemo, useState, type ComponentRef, type RefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { COLORS, RADII } from "./ui";
 import {
   getMicButtonPresentation,
-  shouldShowBottomMicBar,
+  getPlansButtonAccessibilityLabel,
+  shouldShowCharCounter,
   shouldShowDraftActions,
+  shouldShowVoiceStatusRow,
   trySubmitComposerDraft,
 } from "../services/composerHelpers";
 import {
@@ -29,7 +32,6 @@ interface CommandComposerProps {
   voiceStatus?: RecorderStatus;
   voiceError?: string | null;
   voiceNotice?: string | null;
-  keyboardVisible?: boolean;
   planCount?: number;
   onOpenPlans?: () => void;
   onOpenFileTree?: () => void;
@@ -52,7 +54,6 @@ export function CommandComposer({
   voiceStatus = "idle",
   voiceError = null,
   voiceNotice = null,
-  keyboardVisible = false,
   planCount = 0,
   onOpenPlans,
   onOpenFileTree,
@@ -72,7 +73,8 @@ export function CommandComposer({
 
   const activeError = validationError ?? voiceError;
   const showDraftActions = shouldShowDraftActions(draft, taskRunning);
-  const showBottomMicBar = shouldShowBottomMicBar(keyboardVisible);
+  const showVoiceStatus = shouldShowVoiceStatusRow(voiceStatus, voiceFlowState, speaking);
+  const showCharCounter = shouldShowCharCounter(draft.length, maxChars);
   const micView = getMicButtonPresentation({
     micPill,
     voiceStatus,
@@ -95,7 +97,7 @@ export function CommandComposer({
   }
 
   return (
-    <View style={[styles.wrapper, bottomInset > 0 ? { paddingBottom: 12 + bottomInset } : undefined]}>
+    <View style={[styles.wrapper, bottomInset > 0 ? { paddingBottom: 10 + bottomInset } : undefined]}>
       {activeError ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{activeError}</Text>
@@ -125,18 +127,46 @@ export function CommandComposer({
         </ScrollView>
       ) : null}
 
-      <View style={styles.inputBox}>
+      {showVoiceStatus || showCharCounter ? (
+        <View style={styles.statusRow}>
+          {showVoiceStatus ? (
+            <View style={styles.voiceStatusGroup}>
+              <View style={[styles.voiceStatusDot, { backgroundColor: micView.accentColor }]} />
+              <Text style={[styles.voiceStatusText, { color: micView.accentColor }]} numberOfLines={1}>
+                {micView.label}
+              </Text>
+            </View>
+          ) : (
+            <View />
+          )}
+          {showCharCounter ? (
+            <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
+              {draft.length} / {maxChars}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.pillBar}>
+        {mode === "agent" && onOpenPlans ? (
+          <Pressable
+            style={styles.plusPlansBtn}
+            accessibilityRole="button"
+            accessibilityLabel={getPlansButtonAccessibilityLabel(planCount)}
+            onPress={onOpenPlans}
+          >
+            <Ionicons name="add" size={24} color={COLORS.textPrimary} />
+            {planCount > 0 ? <View style={styles.plansDot} /> : null}
+          </Pressable>
+        ) : null}
+
         <TextInput
           ref={inputRef}
           style={styles.input}
           multiline
           maxLength={maxChars}
-          placeholder={
-            mode === "shell"
-              ? "Speak or type a shell command (e.g. git status)..."
-              : "Speak or type an agent request..."
-          }
-          placeholderTextColor="#64748B"
+          placeholder={mode === "shell" ? "Run shell command..." : "Ask Brogrammer..."}
+          placeholderTextColor={COLORS.textMuted}
           autoCapitalize="none"
           autoCorrect={mode === "agent"}
           value={draft}
@@ -145,346 +175,222 @@ export function CommandComposer({
             onDraftChange(value);
           }}
         />
-        <View style={styles.inputFooter}>
-          <View style={styles.inputFooterLeft}>
-            {onOpenFileTree ? (
+
+        <View style={styles.rightControls}>
+          {!showDraftActions && onOpenFileTree ? (
+            <Pressable
+              style={styles.iconActionBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Browse project files"
+              onPress={onOpenFileTree}
+            >
+              <Ionicons name="folder-open-outline" size={18} color={COLORS.textMuted} />
+            </Pressable>
+          ) : null}
+
+          {showDraftActions ? (
+            <>
               <Pressable
-                style={styles.fileTreeBtn}
+                style={styles.iconActionBtn}
                 accessibilityRole="button"
-                accessibilityLabel="Browse project files"
-                onPress={onOpenFileTree}
+                accessibilityLabel="Clear draft"
+                onPress={handleClearDraft}
               >
-                <Ionicons name="folder-open-outline" size={14} color="#7DD3FC" />
-                <Text style={styles.fileTreeBtnText}>@</Text>
+                <Ionicons name="close" size={18} color={COLORS.textSecondary} />
               </Pressable>
-            ) : null}
-            <Text style={[styles.counter, isOverLimit ? styles.counterOverLimit : undefined]}>
-              {draft.length} / {maxChars}
-            </Text>
-          </View>
-          <View style={styles.inputFooterActions}>
-            {showDraftActions ? (
-              <>
-                <Pressable
-                  style={styles.clearDraftBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear draft"
-                  onPress={handleClearDraft}
-                >
-                  <Ionicons name="close" size={16} color="#CBD5E1" />
-                </Pressable>
-                <Pressable
-                  style={styles.inlineSendBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Send prompt"
-                  onPress={handleSend}
-                >
-                  <Text style={styles.inlineSendText}>Send</Text>
-                </Pressable>
-              </>
-            ) : taskRunning && !showBottomMicBar ? (
               <Pressable
-                style={styles.inlineCancelBtn}
+                style={styles.sendCircleBtn}
                 accessibilityRole="button"
-                accessibilityLabel="Cancel running task"
-                onPress={onCancelTask}
+                accessibilityLabel="Send prompt"
+                onPress={handleSend}
               >
-                <Text style={styles.inlineSendText}>Cancel</Text>
+                <Ionicons name="arrow-up" size={18} color={COLORS.textOnAccent} />
               </Pressable>
-            ) : null}
-          </View>
+            </>
+          ) : null}
+
+          {taskRunning ? (
+            <Pressable
+              style={styles.cancelCircleBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel running task"
+              onPress={onCancelTask}
+            >
+              <Ionicons name="stop" size={16} color={COLORS.textPrimary} />
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            style={[
+              styles.micCircleBtn,
+              { backgroundColor: micView.bgColor, borderColor: micView.ringColor },
+              micView.disabled ? styles.disabledBtn : undefined,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={micView.accessibilityLabel}
+            onPress={onToggleMic}
+            disabled={micView.disabled}
+          >
+            <Ionicons name={micView.iconName} size={20} color={micView.accentColor} />
+          </Pressable>
         </View>
       </View>
-
-      {showBottomMicBar ? (
-        <View style={styles.bottomBar}>
-          <View style={styles.sideSlotLeft}>
-            {mode === "agent" && onOpenPlans ? (
-              <View style={styles.sideActionWrap}>
-                <Pressable
-                  style={[
-                    styles.circularPlansBtn,
-                    planCount > 0 ? styles.circularPlansBtnActive : undefined,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    planCount > 0
-                      ? `Open conversation plans (${planCount})`
-                      : "Open conversation plans"
-                  }
-                  onPress={onOpenPlans}
-                >
-                  <Ionicons
-                    name="document-text-outline"
-                    size={21}
-                    color={planCount > 0 ? "#38BDF8" : "#CBD5E1"}
-                  />
-                  {planCount > 0 ? (
-                    <View style={styles.plansBadge}>
-                      <Text style={styles.plansBadgeText}>
-                        {planCount > 9 ? "9+" : String(planCount)}
-                      </Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-                <Text style={styles.sideSlotLabel}>Plans</Text>
-              </View>
-            ) : null}
-          </View>
-          <View style={styles.centerMicSlot}>
-            <Pressable
-              style={[
-                styles.circularMicBtn,
-                { backgroundColor: micView.bgColor, borderColor: micView.ringColor },
-                micView.disabled ? styles.disabledBtn : undefined,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={micView.accessibilityLabel}
-              onPress={onToggleMic}
-              disabled={micView.disabled}
-            >
-              <Ionicons name={micView.iconName} size={26} color={micView.accentColor} />
-            </Pressable>
-            <Text style={[styles.micStatusLabel, { color: micView.accentColor }]} numberOfLines={1}>
-              {micView.label}
-            </Text>
-          </View>
-          <View style={styles.sideSlotRight}>
-            {taskRunning ? (
-              <Pressable
-                style={styles.cancelTaskBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel running task"
-                onPress={onCancelTask}
-              >
-                <Text style={styles.btnText}>Cancel</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrapper: {
-    backgroundColor: "#111827",
-    borderTopColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderTopColor: COLORS.surfaceAlt,
     borderTopWidth: 1,
-    padding: 12,
-    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: 10,
+    gap: 6,
   },
   errorBanner: {
     backgroundColor: "#3F1D2B",
     borderColor: "#F43F5E",
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: RADII.sm,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   errorText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerSoft,
     fontSize: 12,
   },
   noticeBanner: {
-    backgroundColor: "#0F172A",
-    borderColor: "#38BDF8",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.accent,
     borderWidth: 1,
-    borderRadius: 6,
+    borderRadius: RADII.sm,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   noticeText: {
-    color: "#BAE6FD",
+    color: COLORS.textPrimary,
     fontSize: 12,
   },
   chipRow: {
     gap: 6,
   },
   chip: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: RADII.pill,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
   chipText: {
-    color: "#7DD3FC",
+    color: COLORS.accent,
     fontSize: 12,
   },
-  inputBox: {
-    backgroundColor: "#0B0F17",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingTop: 8,
-    paddingBottom: 4,
-  },
-  input: {
-    color: "#F8FAFC",
-    fontSize: 14,
-    minHeight: 44,
-    maxHeight: 110,
-    textAlignVertical: "top",
-  },
-  inputFooter: {
+  statusRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10,
-    marginTop: 4,
+    paddingHorizontal: 6,
   },
-  inputFooterLeft: {
+  voiceStatusGroup: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
+    flexShrink: 1,
   },
-  fileTreeBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+  voiceStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
-  fileTreeBtnText: {
-    color: "#7DD3FC",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  inputFooterActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  clearDraftBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  inlineSendBtn: {
-    backgroundColor: "#0284C7",
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  inlineCancelBtn: {
-    backgroundColor: "#B91C1C",
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  inlineSendText: {
-    color: "#F8FAFC",
+  voiceStatusText: {
     fontSize: 12,
     fontWeight: "600",
   },
   counter: {
-    color: "#64748B",
+    color: COLORS.textMuted,
     fontSize: 11,
   },
   counterOverLimit: {
-    color: "#FB7185",
+    color: COLORS.dangerSoft,
     fontWeight: "600",
   },
-  bottomBar: {
+  pillBar: {
     flexDirection: "row",
     alignItems: "center",
-    paddingTop: 2,
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderRadius: 28,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    gap: 6,
   },
-  sideSlotLeft: {
-    flex: 1,
-    alignItems: "flex-start",
-    justifyContent: "center",
-  },
-  sideActionWrap: {
-    alignItems: "center",
-    gap: 4,
-  },
-  circularPlansBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1.5,
+  plusPlansBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
   },
-  circularPlansBtnActive: {
-    borderColor: "#38BDF8",
-  },
-  plansBadge: {
+  plansDot: {
     position: "absolute",
-    top: -4,
-    right: -4,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: "#0284C7",
-    borderColor: "#111827",
-    borderWidth: 1.5,
-    paddingHorizontal: 4,
-    alignItems: "center",
-    justifyContent: "center",
+    top: 6,
+    right: 6,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.accent,
   },
-  plansBadgeText: {
-    color: "#F8FAFC",
-    fontSize: 10,
-    fontWeight: "700",
-  },
-  sideSlotLabel: {
-    color: "#94A3B8",
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  centerMicSlot: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-  },
-  sideSlotRight: {
+  input: {
     flex: 1,
-    alignItems: "flex-end",
-    justifyContent: "center",
+    color: COLORS.textPrimary,
+    fontSize: 15,
+    minHeight: 38,
+    maxHeight: 110,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
+    textAlignVertical: "center",
   },
-  circularMicBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 2.5,
+  rightControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  iconActionBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
-  micStatusLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    letterSpacing: 0.2,
-  },
-  cancelTaskBtn: {
-    backgroundColor: "#B91C1C",
-    borderRadius: 999,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+  sendCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.accent,
     alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.danger,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  micCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
   },
   disabledBtn: {
     opacity: 0.45,
-  },
-  btnText: {
-    color: "#F8FAFC",
-    fontSize: 14,
-    fontWeight: "600",
   },
 });

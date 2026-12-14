@@ -39,9 +39,23 @@ export function shouldShowDraftActions(draft: string, taskRunning: boolean): boo
   return draft.trim().length > 0 && !taskRunning;
 }
 
-/** Hide the bottom circular mic row while the soft keyboard is open. */
-export function shouldShowBottomMicBar(keyboardVisible: boolean): boolean {
-  return !keyboardVisible;
+/** Show the character counter once a draft reaches 80% of the mode limit. */
+export function shouldShowCharCounter(draftLength: number, maxChars: number): boolean {
+  return maxChars > 0 && draftLength >= Math.floor(maxChars * 0.8);
+}
+
+/** Show the live voice status indicator row whenever mic or flow state is active. */
+export function shouldShowVoiceStatusRow(
+  voiceStatus: RecorderStatus,
+  flowState: VoiceFlowState,
+  speaking: boolean,
+): boolean {
+  return speaking || flowState !== "normal" || voiceStatus !== "idle";
+}
+
+/** Build the accessibility label for the icon-only "+" conversation plans trigger. */
+export function getPlansButtonAccessibilityLabel(planCount: number): string {
+  return planCount > 0 ? `Open conversation plans (${planCount})` : "Open conversation plans";
 }
 
 function resolveMicIconName(

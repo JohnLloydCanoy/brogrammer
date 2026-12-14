@@ -1,4 +1,5 @@
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, StyleSheet, Text, View } from "react-native";
+import { Button, COLORS, RADII } from "./ui";
 import type { PendingPairingTarget } from "../services/pairingFlow";
 
 interface PairConfirmModalProps {
@@ -41,20 +42,21 @@ export function PairConfirmModal({
             Confirm pairing to connect over local Wi-Fi and open the workspace.
           </Text>
           <View style={styles.actions}>
-            <Pressable
-              style={[styles.cancelBtn, saving ? styles.disabledBtn : undefined]}
+            <Button
+              label="Cancel"
+              variant="secondary"
+              flex
+              disabled={saving}
               onPress={onCancel}
+            />
+            <Button
+              label={saving ? "Pairing..." : "Pair"}
+              variant="primary"
+              flex
+              loading={saving}
               disabled={saving}
-            >
-              <Text style={styles.btnText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.confirmBtn, saving ? styles.disabledBtn : undefined]}
               onPress={onConfirm}
-              disabled={saving}
-            >
-              <Text style={styles.btnText}>{saving ? "Pairing..." : "Pair"}</Text>
-            </Pressable>
+            />
           </View>
         </View>
       </View>
@@ -65,43 +67,43 @@ export function PairConfirmModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.78)",
+    backgroundColor: COLORS.backdrop,
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
   },
   dialog: {
     width: "100%",
-    backgroundColor: "#111827",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: RADII.md,
     padding: 18,
     gap: 12,
   },
   title: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 17,
     fontWeight: "700",
   },
   details: {
-    backgroundColor: "#0B0F17",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: RADII.sm,
     padding: 12,
     gap: 6,
   },
   detailRow: {
-    color: "#E2E8F0",
+    color: COLORS.textPrimary,
     fontSize: 14,
   },
   detailLabel: {
-    color: "#38BDF8",
+    color: COLORS.accent,
     fontWeight: "600",
   },
   body: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 13,
     lineHeight: 19,
   },
@@ -109,27 +111,5 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 10,
     marginTop: 2,
-  },
-  cancelBtn: {
-    flex: 1,
-    backgroundColor: "#334155",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  confirmBtn: {
-    flex: 1,
-    backgroundColor: "#0284C7",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  btnText: {
-    color: "#F8FAFC",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  disabledBtn: {
-    opacity: 0.5,
   },
 });

@@ -1,16 +1,15 @@
-import { PermissionsAndroid, Platform } from "react-native";
-import AudioRecord, {
-  type AudioPcmStreamModule,
-  type AudioPcmSubscription,
+import { NativeModules, PermissionsAndroid, Platform, TurboModuleRegistry } from "react-native";
+import type {
+  AudioPcmInitOptions,
+  AudioPcmStreamModule,
+  AudioPcmSubscription,
 } from "@fugood/react-native-audio-pcm-stream";
 import { Asset } from "expo-asset";
-import {
-  initWhisper,
-  initWhisperVad,
-  type VadOptions,
-  type VadSegment,
-  type WhisperContext,
-  type WhisperVadContext,
+import type {
+  VadOptions,
+  VadSegment,
+  WhisperContext,
+  WhisperVadContext,
 } from "whisper.rn";
 import whisperModelAsset from "../../assets/models/ggml-tiny.en-q5_1.bin";
 import sileroVadModelAsset from "../../assets/models/ggml-silero-v6.2.0.bin";
@@ -28,6 +27,31 @@ export const STT_SAMPLE_RATE = PCM_SAMPLE_RATE;
 export const STT_CHANNELS = 1;
 export const STT_BITS_PER_SAMPLE = 16;
 export const MAX_RECORDING_MS = MAX_UTTERANCE_MS;
+export const OFFLINE_STT_UNAVAILABLE_MESSAGE =
+  "Offline voice is unavailable in Expo Go. Use a Development Build APK for voice, or type commands below.";
+
+export interface NativeSttRuntime {
+  nativeModules?: Record<string, unknown>;
+  turboModuleRegistry?: { get?: (name: string) => unknown };
+}
+
+interface AudioPcmRequiredModule {
+  default?: AudioPcmStreamModule;
+}
+
+interface WhisperRequiredModule {
+  initWhisper: (options: { filePath: string | number }) => Promise<WhisperContext>;
+  initWhisperVad: (options: { filePath: string | number }) => Promise<WhisperVadContext>;
+}
+
+/** Return true when both RNWhisper and RNLiveAudioStream native modules are linked. */
+export function isNativeSttAvailable(runtime?: NativeSttRuntime): boolean {
+  const mods = runtime?.nativeModules ?? (NativeModules as Record<string, unknown> | undefined);
+  const turbo = runtime?.turboModuleRegistry ?? TurboModuleRegistry;
+  const hasAudio = Boolean(mods?.RNLiveAudioStream);
+  const hasWhisper = Boolean(turbo?.get?.("RNWhisper") ?? mods?.RNWhisper);
+  return hasAudio && hasWhisper;
+}
 
 export interface SttTranscriptionResult {
   text: string;
@@ -122,12 +146,39 @@ function defaultResolveVadModelPath(): Promise<string> {
   return resolveBundledAssetPath(sileroVadModelAsset, "Silero VAD model");
 }
 
+function loadDefaultAudioStream(): AudioPcmStreamModule {
+  if (!isNativeSttAvailable()) {
+    throw new Error(OFFLINE_STT_UNAVAILABLE_MESSAGE);
+  }
+  const mod = require("@fugood/react-native-audio-pcm-stream") as
+    | AudioPcmRequiredModule
+    | AudioPcmStreamModule;
+  const resolved = "default" in mod && mod.default ? mod.default : (mod as AudioPcmStreamModule);
+  return resolved;
+}
+
+const defaultAudioStream: AudioPcmStreamModule = {
+  init: (options: AudioPcmInitOptions) => loadDefaultAudioStream().init(options),
+  start: () => loadDefaultAudioStream().start(),
+  stop: () => loadDefaultAudioStream().stop(),
+  on: (event: "data", callback: (base64Chunk: string) => void) =>
+    loadDefaultAudioStream().on(event, callback),
+};
+
 function defaultInitWhisper(filePath: string | number): Promise<WhisperContext> {
-  return initWhisper({ filePath });
+  if (!isNativeSttAvailable()) {
+    return Promise.reject(new Error(OFFLINE_STT_UNAVAILABLE_MESSAGE));
+  }
+  const mod = require("whisper.rn") as WhisperRequiredModule;
+  return mod.initWhisper({ filePath });
 }
 
 function defaultInitWhisperVad(filePath: string | number): Promise<WhisperVadContext> {
-  return initWhisperVad({ filePath });
+  if (!isNativeSttAvailable()) {
+    return Promise.reject(new Error(OFFLINE_STT_UNAVAILABLE_MESSAGE));
+  }
+  const mod = require("whisper.rn") as WhisperRequiredModule;
+  return mod.initWhisperVad({ filePath });
 }
 
 async function defaultRequestMicPermission(): Promise<boolean> {
@@ -172,7 +223,7 @@ export class OfflineSttEngine {
   private muteEpoch = 0;
 
   constructor(deps: SttDependencies = {}) {
-    this.audioStream = deps.audioStream ?? AudioRecord;
+    this.audioStream = deps.audioStream ?? defaultAudioStream;
     this.resolveModelPath = deps.resolveModelPath ?? defaultResolveModelPath;
     this.resolveVadModelPath = deps.resolveVadModelPath ?? defaultResolveVadModelPath;
     this.initWhisperContext = deps.initWhisperContext ?? defaultInitWhisper;
@@ -205,6 +256,9 @@ export class OfflineSttEngine {
   async init(): Promise<void> {
     if (this.whisperCtx && this.vadCtx) {
       return;
+    }
+    if (this.initWhisperContext === defaultInitWhisper && !isNativeSttAvailable()) {
+      throw new Error(OFFLINE_STT_UNAVAILABLE_MESSAGE);
     }
     if (!this.initPromise) {
       this.initPromise = (async () => {

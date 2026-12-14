@@ -1,4 +1,5 @@
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, StyleSheet, Text, View } from "react-native";
+import { Button, COLORS, RADII } from "./ui";
 
 interface EndSessionModalProps {
   visible: boolean;
@@ -25,21 +26,20 @@ export function EndSessionModal({
             agent chat history will be preserved.
           </Text>
           <View style={styles.actions}>
-            <Pressable style={styles.cancelBtn} onPress={onCancel}>
-              <Text style={styles.btnText}>Cancel</Text>
-            </Pressable>
-            <Pressable style={styles.confirmBtn} onPress={onConfirmEnd}>
-              <Text style={styles.btnText}>End Session</Text>
-            </Pressable>
+            <Button label="Cancel" variant="secondary" flex onPress={onCancel} />
+            <Button label="End Session" variant="danger" flex onPress={onConfirmEnd} />
           </View>
           <View style={styles.localSection}>
             <Text style={styles.localHint}>
               Host asleep or unreachable? Unpair locally right away—your Settings and Gemini API
               key are preserved.
             </Text>
-            <Pressable style={styles.localBtn} onPress={onDisconnectLocally}>
-              <Text style={styles.localBtnText}>Disconnect / Unpair Locally</Text>
-            </Pressable>
+            <Button
+              label="Disconnect / Unpair Locally"
+              variant="secondary"
+              fullWidth
+              onPress={onDisconnectLocally}
+            />
           </View>
         </View>
       </View>
@@ -50,27 +50,27 @@ export function EndSessionModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.78)",
+    backgroundColor: COLORS.backdrop,
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
   },
   dialog: {
     width: "100%",
-    backgroundColor: "#111827",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: RADII.md,
     padding: 18,
     gap: 14,
   },
   title: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 17,
     fontWeight: "700",
   },
   body: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 14,
     lineHeight: 20,
   },
@@ -78,47 +78,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 10,
   },
-  cancelBtn: {
-    flex: 1,
-    backgroundColor: "#334155",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  confirmBtn: {
-    flex: 1,
-    backgroundColor: "#B91C1C",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  btnText: {
-    color: "#F8FAFC",
-    fontSize: 14,
-    fontWeight: "700",
-  },
   localSection: {
-    borderTopColor: "#1E293B",
+    borderTopColor: COLORS.surfaceAlt,
     borderTopWidth: 1,
     paddingTop: 12,
     gap: 8,
   },
   localHint: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 12,
     lineHeight: 17,
-  },
-  localBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#475569",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  localBtnText: {
-    color: "#FCA5A5",
-    fontSize: 13,
-    fontWeight: "600",
   },
 });

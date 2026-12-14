@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { Button, COLORS, RADII } from "./ui";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
   buildFileTree,
@@ -179,26 +180,25 @@ export function FileTreeModal({
             >
               <Ionicons name="refresh" size={16} color="#CBD5E1" />
             </Pressable>
-            <Pressable
-              style={styles.closeBtn}
-              accessibilityRole="button"
+            <Button
+              label="Close"
+              variant="ghost"
+              size="sm"
               accessibilityLabel="Close file browser"
               onPress={onClose}
-            >
-              <Text style={styles.closeBtnText}>Close</Text>
-            </Pressable>
+            />
           </View>
         </View>
 
         <View style={styles.searchWrap}>
           <View style={styles.searchBox}>
-            <Ionicons name="search" size={16} color="#64748B" />
+            <Ionicons name="search" size={16} color={COLORS.textMuted} />
             <TextInput
               style={styles.searchInput}
               value={query}
               onChangeText={setQuery}
               placeholder="Search files or folders..."
-              placeholderTextColor="#64748B"
+              placeholderTextColor={COLORS.textMuted}
               autoCapitalize="none"
               autoCorrect={false}
             />
@@ -231,9 +231,13 @@ export function FileTreeModal({
                   : "No project files indexed yet."}
               </Text>
               {!isSearching ? (
-                <Pressable style={styles.refreshEmptyBtn} onPress={onRefresh}>
-                  <Text style={styles.actionBtnText}>Refresh Files</Text>
-                </Pressable>
+                <Button
+                  label="Refresh Files"
+                  variant="primary"
+                  size="sm"
+                  onPress={onRefresh}
+                  style={styles.refreshEmptySpacing}
+                />
               ) : null}
             </View>
           }
@@ -250,32 +254,29 @@ export function FileTreeModal({
               </Pressable>
             </View>
             <View style={styles.selectionActionsRow}>
-              <Pressable
-                style={styles.primaryActionBtn}
-                accessibilityRole="button"
+              <Button
+                label="Add to prompt"
+                variant="primary"
+                flex
                 accessibilityLabel="Add selected files to prompt"
                 onPress={() => applySelection("mention")}
-              >
-                <Text style={styles.actionBtnText}>Add to prompt</Text>
-              </Pressable>
+              />
               {mode === "agent" ? (
                 <>
-                  <Pressable
-                    style={styles.secondaryActionBtn}
-                    accessibilityRole="button"
+                  <Button
+                    label="Explain"
+                    variant="secondary"
+                    size="sm"
                     accessibilityLabel="Explain selected files"
                     onPress={() => applySelection("explain")}
-                  >
-                    <Text style={styles.secondaryActionText}>Explain</Text>
-                  </Pressable>
-                  <Pressable
-                    style={styles.secondaryActionBtn}
-                    accessibilityRole="button"
+                  />
+                  <Button
+                    label="Check"
+                    variant="secondary"
+                    size="sm"
                     accessibilityLabel="Check selected files"
                     onPress={() => applySelection("check")}
-                  >
-                    <Text style={styles.secondaryActionText}>Check</Text>
-                  </Pressable>
+                  />
                 </>
               ) : null}
             </View>
@@ -289,11 +290,11 @@ export function FileTreeModal({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#0B0F17",
+    backgroundColor: COLORS.bg,
   },
   header: {
-    backgroundColor: "#111827",
-    borderBottomColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderBottomColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
     paddingHorizontal: 16,
     paddingBottom: 12,
@@ -310,20 +311,20 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     flexShrink: 1,
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 16,
     fontWeight: "700",
   },
   countPill: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
   countPillText: {
-    color: "#7DD3FC",
+    color: COLORS.accent,
     fontSize: 11,
     fontWeight: "700",
   },
@@ -333,8 +334,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderRadius: 6,
     width: 32,
@@ -342,22 +343,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  closeBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  closeBtnText: {
-    color: "#E2E8F0",
-    fontSize: 12,
-    fontWeight: "600",
-  },
   searchWrap: {
-    backgroundColor: "#0F172A",
-    borderBottomColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderBottomColor: COLORS.surfaceAlt,
     borderBottomWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -365,16 +353,16 @@ const styles = StyleSheet.create({
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0B0F17",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: RADII.sm,
     paddingHorizontal: 10,
     gap: 8,
   },
   searchInput: {
     flex: 1,
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 13,
     paddingVertical: 8,
   },
@@ -398,16 +386,12 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   emptyTitle: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 14,
     textAlign: "center",
   },
-  refreshEmptyBtn: {
+  refreshEmptySpacing: {
     marginTop: 4,
-    backgroundColor: "#0284C7",
-    borderRadius: 8,
-    paddingVertical: 9,
-    paddingHorizontal: 16,
   },
   row: {
     flexDirection: "row",
@@ -415,11 +399,11 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingRight: 14,
     paddingVertical: 10,
-    borderBottomColor: "#111827",
+    borderBottomColor: COLORS.surface,
     borderBottomWidth: 1,
   },
   rowSelected: {
-    backgroundColor: "#0F2942",
+    backgroundColor: COLORS.surface,
   },
   rowMain: {
     flex: 1,
@@ -430,18 +414,18 @@ const styles = StyleSheet.create({
   },
   folderName: {
     flexShrink: 1,
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 13,
     fontWeight: "600",
   },
   folderCount: {
-    color: "#64748B",
+    color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: "600",
   },
   fileName: {
     flex: 1,
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontFamily: "monospace",
     fontSize: 12,
   },
@@ -450,8 +434,8 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   selectionBar: {
-    backgroundColor: "#111827",
-    borderTopColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderTopColor: COLORS.surfaceAlt,
     borderTopWidth: 1,
     paddingHorizontal: 14,
     paddingTop: 10,
@@ -463,12 +447,12 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   selectionCountText: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 12,
     fontWeight: "600",
   },
   clearSelectionText: {
-    color: "#38BDF8",
+    color: COLORS.accent,
     fontSize: 12,
     fontWeight: "600",
   },
@@ -476,31 +460,5 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-  },
-  primaryActionBtn: {
-    flex: 1,
-    backgroundColor: "#0284C7",
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  secondaryActionBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    alignItems: "center",
-  },
-  actionBtnText: {
-    color: "#F8FAFC",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  secondaryActionText: {
-    color: "#E2E8F0",
-    fontSize: 13,
-    fontWeight: "600",
   },
 });

@@ -1,7 +1,9 @@
 import {
   getMicButtonPresentation,
-  shouldShowBottomMicBar,
+  getPlansButtonAccessibilityLabel,
+  shouldShowCharCounter,
   shouldShowDraftActions,
+  shouldShowVoiceStatusRow,
   trySubmitComposerDraft,
 } from "../services/composerHelpers";
 import { getMicStatusPill } from "../services/voiceSignals";
@@ -14,9 +16,28 @@ describe("composerHelpers", () => {
     expect(shouldShowDraftActions("check git status", true)).toBe(false);
   });
 
-  it("hides the bottom circular mic bar while the keyboard is open", () => {
-    expect(shouldShowBottomMicBar(false)).toBe(true);
-    expect(shouldShowBottomMicBar(true)).toBe(false);
+  it("shows the character counter only when approaching or exceeding maxChars", () => {
+    expect(shouldShowCharCounter(0, 500)).toBe(false);
+    expect(shouldShowCharCounter(399, 500)).toBe(false);
+    expect(shouldShowCharCounter(400, 500)).toBe(true);
+    expect(shouldShowCharCounter(520, 500)).toBe(true);
+    expect(shouldShowCharCounter(3199, 4000)).toBe(false);
+    expect(shouldShowCharCounter(3200, 4000)).toBe(true);
+    expect(shouldShowCharCounter(10, 0)).toBe(false);
+  });
+
+  it("shows the live voice status row whenever recorder or flow state is active", () => {
+    expect(shouldShowVoiceStatusRow("idle", "normal", false)).toBe(false);
+    expect(shouldShowVoiceStatusRow("listening", "normal", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("paused", "normal", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("loading_model", "normal", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("idle", "confirm_send", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("idle", "normal", true)).toBe(true);
+  });
+
+  it("formats accessible labels for the icon-only + plans button", () => {
+    expect(getPlansButtonAccessibilityLabel(0)).toBe("Open conversation plans");
+    expect(getPlansButtonAccessibilityLabel(3)).toBe("Open conversation plans (3)");
   });
 
   it("clears draft only when onSend returns true and preserves it on failure or validation error", () => {

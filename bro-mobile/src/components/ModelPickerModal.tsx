@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { Button, COLORS, RADII } from "./ui";
 import {
   buildOrchestratorSelection,
   buildStandardSelection,
@@ -112,12 +113,14 @@ export function ModelPickerModal({
           <View style={styles.header}>
             <Text style={styles.title}>Select Model & Effort</Text>
             <View style={styles.headerActions}>
-              <Pressable onPress={onRefresh} style={styles.refreshBtn} disabled={loading}>
-                <Text style={styles.refreshText}>{loading ? "Loading..." : "Refresh"}</Text>
-              </Pressable>
-              <Pressable onPress={onClose} style={styles.closeBtn}>
-                <Text style={styles.closeText}>Close</Text>
-              </Pressable>
+              <Button
+                label={loading ? "Loading..." : "Refresh"}
+                variant="ghost"
+                size="sm"
+                disabled={loading}
+                onPress={onRefresh}
+              />
+              <Button label="Close" variant="ghost" size="sm" onPress={onClose} />
             </View>
           </View>
 
@@ -140,7 +143,7 @@ export function ModelPickerModal({
 
             {families.length === 0 && loading ? (
               <View style={styles.loadingRow}>
-                <ActivityIndicator size="small" color="#38BDF8" />
+                <ActivityIndicator size="small" color={COLORS.accent} />
                 <Text style={styles.cardSub}>Fetching live agy models...</Text>
               </View>
             ) : null}
@@ -291,9 +294,13 @@ export function ModelPickerModal({
                   ))}
                 </View>
 
-                <Pressable style={styles.applyBtn} onPress={handleApplyOrchestrator}>
-                  <Text style={styles.applyText}>Use Orchestrator</Text>
-                </Pressable>
+                <Button
+                  label="Use Orchestrator"
+                  variant="primary"
+                  fullWidth
+                  onPress={handleApplyOrchestrator}
+                  style={styles.applySpacing}
+                />
               </View>
             ) : null}
           </ScrollView>
@@ -306,13 +313,13 @@ export function ModelPickerModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.72)",
+    backgroundColor: COLORS.backdrop,
     justifyContent: "flex-end",
   },
   sheet: {
-    backgroundColor: "#111827",
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: RADII.lg,
+    borderTopRightRadius: RADII.lg,
     padding: 16,
     maxHeight: "82%",
     gap: 10,
@@ -323,34 +330,16 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   title: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 17,
     fontWeight: "700",
   },
   headerActions: {
     flexDirection: "row",
-    gap: 12,
-  },
-  refreshBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-  },
-  refreshText: {
-    color: "#38BDF8",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  closeBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 4,
-  },
-  closeText: {
-    color: "#94A3B8",
-    fontSize: 13,
-    fontWeight: "600",
+    gap: 8,
   },
   errorText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerSoft,
     fontSize: 12,
   },
   list: {
@@ -363,28 +352,28 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   card: {
-    backgroundColor: "#1E293B",
+    backgroundColor: COLORS.bg,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#334155",
+    borderColor: COLORS.surfaceAlt,
     padding: 12,
     marginBottom: 8,
     gap: 8,
   },
   cardSelected: {
-    borderColor: "#38BDF8",
+    borderColor: COLORS.accent,
   },
   cardTitle: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: "600",
   },
   cardSub: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 12,
   },
   subHeading: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: "600",
     marginTop: 2,
@@ -395,35 +384,26 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   pill: {
-    backgroundColor: "#0F172A",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: RADII.pill,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   pillSelected: {
-    backgroundColor: "#082F49",
-    borderColor: "#38BDF8",
+    backgroundColor: COLORS.surfaceAlt,
+    borderColor: COLORS.accent,
   },
   pillText: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 12,
     fontWeight: "600",
   },
   pillTextSelected: {
-    color: "#38BDF8",
+    color: COLORS.accent,
   },
-  applyBtn: {
+  applySpacing: {
     marginTop: 4,
-    backgroundColor: "#0284C7",
-    borderRadius: 8,
-    paddingVertical: 9,
-    alignItems: "center",
-  },
-  applyText: {
-    color: "#F8FAFC",
-    fontSize: 13,
-    fontWeight: "700",
   },
 });

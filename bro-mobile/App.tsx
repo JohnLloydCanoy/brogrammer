@@ -76,6 +76,7 @@ import { shouldRenderEditSummary } from "./src/services/reviewHelpers";
 import type { ConversationPlanRecord } from "./src/services/sessionState";
 import { EchoGuardedSpeaker } from "./src/services/speechCue";
 import { clearPairing, loadPairing } from "./src/services/storage";
+import { OFFLINE_STT_UNAVAILABLE_MESSAGE, isNativeSttAvailable } from "./src/services/stt";
 import { validateCommand } from "./src/services/validation";
 import {
   VOICE_CUES,
@@ -617,7 +618,11 @@ function SessionWorkspace({
     }
     autoStartedRef.current = true;
     void (async () => {
-      await recorderRef.current.start();
+      if (!isNativeSttAvailable()) {
+        setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
+      } else {
+        await recorderRef.current.start();
+      }
       await speakerRef.current?.speak(formatPairingGreeting(settings.displayName));
     })();
   }, [autoStartListening, settings.displayName]);
@@ -715,10 +720,18 @@ function SessionWorkspace({
       return;
     }
     if (recorder.status === "paused") {
+      if (!isNativeSttAvailable()) {
+        setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
+        return;
+      }
       void recorder.resume();
     } else if (recorder.isListening) {
       void recorder.pause();
     } else if (recorder.status === "idle") {
+      if (!isNativeSttAvailable()) {
+        setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
+        return;
+      }
       void recorder.start();
     }
   }
@@ -1020,7 +1033,6 @@ function SessionWorkspace({
         voiceStatus={recorder.status}
         voiceError={recorder.error}
         voiceNotice={voiceNotice}
-        keyboardVisible={keyboardVisible}
         planCount={session.activePlans.length}
         onOpenPlans={() => setPlansDrawerOpen(true)}
         onOpenFileTree={handleOpenFileTree}

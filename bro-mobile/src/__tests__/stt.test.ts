@@ -23,10 +23,12 @@ jest.mock("../../assets/models/ggml-silero-v6.2.0.bin", () => 2, { virtual: true
 import type { AudioPcmInitOptions, AudioPcmStreamModule } from "@fugood/react-native-audio-pcm-stream";
 import {
   MAX_RECORDING_MS,
+  OFFLINE_STT_UNAVAILABLE_MESSAGE,
   OfflineSttEngine,
   STT_BITS_PER_SAMPLE,
   STT_CHANNELS,
   STT_SAMPLE_RATE,
+  isNativeSttAvailable,
   isWhisperPromptEcho,
   type WhisperLikeContext,
   type WhisperVadLikeContext,
@@ -286,5 +288,36 @@ describe("OfflineSttEngine", () => {
     expect(isWhisperPromptEcho("Send it.", "Agent mode, Shell mode, Start a plan, Clear draft, Edit, Send it, Stop.")).toBe(false);
     expect(isWhisperPromptEcho("Agent mode", "Agent mode, Shell mode, Start a plan")).toBe(false);
     await engine.release();
+  });
+
+  it("detects missing native STT modules in Expo Go and fails cleanly on init", async () => {
+    expect(isNativeSttAvailable()).toBe(false);
+    expect(
+      isNativeSttAvailable({
+        nativeModules: { RNLiveAudioStream: {} },
+        turboModuleRegistry: { get: () => null },
+      }),
+    ).toBe(false);
+    expect(
+      isNativeSttAvailable({
+        nativeModules: {},
+        turboModuleRegistry: { get: () => ({}) },
+      }),
+    ).toBe(false);
+    expect(
+      isNativeSttAvailable({
+        nativeModules: { RNLiveAudioStream: {} },
+        turboModuleRegistry: { get: (name) => (name === "RNWhisper" ? {} : null) },
+      }),
+    ).toBe(true);
+    expect(
+      isNativeSttAvailable({
+        nativeModules: { RNLiveAudioStream: {}, RNWhisper: {} },
+        turboModuleRegistry: { get: () => null },
+      }),
+    ).toBe(true);
+
+    const engine = new OfflineSttEngine();
+    await expect(engine.init()).rejects.toThrow(OFFLINE_STT_UNAVAILABLE_MESSAGE);
   });
 });

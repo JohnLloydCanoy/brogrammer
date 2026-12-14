@@ -4,7 +4,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -12,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Button, COLORS, RADII } from "./ui";
 import { getKeyboardAvoidingConfig } from "../services/layout";
 import { formatQuotaReset } from "../services/models";
 import {
@@ -107,14 +107,18 @@ function QuotaSection({
     <View style={styles.sessionSubCard}>
       <View style={styles.labelRow}>
         <Text style={styles.label}>Account Quota</Text>
-        <Pressable onPress={onRefresh} disabled={loading}>
-          <Text style={styles.inlineLinkText}>{loading ? "Loading..." : "Refresh"}</Text>
-        </Pressable>
+        <Button
+          label={loading ? "Loading..." : "Refresh"}
+          variant="ghost"
+          size="sm"
+          disabled={loading}
+          onPress={onRefresh}
+        />
       </View>
       {error ? <Text style={styles.quotaErrorText}>{error}</Text> : null}
       {!usage && loading ? (
         <View style={styles.quotaLoadingRow}>
-          <ActivityIndicator size="small" color="#38BDF8" />
+          <ActivityIndicator size="small" color={COLORS.accent} />
           <Text style={styles.helperText}>Checking agy quota...</Text>
         </View>
       ) : !usage || usage.buckets.length === 0 ? (
@@ -158,8 +162,8 @@ function PairedSessionSection({
         <Switch
           value={!session.speakerMuted}
           onValueChange={session.onToggleSpeaker}
-          trackColor={{ false: "#334155", true: "#0284C7" }}
-          thumbColor="#F8FAFC"
+          trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+          thumbColor={COLORS.textPrimary}
         />
       </View>
 
@@ -170,16 +174,16 @@ function PairedSessionSection({
             {session.activeChatLabel}
           </Text>
         </View>
-        <Pressable
-          style={[styles.switchChatBtn, session.taskRunning ? styles.disabledBtn : undefined]}
+        <Button
+          label="Switch"
+          variant="secondary"
+          size="sm"
+          disabled={session.taskRunning}
           onPress={() => {
             onClose();
             session.onOpenSessions();
           }}
-          disabled={session.taskRunning}
-        >
-          <Text style={styles.switchChatText}>Switch</Text>
-        </Pressable>
+        />
       </View>
 
       <QuotaSection
@@ -189,15 +193,15 @@ function PairedSessionSection({
         onRefresh={session.onRefreshUsage}
       />
 
-      <Pressable
-        style={styles.endSessionDrawerBtn}
+      <Button
+        label="End Session"
+        variant="danger"
+        fullWidth
         onPress={() => {
           onClose();
           session.onRequestEndSession();
         }}
-      >
-        <Text style={styles.endSessionDrawerText}>End Session</Text>
-      </Pressable>
+      />
     </View>
   );
 }
@@ -351,9 +355,7 @@ export function SettingsModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.title}>{pairedSession ? "Menu & Settings" : "Settings"}</Text>
-            <Pressable onPress={onClose} style={styles.closeBtn} disabled={busy}>
-              <Text style={styles.closeText}>Close</Text>
-            </Pressable>
+            <Button label="Close" variant="ghost" size="sm" disabled={busy} onPress={onClose} />
           </View>
 
           {loadError ? (
@@ -442,35 +444,30 @@ export function SettingsModal({
                     setGeminiApiKey(value);
                   }}
                 />
-                <Pressable
-                  style={styles.revealBtn}
+                <Button
+                  label={showApiKey ? "Hide" : "Show"}
+                  variant="secondary"
+                  size="sm"
                   onPress={() => setShowApiKey((prev) => !prev)}
-                >
-                  <Text style={styles.revealBtnText}>{showApiKey ? "Hide" : "Show"}</Text>
-                </Pressable>
+                />
               </View>
 
               <View style={styles.keyActions}>
-                <Pressable
-                  style={[styles.actionBtn, styles.testBtn, busy ? styles.disabledBtn : undefined]}
+                <Button
+                  label={testingKey ? "Testing..." : "Test Key"}
+                  variant="secondary"
+                  flex
+                  loading={testingKey}
+                  disabled={busy}
                   onPress={() => void handleTestKey()}
+                />
+                <Button
+                  label="Clear Key"
+                  variant="danger"
+                  flex
                   disabled={busy}
-                >
-                  <Text style={styles.actionBtnText}>
-                    {testingKey ? "Testing..." : "Test Key"}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={[
-                    styles.actionBtn,
-                    styles.clearBtn,
-                    busy ? styles.disabledBtn : undefined,
-                  ]}
                   onPress={() => void handleClearKey()}
-                  disabled={busy}
-                >
-                  <Text style={styles.clearBtnText}>Clear Key</Text>
-                </Pressable>
+                />
               </View>
 
               {keyStatus ? (
@@ -510,35 +507,30 @@ export function SettingsModal({
                     setGeminiBackupApiKey(value);
                   }}
                 />
-                <Pressable
-                  style={styles.revealBtn}
+                <Button
+                  label={showBackupApiKey ? "Hide" : "Show"}
+                  variant="secondary"
+                  size="sm"
                   onPress={() => setShowBackupApiKey((prev) => !prev)}
-                >
-                  <Text style={styles.revealBtnText}>{showBackupApiKey ? "Hide" : "Show"}</Text>
-                </Pressable>
+                />
               </View>
 
               <View style={styles.keyActions}>
-                <Pressable
-                  style={[styles.actionBtn, styles.testBtn, busy ? styles.disabledBtn : undefined]}
+                <Button
+                  label={testingBackupKey ? "Testing..." : "Test Backup"}
+                  variant="secondary"
+                  flex
+                  loading={testingBackupKey}
+                  disabled={busy}
                   onPress={() => void handleTestBackupKey()}
+                />
+                <Button
+                  label="Clear Backup"
+                  variant="danger"
+                  flex
                   disabled={busy}
-                >
-                  <Text style={styles.actionBtnText}>
-                    {testingBackupKey ? "Testing..." : "Test Backup"}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={[
-                    styles.actionBtn,
-                    styles.clearBtn,
-                    busy ? styles.disabledBtn : undefined,
-                  ]}
                   onPress={() => void handleClearBackupKey()}
-                  disabled={busy}
-                >
-                  <Text style={styles.clearBtnText}>Clear Backup</Text>
-                </Pressable>
+                />
               </View>
 
               {backupKeyStatus ? (
@@ -583,8 +575,8 @@ export function SettingsModal({
               <Switch
                 value={autoListen}
                 onValueChange={setAutoListen}
-                trackColor={{ false: "#334155", true: "#0284C7" }}
-                thumbColor="#F8FAFC"
+                trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+                thumbColor={COLORS.textPrimary}
               />
             </View>
 
@@ -598,8 +590,8 @@ export function SettingsModal({
               <Switch
                 value={spokenReadback}
                 onValueChange={setSpokenReadback}
-                trackColor={{ false: "#334155", true: "#0284C7" }}
-                thumbColor="#F8FAFC"
+                trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+                thumbColor={COLORS.textPrimary}
               />
             </View>
 
@@ -613,31 +605,28 @@ export function SettingsModal({
               <Switch
                 value={autoReviseBeforeSend}
                 onValueChange={setAutoReviseBeforeSend}
-                trackColor={{ false: "#334155", true: "#0284C7" }}
-                thumbColor="#F8FAFC"
+                trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+                thumbColor={COLORS.textPrimary}
               />
             </View>
           </ScrollView>
 
           <View style={styles.footer}>
-            <Pressable
-              style={[styles.footerBtn, styles.cancelBtn]}
+            <Button
+              label="Cancel"
+              variant="secondary"
+              flex
+              disabled={busy}
               onPress={onClose}
+            />
+            <Button
+              label={saving ? "Saving..." : "Save Settings"}
+              variant="primary"
+              flex
+              loading={saving}
               disabled={busy}
-            >
-              <Text style={styles.footerBtnText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.footerBtn,
-                styles.saveBtn,
-                busy ? styles.disabledBtn : undefined,
-              ]}
               onPress={() => void handleSave()}
-              disabled={busy}
-            >
-              <Text style={styles.footerBtnText}>{saving ? "Saving..." : "Save Settings"}</Text>
-            </Pressable>
+            />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -648,14 +637,14 @@ export function SettingsModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.72)",
+    backgroundColor: COLORS.backdrop,
     justifyContent: "flex-end",
   },
   sheet: {
-    backgroundColor: "#111827",
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    borderTopColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: RADII.lg,
+    borderTopRightRadius: RADII.lg,
+    borderTopColor: COLORS.surfaceAlt,
     borderTopWidth: 1,
     maxHeight: "88%",
     padding: 16,
@@ -667,29 +656,20 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   title: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 18,
     fontWeight: "700",
-  },
-  closeBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-  },
-  closeText: {
-    color: "#94A3B8",
-    fontSize: 13,
-    fontWeight: "600",
   },
   errorBanner: {
     backgroundColor: "#3F1D2B",
     borderColor: "#F43F5E",
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: RADII.sm,
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
   errorText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerSoft,
     fontSize: 12,
   },
   scroll: {
@@ -708,20 +688,20 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   label: {
-    color: "#E2E8F0",
+    color: COLORS.textPrimary,
     fontSize: 13,
     fontWeight: "600",
   },
   helperText: {
-    color: "#64748B",
+    color: COLORS.textMuted,
     fontSize: 11,
   },
   input: {
-    backgroundColor: "#0B0F17",
-    borderColor: "#334155",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 8,
-    color: "#F8FAFC",
+    borderRadius: RADII.sm,
+    color: COLORS.textPrimary,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
@@ -734,51 +714,13 @@ const styles = StyleSheet.create({
   keyInput: {
     flex: 1,
   },
-  revealBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  revealBtnText: {
-    color: "#CBD5E1",
-    fontSize: 12,
-    fontWeight: "600",
-  },
   keyActions: {
     flexDirection: "row",
     gap: 8,
     marginTop: 2,
   },
-  actionBtn: {
-    flex: 1,
-    borderRadius: 8,
-    paddingVertical: 9,
-    alignItems: "center",
-    borderWidth: 1,
-  },
-  testBtn: {
-    backgroundColor: "#0F172A",
-    borderColor: "#0284C7",
-  },
-  clearBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#475569",
-  },
-  actionBtnText: {
-    color: "#38BDF8",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  clearBtnText: {
-    color: "#FCA5A5",
-    fontSize: 13,
-    fontWeight: "600",
-  },
   statusBanner: {
-    borderRadius: 8,
+    borderRadius: RADII.sm,
     borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 7,
@@ -796,15 +738,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   statusFailText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerSoft,
     fontSize: 12,
   },
   toggleRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#0B0F17",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
@@ -820,44 +762,24 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingTop: 4,
   },
-  footerBtn: {
-    flex: 1,
-    borderRadius: 8,
-    paddingVertical: 11,
-    alignItems: "center",
-  },
-  cancelBtn: {
-    backgroundColor: "#334155",
-  },
-  saveBtn: {
-    backgroundColor: "#0284C7",
-  },
-  footerBtnText: {
-    color: "#F8FAFC",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  disabledBtn: {
-    opacity: 0.5,
-  },
   sectionTitle: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 12,
     fontWeight: "700",
     textTransform: "uppercase",
     letterSpacing: 0.6,
   },
   sessionCard: {
-    backgroundColor: "#0F172A",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.bg,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: RADII.md,
     padding: 12,
     gap: 10,
   },
   sessionSubCard: {
-    backgroundColor: "#0B0F17",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderRadius: 10,
     padding: 10,
@@ -875,7 +797,7 @@ const styles = StyleSheet.create({
   },
   connectionText: {
     flex: 1,
-    color: "#E2E8F0",
+    color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: "600",
   },
@@ -883,31 +805,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#0B0F17",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
     gap: 10,
-  },
-  switchChatBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  switchChatText: {
-    color: "#38BDF8",
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  inlineLinkText: {
-    color: "#38BDF8",
-    fontSize: 12,
-    fontWeight: "600",
   },
   quotaLoadingRow: {
     flexDirection: "row",
@@ -916,17 +820,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   quotaErrorText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerSoft,
     fontSize: 12,
   },
   quotaBucket: {
     gap: 6,
     paddingTop: 4,
     borderTopWidth: 1,
-    borderTopColor: "#1E293B",
+    borderTopColor: COLORS.surfaceAlt,
   },
   quotaBucketTitle: {
-    color: "#E2E8F0",
+    color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: "700",
   },
@@ -938,7 +842,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   quotaWindowLabel: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 11,
   },
   quotaWindowPct: {
@@ -948,24 +852,11 @@ const styles = StyleSheet.create({
   quotaTrack: {
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#1E293B",
+    backgroundColor: COLORS.bg,
     overflow: "hidden",
   },
   quotaFill: {
     height: "100%",
     borderRadius: 3,
-  },
-  endSessionDrawerBtn: {
-    backgroundColor: "#450A0A",
-    borderColor: "#991B1B",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  endSessionDrawerText: {
-    color: "#FECACA",
-    fontSize: 13,
-    fontWeight: "700",
   },
 });
