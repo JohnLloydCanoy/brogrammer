@@ -9,10 +9,10 @@ from typing import Any
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.agent_runner import AgentMode, AgentRunner
-from bro_cli.git_revert import TurnChangeTracker
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
+from bro_cli.runners.agent_runner import AgentMode, AgentRunner
+from bro_cli.services.git_revert import TurnChangeTracker
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.app import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WS_SERVER_VALIDATOR = Draft202012Validator(

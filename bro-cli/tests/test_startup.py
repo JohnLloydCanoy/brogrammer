@@ -9,9 +9,9 @@ import pytest
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
-from bro_cli.checks import check_prerequisites
+from bro_cli.services.checks import check_prerequisites
 from bro_cli.cli import app
-from bro_cli.state import (
+from bro_cli.services.state import (
     CONFIG_FILE_NAME,
     SESSIONS_FILE_NAME,
     init_global_state,

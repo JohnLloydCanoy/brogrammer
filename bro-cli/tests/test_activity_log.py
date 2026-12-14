@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from bro_cli.activity_log import (
+from bro_cli.services.activity_log import (
     ALL_TAGS,
     REDACTED,
     ActivityLog,
@@ -16,10 +16,10 @@ from bro_cli.activity_log import (
     preview_text,
     redact_secrets,
 )
-from bro_cli.agy_info import AgyInfoService
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
-from bro_cli.state import load_usage_records
+from bro_cli.services.agy_info import AgyInfoService
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.app import create_app
+from bro_cli.services.state import load_usage_records
 
 
 def test_activity_log_formats_all_tags_plain_and_colored(monkeypatch) -> None:
@@ -183,7 +183,7 @@ def test_agent_activity_log_includes_model_quota_and_usage_record(
         encoding="utf-8",
     )
 
-    from bro_cli.agent_runner import AgentRunner
+    from bro_cli.runners.agent_runner import AgentRunner
 
     async def fake_run(argv: list[str], _timeout: float) -> tuple[int, str, str]:
         if argv[1] == "usage":

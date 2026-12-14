@@ -13,9 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from bro_cli.daemon import terminate_process_tree
-from bro_cli.state import context_map_path, upsert_session
-from bro_cli.ws import CommandMessage, EffortLevel, EmitFn, OrchestratorConfig
+from bro_cli.api.schemas import CommandMessage, EffortLevel, OrchestratorConfig
+from bro_cli.api.ws import EmitFn
+from bro_cli.services.daemon import terminate_process_tree
+from bro_cli.services.state import context_map_path, upsert_session
 
 logger = logging.getLogger(__name__)
 

@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable
+from typing import TYPE_CHECKING, Any
+
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+
+from bro_cli.api.auth import verify_bearer_token
+from bro_cli.api.schemas import CreateSkillBody
+from bro_cli.common import utc_now_iso
+from bro_cli.services.agy_info import AgyInfoError
+from bro_cli.services.context_map import generate_context_map
+from bro_cli.services.skills import SkillScope, create_skill, discover_slash_commands
+from bro_cli.services.state import (
+    DEFAULT_SESSION_RETENTION_HOURS,
+    MAX_SESSION_RETENTION_HOURS,
+    context_map_path,
+    prune_expired_sessions,
+)
+
+if TYPE_CHECKING:
+    from bro_cli.app import ServerState
+
+
+async def _query_agy_info(
+    state: ServerState,
+    label: str,
+    coro: Awaitable[dict[str, Any]],
+) -> dict[str, Any]:
+    try:
+        return await coro
+    except AgyInfoError as exc:
+        state.activity_log.log("ERR", f"Failed to query agy {label}: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+
+def build_rest_router(state: ServerState) -> APIRouter:
+    """Build authenticated REST routes for pairing, sessions, context, models, usage, and skills."""
+
+    def require_auth(authorization: str | None = Header(default=None)) -> None:
+        if not verify_bearer_token(authorization, state.api_key):
+            state.activity_log.log("ERR", "Rejected unauthorized HTTP request")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing Bearer token.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    router = APIRouter(dependencies=[Depends(require_auth)])
+
+    @router.get("/health")
+    async def health() -> dict[str, Any]:
+        return {"status": "ok", "session_boot_id": state.session_boot_id}
+
+    @router.post("/pair/verify")
+    async def pair_verify(
+        max_age_hours: float = Query(
+            default=DEFAULT_SESSION_RETENTION_HOURS,
+            ge=0.0,
+            le=MAX_SESSION_RETENTION_HOURS,
+        ),
+    ) -> dict[str, Any]:
+        saved_sessions = await asyncio.to_thread(
+            prune_expired_sessions, state.project_root, max_age_hours
+        )
+        state.activity_log.log(
+            "PAIR", f"Mobile client verified pairing ({len(saved_sessions)} saved session(s))"
+        )
+        return {
+            "project_name": state.project_root.name,
+            "session_boot_id": state.session_boot_id,
+            "sessions": saved_sessions,
+        }
+
+    @router.get("/sessions")
+    async def sessions(
+        max_age_hours: float = Query(
+            default=DEFAULT_SESSION_RETENTION_HOURS,
+            ge=0.0,
+            le=MAX_SESSION_RETENTION_HOURS,
+        ),
+    ) -> dict[str, Any]:
+        remaining = await asyncio.to_thread(
+            prune_expired_sessions, state.project_root, max_age_hours
+        )
+        return {"sessions": remaining}
+
+    @router.get("/context-map")
+    async def context_map() -> dict[str, Any]:
+        path = context_map_path(state.project_root)
+        if not path.exists():
+            return generate_context_map(state.project_root)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    @router.get("/models")
+    async def models(refresh: bool = False) -> dict[str, Any]:
+        return await _query_agy_info(state, "models", state.agy_info.get_models(refresh=refresh))
+
+    @router.get("/usage")
+    async def usage() -> dict[str, Any]:
+        return await _query_agy_info(state, "usage", state.agy_info.get_usage())
+
+    @router.get("/commands")
+    async def commands() -> dict[str, Any]:
+        discovered = await asyncio.to_thread(
+            discover_slash_commands,
+            state.project_root,
+            user_config_dir=state.user_config_dir,
+        )
+        return {"fetched_at": utc_now_iso(), "commands": discovered}
+
+    @router.post("/skills", status_code=status.HTTP_201_CREATED)
+    async def create_custom_skill(body: CreateSkillBody) -> dict[str, Any]:
+        scope: SkillScope = body.scope
+        try:
+            created = await asyncio.to_thread(
+                create_skill,
+                state.project_root,
+                name=body.name,
+                description=body.description,
+                instructions=body.instructions,
+                scope=scope,
+                overwrite=body.overwrite,
+                user_config_dir=state.user_config_dir,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+        except FileExistsError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+        if state.ws_manager.active_task_id is None:
+            await asyncio.to_thread(state.agent_runner.invalidate_idle_process)
+        state.activity_log.log("HOST", f"Created {scope} skill {created['command']['trigger']}")
+        return created
+
+    return router
+
+
+def register_ws_route(app: FastAPI, state: ServerState) -> None:
+    """Register the authenticated `/ws` endpoint on the FastAPI app."""
+
+    @app.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        if not verify_bearer_token(websocket.headers.get("authorization"), state.api_key):
+            state.activity_log.log("ERR", "Rejected unauthorized WebSocket connection")
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized")
+            return
+
+        await websocket.accept()
+        client_host = websocket.client.host if websocket.client else "unknown"
+        state.activity_log.log("WS", f"Mobile connected ({client_host})")
+        state.ws_manager.attach(websocket)
+        try:
+            while True:
+                try:
+                    raw = await websocket.receive_json()
+                except ValueError:
+                    await state.ws_manager.emit({"type": "error", "message": "invalid JSON frame"})
+                    continue
+                keep_open = await state.ws_manager.handle_raw_message(raw)
+                if not keep_open:
+                    await websocket.close(code=status.WS_1000_NORMAL_CLOSURE)
+                    break
+        except WebSocketDisconnect:
+            return
+        finally:
+            state.ws_manager.detach(websocket)
+            state.activity_log.log("WS", f"Mobile disconnected ({client_host})")

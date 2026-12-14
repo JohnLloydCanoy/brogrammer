@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from bro_cli.agy_info import (
+from bro_cli.services.agy_info import (
     AgyInfoError,
     AgyInfoService,
     format_quota_summary,

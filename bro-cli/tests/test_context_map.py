@@ -8,12 +8,12 @@ from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
 from bro_cli.cli import app
-from bro_cli.context_map import (
+from bro_cli.services.context_map import (
     HOOK_START_MARKER,
     generate_context_map,
     install_pre_commit_hook,
 )
-from bro_cli.state import context_map_path
+from bro_cli.services.state import context_map_path
 
 runner = CliRunner()
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"

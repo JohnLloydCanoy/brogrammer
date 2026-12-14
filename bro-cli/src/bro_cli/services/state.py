@@ -9,7 +9,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from bro_cli.activity_log import preview_text, redact_secrets
+from bro_cli.common import (
+    DEFAULT_PORT,
+    parse_utc_timestamp,
+    utc_now_iso,
+    write_json_atomic,
+)
+from bro_cli.services.activity_log import preview_text, redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +28,7 @@ RUNTIME_FILE_NAME = "runtime.json"
 CONTEXT_MAP_FILE_NAME = "context-map.json"
 DEFAULT_SESSION_RETENTION_HOURS = 24.0
 MAX_SESSION_RETENTION_HOURS = 8760.0
-DEFAULT_CONFIG: dict[str, Any] = {"version": 1, "default_port": 8765}
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+DEFAULT_CONFIG: dict[str, Any] = {"version": 1, "default_port": DEFAULT_PORT}
 
 
 def global_state_dir() -> Path:
@@ -57,10 +59,10 @@ def init_global_state() -> Path:
     root.mkdir(parents=True, exist_ok=True)
     config_path = root / CONFIG_FILE_NAME
     if not config_path.exists():
-        config_path.write_text(json.dumps(DEFAULT_CONFIG, indent=2) + "\n", encoding="utf-8")
+        write_json_atomic(config_path, DEFAULT_CONFIG)
     sessions_path = root / SESSIONS_FILE_NAME
     if not sessions_path.exists():
-        sessions_path.write_text(json.dumps({"projects": {}}, indent=2) + "\n", encoding="utf-8")
+        write_json_atomic(sessions_path, {"projects": {}})
     return root
 
 
@@ -76,10 +78,10 @@ def write_runtime_info(project_root: Path, host: str, port: int, pid: int) -> Pa
         "host": host,
         "port": port,
         "pid": pid,
-        "started_at": _utc_now_iso(),
+        "started_at": utc_now_iso(),
     }
     path = runtime_info_path(project_root)
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(path, payload)
     return path
 
 
@@ -112,27 +114,10 @@ def _parse_session_timestamp(record: dict[str, Any]) -> datetime | None:
             record.get("conversation_id"),
         )
         return None
-    try:
-        parsed = datetime.fromisoformat(raw.strip())
-    except ValueError as exc:
-        logger.warning(
-            "Skipping expiry check for session with invalid timestamp (%s): %r",
-            exc,
-            record.get("conversation_id"),
-        )
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
-
-
-def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
-    """Write JSON atomically via a sibling temp file to prevent partial writes."""
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp_path, path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    return parse_utc_timestamp(
+        raw,
+        context=f"session {record.get('conversation_id')!r}",
+    )
 
 
 def prune_expired_sessions(
@@ -171,7 +156,7 @@ def prune_expired_sessions(
 
     if len(kept) != len(records):
         projects[key] = kept
-        _write_json_atomic(sessions_path, data)
+        write_json_atomic(sessions_path, data)
     return kept
 
 
@@ -187,14 +172,14 @@ def upsert_session(
     key = str(project_root.resolve())
     records = projects.setdefault(key, [])
 
-    now = _utc_now_iso()
+    now = utc_now_iso()
     trimmed_prompt = last_prompt[:500] if last_prompt is not None else None
     for record in records:
         if record["conversation_id"] == conversation_id:
             record["updated_at"] = now
             if trimmed_prompt is not None:
                 record["last_prompt"] = trimmed_prompt
-            sessions_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            write_json_atomic(sessions_path, data)
             return record
 
     entry: dict[str, Any] = {
@@ -205,7 +190,7 @@ def upsert_session(
     if trimmed_prompt is not None:
         entry["last_prompt"] = trimmed_prompt
     records.append(entry)
-    sessions_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(sessions_path, data)
     return entry
 
 
@@ -237,7 +222,7 @@ def append_usage_record(
         else ""
     )
     record: dict[str, Any] = {
-        "timestamp": _utc_now_iso(),
+        "timestamp": utc_now_iso(),
         "project": resolved.name,
         "project_root": str(resolved),
         "mode": mode,

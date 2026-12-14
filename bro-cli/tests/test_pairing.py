@@ -9,8 +9,8 @@ from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
 from bro_cli.cli import app
-from bro_cli.daemon import log_file_path
-from bro_cli.pairing import (
+from bro_cli.services.daemon import log_file_path
+from bro_cli.services.pairing import (
     FALLBACK_IP,
     PairingInfo,
     detect_lan_ip,
@@ -19,7 +19,7 @@ from bro_cli.pairing import (
     pick_available_port,
     render_qr_text,
 )
-from bro_cli.state import read_runtime_info
+from bro_cli.services.state import read_runtime_info
 
 runner = CliRunner()
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"

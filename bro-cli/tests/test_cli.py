@@ -6,7 +6,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from bro_cli.cli import _daemon_start_cmd, app, build_uvicorn_config
-from bro_cli.daemon import is_running, pid_file_path, read_pid, remove_pid, stop_daemon, write_pid
+from bro_cli.services.daemon import is_running, pid_file_path, read_pid, remove_pid, stop_daemon, write_pid
 
 runner = CliRunner()
 
@@ -126,8 +126,8 @@ def test_daemon_start_cmd_forwards_verbose(monkeypatch) -> None:
 
 
 def test_build_uvicorn_config_verbose_toggle(tmp_path: Path) -> None:
-    from bro_cli.pairing import generate_api_key
-    from bro_cli.server import create_app
+    from bro_cli.services.pairing import generate_api_key
+    from bro_cli.app import create_app
 
     fast_app = create_app(tmp_path, api_key=generate_api_key())
     quiet_cfg = build_uvicorn_config(fast_app, "127.0.0.1", 8765, verbose=False)

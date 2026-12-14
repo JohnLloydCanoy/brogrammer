@@ -6,8 +6,8 @@ import re
 import shlex
 from pathlib import Path
 
-from bro_cli.daemon import terminate_process_tree
-from bro_cli.ws import EmitFn
+from bro_cli.api.ws import EmitFn
+from bro_cli.services.daemon import terminate_process_tree
 
 DEFAULT_SHELL_TIMEOUT_SEC = 30.0
 _CHAIN_RE = re.compile(r"[;&|\r\n]")

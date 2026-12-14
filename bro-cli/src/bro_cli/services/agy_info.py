@@ -9,7 +9,8 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from bro_cli.daemon import terminate_process_tree
+from bro_cli.common import utc_now_iso
+from bro_cli.services.daemon import terminate_process_tree
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +24,6 @@ CommandRunner = Callable[[list[str], float], Awaitable[tuple[int, str, str]]]
 
 class AgyInfoError(RuntimeError):
     """Raised when querying `agy models` or `agy usage` fails."""
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def parse_agy_models(output: str) -> list[dict[str, str]]:
@@ -180,7 +177,7 @@ class AgyInfoService:
         if not models:
             raise AgyInfoError("agy models returned no model entries.")
 
-        payload: dict[str, Any] = {"fetched_at": _utc_now_iso(), "models": models}
+        payload: dict[str, Any] = {"fetched_at": utc_now_iso(), "models": models}
         self._models_cache = payload
         self._models_cached_at = self._clock()
         return payload
@@ -197,4 +194,4 @@ class AgyInfoService:
         if not buckets:
             raise AgyInfoError("agy usage returned no quota entries.")
 
-        return {"fetched_at": _utc_now_iso(), "buckets": buckets}
+        return {"fetched_at": utc_now_iso(), "buckets": buckets}

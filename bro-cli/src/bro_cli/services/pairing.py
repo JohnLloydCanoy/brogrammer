@@ -12,9 +12,10 @@ from typing import Any
 
 import qrcode
 
+from bro_cli.common import DEFAULT_PORT
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_PORT = 8765
 API_KEY_BYTES = 32
 FALLBACK_IP = "127.0.0.1"
 _UNICODE_BLOCK_CHARS = "\u2588\u2580\u2584\xa0"

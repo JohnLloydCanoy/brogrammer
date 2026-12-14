@@ -12,12 +12,12 @@ import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.agent_runner import AgentMode, AgentRunner, build_agy_argv
-from bro_cli.context_map import generate_context_map
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
-from bro_cli.state import load_sessions
-from bro_cli.ws import CommandMessage, OrchestratorConfig
+from bro_cli.runners.agent_runner import AgentMode, AgentRunner, build_agy_argv
+from bro_cli.services.context_map import generate_context_map
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.app import create_app
+from bro_cli.services.state import load_sessions
+from bro_cli.api.ws import CommandMessage, OrchestratorConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "shared" / "schemas" / "fixtures"
@@ -707,7 +707,7 @@ def test_agent_runner_respawns_with_resume_when_model_or_orchestrator_changes(
 def test_turn1_preserves_any_leading_slash_command_and_captures_gardener_plan(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from bro_cli.agent_runner import format_user_turn_ndjson, is_plan_command, is_slash_command
+    from bro_cli.runners.agent_runner import format_user_turn_ndjson, is_plan_command, is_slash_command
 
     assert is_slash_command("/gardener-plan refactor auth")
     assert is_slash_command("/my-skill check tests")

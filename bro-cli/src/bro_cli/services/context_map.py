@@ -4,11 +4,11 @@ import json
 import os
 import stat
 import subprocess
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from bro_cli.state import context_map_path, init_project_state
+from bro_cli.common import utc_now_iso
+from bro_cli.services.state import context_map_path, init_project_state
 
 HOOK_START_MARKER = "# >>> brogrammer context-map >>>"
 HOOK_END_MARKER = "# <<< brogrammer context-map <<<"
@@ -31,10 +31,6 @@ FALLBACK_IGNORE_DIRS = {
     "dist",
     "build",
 }
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
@@ -77,7 +73,7 @@ def generate_context_map(project_root: Path) -> dict[str, Any]:
     init_project_state(project_root)
     payload: dict[str, Any] = {
         "project_root": project_root.name,
-        "generated_at": _utc_now_iso(),
+        "generated_at": utc_now_iso(),
         "files": collect_project_files(project_root),
     }
     out_path = context_map_path(project_root)

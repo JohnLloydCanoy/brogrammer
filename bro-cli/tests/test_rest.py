@@ -8,11 +8,11 @@ from typing import Any
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.agy_info import AgyInfoError, AgyInfoService
-from bro_cli.auth import extract_bearer_token, verify_bearer_token
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
-from bro_cli.state import SESSIONS_FILE_NAME, context_map_path, init_global_state, load_sessions, upsert_session
+from bro_cli.services.agy_info import AgyInfoError, AgyInfoService
+from bro_cli.api.auth import extract_bearer_token, verify_bearer_token
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.app import create_app
+from bro_cli.services.state import SESSIONS_FILE_NAME, context_map_path, init_global_state, load_sessions, upsert_session
 
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"
 

@@ -6,8 +6,9 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from bro_cli.cli import app, format_usage_stats
-from bro_cli.state import append_usage_record, load_usage_records, usage_log_path
+from bro_cli.cli import app
+from bro_cli.services.stats import format_usage_stats
+from bro_cli.services.state import append_usage_record, load_usage_records, usage_log_path
 
 
 def test_usage_log_persistence_redacts_secrets_and_skips_corrupt_lines(

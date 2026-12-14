@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from starlette.websockets import WebSocketDisconnect
 
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
-from bro_cli.ws import CommandMessage, EmitFn
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.app import create_app
+from bro_cli.api.ws import CommandMessage, EmitFn
 
 WS_SERVER_SCHEMA_PATH = (
     Path(__file__).resolve().parents[2] / "shared" / "schemas" / "ws-server.schema.json"

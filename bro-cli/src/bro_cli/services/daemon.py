@@ -7,7 +7,7 @@ from pathlib import Path
 
 import psutil
 
-from bro_cli.state import STATE_DIR_NAME, remove_runtime_info
+from bro_cli.services.state import STATE_DIR_NAME, remove_runtime_info
 
 PID_FILE_NAME = "daemon.pid"
 LOG_FILE_NAME = "daemon.log"

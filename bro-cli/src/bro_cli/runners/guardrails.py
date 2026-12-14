@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from bro_cli.ws import ConfirmResponseMessage, EmitFn
+from bro_cli.api.schemas import ConfirmResponseMessage
+from bro_cli.api.ws import EmitFn
 
 DEFAULT_CONFIRM_TIMEOUT_SEC = 60.0
 
