@@ -35,6 +35,38 @@ export interface UsageResponse {
   buckets: UsageBucket[];
 }
 
+export type SlashCommandSource = "builtin" | "workspace" | "user" | "plugin";
+export type SlashCommandKind = "command" | "skill";
+export type SkillScope = "workspace" | "user";
+
+export interface SlashCommandItem {
+  name: string;
+  trigger: string;
+  description: string;
+  source: SlashCommandSource;
+  kind: SlashCommandKind;
+  editable: boolean;
+  plugin?: string;
+}
+
+export interface CommandsResponse {
+  fetched_at: string;
+  commands: SlashCommandItem[];
+}
+
+export interface CreateSkillRequest {
+  name: string;
+  description: string;
+  instructions: string;
+  scope: SkillScope;
+  overwrite?: boolean;
+}
+
+export interface CreateSkillResponse {
+  command: SlashCommandItem;
+  path: string;
+}
+
 export interface PairingQR {
   ip: string;
   port: number;

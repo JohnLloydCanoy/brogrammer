@@ -54,6 +54,8 @@ def test_all_rest_endpoints_reject_missing_wrong_or_query_auth(
         ("GET", "/context-map"),
         ("GET", "/models"),
         ("GET", "/usage"),
+        ("GET", "/commands"),
+        ("POST", "/skills"),
     ]
     for method, path in endpoints:
         assert client.request(method, path).status_code == 401

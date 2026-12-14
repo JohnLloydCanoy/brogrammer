@@ -1,5 +1,8 @@
 import type {
+  CommandsResponse,
   ContextMapResponse,
+  CreateSkillRequest,
+  CreateSkillResponse,
   HealthResponse,
   ModelsResponse,
   PairVerifyResponse,
@@ -74,24 +77,45 @@ function appendMaxAgeQuery(path: string, maxAgeHours?: number): string {
   return `${path}?max_age_hours=${encodeURIComponent(String(maxAgeHours))}`;
 }
 
+async function readHttpErrorDetail(
+  response: Response,
+  path: string,
+): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown } | null;
+    if (body && typeof body.detail === "string" && body.detail.trim()) {
+      return body.detail.trim();
+    }
+  } catch {
+    // Non-JSON error body; fall back to status line below.
+  }
+  return `Host returned HTTP ${response.status} for ${path}.`;
+}
+
 async function requestJson<T>(
   qr: PairingQR,
   path: string,
   method: "GET" | "POST",
   timeoutMs: number,
   fetchFn: typeof fetch = fetch,
+  body?: unknown,
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const url = `${buildHostBaseUrl(qr)}${path}`;
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${qr.key}`,
+    Accept: "application/json",
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
 
   try {
     const response = await fetchFn(url, {
       method,
-      headers: {
-        Authorization: `Bearer ${qr.key}`,
-        Accept: "application/json",
-      },
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       signal: controller.signal,
     });
     if (response.status === 401) {
@@ -101,7 +125,8 @@ async function requestJson<T>(
       );
     }
     if (!response.ok) {
-      throw new PairingError("http_error", `Host returned HTTP ${response.status} for ${path}.`);
+      const detail = await readHttpErrorDetail(response, path);
+      throw new PairingError("http_error", detail);
     }
     return (await response.json()) as T;
   } catch (err) {
@@ -183,6 +208,23 @@ export function fetchUsage(
   fetchFn: typeof fetch = fetch,
 ): Promise<UsageResponse> {
   return requestJson<UsageResponse>(qr, "/usage", "GET", timeoutMs, fetchFn);
+}
+
+export function fetchCommands(
+  qr: PairingQR,
+  timeoutMs = 4000,
+  fetchFn: typeof fetch = fetch,
+): Promise<CommandsResponse> {
+  return requestJson<CommandsResponse>(qr, "/commands", "GET", timeoutMs, fetchFn);
+}
+
+export function createSkill(
+  qr: PairingQR,
+  payload: CreateSkillRequest,
+  timeoutMs = 5000,
+  fetchFn: typeof fetch = fetch,
+): Promise<CreateSkillResponse> {
+  return requestJson<CreateSkillResponse>(qr, "/skills", "POST", timeoutMs, fetchFn, payload);
 }
 
 export async function probePairingHost(

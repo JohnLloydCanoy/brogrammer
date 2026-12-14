@@ -15,9 +15,15 @@ import {
   replaceTrailingToken,
   suggestContextFiles,
 } from "../services/validation";
+import {
+  applySlashCommandToDraft,
+  extractLeadingSlashQuery,
+  filterSlashCommands,
+  formatSlashSourceLabel,
+} from "../services/slashCommands";
 import type { RecorderStatus } from "../services/voiceLifecycle";
 import type { MicStatusPill, VoiceFlowState } from "../services/voiceSignals";
-import type { CommandMode } from "../types/protocol";
+import type { CommandMode, SlashCommandItem } from "../types/protocol";
 
 interface CommandComposerProps {
   mode: CommandMode;
@@ -28,12 +34,14 @@ interface CommandComposerProps {
   voiceFlowState?: VoiceFlowState;
   speaking?: boolean;
   contextFiles?: readonly string[];
+  slashCommands?: readonly SlashCommandItem[];
   bottomInset?: number;
   voiceStatus?: RecorderStatus;
   voiceError?: string | null;
   voiceNotice?: string | null;
   planCount?: number;
   onOpenPlans?: () => void;
+  onOpenSlashCommands?: (initialTab?: "browse" | "create") => void;
   onOpenFileTree?: () => void;
   inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
   onToggleMic?: () => void;
@@ -50,12 +58,14 @@ export function CommandComposer({
   voiceFlowState = "normal",
   speaking = false,
   contextFiles = [],
+  slashCommands = [],
   bottomInset = 0,
   voiceStatus = "idle",
   voiceError = null,
   voiceNotice = null,
   planCount = 0,
   onOpenPlans,
+  onOpenSlashCommands,
   onOpenFileTree,
   inputRef,
   onToggleMic,
@@ -66,9 +76,17 @@ export function CommandComposer({
   const maxChars = getMaxCommandChars(mode);
   const isOverLimit = draft.length > maxChars;
 
+  const slashQuery = useMemo(
+    () => (mode === "agent" ? extractLeadingSlashQuery(draft) : null),
+    [mode, draft],
+  );
+  const slashSuggestions = useMemo(
+    () => (slashQuery !== null ? filterSlashCommands(draft, slashCommands, 6) : []),
+    [slashQuery, draft, slashCommands],
+  );
   const suggestions = useMemo(
-    () => suggestContextFiles(draft, contextFiles, 5),
-    [draft, contextFiles],
+    () => (slashQuery !== null ? [] : suggestContextFiles(draft, contextFiles, 5)),
+    [slashQuery, draft, contextFiles],
   );
 
   const activeError = validationError ?? voiceError;
@@ -108,7 +126,39 @@ export function CommandComposer({
         </View>
       ) : null}
 
-      {suggestions.length > 0 ? (
+      {slashQuery !== null ? (
+        <View style={styles.slashTray}>
+          {slashSuggestions.map((item) => (
+            <Pressable
+              key={`${item.source}:${item.name}`}
+              style={styles.slashRow}
+              accessibilityRole="button"
+              accessibilityLabel={`Insert ${item.trigger}`}
+              onPress={() => {
+                setValidationError(null);
+                onDraftChange(applySlashCommandToDraft(draft, item.trigger));
+              }}
+            >
+              <Text style={styles.slashTrigger}>{item.trigger}</Text>
+              <Text style={styles.slashDesc} numberOfLines={1}>
+                {item.description || item.kind}
+              </Text>
+              <Text style={styles.slashSource}>{formatSlashSourceLabel(item)}</Text>
+            </Pressable>
+          ))}
+          {onOpenSlashCommands ? (
+            <Pressable
+              style={styles.slashCreateRow}
+              accessibilityRole="button"
+              accessibilityLabel="Create new skill"
+              onPress={() => onOpenSlashCommands("create")}
+            >
+              <Ionicons name="add-circle-outline" size={15} color={COLORS.accent} />
+              <Text style={styles.slashCreateText}>New skill or browse all...</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : suggestions.length > 0 ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -177,6 +227,17 @@ export function CommandComposer({
         />
 
         <View style={styles.rightControls}>
+          {mode === "agent" && !showDraftActions && onOpenSlashCommands ? (
+            <Pressable
+              style={styles.iconActionBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Slash commands and skills"
+              onPress={() => onOpenSlashCommands("browse")}
+            >
+              <Text style={styles.slashBtnText}>/</Text>
+            </Pressable>
+          ) : null}
+
           {!showDraftActions && onOpenFileTree ? (
             <Pressable
               style={styles.iconActionBtn}
@@ -392,5 +453,54 @@ const styles = StyleSheet.create({
   },
   disabledBtn: {
     opacity: 0.45,
+  },
+  slashBtnText: {
+    color: COLORS.textMuted,
+    fontSize: 17,
+    fontWeight: "700",
+  },
+  slashTray: {
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+    gap: 2,
+  },
+  slashRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    gap: 8,
+  },
+  slashTrigger: {
+    color: COLORS.accent,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  slashDesc: {
+    flex: 1,
+    color: COLORS.textSecondary,
+    fontSize: 12,
+  },
+  slashSource: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+  },
+  slashCreateRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderTopColor: COLORS.surfaceAlt,
+    borderTopWidth: 1,
+    gap: 6,
+  },
+  slashCreateText: {
+    color: COLORS.accent,
+    fontSize: 12,
+    fontWeight: "600",
   },
 });

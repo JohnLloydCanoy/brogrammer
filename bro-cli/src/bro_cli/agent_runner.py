@@ -23,6 +23,8 @@ DEFAULT_PRINT_TIMEOUT = "5m"
 MAX_CONTEXT_FILES = 100
 STREAM_LINE_LIMIT = 1024 * 1024
 PLAN_COMMAND = "/plan"
+_PLAN_COMMANDS = frozenset({"/plan", "/planning", "/gardener-plan"})
+_SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][A-Za-z0-9._:-]*(?:\s|$)")
 PLAN_ARTIFACT_NAME = "implementation_plan.md"
 _IGNORED_PLAN_ARTIFACTS = frozenset({"walkthrough.md"})
 _SAFE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
@@ -101,17 +103,22 @@ def _load_context_files(project_root: Path) -> list[str]:
     return [str(f) for f in files[:MAX_CONTEXT_FILES]] if isinstance(files, list) else []
 
 
+def is_slash_command(text: str) -> bool:
+    """Return True when the prompt begins with an agy slash command or skill trigger."""
+    return bool(_SLASH_COMMAND_RE.match(text.strip()))
+
+
 def is_plan_command(text: str) -> bool:
-    """Return True when the prompt begins with the /plan slash command."""
+    """Return True when the prompt begins with a planning slash command."""
     parts = text.strip().split(None, 1)
-    return bool(parts) and parts[0] == PLAN_COMMAND
+    return bool(parts) and parts[0].lower() in _PLAN_COMMANDS
 
 
 def format_user_turn_ndjson(prompt: str, context_files: list[str] | None = None) -> bytes:
     content = prompt
     if context_files:
         file_list = "\n".join(f"- {path}" for path in context_files)
-        if is_plan_command(prompt):
+        if is_slash_command(prompt):
             content = f"{prompt}\n\n[Project files]\n{file_list}"
         else:
             content = f"[Project files]\n{file_list}\n\n[User request]\n{prompt}"
@@ -191,6 +198,10 @@ class AgentRunner:
         self._stderr_task = None
         self._active_key = None
         self._conversation_id = None
+
+    def invalidate_idle_process(self) -> None:
+        """Drop a warm subprocess so newly created skills are discovered on the next turn."""
+        self.kill_active()
 
     async def _ensure_process(
         self,

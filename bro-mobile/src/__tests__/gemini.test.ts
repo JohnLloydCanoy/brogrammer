@@ -923,4 +923,57 @@ describe("gemini fault-tolerant failover chain and 60s cooldown", () => {
     expect(result.reason).toBe("rate_limited");
     expect(result.text).toBe("All 93 tests passed.");
   });
+
+  it("preserves arbitrary leading slash commands and skills during Auto-Revise", async () => {
+    const mockFetch = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: "Refactor the auth module carefully." }],
+              },
+            },
+          ],
+        }),
+      }) as Response) as typeof fetch;
+
+    const gardenerRes = await polishDraftForSend(
+      {
+        rawDraft: "/gardener-plan um refactor the auth module carefully",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings: {
+          geminiApiKey: "AIza-test",
+          geminiModelId: DEFAULT_GEMINI_MODEL_ID,
+        },
+      },
+      { fetchFn: mockFetch },
+    );
+    expect(gardenerRes).toEqual({
+      ok: true,
+      status: "polished",
+      draft: "/gardener-plan Refactor the auth module carefully.",
+    });
+
+    const customSkillRes = await polishDraftForSend(
+      {
+        rawDraft: "/quick-check um refactor auth module",
+        mode: "agent",
+        projectName: "brogrammer",
+        settings: {
+          geminiApiKey: "AIza-test",
+          geminiModelId: DEFAULT_GEMINI_MODEL_ID,
+        },
+      },
+      { fetchFn: mockFetch },
+    );
+    expect(customSkillRes).toEqual({
+      ok: true,
+      status: "polished",
+      draft: "/quick-check Refactor the auth module carefully.",
+    });
+  });
 });

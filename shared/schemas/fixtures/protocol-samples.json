@@ -69,6 +69,46 @@
             }
           }
         ]
+      },
+      "CommandsResponse": {
+        "fetched_at": "2026-12-14T10:00:00Z",
+        "commands": [
+          {
+            "name": "gardener-plan",
+            "trigger": "/gardener-plan",
+            "description": "Strict planning workflow with scope fences and approval gate.",
+            "source": "plugin",
+            "kind": "skill",
+            "editable": false,
+            "plugin": "the-gardener"
+          },
+          {
+            "name": "plan",
+            "trigger": "/plan",
+            "description": "Draft a step-by-step plan before editing.",
+            "source": "builtin",
+            "kind": "command",
+            "editable": false
+          }
+        ]
+      },
+      "CreateSkillRequest": {
+        "name": "quick-check",
+        "description": "Run fast project checks and summarize failures.",
+        "instructions": "Run pytest and report only failing tests.",
+        "scope": "workspace",
+        "overwrite": false
+      },
+      "CreateSkillResponse": {
+        "command": {
+          "name": "quick-check",
+          "trigger": "/quick-check",
+          "description": "Run fast project checks and summarize failures.",
+          "source": "workspace",
+          "kind": "skill",
+          "editable": true
+        },
+        "path": ".agents/skills/quick-check/SKILL.md"
       }
     },
     "invalid": {
@@ -100,6 +140,25 @@
             "weekly": null
           }
         ]
+      },
+      "CommandsResponse": {
+        "fetched_at": "2026-12-14T10:00:00Z",
+        "commands": [
+          {
+            "name": "plan",
+            "trigger": "plan",
+            "description": "Missing leading slash.",
+            "source": "builtin",
+            "kind": "command",
+            "editable": false
+          }
+        ]
+      },
+      "CreateSkillRequest": {
+        "name": "Bad Name!",
+        "description": "Invalid slug.",
+        "instructions": "Do something",
+        "scope": "workspace"
       }
     }
   },

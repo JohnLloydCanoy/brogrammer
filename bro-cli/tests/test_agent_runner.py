@@ -702,3 +702,86 @@ def test_agent_runner_respawns_with_resume_when_model_or_orchestrator_changes(
     assert "[Project files]" in sent_lines[0]["message"]["content"]
     assert sent_lines[1]["message"]["content"] == "second"
     assert sent_lines[2]["message"]["content"] == "third"
+
+
+def test_turn1_preserves_any_leading_slash_command_and_captures_gardener_plan(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from bro_cli.agent_runner import format_user_turn_ndjson, is_plan_command, is_slash_command
+
+    assert is_slash_command("/gardener-plan refactor auth")
+    assert is_slash_command("/my-skill check tests")
+    assert not is_slash_command("please run /my-skill")
+    assert is_plan_command("/gardener-plan add slash commands")
+    assert is_plan_command("/planning add slash commands")
+
+    payload = json.loads(
+        format_user_turn_ndjson("/gardener-plan add slash commands", ["src/app.py"]).decode("utf-8")
+    )
+    content = payload["message"]["content"]
+    assert content.startswith("/gardener-plan add slash commands\n\n[Project files]\n- src/app.py")
+
+    custom_payload = json.loads(
+        format_user_turn_ndjson("/quick-check src/app.py", ["src/app.py"]).decode("utf-8")
+    )
+    assert custom_payload["message"]["content"].startswith(
+        "/quick-check src/app.py\n\n[Project files]\n- src/app.py"
+    )
+
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "0dd98e4d-9140-4106-9a63-a2106abc5b1f"
+    conv_dir.mkdir(parents=True)
+    plan_file = conv_dir / "implementation_plan.md"
+    plan_file.write_text("# Gardener Plan\n\n1. Step one\n", encoding="utf-8")
+
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    stdin_log = tmp_path / "stdin.log"
+    spawns: list[tuple[AgentMode, str | None]] = []
+
+    def builder(mode: AgentMode, cid: str | None) -> list[str]:
+        spawns.append((mode, cid))
+        return [
+            sys.executable,
+            str(fake_script),
+            str(stdin_log),
+            str(FIXTURES_DIR / "agy-sample-basic.ndjson"),
+        ]
+
+    runner = AgentRunner(tmp_path, argv_builder=builder, agy_brain_dir=brain_dir)
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="gp-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/gardener-plan add slash commands",
+                ),
+                emit,
+            )
+            # Dropping the idle process must force a respawn with --resume on the next turn.
+            runner.invalidate_idle_process()
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="gp-2",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="/quick-check",
+                    conversation_id="0dd98e4d-9140-4106-9a63-a2106abc5b1f",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+
+    done_frames = [f for f in frames if f["type"] == "done"]
+    assert done_frames[0]["plan_document"] == "# Gardener Plan\n\n1. Step one\n"
+    assert len(spawns) == 2
+    assert spawns[1] == ("safe", "0dd98e4d-9140-4106-9a63-a2106abc5b1f")

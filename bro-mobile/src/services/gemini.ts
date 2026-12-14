@@ -27,7 +27,7 @@ Input is JSON with project_name, raw_draft, and project_files.
 Rules:
 - Remove filler words, stutters, and speech-to-text typos.
 - Use project_files to match exact file and folder paths when mentioned.
-- Keep the user's exact meaning and preserve /plan if present. Never invent extra tasks.
+- Keep the user's exact meaning and preserve any leading /command or skill prefix (such as /plan or /gardener-plan) verbatim. Never invent extra tasks.
 - Return only the cleaned prompt with no preamble, quotes, or code fences.`;
 
 export const SHELL_POLISH_SYSTEM_PROMPT = `You are Brogrammer's voice-to-terminal filter for a local shell.
@@ -610,12 +610,17 @@ export async function polishDraftForSend(
 
   let normalized =
     params.mode === "shell" ? cleaned.replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim() : cleaned;
-  if (
-    params.mode === "agent" &&
-    /^\/plan(?:\s|$)/i.test(params.rawDraft.trim()) &&
-    !/^\/plan(?:\s|$)/i.test(normalized)
-  ) {
-    normalized = `/plan ${normalized}`;
+  if (params.mode === "agent") {
+    const leadingSlash = /^(\/[A-Za-z0-9][A-Za-z0-9._:-]*)(?:\s|$)/.exec(params.rawDraft.trim());
+    if (leadingSlash) {
+      const prefix = leadingSlash[1];
+      const normalizedTrimmed = normalized.trim();
+      const lowerPrefix = prefix.toLowerCase();
+      const lowerNorm = normalizedTrimmed.toLowerCase();
+      if (lowerNorm !== lowerPrefix && !lowerNorm.startsWith(`${lowerPrefix} `)) {
+        normalized = `${prefix} ${normalizedTrimmed}`.trim();
+      }
+    }
   }
   return {
     ok: true,

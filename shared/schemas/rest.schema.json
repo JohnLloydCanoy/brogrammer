@@ -136,6 +136,59 @@
           "items": { "$ref": "#/$defs/UsageBucket" }
         }
       }
+    },
+    "SlashCommandItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "trigger", "description", "source", "kind", "editable"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trigger": {
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "description": { "type": "string", "maxLength": 500 },
+        "source": { "enum": ["builtin", "workspace", "user", "plugin"] },
+        "kind": { "enum": ["command", "skill"] },
+        "editable": { "type": "boolean" },
+        "plugin": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "CommandsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fetched_at", "commands"],
+      "properties": {
+        "fetched_at": { "type": "string", "format": "date-time" },
+        "commands": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SlashCommandItem" }
+        }
+      }
+    },
+    "CreateSkillRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "instructions", "scope"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "scope": { "enum": ["workspace", "user"] },
+        "overwrite": { "type": "boolean" }
+      }
+    },
+    "CreateSkillResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "path"],
+      "properties": {
+        "command": { "$ref": "#/$defs/SlashCommandItem" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 500 }
+      }
     }
   }
 }

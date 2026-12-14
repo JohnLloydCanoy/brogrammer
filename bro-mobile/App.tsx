@@ -24,6 +24,7 @@ import { PlanDrawerModal } from "./src/components/PlanDrawerModal";
 import { QrScannerScreen } from "./src/components/QrScannerScreen";
 import { SessionPickerModal } from "./src/components/SessionPickerModal";
 import { SettingsModal } from "./src/components/SettingsModal";
+import { SlashCommandsModal, type SlashModalTab } from "./src/components/SlashCommandsModal";
 import { useBrogrammerSession, type FeedEntry } from "./src/hooks/useBrogrammerSession";
 import { useKeyboardVisible } from "./src/hooks/useKeyboardVisible";
 import { useVoiceRecorder } from "./src/hooks/useVoiceRecorder";
@@ -73,6 +74,11 @@ import {
   buildPlanRevisionPrompt,
 } from "./src/services/planDrawerHelpers";
 import { shouldRenderEditSummary } from "./src/services/reviewHelpers";
+import {
+  applySlashCommandToDraft,
+  matchLocalSlashAction,
+  mergeSlashCommands,
+} from "./src/services/slashCommands";
 import type { ConversationPlanRecord } from "./src/services/sessionState";
 import { EchoGuardedSpeaker } from "./src/services/speechCue";
 import { clearPairing, loadPairing } from "./src/services/storage";
@@ -145,6 +151,10 @@ function SessionWorkspace({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [plansDrawerOpen, setPlansDrawerOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
+  const [slashModal, setSlashModal] = useState<{ open: boolean; tab: SlashModalTab }>({
+    open: false,
+    tab: "browse",
+  });
   const [endModalOpen, setEndModalOpen] = useState(false);
 
   const voiceFlowRef = useRef(voiceFlow);
@@ -171,6 +181,10 @@ function SessionWorkspace({
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const modelFamilies = useMemo(() => groupModelOptions(session.models), [session.models]);
+  const slashCommands = useMemo(
+    () => mergeSlashCommands(session.commands),
+    [session.commands],
+  );
 
   const cancelPendingPolish = useCallback(
     (options?: { resetLastPolished?: boolean }) => {
@@ -829,6 +843,15 @@ function SessionWorkspace({
     scheduleComposerFocus();
   }
 
+  function handleSelectSlashCommand(trigger: string) {
+    setSlashModal((prev) => ({ ...prev, open: false }));
+    if (mode !== "agent") {
+      setMode("agent");
+    }
+    handleManualDraftChange(applySlashCommandToDraft(draft, trigger));
+    scheduleComposerFocus();
+  }
+
   function handleApprovePlan(plan: ConversationPlanRecord): boolean {
     if (session.activeTaskId !== null) {
       return false;
@@ -1029,16 +1052,41 @@ function SessionWorkspace({
         voiceFlowState={voiceFlow.flowState}
         speaking={speaking}
         contextFiles={session.contextFiles}
+        slashCommands={slashCommands}
         bottomInset={bottomInset}
         voiceStatus={recorder.status}
         voiceError={recorder.error}
         voiceNotice={voiceNotice}
         planCount={session.activePlans.length}
         onOpenPlans={() => setPlansDrawerOpen(true)}
+        onOpenSlashCommands={(tab = "browse") => {
+          void session.refreshCommands();
+          setSlashModal({ open: true, tab });
+        }}
         onOpenFileTree={handleOpenFileTree}
         inputRef={composerInputRef}
         onToggleMic={handleToggleMic}
         onSend={(text) => {
+          if (mode === "agent") {
+            const localAction = matchLocalSlashAction(text);
+            if (localAction) {
+              draftUpdatedByVoiceRef.current = false;
+              cancelPendingPolish({ resetLastPolished: true });
+              setVoiceNotice(null);
+              setVoiceFlow((prev) => ({ ...prev, draft: "", flowState: "normal", confirmExpiresAt: null }));
+              if (localAction === "new_chat") {
+                session.startNewChat();
+              } else if (localAction === "open_models") {
+                void session.refreshModels(false);
+                setModelPickerOpen(true);
+              } else {
+                void session.refreshUsage();
+                void session.refreshMetadata();
+                setMenuOpen(true);
+              }
+              return true;
+            }
+          }
           const sent = session.sendCommand(text, mode, agentMode);
           if (!sent) {
             return false;
@@ -1132,6 +1180,18 @@ function SessionWorkspace({
         onRefresh={() => void session.refreshMetadata()}
         onApplyMentions={handleApplyFileMentions}
         onClose={() => setFileTreeOpen(false)}
+      />
+
+      <SlashCommandsModal
+        visible={slashModal.open}
+        commands={slashCommands}
+        loading={session.commandsLoading}
+        loadError={session.commandsError}
+        initialTab={slashModal.tab}
+        onRefresh={() => void session.refreshCommands()}
+        onSelectCommand={handleSelectSlashCommand}
+        onCreateSkill={session.createSkill}
+        onClose={() => setSlashModal((prev) => ({ ...prev, open: false }))}
       />
 
       <EndSessionModal

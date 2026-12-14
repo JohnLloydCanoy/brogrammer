@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchContextMap, fetchModels, fetchSessions, fetchUsage } from "../services/api";
+import {
+  createSkill as apiCreateSkill,
+  fetchCommands,
+  fetchContextMap,
+  fetchModels,
+  fetchSessions,
+  fetchUsage,
+} from "../services/api";
 import {
   DEFAULT_MODEL_SELECTION,
   toCommandModelFields,
@@ -25,6 +32,8 @@ import type {
   AgentMode,
   CommandMode,
   ConfirmRequestMessage,
+  CreateSkillRequest,
+  CreateSkillResponse,
   EditSummaryMessage,
   ModelOption,
   OutputStream,
@@ -32,6 +41,7 @@ import type {
   PairingQR,
   RevertResultMessage,
   SessionRecord,
+  SlashCommandItem,
   UsageResponse,
   WsServerMessage,
 } from "../types/protocol";
@@ -71,6 +81,9 @@ export interface UseBrogrammerSessionResult {
   models: ModelOption[];
   modelsLoading: boolean;
   modelsError: string | null;
+  commands: SlashCommandItem[];
+  commandsLoading: boolean;
+  commandsError: string | null;
   usage: UsageResponse | null;
   usageLoading: boolean;
   usageError: string | null;
@@ -84,6 +97,8 @@ export interface UseBrogrammerSessionResult {
   endSession: () => void;
   disconnectLocally: () => void;
   refreshMetadata: () => Promise<void>;
+  refreshCommands: () => Promise<SlashCommandItem[]>;
+  createSkill: (payload: CreateSkillRequest) => Promise<CreateSkillResponse>;
   refreshModels: (refresh?: boolean) => Promise<ModelOption[]>;
   refreshUsage: () => Promise<UsageResponse | null>;
 }
@@ -116,6 +131,9 @@ export function useBrogrammerSession(
   const [models, setModels] = useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [commands, setCommands] = useState<SlashCommandItem[]>([]);
+  const [commandsLoading, setCommandsLoading] = useState(false);
+  const [commandsError, setCommandsError] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageResponse | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
@@ -124,8 +142,34 @@ export function useBrogrammerSession(
 
   const modelsRef = useRef<ModelOption[]>(models);
   modelsRef.current = models;
+  const commandsRef = useRef<SlashCommandItem[]>(commands);
+  commandsRef.current = commands;
   const modelSelectionRef = useRef<ModelSelection>(modelSelection);
   modelSelectionRef.current = modelSelection;
+
+  const refreshCommands = useCallback(async (): Promise<SlashCommandItem[]> => {
+    setCommandsLoading(true);
+    setCommandsError(null);
+    try {
+      const res = await fetchCommands(qr);
+      setCommands(res.commands);
+      return res.commands;
+    } catch (err) {
+      setCommandsError(err instanceof Error ? err.message : "Could not load slash commands.");
+      return commandsRef.current;
+    } finally {
+      setCommandsLoading(false);
+    }
+  }, [qr]);
+
+  const createSkill = useCallback(
+    async (payload: CreateSkillRequest): Promise<CreateSkillResponse> => {
+      const created = await apiCreateSkill(qr, payload);
+      await refreshCommands();
+      return created;
+    },
+    [qr, refreshCommands],
+  );
 
   const refreshModels = useCallback(
     async (refresh = false): Promise<ModelOption[]> => {
@@ -162,15 +206,26 @@ export function useBrogrammerSession(
 
   const refreshMetadata = useCallback(async () => {
     const activeRetention = retentionHoursRef.current;
-    const [sessResult, mapResult] = await Promise.allSettled([
+    const [sessResult, mapResult, cmdResult] = await Promise.allSettled([
       fetchSessions(qr, 3000, fetch, activeRetention),
       fetchContextMap(qr),
+      fetchCommands(qr),
     ]);
     if (sessResult.status === "fulfilled") {
       setSessions(filterActiveSessions(sessResult.value.sessions, retentionHoursRef.current));
     }
     if (mapResult.status === "fulfilled") {
       setContextFiles(mapResult.value.files);
+    }
+    if (cmdResult.status === "fulfilled") {
+      setCommands(cmdResult.value.commands);
+      setCommandsError(null);
+    } else {
+      setCommandsError(
+        cmdResult.reason instanceof Error
+          ? cmdResult.reason.message
+          : "Could not load slash commands.",
+      );
     }
   }, [qr]);
 
@@ -404,6 +459,9 @@ export function useBrogrammerSession(
     models,
     modelsLoading,
     modelsError,
+    commands,
+    commandsLoading,
+    commandsError,
     usage,
     usageLoading,
     usageError,
@@ -417,6 +475,8 @@ export function useBrogrammerSession(
     endSession,
     disconnectLocally,
     refreshMetadata,
+    refreshCommands,
+    createSkill,
     refreshModels,
     refreshUsage,
   };

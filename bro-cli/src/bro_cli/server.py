@@ -8,10 +8,12 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from pydantic import BaseModel, ConfigDict
 
 from bro_cli import __version__
 from bro_cli.activity_log import ActivityLog
@@ -26,6 +28,7 @@ from bro_cli.guardrails import (
     inspect_shell_command,
 )
 from bro_cli.shell_runner import ShellRunner
+from bro_cli.skills import SkillScope, create_skill, discover_slash_commands
 from bro_cli.state import (
     DEFAULT_SESSION_RETENTION_HOURS,
     MAX_SESSION_RETENTION_HOURS,
@@ -59,6 +62,21 @@ class ServerState:
     confirm_manager: ConfirmationManager
     activity_log: ActivityLog
     agy_info: AgyInfoService
+    user_config_dir: Path | None = None
+
+
+class CreateSkillBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str
+    instructions: str
+    scope: Literal["workspace", "user"]
+    overwrite: bool = False
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 async def _persist_turn_record(
@@ -133,6 +151,7 @@ def create_app(
     agent_runner: AgentRunner | None = None,
     activity_log: ActivityLog | None = None,
     agy_info: AgyInfoService | None = None,
+    user_config_dir: Path | None = None,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
     boot_id = session_boot_id or str(uuid.uuid4())
@@ -285,6 +304,7 @@ def create_app(
         confirm_manager=confirm_manager,
         activity_log=log,
         agy_info=active_agy_info,
+        user_config_dir=user_config_dir,
     )
 
     @asynccontextmanager
@@ -375,6 +395,49 @@ def create_app(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=str(exc),
             ) from exc
+
+    @app.get("/commands", dependencies=[Depends(require_auth)])
+    async def commands() -> dict[str, Any]:
+        discovered = await asyncio.to_thread(
+            discover_slash_commands,
+            state.project_root,
+            user_config_dir=state.user_config_dir,
+        )
+        return {"fetched_at": _utc_now_iso(), "commands": discovered}
+
+    @app.post(
+        "/skills",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_auth)],
+    )
+    async def create_custom_skill(body: CreateSkillBody) -> dict[str, Any]:
+        scope: SkillScope = body.scope
+        try:
+            created = await asyncio.to_thread(
+                create_skill,
+                state.project_root,
+                name=body.name,
+                description=body.description,
+                instructions=body.instructions,
+                scope=scope,
+                overwrite=body.overwrite,
+                user_config_dir=state.user_config_dir,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+        except FileExistsError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+
+        if state.ws_manager.active_task_id is None:
+            await asyncio.to_thread(state.agent_runner.invalidate_idle_process)
+        log.log("HOST", f"Created {scope} skill {created['command']['trigger']}")
+        return created
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
