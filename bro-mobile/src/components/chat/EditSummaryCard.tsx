@@ -86,8 +86,6 @@ export function EditSummaryCard({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surfaceDark,
-    borderColor: COLORS.border,
-    borderWidth: 1,
     borderRadius: 8,
     padding: 10,
     gap: 8,
@@ -145,8 +143,6 @@ const styles = StyleSheet.create({
   },
   warnBox: {
     backgroundColor: COLORS.warningBg,
-    borderColor: COLORS.warning,
-    borderWidth: 1,
     borderRadius: 6,
     padding: 8,
   },
@@ -157,15 +153,12 @@ const styles = StyleSheet.create({
   resultBox: {
     borderRadius: 6,
     padding: 8,
-    borderWidth: 1,
   },
   resultOk: {
     backgroundColor: COLORS.successBg,
-    borderColor: COLORS.successStrong,
   },
   resultFail: {
     backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
   },
   resultText: {
     fontSize: 12,

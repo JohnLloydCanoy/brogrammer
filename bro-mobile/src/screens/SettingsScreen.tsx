@@ -609,17 +609,14 @@ const styles = StyleSheet.create({
   },
   statusBanner: {
     borderRadius: RADII.sm,
-    borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
   statusOk: {
     backgroundColor: COLORS.successBgDark,
-    borderColor: COLORS.successAlt,
   },
   statusFail: {
     backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
   },
   statusOkText: {
     color: COLORS.successText,
@@ -630,8 +627,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -649,8 +644,6 @@ const styles = StyleSheet.create({
   },
   sessionSubCard: {
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: 10,
     padding: 10,
     gap: 8,
@@ -676,8 +669,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,

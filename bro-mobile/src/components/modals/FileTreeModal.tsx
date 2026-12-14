@@ -252,8 +252,6 @@ const styles = StyleSheet.create({
   },
   iconBtn: {
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: 6,
     width: 32,
     height: 30,

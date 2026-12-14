@@ -347,8 +347,6 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 360,
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: 14,
     padding: 24,
     alignItems: "center",
@@ -383,15 +381,12 @@ const styles = StyleSheet.create({
   },
   revisionTab: {
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.pill,
     paddingHorizontal: 12,
     paddingVertical: 5,
   },
   revisionTabActive: {
     backgroundColor: COLORS.surfaceAlt,
-    borderColor: COLORS.accent,
   },
   revisionTabText: {
     color: COLORS.textSecondary,
@@ -419,7 +414,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   statusBadge: {
-    borderWidth: 1,
     borderRadius: RADII.pill,
     paddingHorizontal: 10,
     paddingVertical: 3,
@@ -437,8 +431,6 @@ const styles = StyleSheet.create({
   },
   rawBox: {
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: 10,
     padding: 12,
   },
@@ -463,8 +455,6 @@ const styles = StyleSheet.create({
   },
   commentInput: {
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.sm,
     color: COLORS.textPrimary,
     fontSize: 13,

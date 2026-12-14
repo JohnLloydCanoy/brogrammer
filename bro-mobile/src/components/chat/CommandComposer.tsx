@@ -333,8 +333,6 @@ const styles = StyleSheet.create({
   },
   noticeBanner: {
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.accent,
-    borderWidth: 1,
     borderRadius: RADII.sm,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -348,8 +346,6 @@ const styles = StyleSheet.create({
   },
   chip: {
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.pill,
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -468,8 +464,6 @@ const styles = StyleSheet.create({
   },
   slashTray: {
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.md,
     paddingVertical: 4,
     paddingHorizontal: 6,

@@ -57,7 +57,6 @@ export function Button({
           paddingVertical: sizeStyle.paddingVertical,
           paddingHorizontal: sizeStyle.paddingHorizontal,
           backgroundColor: palette.bg,
-          borderColor: palette.border,
         },
         fullWidth ? styles.fullWidth : undefined,
         flex ? styles.flex : undefined,
@@ -85,7 +84,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    borderWidth: 1,
     borderRadius: RADII.sm,
   },
   fullWidth: {

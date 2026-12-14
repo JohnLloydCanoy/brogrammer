@@ -16,10 +16,9 @@ export function SearchInput({
   onChangeText,
   placeholder,
   clearAccessibilityLabel = "Clear search",
-  bordered = false,
 }: SearchInputProps) {
   return (
-    <View style={[styles.box, bordered ? styles.bordered : undefined]}>
+    <View style={styles.box}>
       <Ionicons name="search" size={16} color={COLORS.textMuted} />
       <TextInput
         style={styles.input}
@@ -52,10 +51,6 @@ const styles = StyleSheet.create({
     borderRadius: RADII.sm,
     paddingHorizontal: 10,
     gap: 8,
-  },
-  bordered: {
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
   },
   input: {
     flex: 1,

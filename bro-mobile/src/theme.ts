@@ -184,19 +184,15 @@ export const COMMON_UI: {
   },
   card: {
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.md,
     padding: 12,
     gap: 8,
   },
   cardSelected: {
-    borderColor: COLORS.accent,
+    backgroundColor: COLORS.surfaceElevated,
   },
   cardDark: {
     backgroundColor: COLORS.surfaceDark,
-    borderColor: COLORS.border,
-    borderWidth: 1,
     borderRadius: RADII.sm,
     padding: 10,
     gap: 8,
@@ -207,8 +203,6 @@ export const COMMON_UI: {
   },
   input: {
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.sm,
     color: COLORS.textPrimary,
     paddingHorizontal: 12,
@@ -217,8 +211,6 @@ export const COMMON_UI: {
   },
   errorBanner: {
     backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
-    borderWidth: 1,
     borderRadius: RADII.sm,
     paddingHorizontal: 10,
     paddingVertical: 7,
@@ -229,8 +221,6 @@ export const COMMON_UI: {
   },
   countPill: {
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.pill,
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -244,8 +234,6 @@ export const COMMON_UI: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.pill,
     padding: 2,
   },

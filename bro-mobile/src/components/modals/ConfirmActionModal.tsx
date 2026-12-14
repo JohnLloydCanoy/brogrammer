@@ -41,7 +41,6 @@ export function ConfirmActionModal({ request, onRespond }: ConfirmActionModalPro
       visible
       variant="dialog"
       title="Approve Destructive Action?"
-      borderColor={COLORS.warning}
       headerActions={
         <Text style={[styles.timer, expired ? styles.timerExpired : undefined]}>
           {remaining}s

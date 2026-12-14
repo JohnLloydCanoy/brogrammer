@@ -30,7 +30,6 @@ export interface ModalSheetProps {
   avoidKeyboard?: boolean;
   maxHeight?: DimensionValue;
   backgroundColor?: string;
-  borderColor?: string;
   contentStyle?: StyleProp<ViewStyle>;
   headerStyle?: StyleProp<ViewStyle>;
   onClose?: () => void;
@@ -50,7 +49,6 @@ export function ModalSheet({
   avoidKeyboard = false,
   maxHeight,
   backgroundColor,
-  borderColor,
   contentStyle,
   headerStyle,
   onClose,
@@ -118,7 +116,6 @@ export function ModalSheet({
             isSheet ? styles.sheet : styles.dialog,
             maxHeight !== undefined ? { maxHeight } : undefined,
             backgroundColor ? { backgroundColor } : undefined,
-            borderColor ? { borderColor } : undefined,
             contentStyle,
           ]}
         >
@@ -170,8 +167,6 @@ const styles = StyleSheet.create({
   dialog: {
     width: "100%",
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.md,
     padding: SPACING.lg,
     gap: SPACING.md,
@@ -180,8 +175,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderTopLeftRadius: RADII.lg,
     borderTopRightRadius: RADII.lg,
-    borderTopColor: COLORS.surfaceAlt,
-    borderTopWidth: 1,
     padding: 16,
     gap: 10,
   },

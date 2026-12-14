@@ -229,9 +229,6 @@ export function ScanningScreen({
             accessibilityState={{ disabled: !scanVisual.canScan, busy }}
             style={({ pressed }) => [
               styles.scanIconButton,
-              {
-                borderColor: scanVisual.canScan ? COLORS.qrAligned : COLORS.overlayBorder,
-              },
               !scanVisual.canScan ? styles.scanIconButtonDisabled : undefined,
               pressed && scanVisual.canScan ? styles.scanIconButtonPressed : undefined,
             ]}
@@ -277,8 +274,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: COLORS.overlayPill,
-    borderColor: COLORS.overlayBorder,
-    borderWidth: 1,
   },
   circleIconButtonPressed: {
     opacity: 0.72,
@@ -339,7 +334,6 @@ const styles = StyleSheet.create({
     height: 64,
     borderRadius: 32,
     backgroundColor: COLORS.overlayPill,
-    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
   },

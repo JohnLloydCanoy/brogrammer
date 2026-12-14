@@ -68,8 +68,6 @@ export function PairConfirmModal({
 const styles = StyleSheet.create({
   details: {
     backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.sm,
     padding: 12,
     gap: 6,

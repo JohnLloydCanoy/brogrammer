@@ -416,8 +416,6 @@ const styles = StyleSheet.create({
   },
   dropdownCard: {
     backgroundColor: COLORS.surfaceCard,
-    borderColor: COLORS.borderSubtle,
-    borderWidth: 1,
     borderRadius: RADII.lg,
     paddingVertical: 10,
     maxHeight: "76%",
@@ -499,15 +497,12 @@ const styles = StyleSheet.create({
   },
   pill: {
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: RADII.pill,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   pillSelected: {
     backgroundColor: COLORS.surfaceAlt,
-    borderColor: COLORS.accent,
   },
   pillText: {
     color: COLORS.textSecondary,

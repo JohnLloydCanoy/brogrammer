@@ -489,8 +489,6 @@ const styles = StyleSheet.create({
   },
   scopeBtnActive: {
     backgroundColor: COLORS.surfaceAlt,
-    borderColor: COLORS.accent,
-    borderWidth: 1,
   },
   scopeBtnText: {
     color: COLORS.textMuted,

@@ -164,8 +164,6 @@ const styles = StyleSheet.create({
   },
   shellModePill: {
     backgroundColor: COLORS.surfaceCard,
-    borderColor: COLORS.borderSubtle,
-    borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -205,8 +203,6 @@ const styles = StyleSheet.create({
   },
   reconnectUnpairBtn: {
     backgroundColor: COLORS.dangerBgDeep,
-    borderColor: COLORS.dangerStrong,
-    borderWidth: 1,
     borderRadius: 6,
     paddingVertical: 5,
     paddingHorizontal: 10,

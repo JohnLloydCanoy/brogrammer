@@ -148,8 +148,6 @@ export function PlanCard({ markdown }: PlanCardProps) {
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surfaceDark,
-    borderColor: COLORS.infoBorder,
-    borderWidth: 1,
     borderRadius: 10,
     padding: 12,
     gap: 8,
@@ -199,8 +197,6 @@ const styles = StyleSheet.create({
   },
   previewChip: {
     backgroundColor: COLORS.surfaceElevated,
-    borderColor: COLORS.border,
-    borderWidth: 1,
     borderRadius: 6,
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -221,8 +217,6 @@ const styles = StyleSheet.create({
   },
   rawBox: {
     backgroundColor: COLORS.surfaceDark,
-    borderColor: COLORS.borderSubtle,
-    borderWidth: 1,
     borderRadius: 10,
     padding: 12,
   },
