@@ -24,7 +24,6 @@ export function FailureModal({
       visible={normalizedMessage.length > 0}
       variant="dialog"
       title={title}
-      borderColor={COLORS.dangerBorder}
       onClose={onClose}
     >
       <Text style={styles.message}>{normalizedMessage}</Text>
