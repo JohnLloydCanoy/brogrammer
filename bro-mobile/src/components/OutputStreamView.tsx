@@ -22,6 +22,7 @@ import { extractAgentToolActivity, parsePlanMarkdown } from "../services/planMar
 import type { CommandMode } from "../types/protocol";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { PlanCard } from "./PlanCard";
+import { COLORS } from "./ui";
 
 interface OutputStreamViewProps {
   entries: readonly FeedEntry[];
@@ -79,14 +80,14 @@ function ToolActivityPill({
         onPress={() => setExpanded((prev) => !prev)}
         accessibilityRole="button"
       >
-        <Ionicons name="construct-outline" size={13} color="#7DD3FC" />
+        <Ionicons name="construct-outline" size={13} color={COLORS.infoSoft} />
         <Text style={styles.toolPillText} numberOfLines={1} ellipsizeMode="tail">
           {summaryLine}
         </Text>
         <Ionicons
           name={expanded ? "chevron-up" : "chevron-down"}
           size={13}
-          color="#64748B"
+          color={COLORS.textSubtle}
         />
       </Pressable>
       {expanded ? (
@@ -125,11 +126,11 @@ function SystemMenuCard({
         accessibilityRole="button"
       >
         <View style={styles.systemHeaderRow}>
-          <Ionicons name="options-outline" size={14} color="#38BDF8" />
+          <Ionicons name="options-outline" size={14} color={COLORS.info} />
           <Text style={styles.systemTitle} numberOfLines={1}>
             {entry.commandText}
           </Text>
-          <Ionicons name={open ? "chevron-up" : "chevron-down"} size={14} color="#94A3B8" />
+          <Ionicons name={open ? "chevron-up" : "chevron-down"} size={14} color={COLORS.textMuted} />
         </View>
         {open && body ? (
           <Text selectable style={styles.systemBody}>
@@ -242,13 +243,13 @@ function FeedTurnItem({
                 style={styles.microBtn}
                 onPress={() => onReusePrompt(entry.commandText, entry.mode)}
               >
-                <Ionicons name="create-outline" size={12} color="#94A3B8" />
+                <Ionicons name="create-outline" size={12} color={COLORS.textMuted} />
                 <Text style={styles.microBtnText}>Reuse</Text>
               </Pressable>
             ) : null}
             {showRetry && onRetryEntry ? (
               <Pressable style={styles.microBtn} onPress={() => onRetryEntry(entry)}>
-                <Ionicons name="refresh-outline" size={12} color="#38BDF8" />
+                <Ionicons name="refresh-outline" size={12} color={COLORS.info} />
                 <Text style={styles.retryBtnText}>Retry</Text>
               </Pressable>
             ) : null}
@@ -291,7 +292,7 @@ function FeedTurnItem({
               <Ionicons
                 name={isSpeakingThis ? "stop-circle-outline" : "volume-high-outline"}
                 size={14}
-                color={isSpeakingThis ? "#38BDF8" : "#94A3B8"}
+                color={isSpeakingThis ? COLORS.info : COLORS.textMuted}
               />
               <Text style={isSpeakingThis ? styles.retryBtnText : styles.microBtnText}>
                 {isSpeakingThis ? "Stop" : "Read Aloud"}
@@ -400,7 +401,7 @@ export function OutputStreamView({
           accessibilityLabel="Jump to bottom"
           onPress={handleJumpToBottom}
         >
-          <Ionicons name="arrow-down" size={18} color="#F8FAFC" />
+          <Ionicons name="arrow-down" size={18} color={COLORS.textPrimary} />
         </Pressable>
       ) : null}
     </View>
@@ -410,7 +411,7 @@ export function OutputStreamView({
 const styles = StyleSheet.create({
   feedContainer: {
     flex: 1,
-    backgroundColor: "#0B0F17",
+    backgroundColor: COLORS.bgDeep,
   },
   scroll: {
     flex: 1,
@@ -422,20 +423,20 @@ const styles = StyleSheet.create({
   },
   empty: {
     flex: 1,
-    backgroundColor: "#0B0F17",
+    backgroundColor: COLORS.bgDeep,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 28,
     gap: 8,
   },
   emptyTitle: {
-    color: "#F1F5F9",
+    color: COLORS.textBright,
     fontSize: 22,
     fontWeight: "600",
     textAlign: "center",
   },
   emptySub: {
-    color: "#64748B",
+    color: COLORS.textSubtle,
     fontSize: 13,
     textAlign: "center",
   },
@@ -448,7 +449,7 @@ const styles = StyleSheet.create({
   },
   userBubble: {
     maxWidth: "85%",
-    backgroundColor: "#1E293B",
+    backgroundColor: COLORS.surfaceElevated,
     borderRadius: 18,
     borderBottomRightRadius: 6,
     paddingHorizontal: 14,
@@ -456,13 +457,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   shellTag: {
-    color: "#93C5FD",
+    color: COLORS.infoText,
     fontSize: 10,
     fontWeight: "700",
     letterSpacing: 0.5,
   },
   userText: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 15,
     lineHeight: 21,
   },
@@ -486,8 +487,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "flex-start",
-    backgroundColor: "#0F172A",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surfaceDark,
+    borderColor: COLORS.borderSubtle,
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 10,
@@ -496,27 +497,27 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   toolPillText: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 12,
     flexShrink: 1,
   },
   toolListBox: {
-    backgroundColor: "#0F172A",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surfaceDark,
+    borderColor: COLORS.borderSubtle,
     borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   toolListText: {
-    color: "#7DD3FC",
+    color: COLORS.infoSoft,
     fontFamily: "monospace",
     fontSize: 11,
     lineHeight: 16,
   },
   shellBox: {
-    backgroundColor: "#060911",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.bgCode,
+    borderColor: COLORS.borderSubtle,
     borderWidth: 1,
     borderRadius: 8,
     padding: 10,
@@ -528,10 +529,10 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   stdoutText: {
-    color: "#E2E8F0",
+    color: COLORS.textBody,
   },
   stderrText: {
-    color: "#FCA5A5",
+    color: COLORS.dangerSoft,
     fontFamily: "monospace",
     fontSize: 12,
     lineHeight: 18,
@@ -546,15 +547,15 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#38BDF8",
+    backgroundColor: COLORS.info,
   },
   thinkingText: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 13,
     fontStyle: "italic",
   },
   errorLine: {
-    color: "#FDA4AF",
+    color: COLORS.dangerText,
     fontSize: 13,
     fontWeight: "500",
   },
@@ -563,10 +564,10 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   exitOk: {
-    color: "#34D399",
+    color: COLORS.success,
   },
   exitFail: {
-    color: "#FB7185",
+    color: COLORS.dangerLight,
   },
   replyActions: {
     flexDirection: "row",
@@ -582,12 +583,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   microBtnText: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 12,
     fontWeight: "600",
   },
   retryBtnText: {
-    color: "#38BDF8",
+    color: COLORS.info,
     fontSize: 12,
     fontWeight: "600",
   },
@@ -596,8 +597,8 @@ const styles = StyleSheet.create({
   },
   systemDropdown: {
     width: "92%",
-    backgroundColor: "#0F172A",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surfaceDark,
+    borderColor: COLORS.borderSubtle,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
@@ -611,12 +612,12 @@ const styles = StyleSheet.create({
   },
   systemTitle: {
     flex: 1,
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 12,
     fontWeight: "600",
   },
   systemBody: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontFamily: "monospace",
     fontSize: 12,
     lineHeight: 18,
@@ -628,8 +629,8 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",

@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   FlatList,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   StatusBar,
@@ -12,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, COLORS, RADII } from "./ui";
+import { Button, COLORS, ModalSheet, RADII } from "./ui";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
   buildFileTree,
@@ -24,7 +22,6 @@ import {
   type FlattenedTreeRow,
 } from "../services/fileTree";
 import {
-  getKeyboardAvoidingConfig,
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
 } from "../services/layout";
@@ -54,7 +51,6 @@ export function FileTreeModal({
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
 
   const keyboardVisible = useKeyboardVisible();
-  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
   const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
 
@@ -100,12 +96,12 @@ export function FileTreeModal({
             <Ionicons
               name={expanded ? "chevron-down" : "chevron-forward"}
               size={15}
-              color="#94A3B8"
+              color={COLORS.textMuted}
             />
             <Ionicons
               name={expanded ? "folder-open-outline" : "folder-outline"}
               size={18}
-              color="#FBBF24"
+              color={COLORS.warningBright}
             />
             <Text style={styles.folderName} numberOfLines={1}>
               {node.name}
@@ -122,7 +118,7 @@ export function FileTreeModal({
             <Ionicons
               name={isSelected ? "checkmark-circle" : "ellipse-outline"}
               size={20}
-              color={isSelected ? "#38BDF8" : "#64748B"}
+              color={isSelected ? COLORS.info : COLORS.textSubtle}
             />
           </Pressable>
         </View>
@@ -138,7 +134,7 @@ export function FileTreeModal({
         onPress={() => setSelectedPaths((prev) => toggleTreePath(prev, node.path))}
       >
         <View style={styles.rowMain}>
-          <Ionicons name="document-outline" size={17} color="#7DD3FC" />
+          <Ionicons name="document-outline" size={17} color={COLORS.infoSoft} />
           <Text style={styles.fileName} numberOfLines={1}>
             {node.name}
           </Text>
@@ -147,7 +143,7 @@ export function FileTreeModal({
           <Ionicons
             name={isSelected ? "checkmark-circle" : "ellipse-outline"}
             size={20}
-            color={isSelected ? "#38BDF8" : "#64748B"}
+            color={isSelected ? COLORS.info : COLORS.textSubtle}
           />
         </View>
       </Pressable>
@@ -155,165 +151,133 @@ export function FileTreeModal({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.screen}
-        behavior={keyboardConfig.behavior}
-        keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
-      >
-        <View style={[styles.header, { paddingTop: safeArea.paddingTop }]}>
-          <View style={styles.headerLeft}>
-            <Ionicons name="folder-open-outline" size={20} color="#FBBF24" />
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {projectName}
-            </Text>
-            <View style={styles.countPill}>
-              <Text style={styles.countPillText}>{files.length}</Text>
-            </View>
-          </View>
-          <View style={styles.headerRight}>
-            <Pressable
-              style={styles.iconBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Refresh project files"
-              onPress={onRefresh}
-            >
-              <Ionicons name="refresh" size={16} color="#CBD5E1" />
-            </Pressable>
-            <Button
-              label="Close"
-              variant="ghost"
-              size="sm"
-              accessibilityLabel="Close file browser"
-              onPress={onClose}
-            />
+    <ModalSheet
+      visible={visible}
+      variant="fullscreen"
+      avoidKeyboard
+      title={projectName}
+      titleAccessory={
+        <View style={styles.titleExtras}>
+          <Ionicons name="folder-open-outline" size={20} color={COLORS.warningBright} />
+          <View style={styles.countPill}>
+            <Text style={styles.countPillText}>{files.length}</Text>
           </View>
         </View>
+      }
+      headerActions={
+        <Pressable
+          style={styles.iconBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh project files"
+          onPress={onRefresh}
+        >
+          <Ionicons name="refresh" size={16} color={COLORS.textSecondary} />
+        </Pressable>
+      }
+      showCloseButton
+      onClose={onClose}
+    >
+      <View style={styles.searchWrap}>
+        <View style={styles.searchBox}>
+          <Ionicons name="search" size={16} color={COLORS.textMuted} />
+          <TextInput
+            style={styles.searchInput}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search files or folders..."
+            placeholderTextColor={COLORS.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          {query.length > 0 ? (
+            <Pressable
+              style={styles.searchClearBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Clear file search"
+              onPress={() => setQuery("")}
+            >
+              <Ionicons name="close" size={15} color={COLORS.textSecondary} />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
 
-        <View style={styles.searchWrap}>
-          <View style={styles.searchBox}>
-            <Ionicons name="search" size={16} color={COLORS.textMuted} />
-            <TextInput
-              style={styles.searchInput}
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search files or folders..."
-              placeholderTextColor={COLORS.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
+      <FlatList
+        style={styles.list}
+        data={rows}
+        keyExtractor={(row) => `${row.node.type}:${row.node.path}`}
+        renderItem={renderTreeRow}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={rows.length === 0 ? styles.emptyContainer : styles.listContent}
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <Ionicons name="folder-outline" size={38} color={COLORS.textSubtle} />
+            <Text style={styles.emptyTitle}>
+              {isSearching
+                ? "No matching files or folders."
+                : "No project files indexed yet."}
+            </Text>
+            {!isSearching ? (
+              <Button
+                label="Refresh Files"
+                variant="primary"
+                size="sm"
+                onPress={onRefresh}
+                style={styles.refreshEmptySpacing}
+              />
+            ) : null}
+          </View>
+        }
+      />
+
+      {selectedPaths.size > 0 ? (
+        <View style={[styles.selectionBar, { paddingBottom: bottomInset + 10 }]}>
+          <View style={styles.selectionTopRow}>
+            <Text style={styles.selectionCountText}>
+              {selectedPaths.size} {selectedPaths.size === 1 ? "item" : "items"} selected
+            </Text>
+            <Pressable onPress={() => setSelectedPaths(new Set())}>
+              <Text style={styles.clearSelectionText}>Clear</Text>
+            </Pressable>
+          </View>
+          <View style={styles.selectionActionsRow}>
+            <Button
+              label="Add to prompt"
+              variant="primary"
+              flex
+              accessibilityLabel="Add selected files to prompt"
+              onPress={() => applySelection("mention")}
             />
-            {query.length > 0 ? (
-              <Pressable
-                style={styles.searchClearBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Clear file search"
-                onPress={() => setQuery("")}
-              >
-                <Ionicons name="close" size={15} color="#CBD5E1" />
-              </Pressable>
+            {mode === "agent" ? (
+              <>
+                <Button
+                  label="Explain"
+                  variant="secondary"
+                  size="sm"
+                  accessibilityLabel="Explain selected files"
+                  onPress={() => applySelection("explain")}
+                />
+                <Button
+                  label="Check"
+                  variant="secondary"
+                  size="sm"
+                  accessibilityLabel="Check selected files"
+                  onPress={() => applySelection("check")}
+                />
+              </>
             ) : null}
           </View>
         </View>
-
-        <FlatList
-          style={styles.list}
-          data={rows}
-          keyExtractor={(row) => `${row.node.type}:${row.node.path}`}
-          renderItem={renderTreeRow}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={rows.length === 0 ? styles.emptyContainer : styles.listContent}
-          ListEmptyComponent={
-            <View style={styles.emptyBox}>
-              <Ionicons name="folder-outline" size={38} color="#64748B" />
-              <Text style={styles.emptyTitle}>
-                {isSearching
-                  ? "No matching files or folders."
-                  : "No project files indexed yet."}
-              </Text>
-              {!isSearching ? (
-                <Button
-                  label="Refresh Files"
-                  variant="primary"
-                  size="sm"
-                  onPress={onRefresh}
-                  style={styles.refreshEmptySpacing}
-                />
-              ) : null}
-            </View>
-          }
-        />
-
-        {selectedPaths.size > 0 ? (
-          <View style={[styles.selectionBar, { paddingBottom: bottomInset + 10 }]}>
-            <View style={styles.selectionTopRow}>
-              <Text style={styles.selectionCountText}>
-                {selectedPaths.size} {selectedPaths.size === 1 ? "item" : "items"} selected
-              </Text>
-              <Pressable onPress={() => setSelectedPaths(new Set())}>
-                <Text style={styles.clearSelectionText}>Clear</Text>
-              </Pressable>
-            </View>
-            <View style={styles.selectionActionsRow}>
-              <Button
-                label="Add to prompt"
-                variant="primary"
-                flex
-                accessibilityLabel="Add selected files to prompt"
-                onPress={() => applySelection("mention")}
-              />
-              {mode === "agent" ? (
-                <>
-                  <Button
-                    label="Explain"
-                    variant="secondary"
-                    size="sm"
-                    accessibilityLabel="Explain selected files"
-                    onPress={() => applySelection("explain")}
-                  />
-                  <Button
-                    label="Check"
-                    variant="secondary"
-                    size="sm"
-                    accessibilityLabel="Check selected files"
-                    onPress={() => applySelection("check")}
-                  />
-                </>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-      </KeyboardAvoidingView>
-    </Modal>
+      ) : null}
+    </ModalSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  header: {
-    backgroundColor: COLORS.surface,
-    borderBottomColor: COLORS.surfaceAlt,
-    borderBottomWidth: 1,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  headerLeft: {
-    flex: 1,
+  titleExtras: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-  },
-  headerTitle: {
-    flexShrink: 1,
-    color: COLORS.textPrimary,
-    fontSize: 16,
-    fontWeight: "700",
   },
   countPill: {
     backgroundColor: COLORS.bg,

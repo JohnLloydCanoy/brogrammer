@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -11,19 +8,17 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Button, COLORS, RADII } from "./ui";
-import { getKeyboardAvoidingConfig } from "../services/layout";
+import { Button, COLORS, ModalSheet, RADII } from "../components/ui";
+import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
 import { formatQuotaReset } from "../services/models";
 import {
   DEFAULT_CONVERSATION_RETENTION_HOURS,
   DEFAULT_GEMINI_FALLBACK_MODEL_ID,
   DEFAULT_GEMINI_MODEL_ID,
   parseRetentionHoursInput,
-  testGeminiApiKey,
   type AppSettings,
   type GeminiKeyTestResult,
 } from "../services/settings";
-import type { WsConnectionStatus } from "../services/wsClient";
 import type { UsageResponse, UsageWindow } from "../types/protocol";
 
 export interface SettingsDrawerSessionContext {
@@ -42,12 +37,13 @@ export interface SettingsDrawerSessionContext {
   taskRunning: boolean;
 }
 
-interface SettingsModalProps {
+export interface SettingsScreenProps {
   visible: boolean;
   settings: AppSettings;
   loadError?: string | null;
   pairedSession?: SettingsDrawerSessionContext;
   onSave: (next: AppSettings) => Promise<void>;
+  onTestApiKey: (apiKey: string, modelId?: string) => Promise<GeminiKeyTestResult>;
   onClearApiKey: () => Promise<void>;
   onClearBackupApiKey: () => Promise<void>;
   onClose: () => void;
@@ -55,39 +51,37 @@ interface SettingsModalProps {
 
 function quotaBarColor(percent: number): string {
   if (percent < 10) {
-    return "#FB7185";
+    return COLORS.dangerLight;
   }
   if (percent < 25) {
-    return "#FBBF24";
+    return COLORS.warningBright;
   }
-  return "#34D399";
+  return COLORS.success;
 }
 
 function QuotaWindowRow({ label, win }: { label: string; win: UsageWindow | null }) {
   if (!win) {
     return null;
   }
-  const color = quotaBarColor(win.remaining_percent);
+  const pct = Math.max(0, Math.min(100, Math.round(win.remaining_percent)));
+  const reset = formatQuotaReset(win.reset_at);
   return (
     <View style={styles.quotaWindowBlock}>
       <View style={styles.quotaWindowHeader}>
-        <Text style={styles.quotaWindowLabel}>{label}</Text>
-        <Text style={[styles.quotaWindowPct, { color }]}>{win.remaining_percent}%</Text>
+        <Text style={styles.quotaWindowLabel}>
+          {label}
+          {reset ? ` (${reset})` : ""}
+        </Text>
+        <Text style={[styles.quotaWindowPct, { color: quotaBarColor(pct) }]}>{pct}%</Text>
       </View>
       <View style={styles.quotaTrack}>
         <View
           style={[
             styles.quotaFill,
-            {
-              width: `${Math.max(0, Math.min(100, win.remaining_percent))}%`,
-              backgroundColor: color,
-            },
+            { width: `${pct}%`, backgroundColor: quotaBarColor(pct) },
           ]}
         />
       </View>
-      <Text style={styles.helperText}>
-        {formatQuotaReset(win.reset_at, win.remaining_percent)}
-      </Text>
     </View>
   );
 }
@@ -206,16 +200,109 @@ function PairedSessionSection({
   );
 }
 
-export function SettingsModal({
+function ApiKeyField({
+  label,
+  enteredLabel,
+  placeholder,
+  value,
+  showValue,
+  testing,
+  testLabel,
+  clearLabel,
+  busy,
+  status,
+  onChangeText,
+  onToggleShow,
+  onTest,
+  onClear,
+}: {
+  label: string;
+  enteredLabel: string;
+  placeholder: string;
+  value: string;
+  showValue: boolean;
+  testing: boolean;
+  testLabel: string;
+  clearLabel: string;
+  busy: boolean;
+  status: GeminiKeyTestResult | null;
+  onChangeText: (value: string) => void;
+  onToggleShow: () => void;
+  onTest: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <View style={styles.fieldGroup}>
+      <View style={styles.labelRow}>
+        <Text style={styles.label}>{label}</Text>
+        <Text style={styles.helperText}>
+          {value.trim() ? enteredLabel : "Not configured"}
+        </Text>
+      </View>
+      <View style={styles.keyRow}>
+        <TextInput
+          style={[styles.input, styles.keyInput]}
+          placeholder={placeholder}
+          placeholderTextColor={COLORS.textSubtle}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry={!showValue}
+          value={value}
+          onChangeText={onChangeText}
+        />
+        <Button
+          label={showValue ? "Hide" : "Show"}
+          variant="secondary"
+          size="sm"
+          onPress={onToggleShow}
+        />
+      </View>
+
+      <View style={styles.keyActions}>
+        <Button
+          label={testing ? "Testing..." : testLabel}
+          variant="secondary"
+          flex
+          loading={testing}
+          disabled={busy}
+          onPress={onTest}
+        />
+        <Button
+          label={clearLabel}
+          variant="danger"
+          flex
+          disabled={busy}
+          onPress={onClear}
+        />
+      </View>
+
+      {status ? (
+        <View
+          style={[
+            styles.statusBanner,
+            status.ok ? styles.statusOk : styles.statusFail,
+          ]}
+        >
+          <Text style={status.ok ? styles.statusOkText : styles.statusFailText}>
+            {status.message}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function SettingsScreen({
   visible,
   settings,
   loadError = null,
   pairedSession,
   onSave,
+  onTestApiKey,
   onClearApiKey,
   onClearBackupApiKey,
   onClose,
-}: SettingsModalProps) {
+}: SettingsScreenProps) {
   const [displayName, setDisplayName] = useState(settings.displayName);
   const [geminiModelId, setGeminiModelId] = useState(settings.geminiModelId);
   const [geminiFallbackModelId, setGeminiFallbackModelId] = useState(
@@ -260,14 +347,13 @@ export function SettingsModal({
     setSaveError(null);
   }, [visible, settings]);
 
-  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const busy = saving || testingKey || testingBackupKey;
 
   async function handleTestKey() {
     setTestingKey(true);
     setKeyStatus(null);
     try {
-      const result = await testGeminiApiKey(geminiApiKey, geminiModelId);
+      const result = await onTestApiKey(geminiApiKey, geminiModelId);
       setKeyStatus(result);
     } finally {
       setTestingKey(false);
@@ -278,7 +364,7 @@ export function SettingsModal({
     setTestingBackupKey(true);
     setBackupKeyStatus(null);
     try {
-      const result = await testGeminiApiKey(geminiBackupApiKey, geminiModelId);
+      const result = await onTestApiKey(geminiBackupApiKey, geminiModelId);
       setBackupKeyStatus(result);
     } finally {
       setTestingBackupKey(false);
@@ -346,323 +432,213 @@ export function SettingsModal({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={keyboardConfig.behavior}
-        keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
-      >
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <Text style={styles.title}>{pairedSession ? "Menu & Settings" : "Settings"}</Text>
-            <Button label="Close" variant="ghost" size="sm" disabled={busy} onPress={onClose} />
-          </View>
-
-          {loadError ? (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorText}>{loadError}</Text>
-            </View>
-          ) : null}
-
-          {saveError ? (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorText}>{saveError}</Text>
-            </View>
-          ) : null}
-
-          <ScrollView
-            style={styles.scroll}
-            contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {pairedSession ? (
-              <PairedSessionSection session={pairedSession} onClose={onClose} />
-            ) : null}
-
-            {pairedSession ? <Text style={styles.sectionTitle}>App Settings</Text> : null}
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Display Name / Nickname</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Optional (e.g. Alex)"
-                placeholderTextColor="#64748B"
-                value={displayName}
-                onChangeText={setDisplayName}
-              />
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Gemini Flash-Lite Model ID</Text>
-              <TextInput
-                style={styles.input}
-                placeholder={DEFAULT_GEMINI_MODEL_ID}
-                placeholderTextColor="#64748B"
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={geminiModelId}
-                onChangeText={setGeminiModelId}
-              />
-              <Text style={styles.helperText}>Default: {DEFAULT_GEMINI_MODEL_ID}</Text>
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Fallback Gemini Model ID</Text>
-              <TextInput
-                style={styles.input}
-                placeholder={DEFAULT_GEMINI_FALLBACK_MODEL_ID}
-                placeholderTextColor="#64748B"
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={geminiFallbackModelId}
-                onChangeText={setGeminiFallbackModelId}
-              />
-              <Text style={styles.helperText}>
-                Used automatically on 429/503. Default: {DEFAULT_GEMINI_FALLBACK_MODEL_ID}
-              </Text>
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <View style={styles.labelRow}>
-                <Text style={styles.label}>Gemini API Key</Text>
-                <Text style={styles.helperText}>
-                  {geminiApiKey.trim() ? "Key entered" : "Not configured"}
-                </Text>
-              </View>
-              <View style={styles.keyRow}>
-                <TextInput
-                  style={[styles.input, styles.keyInput]}
-                  placeholder="AIza..."
-                  placeholderTextColor="#64748B"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  secureTextEntry={!showApiKey}
-                  value={geminiApiKey}
-                  onChangeText={(value) => {
-                    setKeyStatus(null);
-                    setGeminiApiKey(value);
-                  }}
-                />
-                <Button
-                  label={showApiKey ? "Hide" : "Show"}
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => setShowApiKey((prev) => !prev)}
-                />
-              </View>
-
-              <View style={styles.keyActions}>
-                <Button
-                  label={testingKey ? "Testing..." : "Test Key"}
-                  variant="secondary"
-                  flex
-                  loading={testingKey}
-                  disabled={busy}
-                  onPress={() => void handleTestKey()}
-                />
-                <Button
-                  label="Clear Key"
-                  variant="danger"
-                  flex
-                  disabled={busy}
-                  onPress={() => void handleClearKey()}
-                />
-              </View>
-
-              {keyStatus ? (
-                <View
-                  style={[
-                    styles.statusBanner,
-                    keyStatus.ok ? styles.statusOk : styles.statusFail,
-                  ]}
-                >
-                  <Text
-                    style={keyStatus.ok ? styles.statusOkText : styles.statusFailText}
-                  >
-                    {keyStatus.message}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <View style={styles.labelRow}>
-                <Text style={styles.label}>Backup Gemini API Key (Optional)</Text>
-                <Text style={styles.helperText}>
-                  {geminiBackupApiKey.trim() ? "Backup entered" : "Not configured"}
-                </Text>
-              </View>
-              <View style={styles.keyRow}>
-                <TextInput
-                  style={[styles.input, styles.keyInput]}
-                  placeholder="AIza... (optional failover key)"
-                  placeholderTextColor="#64748B"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  secureTextEntry={!showBackupApiKey}
-                  value={geminiBackupApiKey}
-                  onChangeText={(value) => {
-                    setBackupKeyStatus(null);
-                    setGeminiBackupApiKey(value);
-                  }}
-                />
-                <Button
-                  label={showBackupApiKey ? "Hide" : "Show"}
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => setShowBackupApiKey((prev) => !prev)}
-                />
-              </View>
-
-              <View style={styles.keyActions}>
-                <Button
-                  label={testingBackupKey ? "Testing..." : "Test Backup"}
-                  variant="secondary"
-                  flex
-                  loading={testingBackupKey}
-                  disabled={busy}
-                  onPress={() => void handleTestBackupKey()}
-                />
-                <Button
-                  label="Clear Backup"
-                  variant="danger"
-                  flex
-                  disabled={busy}
-                  onPress={() => void handleClearBackupKey()}
-                />
-              </View>
-
-              {backupKeyStatus ? (
-                <View
-                  style={[
-                    styles.statusBanner,
-                    backupKeyStatus.ok ? styles.statusOk : styles.statusFail,
-                  ]}
-                >
-                  <Text
-                    style={backupKeyStatus.ok ? styles.statusOkText : styles.statusFailText}
-                  >
-                    {backupKeyStatus.message}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Conversation Auto-Delete (hours)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder={String(DEFAULT_CONVERSATION_RETENTION_HOURS)}
-                placeholderTextColor="#64748B"
-                keyboardType="number-pad"
-                value={retentionInput}
-                onChangeText={setRetentionInput}
-              />
-              <Text style={styles.helperText}>
-                Default: {DEFAULT_CONVERSATION_RETENTION_HOURS}h (0 disables auto-delete). Deletes
-                chats idle longer than this.
-              </Text>
-            </View>
-
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleCopy}>
-                <Text style={styles.label}>Auto-Listen after Pairing</Text>
-                <Text style={styles.helperText}>
-                  Start hands-free listening automatically when paired.
-                </Text>
-              </View>
-              <Switch
-                value={autoListen}
-                onValueChange={setAutoListen}
-                trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
-                thumbColor={COLORS.textPrimary}
-              />
-            </View>
-
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleCopy}>
-                <Text style={styles.label}>Spoken Reply Readback</Text>
-                <Text style={styles.helperText}>
-                  Summarize CLI replies and read them aloud.
-                </Text>
-              </View>
-              <Switch
-                value={spokenReadback}
-                onValueChange={setSpokenReadback}
-                trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
-                thumbColor={COLORS.textPrimary}
-              />
-            </View>
-
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleCopy}>
-                <Text style={styles.label}>Auto-Revise Voice Prompts</Text>
-                <Text style={styles.helperText}>
-                  Clean Agent dictation and filter Shell chatter via Gemini Flash-Lite.
-                </Text>
-              </View>
-              <Switch
-                value={autoReviseBeforeSend}
-                onValueChange={setAutoReviseBeforeSend}
-                trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
-                thumbColor={COLORS.textPrimary}
-              />
-            </View>
-          </ScrollView>
-
-          <View style={styles.footer}>
-            <Button
-              label="Cancel"
-              variant="secondary"
-              flex
-              disabled={busy}
-              onPress={onClose}
-            />
-            <Button
-              label={saving ? "Saving..." : "Save Settings"}
-              variant="primary"
-              flex
-              loading={saving}
-              disabled={busy}
-              onPress={() => void handleSave()}
-            />
-          </View>
+    <ModalSheet
+      visible={visible}
+      variant="sheet"
+      animationType="slide"
+      avoidKeyboard
+      title={pairedSession ? "Menu & Settings" : "Settings"}
+      maxHeight="88%"
+      contentStyle={styles.sheetPadding}
+      showCloseButton
+      closeDisabled={busy}
+      onClose={onClose}
+    >
+      {loadError ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{loadError}</Text>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ) : null}
+
+      {saveError ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{saveError}</Text>
+        </View>
+      ) : null}
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {pairedSession ? (
+          <PairedSessionSection session={pairedSession} onClose={onClose} />
+        ) : null}
+
+        {pairedSession ? <Text style={styles.sectionTitle}>App Settings</Text> : null}
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Display Name / Nickname</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Optional (e.g. Alex)"
+            placeholderTextColor={COLORS.textSubtle}
+            value={displayName}
+            onChangeText={setDisplayName}
+          />
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Gemini Flash-Lite Model ID</Text>
+          <TextInput
+            style={styles.input}
+            placeholder={DEFAULT_GEMINI_MODEL_ID}
+            placeholderTextColor={COLORS.textSubtle}
+            autoCapitalize="none"
+            autoCorrect={false}
+            value={geminiModelId}
+            onChangeText={setGeminiModelId}
+          />
+          <Text style={styles.helperText}>Default: {DEFAULT_GEMINI_MODEL_ID}</Text>
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Fallback Gemini Model ID</Text>
+          <TextInput
+            style={styles.input}
+            placeholder={DEFAULT_GEMINI_FALLBACK_MODEL_ID}
+            placeholderTextColor={COLORS.textSubtle}
+            autoCapitalize="none"
+            autoCorrect={false}
+            value={geminiFallbackModelId}
+            onChangeText={setGeminiFallbackModelId}
+          />
+          <Text style={styles.helperText}>
+            Used automatically on 429/503. Default: {DEFAULT_GEMINI_FALLBACK_MODEL_ID}
+          </Text>
+        </View>
+
+        <ApiKeyField
+          label="Gemini API Key"
+          enteredLabel="Key entered"
+          placeholder="AIza..."
+          value={geminiApiKey}
+          showValue={showApiKey}
+          testing={testingKey}
+          testLabel="Test Key"
+          clearLabel="Clear Key"
+          busy={busy}
+          status={keyStatus}
+          onChangeText={(value) => {
+            setKeyStatus(null);
+            setGeminiApiKey(value);
+          }}
+          onToggleShow={() => setShowApiKey((prev) => !prev)}
+          onTest={() => void handleTestKey()}
+          onClear={() => void handleClearKey()}
+        />
+
+        <ApiKeyField
+          label="Backup Gemini API Key (Optional)"
+          enteredLabel="Backup entered"
+          placeholder="AIza... (optional failover key)"
+          value={geminiBackupApiKey}
+          showValue={showBackupApiKey}
+          testing={testingBackupKey}
+          testLabel="Test Backup"
+          clearLabel="Clear Backup"
+          busy={busy}
+          status={backupKeyStatus}
+          onChangeText={(value) => {
+            setBackupKeyStatus(null);
+            setGeminiBackupApiKey(value);
+          }}
+          onToggleShow={() => setShowBackupApiKey((prev) => !prev)}
+          onTest={() => void handleTestBackupKey()}
+          onClear={() => void handleClearBackupKey()}
+        />
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Conversation Auto-Delete (hours)</Text>
+          <TextInput
+            style={styles.input}
+            placeholder={String(DEFAULT_CONVERSATION_RETENTION_HOURS)}
+            placeholderTextColor={COLORS.textSubtle}
+            keyboardType="number-pad"
+            value={retentionInput}
+            onChangeText={setRetentionInput}
+          />
+          <Text style={styles.helperText}>
+            Default: {DEFAULT_CONVERSATION_RETENTION_HOURS}h (0 disables auto-delete). Deletes
+            chats idle longer than this.
+          </Text>
+        </View>
+
+        <View style={styles.toggleRow}>
+          <View style={styles.toggleCopy}>
+            <Text style={styles.label}>Auto-Listen after Pairing</Text>
+            <Text style={styles.helperText}>
+              Start hands-free listening automatically when paired.
+            </Text>
+          </View>
+          <Switch
+            value={autoListen}
+            onValueChange={setAutoListen}
+            trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+            thumbColor={COLORS.textPrimary}
+          />
+        </View>
+
+        <View style={styles.toggleRow}>
+          <View style={styles.toggleCopy}>
+            <Text style={styles.label}>Spoken Reply Readback</Text>
+            <Text style={styles.helperText}>
+              Summarize CLI replies and read them aloud.
+            </Text>
+          </View>
+          <Switch
+            value={spokenReadback}
+            onValueChange={setSpokenReadback}
+            trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+            thumbColor={COLORS.textPrimary}
+          />
+        </View>
+
+        <View style={styles.toggleRow}>
+          <View style={styles.toggleCopy}>
+            <Text style={styles.label}>Auto-Revise Voice Prompts</Text>
+            <Text style={styles.helperText}>
+              Clean Agent dictation and filter Shell chatter via Gemini Flash-Lite.
+            </Text>
+          </View>
+          <Switch
+            value={autoReviseBeforeSend}
+            onValueChange={setAutoReviseBeforeSend}
+            trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+            thumbColor={COLORS.textPrimary}
+          />
+        </View>
+      </ScrollView>
+
+      <View style={styles.footer}>
+        <Button
+          label="Cancel"
+          variant="secondary"
+          flex
+          disabled={busy}
+          onPress={onClose}
+        />
+        <Button
+          label={saving ? "Saving..." : "Save Settings"}
+          variant="primary"
+          flex
+          loading={saving}
+          disabled={busy}
+          onPress={() => void handleSave()}
+        />
+      </View>
+    </ModalSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: COLORS.backdrop,
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: RADII.lg,
-    borderTopRightRadius: RADII.lg,
-    borderTopColor: COLORS.surfaceAlt,
-    borderTopWidth: 1,
-    maxHeight: "88%",
-    padding: 16,
+  sheetPadding: {
     gap: 12,
   },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 18,
-    fontWeight: "700",
-  },
   errorBanner: {
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
+    backgroundColor: COLORS.dangerBg,
+    borderColor: COLORS.dangerBorder,
     borderWidth: 1,
     borderRadius: RADII.sm,
     paddingHorizontal: 10,
@@ -726,15 +702,15 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   statusOk: {
-    backgroundColor: "#052E16",
-    borderColor: "#16A34A",
+    backgroundColor: COLORS.successBgDark,
+    borderColor: COLORS.successAlt,
   },
   statusFail: {
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
+    backgroundColor: COLORS.dangerBg,
+    borderColor: COLORS.dangerBorder,
   },
   statusOkText: {
-    color: "#86EFAC",
+    color: COLORS.successText,
     fontSize: 12,
   },
   statusFailText: {

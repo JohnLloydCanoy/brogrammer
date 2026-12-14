@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { Button, COLORS, RADII } from "./ui";
+import { Button, COLORS, ModalSheet, RADII } from "./ui";
 import {
   buildOrchestratorSelection,
   buildStandardSelection,
@@ -107,26 +106,27 @@ export function ModelPickerModal({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Select Model & Effort</Text>
-            <View style={styles.headerActions}>
-              <Button
-                label={loading ? "Loading..." : "Refresh"}
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onPress={onRefresh}
-              />
-              <Button label="Close" variant="ghost" size="sm" onPress={onClose} />
-            </View>
-          </View>
+    <ModalSheet
+      visible={visible}
+      variant="sheet"
+      animationType="slide"
+      title="Select Model & Effort"
+      maxHeight="82%"
+      headerActions={
+        <Button
+          label={loading ? "Loading..." : "Refresh"}
+          variant="ghost"
+          size="sm"
+          disabled={loading}
+          onPress={onRefresh}
+        />
+      }
+      showCloseButton
+      onClose={onClose}
+    >
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-          <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+      <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
             <Pressable
               style={[
                 styles.card,
@@ -303,41 +303,12 @@ export function ModelPickerModal({
                 />
               </View>
             ) : null}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+      </ScrollView>
+    </ModalSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: COLORS.backdrop,
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: RADII.lg,
-    borderTopRightRadius: RADII.lg,
-    padding: 16,
-    maxHeight: "82%",
-    gap: 10,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 17,
-    fontWeight: "700",
-  },
-  headerActions: {
-    flexDirection: "row",
-    gap: 8,
-  },
   errorText: {
     color: COLORS.dangerSoft,
     fontSize: 12,

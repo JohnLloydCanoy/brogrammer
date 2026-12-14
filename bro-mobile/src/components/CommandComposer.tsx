@@ -311,8 +311,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   errorBanner: {
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
+    backgroundColor: COLORS.dangerBg,
+    borderColor: COLORS.dangerBorder,
     borderWidth: 1,
     borderRadius: RADII.sm,
     paddingHorizontal: 10,

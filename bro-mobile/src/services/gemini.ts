@@ -1,5 +1,6 @@
 import type { FeedEntry } from "../hooks/useBrogrammerSession";
 import type { CommandMode } from "../types/protocol";
+import { fetchJsonWithTimeout } from "./http";
 import { extractAgentToolActivity } from "./planMarkdown";
 import {
   DEFAULT_GEMINI_FALLBACK_MODEL_ID,
@@ -328,57 +329,32 @@ async function requestGeminiGenerateContent(
   modelId: string,
   options?: GeminiCallOptions,
 ): Promise<SingleAttemptResult> {
-  if (options?.signal?.aborted) {
-    return { ok: false, reason: "aborted", notice: "" };
-  }
-
-  const fetchFn = options?.fetchFn ?? fetch;
-  const timeoutMs = options?.timeoutMs ?? GEMINI_REQUEST_TIMEOUT_MS;
-  const controller = new AbortController();
-  let abortedExternally = false;
-  const onExternalAbort = () => {
-    abortedExternally = true;
-    controller.abort();
-  };
-  options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const res = await fetchFn(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: "user", parts: [{ text: userPayload }] }],
-        }),
-        signal: controller.signal,
+  const res = await fetchJsonWithTimeout<unknown>(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
       },
-    );
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userPayload }] }],
+      }),
+      timeoutMs: options?.timeoutMs ?? GEMINI_REQUEST_TIMEOUT_MS,
+      signal: options?.signal,
+      fetchFn: options?.fetchFn,
+    },
+  );
 
-    if (!res.ok) {
+  if (!res.ok) {
+    if (res.kind === "http") {
       return mapHttpFailure(res.status, modelId);
     }
-
-    const json: unknown = await res.json();
-    const text = extractGeminiCandidateText(json);
-    if (!text) {
-      return {
-        ok: false,
-        reason: "error",
-        notice: "Gemini returned an empty response.",
-      };
+    if (res.kind === "aborted") {
+      return { ok: false, reason: "aborted", notice: "" };
     }
-    return { ok: true, text };
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      if (abortedExternally || options?.signal?.aborted) {
-        return { ok: false, reason: "aborted", notice: "" };
-      }
+    if (res.kind === "timeout") {
       return {
         ok: false,
         reason: "offline",
@@ -390,10 +366,17 @@ async function requestGeminiGenerateContent(
       reason: "offline",
       notice: "Could not reach Gemini API. Check connection.",
     };
-  } finally {
-    clearTimeout(timer);
-    options?.signal?.removeEventListener("abort", onExternalAbort);
   }
+
+  const text = extractGeminiCandidateText(res.data);
+  if (!text) {
+    return {
+      ok: false,
+      reason: "error",
+      notice: "Gemini returned an empty response.",
+    };
+  }
+  return { ok: true, text };
 }
 
 function resolveExhaustedFailoverResult(

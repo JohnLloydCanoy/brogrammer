@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,10 +10,9 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, COLORS, RADII } from "./ui";
+import { Button, COLORS, ModalSheet, RADII } from "./ui";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
-  getKeyboardAvoidingConfig,
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
 } from "../services/layout";
@@ -58,7 +55,6 @@ export function PlanDrawerModal({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const keyboardVisible = useKeyboardVisible();
-  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
   const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
 
@@ -139,62 +135,55 @@ export function PlanDrawerModal({
   const statusMeta = selectedPlan ? getPlanStatusBadge(selectedPlan.status) : null;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.screen}
-        behavior={keyboardConfig.behavior}
-        keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
-      >
-        <View style={[styles.header, { paddingTop: safeArea.paddingTop }]}>
-          <View style={styles.headerLeft}>
-            <Ionicons name="document-text-outline" size={20} color={COLORS.accent} />
-            <Text style={styles.headerTitle}>Plans</Text>
-            {badgeCount > 0 ? (
-              <View style={styles.countPill}>
-                <Text style={styles.countPillText}>{badgeCount}</Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View style={styles.headerRight}>
-            {selectedPlan ? (
-              <Pressable
-                style={styles.viewCapsule}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  viewMode === "preview"
-                    ? "Switch to raw Markdown"
-                    : "Switch to Markdown preview"
-                }
-                onPress={() => setViewMode((cur) => togglePlanViewMode(cur))}
-              >
-                <Text
-                  style={[
-                    styles.capsuleSegment,
-                    viewMode === "preview" ? styles.capsuleSegmentActive : undefined,
-                  ]}
-                >
-                  Preview
-                </Text>
-                <Text
-                  style={[
-                    styles.capsuleSegment,
-                    viewMode === "raw" ? styles.capsuleSegmentActive : undefined,
-                  ]}
-                >
-                  Raw MD
-                </Text>
-              </Pressable>
-            ) : null}
-            <Button
-              label="Close"
-              variant="ghost"
-              size="sm"
-              accessibilityLabel="Close plans drawer"
-              onPress={onClose}
-            />
-          </View>
+    <ModalSheet
+      visible={visible}
+      variant="fullscreen"
+      avoidKeyboard
+      title="Plans"
+      titleAccessory={
+        <View style={styles.titleExtras}>
+          <Ionicons name="document-text-outline" size={20} color={COLORS.accent} />
+          {badgeCount > 0 ? (
+            <View style={styles.countPill}>
+              <Text style={styles.countPillText}>{badgeCount}</Text>
+            </View>
+          ) : null}
         </View>
+      }
+      headerActions={
+        selectedPlan ? (
+          <Pressable
+            style={styles.viewCapsule}
+            accessibilityRole="button"
+            accessibilityLabel={
+              viewMode === "preview"
+                ? "Switch to raw Markdown"
+                : "Switch to Markdown preview"
+            }
+            onPress={() => setViewMode((cur) => togglePlanViewMode(cur))}
+          >
+            <Text
+              style={[
+                styles.capsuleSegment,
+                viewMode === "preview" ? styles.capsuleSegmentActive : undefined,
+              ]}
+            >
+              Preview
+            </Text>
+            <Text
+              style={[
+                styles.capsuleSegment,
+                viewMode === "raw" ? styles.capsuleSegmentActive : undefined,
+              ]}
+            >
+              Raw MD
+            </Text>
+          </Pressable>
+        ) : null
+      }
+      showCloseButton
+      onClose={onClose}
+    >
 
         {!selectedPlan ? (
           <View style={styles.emptyWrap}>
@@ -352,36 +341,15 @@ export function PlanDrawerModal({
             </View>
           </>
         )}
-      </KeyboardAvoidingView>
-    </Modal>
+    </ModalSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: COLORS.bg,
-  },
-  header: {
-    backgroundColor: COLORS.surface,
-    borderBottomColor: COLORS.surfaceAlt,
-    borderBottomWidth: 1,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  headerLeft: {
+  titleExtras: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-  },
-  headerTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 17,
-    fontWeight: "700",
   },
   countPill: {
     backgroundColor: COLORS.bg,
@@ -536,8 +504,8 @@ const styles = StyleSheet.create({
   errorBanner: {
     marginHorizontal: 14,
     marginBottom: 8,
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
+    backgroundColor: COLORS.dangerBg,
+    borderColor: COLORS.dangerBorder,
     borderWidth: 1,
     borderRadius: RADII.sm,
     paddingHorizontal: 12,

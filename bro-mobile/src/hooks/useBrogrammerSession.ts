@@ -7,6 +7,7 @@ import {
   fetchSessions,
   fetchUsage,
 } from "../services/api";
+import { useAsyncResource } from "./useAsyncResource";
 import {
   DEFAULT_MODEL_SELECTION,
   toCommandModelFields,
@@ -28,6 +29,7 @@ import {
   type PlansByConversation,
 } from "../services/sessionState";
 import { BrogrammerWsClient, type WsConnectionStatus } from "../services/wsClient";
+export type { WsConnectionStatus };
 import type {
   AgentMode,
   CommandMode,
@@ -45,6 +47,9 @@ import type {
   UsageResponse,
   WsServerMessage,
 } from "../types/protocol";
+
+const EMPTY_MODELS: ModelOption[] = [];
+const EMPTY_COMMANDS: SlashCommandItem[] = [];
 
 export interface OutputSegment {
   stream: OutputStream;
@@ -128,39 +133,37 @@ export function useBrogrammerSession(
   const [activeConversationId, setActiveConversationIdState] = useState<string | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
   const [plansByConversation, setPlansByConversation] = useState<PlansByConversation>({});
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [commands, setCommands] = useState<SlashCommandItem[]>([]);
-  const [commandsLoading, setCommandsLoading] = useState(false);
-  const [commandsError, setCommandsError] = useState<string | null>(null);
-  const [usage, setUsage] = useState<UsageResponse | null>(null);
-  const [usageLoading, setUsageLoading] = useState(false);
-  const [usageError, setUsageError] = useState<string | null>(null);
+  const modelsResource = useAsyncResource<ModelOption[], [refresh?: boolean]>({
+    initialValue: EMPTY_MODELS,
+    fetcher: async (refresh = false) => {
+      const res = await fetchModels(qr, { refresh });
+      return res.models;
+    },
+    fallbackError: "Could not load models.",
+  });
+  const commandsResource = useAsyncResource<SlashCommandItem[]>({
+    initialValue: EMPTY_COMMANDS,
+    fetcher: async () => {
+      const res = await fetchCommands(qr);
+      return res.commands;
+    },
+    fallbackError: "Could not load slash commands.",
+  });
+  const usageResource = useAsyncResource<UsageResponse | null>({
+    initialValue: null,
+    fetcher: () => fetchUsage(qr),
+    fallbackError: "Could not load quota usage.",
+    returnOnError: "initial",
+  });
   // Session-scoped model selection: intentionally resets to Host Default on every new session.
   const [modelSelection, setModelSelection] = useState<ModelSelection>(DEFAULT_MODEL_SELECTION);
 
-  const modelsRef = useRef<ModelOption[]>(models);
-  modelsRef.current = models;
-  const commandsRef = useRef<SlashCommandItem[]>(commands);
-  commandsRef.current = commands;
   const modelSelectionRef = useRef<ModelSelection>(modelSelection);
   modelSelectionRef.current = modelSelection;
 
-  const refreshCommands = useCallback(async (): Promise<SlashCommandItem[]> => {
-    setCommandsLoading(true);
-    setCommandsError(null);
-    try {
-      const res = await fetchCommands(qr);
-      setCommands(res.commands);
-      return res.commands;
-    } catch (err) {
-      setCommandsError(err instanceof Error ? err.message : "Could not load slash commands.");
-      return commandsRef.current;
-    } finally {
-      setCommandsLoading(false);
-    }
-  }, [qr]);
+  const refreshCommands = commandsResource.refresh;
+  const refreshModels = modelsResource.refresh;
+  const refreshUsage = usageResource.refresh;
 
   const createSkill = useCallback(
     async (payload: CreateSkillRequest): Promise<CreateSkillResponse> => {
@@ -170,39 +173,6 @@ export function useBrogrammerSession(
     },
     [qr, refreshCommands],
   );
-
-  const refreshModels = useCallback(
-    async (refresh = false): Promise<ModelOption[]> => {
-      setModelsLoading(true);
-      setModelsError(null);
-      try {
-        const res = await fetchModels(qr, { refresh });
-        setModels(res.models);
-        return res.models;
-      } catch (err) {
-        setModelsError(err instanceof Error ? err.message : "Could not load models.");
-        return modelsRef.current;
-      } finally {
-        setModelsLoading(false);
-      }
-    },
-    [qr],
-  );
-
-  const refreshUsage = useCallback(async (): Promise<UsageResponse | null> => {
-    setUsageLoading(true);
-    setUsageError(null);
-    try {
-      const res = await fetchUsage(qr);
-      setUsage(res);
-      return res;
-    } catch (err) {
-      setUsageError(err instanceof Error ? err.message : "Could not load quota usage.");
-      return null;
-    } finally {
-      setUsageLoading(false);
-    }
-  }, [qr]);
 
   const refreshMetadata = useCallback(async () => {
     const activeRetention = retentionHoursRef.current;
@@ -218,16 +188,16 @@ export function useBrogrammerSession(
       setContextFiles(mapResult.value.files);
     }
     if (cmdResult.status === "fulfilled") {
-      setCommands(cmdResult.value.commands);
-      setCommandsError(null);
+      commandsResource.setData(cmdResult.value.commands);
+      commandsResource.setError(null);
     } else {
-      setCommandsError(
+      commandsResource.setError(
         cmdResult.reason instanceof Error
           ? cmdResult.reason.message
           : "Could not load slash commands.",
       );
     }
-  }, [qr]);
+  }, [qr, commandsResource.setData, commandsResource.setError]);
 
   useEffect(() => {
     setSessions((prev) => filterActiveSessions(prev, retentionHours));
@@ -456,15 +426,15 @@ export function useBrogrammerSession(
     startNewChat,
     activePlans,
     setPlanStatus,
-    models,
-    modelsLoading,
-    modelsError,
-    commands,
-    commandsLoading,
-    commandsError,
-    usage,
-    usageLoading,
-    usageError,
+    models: modelsResource.data,
+    modelsLoading: modelsResource.loading,
+    modelsError: modelsResource.error,
+    commands: commandsResource.data,
+    commandsLoading: commandsResource.loading,
+    commandsError: commandsResource.error,
+    usage: usageResource.data,
+    usageLoading: usageResource.loading,
+    usageError: usageResource.error,
     modelSelection,
     setModelSelection,
     sendCommand,

@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { fetchJsonWithTimeout } from "./http";
 import { DEFAULT_CONVERSATION_RETENTION_HOURS } from "./sessions";
 import type { PairingStoreAdapter } from "./storage";
 
@@ -240,40 +241,35 @@ export async function testGeminiApiKey(
     return { ok: false, message: "Enter a Gemini API key first." };
   }
   const resolvedModel = modelId.trim() || DEFAULT_GEMINI_MODEL_ID;
-  const fetchFn = options?.fetchFn ?? fetch;
-  const timeoutMs = options?.timeoutMs ?? GEMINI_TEST_TIMEOUT_MS;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const res = await fetchJsonWithTimeout<unknown>(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}`,
+    {
+      method: "GET",
+      headers: { "x-goog-api-key": trimmedKey },
+      timeoutMs: options?.timeoutMs ?? GEMINI_TEST_TIMEOUT_MS,
+      fetchFn: options?.fetchFn,
+      parseJson: false,
+    },
+  );
 
-  try {
-    const res = await fetchFn(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}`,
-      {
-        method: "GET",
-        headers: { "x-goog-api-key": trimmedKey },
-        signal: controller.signal,
-      },
-    );
-    if (res.ok) {
-      return {
-        ok: true,
-        status: res.status,
-        message: `Connected to ${resolvedModel}.`,
-      };
-    }
+  if (res.ok) {
+    return {
+      ok: true,
+      status: res.status,
+      message: `Connected to ${resolvedModel}.`,
+    };
+  }
+  if (res.kind === "http") {
     return mapGeminiHttpError(res.status, resolvedModel);
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      return {
-        ok: false,
-        message: "Gemini API check timed out. Check your internet connection.",
-      };
-    }
+  }
+  if (res.kind === "timeout") {
     return {
       ok: false,
-      message: "Could not reach Gemini API. Check your internet connection.",
+      message: "Gemini API check timed out. Check your internet connection.",
     };
-  } finally {
-    clearTimeout(timer);
   }
+  return {
+    ok: false,
+    message: "Could not reach Gemini API. Check your internet connection.",
+  };
 }

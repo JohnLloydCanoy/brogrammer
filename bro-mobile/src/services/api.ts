@@ -10,6 +10,7 @@ import type {
   SessionsResponse,
   UsageResponse,
 } from "../types/protocol";
+import { fetchJsonWithTimeout } from "./http";
 import { savePairing, type PairingStoreAdapter } from "./storage";
 
 const ALLOWED_QR_KEYS = new Set(["ip", "port", "key"]);
@@ -77,19 +78,14 @@ function appendMaxAgeQuery(path: string, maxAgeHours?: number): string {
   return `${path}?max_age_hours=${encodeURIComponent(String(maxAgeHours))}`;
 }
 
-async function readHttpErrorDetail(
-  response: Response,
-  path: string,
-): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown } | null;
-    if (body && typeof body.detail === "string" && body.detail.trim()) {
-      return body.detail.trim();
+function extractHttpErrorDetail(bodyJson: unknown, status: number, path: string): string {
+  if (typeof bodyJson === "object" && bodyJson !== null && "detail" in bodyJson) {
+    const detail = (bodyJson as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return detail.trim();
     }
-  } catch {
-    // Non-JSON error body; fall back to status line below.
   }
-  return `Host returned HTTP ${response.status} for ${path}.`;
+  return `Host returned HTTP ${status} for ${path}.`;
 }
 
 async function requestJson<T>(
@@ -100,8 +96,6 @@ async function requestJson<T>(
   fetchFn: typeof fetch = fetch,
   body?: unknown,
 ): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const url = `${buildHostBaseUrl(qr)}${path}`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${qr.key}`,
@@ -111,35 +105,30 @@ async function requestJson<T>(
     headers["Content-Type"] = "application/json";
   }
 
-  try {
-    const response = await fetchFn(url, {
-      method,
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal: controller.signal,
-    });
-    if (response.status === 401) {
+  const res = await fetchJsonWithTimeout<T>(url, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    timeoutMs,
+    fetchFn,
+  });
+
+  if (res.ok) {
+    return res.data;
+  }
+  if (res.kind === "http") {
+    if (res.status === 401) {
       throw new PairingError(
         "unauthorized",
         "API key rejected by host. Re-scan the latest QR code.",
       );
     }
-    if (!response.ok) {
-      const detail = await readHttpErrorDetail(response, path);
-      throw new PairingError("http_error", detail);
-    }
-    return (await response.json()) as T;
-  } catch (err) {
-    if (err instanceof PairingError) {
-      throw err;
-    }
-    throw new PairingError(
-      "unreachable",
-      "Could not reach laptop host. Check same Wi-Fi / Firewall.",
-    );
-  } finally {
-    clearTimeout(timer);
+    throw new PairingError("http_error", extractHttpErrorDetail(res.bodyJson, res.status, path));
   }
+  throw new PairingError(
+    "unreachable",
+    "Could not reach laptop host. Check same Wi-Fi / Firewall.",
+  );
 }
 
 export function fetchHealth(

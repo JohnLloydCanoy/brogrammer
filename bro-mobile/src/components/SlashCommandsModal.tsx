@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   FlatList,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,10 +11,9 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, COLORS, RADII, SPACING } from "./ui";
+import { Button, COLORS, ModalSheet, RADII, SPACING } from "./ui";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
-  getKeyboardAvoidingConfig,
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
 } from "../services/layout";
@@ -79,7 +76,6 @@ export function SlashCommandsModal({
   const [createError, setCreateError] = useState<string | null>(null);
 
   const keyboardVisible = useKeyboardVisible();
-  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
   const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
 
@@ -132,36 +128,39 @@ export function SlashCommandsModal({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={keyboardConfig.behavior}
-        keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
-      >
-        <View style={[styles.sheet, { paddingBottom: Math.max(16, bottomInset) }]}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Slash Commands & Skills</Text>
-            <View style={styles.headerActions}>
-              {tab === "browse" ? (
-                <Pressable
-                  style={styles.iconBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Refresh slash commands"
-                  onPress={onRefresh}
-                >
-                  <Ionicons name="refresh" size={18} color={COLORS.accent} />
-                </Pressable>
-              ) : null}
-              <Pressable
-                style={styles.iconBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Close slash commands"
-                onPress={onClose}
-              >
-                <Ionicons name="close" size={20} color={COLORS.textMuted} />
-              </Pressable>
-            </View>
-          </View>
+    <ModalSheet
+      visible={visible}
+      variant="sheet"
+      animationType="slide"
+      avoidKeyboard
+      title="Slash Commands & Skills"
+      backgroundColor={COLORS.bg}
+      maxHeight="86%"
+      contentStyle={[styles.sheetOverride, { paddingBottom: Math.max(16, bottomInset) }]}
+      headerActions={
+        <>
+          {tab === "browse" ? (
+            <Pressable
+              style={styles.iconBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh slash commands"
+              onPress={onRefresh}
+            >
+              <Ionicons name="refresh" size={18} color={COLORS.accent} />
+            </Pressable>
+          ) : null}
+          <Pressable
+            style={styles.iconBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Close slash commands"
+            onPress={onClose}
+          >
+            <Ionicons name="close" size={20} color={COLORS.textMuted} />
+          </Pressable>
+        </>
+      }
+      onClose={onClose}
+    >
 
           <View style={styles.tabRow}>
             <Pressable
@@ -369,38 +368,14 @@ export function SlashCommandsModal({
               </View>
             </ScrollView>
           )}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    </ModalSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: COLORS.backdrop,
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    backgroundColor: COLORS.bg,
-    borderTopLeftRadius: RADII.lg,
-    borderTopRightRadius: RADII.lg,
-    borderTopColor: COLORS.surfaceAlt,
-    borderTopWidth: 1,
+  sheetOverride: {
     paddingHorizontal: SPACING.md,
     paddingTop: SPACING.md,
-    maxHeight: "86%",
-    gap: 10,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
   },
   iconBtn: {
     width: 34,
@@ -408,11 +383,6 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
-  },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 16,
-    fontWeight: "700",
   },
   tabRow: {
     flexDirection: "row",
@@ -521,8 +491,8 @@ const styles = StyleSheet.create({
     maxHeight: 440,
   },
   errorBanner: {
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
+    backgroundColor: COLORS.dangerBg,
+    borderColor: COLORS.dangerBorder,
     borderWidth: 1,
     borderRadius: RADII.sm,
     paddingHorizontal: 10,

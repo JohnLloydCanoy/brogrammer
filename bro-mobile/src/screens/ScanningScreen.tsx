@@ -13,14 +13,15 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
+import { PairConfirmModal } from "../components/PairConfirmModal";
+import { Button, COLORS } from "../components/ui";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
-import { pairWithHost, parsePairingQR, probePairingHost } from "../services/api";
+import { usePairingFlow } from "../hooks/usePairingFlow";
 import {
   getKeyboardAvoidingConfig,
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
 } from "../services/layout";
-import { confirmPendingPairing, type PendingPairingTarget } from "../services/pairingFlow";
 import {
   ALIGNMENT_HOLD_MS,
   IDLE_QR_ALIGNMENT,
@@ -31,10 +32,8 @@ import {
   type QrScanAlignment,
 } from "../services/qrScanner";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
-import { PairConfirmModal } from "./PairConfirmModal";
-import { Button } from "./ui";
 
-interface QrScannerScreenProps {
+export interface ScanningScreenProps {
   onPaired: (
     qr: PairingQR,
     verified: PairVerifyResponse,
@@ -45,18 +44,25 @@ interface QrScannerScreenProps {
   onOpenSettings?: () => void;
 }
 
-export function QrScannerScreen({
+export function ScanningScreen({
   onPaired,
   initialError = null,
   retentionHours,
   onOpenSettings,
-}: QrScannerScreenProps) {
+}: ScanningScreenProps) {
   const [permission, requestPermission] = useCameraPermissions();
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [pendingPair, setPendingPair] = useState<PendingPairingTarget | null>(null);
+  const {
+    busy,
+    confirming,
+    pendingPair,
+    error,
+    probeQr,
+    confirmPendingPair,
+    cancelPendingPair,
+    pairManual,
+  } = usePairingFlow({ initialError, retentionHours, onPaired });
+
   const [manualMode, setManualMode] = useState(false);
-  const [error, setError] = useState<string | null>(initialError);
   const [ip, setIp] = useState("");
   const [port, setPort] = useState("8765");
   const [key, setKey] = useState("");
@@ -81,59 +87,13 @@ export function QrScannerScreen({
   useEffect(() => clearAlignmentResetTimer, []);
 
   useEffect(() => {
-    if (manualMode) {
+    if (manualMode || busy || pendingPair !== null) {
       clearAlignmentResetTimer();
-      setAlignment(IDLE_QR_ALIGNMENT);
-      return;
-    }
-    if (busy || pendingPair !== null) {
-      clearAlignmentResetTimer();
+      if (manualMode) {
+        setAlignment(IDLE_QR_ALIGNMENT);
+      }
     }
   }, [manualMode, busy, pendingPair]);
-
-  async function attemptPair(qr: PairingQR) {
-    setBusy(true);
-    setError(null);
-    try {
-      const verified = await pairWithHost(qr, { maxAgeHours: retentionHours });
-      onPaired(qr, verified, { pairingConfirmed: true });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Pairing failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function probeQrForConfirmation(qr: PairingQR) {
-    setBusy(true);
-    setError(null);
-    try {
-      const verified = await probePairingHost(qr, { maxAgeHours: retentionHours });
-      setPendingPair({ qr, host: verified });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Pairing failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleConfirmPair() {
-    if (!pendingPair || confirming) {
-      return;
-    }
-    setConfirming(true);
-    setError(null);
-    try {
-      const outcome = await confirmPendingPairing(pendingPair);
-      setPendingPair(null);
-      onPaired(outcome.qr, outcome.host, { pairingConfirmed: outcome.pairingConfirmed });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save pairing.");
-      setPendingPair(null);
-    } finally {
-      setConfirming(false);
-    }
-  }
 
   function handleCameraLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
@@ -160,7 +120,7 @@ export function QrScannerScreen({
       return;
     }
     clearAlignmentResetTimer();
-    void probeQrForConfirmation(alignment.qr);
+    void probeQr(alignment.qr);
   }
 
   const scanFrame = computeScanFrameRect(cameraViewport);
@@ -174,18 +134,6 @@ export function QrScannerScreen({
         ? scanFrame.y + scanFrame.size + 12
         : Math.max(8, scanFrame.y - 36)
       : 0;
-
-  function handleManualSubmit() {
-    if (busy) {
-      return;
-    }
-    try {
-      const qr = parsePairingQR(JSON.stringify({ ip, port: Number(port), key }));
-      void attemptPair(qr);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid host details.");
-    }
-  }
 
   return (
     <KeyboardAvoidingView
@@ -225,7 +173,7 @@ export function QrScannerScreen({
           <TextInput
             style={styles.input}
             placeholder="Host IP (e.g. 192.168.1.53)"
-            placeholderTextColor="#64748B"
+            placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
             value={ip}
             onChangeText={setIp}
@@ -233,7 +181,7 @@ export function QrScannerScreen({
           <TextInput
             style={styles.input}
             placeholder="Port (8765)"
-            placeholderTextColor="#64748B"
+            placeholderTextColor={COLORS.textSubtle}
             keyboardType="number-pad"
             value={port}
             onChangeText={setPort}
@@ -241,13 +189,17 @@ export function QrScannerScreen({
           <TextInput
             style={styles.input}
             placeholder="64-char API key"
-            placeholderTextColor="#64748B"
+            placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
             secureTextEntry
             value={key}
             onChangeText={setKey}
           />
-          <Pressable style={styles.primaryBtn} onPress={handleManualSubmit} disabled={busy}>
+          <Pressable
+            style={styles.primaryBtn}
+            onPress={() => void pairManual(ip, port, key)}
+            disabled={busy}
+          >
             <Text style={styles.primaryBtnText}>{busy ? "Pairing..." : "Connect"}</Text>
           </Pressable>
         </ScrollView>
@@ -346,7 +298,7 @@ export function QrScannerScreen({
             ) : null}
             {busy ? (
               <View style={styles.busyOverlay}>
-                <ActivityIndicator size="large" color="#38BDF8" />
+                <ActivityIndicator size="large" color={COLORS.info} />
                 <Text style={styles.busyText}>Verifying host over LAN...</Text>
               </View>
             ) : null}
@@ -373,8 +325,8 @@ export function QrScannerScreen({
       <PairConfirmModal
         pending={pendingPair}
         saving={confirming}
-        onCancel={() => setPendingPair(null)}
-        onConfirm={() => void handleConfirmPair()}
+        onCancel={cancelPendingPair}
+        onConfirm={() => void confirmPendingPair()}
       />
     </KeyboardAvoidingView>
   );
@@ -383,7 +335,7 @@ export function QrScannerScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#0B0F17",
+    backgroundColor: COLORS.bgDeep,
     paddingHorizontal: 20,
   },
   headerRow: {
@@ -394,45 +346,45 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   title: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 24,
     fontWeight: "700",
   },
   settingsBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 6,
     paddingVertical: 6,
     paddingHorizontal: 12,
   },
   settingsBtnText: {
-    color: "#E2E8F0",
+    color: COLORS.textBody,
     fontSize: 12,
     fontWeight: "600",
   },
   subtitle: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 14,
     marginBottom: 16,
   },
   errorBox: {
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
+    backgroundColor: COLORS.dangerBg,
+    borderColor: COLORS.dangerBorder,
     borderWidth: 1,
     borderRadius: 8,
     padding: 12,
     marginBottom: 14,
   },
   errorText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerText,
     fontSize: 13,
   },
   cameraWrapper: {
     flex: 1,
     borderRadius: 12,
     overflow: "hidden",
-    backgroundColor: "#111827",
+    backgroundColor: COLORS.surfaceCard,
     marginBottom: 12,
   },
   camera: {
@@ -447,7 +399,7 @@ const styles = StyleSheet.create({
   },
   scrim: {
     position: "absolute",
-    backgroundColor: "rgba(11, 19, 43, 0.58)",
+    backgroundColor: COLORS.overlayCamera,
   },
   scanSquare: {
     position: "absolute",
@@ -493,23 +445,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   hintPill: {
-    backgroundColor: "rgba(11, 19, 43, 0.85)",
-    borderColor: "rgba(148, 163, 184, 0.35)",
+    backgroundColor: COLORS.overlayPill,
+    borderColor: COLORS.overlayBorder,
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 6,
   },
   hintPillAligned: {
-    borderColor: "rgba(34, 197, 94, 0.65)",
+    borderColor: COLORS.overlaySuccessBorder,
   },
   hintText: {
-    color: "#E2E8F0",
+    color: COLORS.textBody,
     fontSize: 12,
     fontWeight: "600",
   },
   hintTextAligned: {
-    color: "#86EFAC",
+    color: COLORS.successText,
   },
   scanActionRow: {
     marginBottom: 4,
@@ -520,13 +472,13 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: "rgba(11, 15, 23, 0.78)",
+    backgroundColor: COLORS.overlayCard,
     alignItems: "center",
     justifyContent: "center",
     gap: 12,
   },
   busyText: {
-    color: "#E2E8F0",
+    color: COLORS.textBody,
     fontSize: 14,
   },
   permissionBox: {
@@ -536,7 +488,7 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   permissionText: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 14,
     textAlign: "center",
   },
@@ -550,22 +502,22 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   input: {
-    backgroundColor: "#1E293B",
-    color: "#F8FAFC",
+    backgroundColor: COLORS.surfaceElevated,
+    color: COLORS.textPrimary,
     borderRadius: 8,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 14,
   },
   primaryBtn: {
-    backgroundColor: "#0284C7",
+    backgroundColor: COLORS.infoStrong,
     borderRadius: 8,
     paddingVertical: 12,
     paddingHorizontal: 20,
     alignItems: "center",
   },
   primaryBtnText: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "600",
   },
@@ -574,7 +526,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   secondaryBtnText: {
-    color: "#38BDF8",
+    color: COLORS.info,
     fontSize: 14,
     fontWeight: "500",
   },

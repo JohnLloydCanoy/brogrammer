@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { COLORS } from "./ui";
 import type { AgentMode, CommandMode } from "../types/protocol";
 
 interface ModeToolbarProps {
@@ -73,8 +74,8 @@ export function ModeToolbar({
 
 const styles = StyleSheet.create({
   bar: {
-    backgroundColor: "#0F172A",
-    borderBottomColor: "#1E293B",
+    backgroundColor: COLORS.surfaceDark,
+    borderBottomColor: COLORS.borderSubtle,
     borderBottomWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -88,7 +89,7 @@ const styles = StyleSheet.create({
   },
   segmentGroup: {
     flexDirection: "row",
-    backgroundColor: "#1E293B",
+    backgroundColor: COLORS.surfaceElevated,
     borderRadius: 8,
     padding: 2,
   },
@@ -98,23 +99,23 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   segmentActive: {
-    backgroundColor: "#0284C7",
+    backgroundColor: COLORS.infoStrong,
   },
   segmentAgent: {
-    backgroundColor: "#6366F1",
+    backgroundColor: COLORS.indigo,
   },
   segmentSafe: {
-    backgroundColor: "#059669",
+    backgroundColor: COLORS.successSolid,
   },
   segmentAuto: {
-    backgroundColor: "#D97706",
+    backgroundColor: COLORS.warning,
   },
   segText: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 12,
     fontWeight: "600",
   },
   segTextActive: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
   },
 });

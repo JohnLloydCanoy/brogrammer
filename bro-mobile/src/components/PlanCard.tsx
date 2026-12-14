@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -18,6 +17,7 @@ import {
 } from "../services/planMarkdown";
 import { togglePlanViewMode, type PlanViewMode } from "../services/planDrawerHelpers";
 import { MarkdownBlocks } from "./MarkdownBlocks";
+import { COLORS, ModalSheet } from "./ui";
 
 interface PlanCardProps {
   markdown: string;
@@ -76,91 +76,78 @@ export function PlanCard({ markdown }: PlanCardProps) {
         ) : null}
       </Pressable>
 
-      <Modal
+      <ModalSheet
         visible={reader.open}
-        animationType="slide"
-        onRequestClose={() => {
+        variant="fullscreen"
+        backgroundColor={COLORS.bgDeep}
+        headerStyle={styles.readerHeader}
+        title={reader.title}
+        titleAccessory={
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>PLAN</Text>
+          </View>
+        }
+        onClose={() => {
           setViewMode("preview");
           setReader(closePlanReader());
         }}
+        headerActions={
+          <Pressable
+            style={styles.viewCapsule}
+            accessibilityRole="button"
+            accessibilityLabel={
+              viewMode === "preview"
+                ? "Switch to raw Markdown"
+                : "Switch to Markdown preview"
+            }
+            onPress={() => setViewMode((cur) => togglePlanViewMode(cur))}
+          >
+            <Text
+              style={[
+                styles.capsuleSegment,
+                viewMode === "preview" ? styles.capsuleSegmentActive : undefined,
+              ]}
+            >
+              Preview
+            </Text>
+            <Text
+              style={[
+                styles.capsuleSegment,
+                viewMode === "raw" ? styles.capsuleSegmentActive : undefined,
+              ]}
+            >
+              Raw MD
+            </Text>
+          </Pressable>
+        }
+        showCloseButton
       >
-        <View style={styles.readerScreen}>
-          <View style={[styles.readerHeader, { paddingTop: safeArea.paddingTop }]}>
-            <View style={styles.readerHeaderLeft}>
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>PLAN</Text>
-              </View>
-              <Text style={styles.readerTitle} numberOfLines={1}>
-                {reader.title}
+        <ScrollView
+          style={styles.readerScroll}
+          contentContainerStyle={[
+            styles.readerContent,
+            { paddingBottom: safeArea.paddingBottom + 24 },
+          ]}
+        >
+          {viewMode === "preview" ? (
+            <MarkdownBlocks blocks={reader.blocks} />
+          ) : (
+            <View style={styles.rawBox}>
+              <Text selectable style={styles.rawText}>
+                {markdown}
               </Text>
             </View>
-            <View style={styles.readerHeaderRight}>
-              <Pressable
-                style={styles.viewCapsule}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  viewMode === "preview"
-                    ? "Switch to raw Markdown"
-                    : "Switch to Markdown preview"
-                }
-                onPress={() => setViewMode((cur) => togglePlanViewMode(cur))}
-              >
-                <Text
-                  style={[
-                    styles.capsuleSegment,
-                    viewMode === "preview" ? styles.capsuleSegmentActive : undefined,
-                  ]}
-                >
-                  Preview
-                </Text>
-                <Text
-                  style={[
-                    styles.capsuleSegment,
-                    viewMode === "raw" ? styles.capsuleSegmentActive : undefined,
-                  ]}
-                >
-                  Raw MD
-                </Text>
-              </Pressable>
-              <Pressable
-                style={styles.closeBtn}
-                onPress={() => {
-                  setViewMode("preview");
-                  setReader(closePlanReader());
-                }}
-              >
-                <Text style={styles.closeBtnText}>Close</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          <ScrollView
-            style={styles.readerScroll}
-            contentContainerStyle={[
-              styles.readerContent,
-              { paddingBottom: safeArea.paddingBottom + 24 },
-            ]}
-          >
-            {viewMode === "preview" ? (
-              <MarkdownBlocks blocks={reader.blocks} />
-            ) : (
-              <View style={styles.rawBox}>
-                <Text selectable style={styles.rawText}>
-                  {markdown}
-                </Text>
-              </View>
-            )}
-          </ScrollView>
-        </View>
-      </Modal>
+          )}
+        </ScrollView>
+      </ModalSheet>
     </>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: "#0F172A",
-    borderColor: "#1E3A8A",
+    backgroundColor: COLORS.surfaceDark,
+    borderColor: COLORS.infoBorder,
     borderWidth: 1,
     borderRadius: 10,
     padding: 12,
@@ -172,35 +159,35 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   badge: {
-    backgroundColor: "#1E3A8A",
+    backgroundColor: COLORS.infoBorder,
     borderRadius: 4,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
   badgeText: {
-    color: "#93C5FD",
+    color: COLORS.infoText,
     fontSize: 10,
     fontWeight: "700",
   },
   metaText: {
     flex: 1,
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: "500",
   },
   openLink: {
-    color: "#38BDF8",
+    color: COLORS.info,
     fontSize: 12,
     fontWeight: "600",
     marginLeft: "auto",
   },
   cardTitle: {
-    color: "#F8FAFC",
+    color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "700",
   },
   cardSummary: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 13,
     lineHeight: 18,
   },
@@ -210,8 +197,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   previewChip: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surfaceElevated,
+    borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 6,
     paddingHorizontal: 8,
@@ -219,47 +206,25 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   previewChipText: {
-    color: "#7DD3FC",
+    color: COLORS.infoSoft,
     fontFamily: "monospace",
     fontSize: 11,
   },
-  readerScreen: {
-    flex: 1,
-    backgroundColor: "#0B0F17",
-  },
   readerHeader: {
-    backgroundColor: "#111827",
-    borderBottomColor: "#1E293B",
-    borderBottomWidth: 1,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  readerHeaderLeft: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  readerHeaderRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+    backgroundColor: COLORS.surfaceCard,
+    borderBottomColor: COLORS.borderSubtle,
   },
   viewCapsule: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0B0F17",
-    borderColor: "#334155",
+    backgroundColor: COLORS.bgDeep,
+    borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 999,
     padding: 2,
   },
   capsuleSegment: {
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: "600",
     paddingHorizontal: 8,
@@ -267,40 +232,21 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   capsuleSegmentActive: {
-    backgroundColor: "#1D4ED8",
-    color: "#F8FAFC",
-  },
-  readerTitle: {
-    flex: 1,
-    color: "#F8FAFC",
-    fontSize: 16,
-    fontWeight: "700",
+    backgroundColor: COLORS.infoDark,
+    color: COLORS.textPrimary,
   },
   rawBox: {
-    backgroundColor: "#0F172A",
-    borderColor: "#1E293B",
+    backgroundColor: COLORS.surfaceDark,
+    borderColor: COLORS.borderSubtle,
     borderWidth: 1,
     borderRadius: 10,
     padding: 12,
   },
   rawText: {
-    color: "#E2E8F0",
+    color: COLORS.textBody,
     fontFamily: "monospace",
     fontSize: 12,
     lineHeight: 18,
-  },
-  closeBtn: {
-    backgroundColor: "#1E293B",
-    borderColor: "#334155",
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  closeBtnText: {
-    color: "#E2E8F0",
-    fontSize: 12,
-    fontWeight: "600",
   },
   readerScroll: {
     flex: 1,

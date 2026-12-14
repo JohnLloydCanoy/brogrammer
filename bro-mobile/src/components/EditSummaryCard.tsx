@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { COLORS } from "./ui";
 import {
   canRevertEditSummary,
   fileStatusBadge,
@@ -84,8 +85,8 @@ export function EditSummaryCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: "#0F172A",
-    borderColor: "#334155",
+    backgroundColor: COLORS.surfaceDark,
+    borderColor: COLORS.border,
     borderWidth: 1,
     borderRadius: 8,
     padding: 10,
@@ -98,28 +99,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
-    color: "#E2E8F0",
+    color: COLORS.textBody,
     fontSize: 12,
     fontWeight: "700",
   },
   revertBtn: {
-    backgroundColor: "#991B1B",
+    backgroundColor: COLORS.dangerStrong,
     borderRadius: 6,
     paddingVertical: 5,
     paddingHorizontal: 12,
   },
   revertText: {
-    color: "#FEF2F2",
+    color: COLORS.dangerWhite,
     fontSize: 12,
     fontWeight: "700",
   },
   revertingLabel: {
-    color: "#FBBF24",
+    color: COLORS.warningBright,
     fontSize: 12,
     fontWeight: "600",
   },
   summaryText: {
-    color: "#CBD5E1",
+    color: COLORS.textSecondary,
     fontSize: 12,
   },
   fileList: {
@@ -139,18 +140,18 @@ const styles = StyleSheet.create({
   filePath: {
     flex: 1,
     fontFamily: "monospace",
-    color: "#94A3B8",
+    color: COLORS.textMuted,
     fontSize: 12,
   },
   warnBox: {
-    backgroundColor: "#451A03",
-    borderColor: "#D97706",
+    backgroundColor: COLORS.warningBg,
+    borderColor: COLORS.warning,
     borderWidth: 1,
     borderRadius: 6,
     padding: 8,
   },
   warnText: {
-    color: "#FDE68A",
+    color: COLORS.warningSoft,
     fontSize: 11,
   },
   resultBox: {
@@ -159,21 +160,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   resultOk: {
-    backgroundColor: "#064E3B",
-    borderColor: "#10B981",
+    backgroundColor: COLORS.successBg,
+    borderColor: COLORS.successStrong,
   },
   resultFail: {
-    backgroundColor: "#3F1D2B",
-    borderColor: "#F43F5E",
+    backgroundColor: COLORS.dangerBg,
+    borderColor: COLORS.dangerBorder,
   },
   resultText: {
     fontSize: 12,
     fontWeight: "500",
   },
   resultOkText: {
-    color: "#A7F3D0",
+    color: COLORS.successSoft,
   },
   resultFailText: {
-    color: "#FDA4AF",
+    color: COLORS.dangerText,
   },
 });
