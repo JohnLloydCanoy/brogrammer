@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +11,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { PairConfirmModal } from "../components/modals/PairConfirmModal";
 import { Button } from "../components/ui";
@@ -148,7 +150,18 @@ export function ScanningScreen({
       <View style={styles.headerRow}>
         <Text style={styles.title}>Pair with Laptop</Text>
         {onOpenSettings ? (
-          <Button label="Settings" variant="secondary" size="sm" onPress={onOpenSettings} />
+          <Pressable
+            onPress={onOpenSettings}
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.settingsButton,
+              pressed ? styles.settingsButtonPressed : undefined,
+            ]}
+          >
+            <Ionicons name="settings-outline" size={22} color={COLORS.textBody} />
+          </Pressable>
         ) : null}
       </View>
       <Text style={styles.subtitle}>
@@ -324,6 +337,16 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginBottom: 6,
     gap: 12,
+  },
+  settingsButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  settingsButtonPressed: {
+    opacity: 0.72,
   },
   title: {
     color: COLORS.textPrimary,
