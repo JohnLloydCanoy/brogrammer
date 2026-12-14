@@ -122,19 +122,6 @@ export function ScanningScreen({
     busy,
     confirming: pendingPair !== null,
   });
-  const scrimRects = scanFrame
-    ? [
-        { top: 0, left: 0, right: 0, height: scanFrame.y },
-        { top: scanFrame.y + scanFrame.size, left: 0, right: 0, bottom: 0 },
-        { top: scanFrame.y, left: 0, width: scanFrame.x, height: scanFrame.size },
-        {
-          top: scanFrame.y,
-          left: scanFrame.x + scanFrame.size,
-          right: 0,
-          height: scanFrame.size,
-        },
-      ]
-    : [];
 
   return (
     <View style={COMMON_UI.screen}>
@@ -159,9 +146,6 @@ export function ScanningScreen({
           />
           {scanFrame !== null && !busy ? (
             <View style={StyleSheet.absoluteFill} pointerEvents="none">
-              {scrimRects.map((rect, index) => (
-                <View key={index} style={[styles.scrim, rect]} />
-              ))}
               <View
                 style={[
                   styles.scanSquare,
@@ -315,10 +299,6 @@ const styles = StyleSheet.create({
   cameraWrapper: {
     flex: 1,
     backgroundColor: COLORS.bgDeep,
-  },
-  scrim: {
-    position: "absolute",
-    backgroundColor: COLORS.overlayCamera,
   },
   scanSquare: {
     position: "absolute",

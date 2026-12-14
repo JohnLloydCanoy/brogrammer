@@ -26,7 +26,7 @@ export const COLORS = {
   overlayCard: "rgba(11, 15, 23, 0.78)",
   overlayBorder: "rgba(148, 163, 184, 0.35)",
   overlaySuccessBorder: "rgba(34, 197, 94, 0.65)",
-  qrIdleBorder: "rgba(248, 250, 252, 0.78)",
+  qrIdleBorder: "#3A7D44",
   qrAligned: "#22C55E",
   qrAlignedTint: "rgba(34, 197, 94, 0.12)",
   info: "#38BDF8",
