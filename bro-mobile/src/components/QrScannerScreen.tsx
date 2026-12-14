@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,6 +10,7 @@ import {
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
 } from "react-native";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
@@ -20,8 +21,18 @@ import {
   getSafeAreaPadding,
 } from "../services/layout";
 import { confirmPendingPairing, type PendingPairingTarget } from "../services/pairingFlow";
+import {
+  ALIGNMENT_HOLD_MS,
+  IDLE_QR_ALIGNMENT,
+  computeScanFrameRect,
+  evaluateQrScanDetection,
+  getScanFrameVisualState,
+  type CameraViewportSize,
+  type QrScanAlignment,
+} from "../services/qrScanner";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
 import { PairConfirmModal } from "./PairConfirmModal";
+import { Button } from "./ui";
 
 interface QrScannerScreenProps {
   onPaired: (
@@ -49,10 +60,36 @@ export function QrScannerScreen({
   const [ip, setIp] = useState("");
   const [port, setPort] = useState("8765");
   const [key, setKey] = useState("");
+  const [cameraViewport, setCameraViewport] = useState<CameraViewportSize>({
+    width: 0,
+    height: 0,
+  });
+  const [alignment, setAlignment] = useState<QrScanAlignment>(IDLE_QR_ALIGNMENT);
+  const staleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keyboardVisible = useKeyboardVisible();
   const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
   const bottomPadding = 12 + getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+
+  function clearAlignmentResetTimer() {
+    if (staleTimerRef.current !== null) {
+      clearTimeout(staleTimerRef.current);
+      staleTimerRef.current = null;
+    }
+  }
+
+  useEffect(() => clearAlignmentResetTimer, []);
+
+  useEffect(() => {
+    if (manualMode) {
+      clearAlignmentResetTimer();
+      setAlignment(IDLE_QR_ALIGNMENT);
+      return;
+    }
+    if (busy || pendingPair !== null) {
+      clearAlignmentResetTimer();
+    }
+  }, [manualMode, busy, pendingPair]);
 
   async function attemptPair(qr: PairingQR) {
     setBusy(true);
@@ -98,17 +135,45 @@ export function QrScannerScreen({
     }
   }
 
+  function handleCameraLayout(event: LayoutChangeEvent) {
+    const { width, height } = event.nativeEvent.layout;
+    setCameraViewport((prev) =>
+      prev.width === width && prev.height === height ? prev : { width, height },
+    );
+  }
+
   function handleBarcodeScanned(result: BarcodeScanningResult) {
     if (busy || pendingPair !== null) {
       return;
     }
-    try {
-      const qr = parsePairingQR(result.data);
-      void probeQrForConfirmation(qr);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid QR code.");
-    }
+    const frame = computeScanFrameRect(cameraViewport);
+    setAlignment(evaluateQrScanDetection(result, frame));
+    clearAlignmentResetTimer();
+    staleTimerRef.current = setTimeout(() => {
+      staleTimerRef.current = null;
+      setAlignment(IDLE_QR_ALIGNMENT);
+    }, ALIGNMENT_HOLD_MS);
   }
+
+  function handleManualScanPress() {
+    if (alignment.status !== "aligned" || !alignment.qr || busy || pendingPair !== null) {
+      return;
+    }
+    clearAlignmentResetTimer();
+    void probeQrForConfirmation(alignment.qr);
+  }
+
+  const scanFrame = computeScanFrameRect(cameraViewport);
+  const scanVisual = getScanFrameVisualState(alignment, {
+    busy,
+    confirming: pendingPair !== null,
+  });
+  const hintTop =
+    scanFrame !== null
+      ? scanFrame.y + scanFrame.size + 44 <= cameraViewport.height
+        ? scanFrame.y + scanFrame.size + 12
+        : Math.max(8, scanFrame.y - 36)
+      : 0;
 
   function handleManualSubmit() {
     if (busy) {
@@ -140,7 +205,8 @@ export function QrScannerScreen({
         ) : null}
       </View>
       <Text style={styles.subtitle}>
-        Run `brogrammer start` on your laptop and scan the terminal QR code on the same Wi-Fi.
+        Run `brogrammer start` on your laptop, align the QR inside the square until it turns green,
+        then tap Scan.
       </Text>
 
       {error ? (
@@ -195,20 +261,107 @@ export function QrScannerScreen({
           </Pressable>
         </View>
       ) : (
-        <View style={styles.cameraWrapper}>
-          <CameraView
-            style={styles.camera}
-            facing="back"
-            barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-            onBarcodeScanned={busy || pendingPair !== null ? undefined : handleBarcodeScanned}
-          />
-          {busy ? (
-            <View style={styles.busyOverlay}>
-              <ActivityIndicator size="large" color="#38BDF8" />
-              <Text style={styles.busyText}>Verifying host over LAN...</Text>
-            </View>
-          ) : null}
-        </View>
+        <>
+          <View style={styles.cameraWrapper} onLayout={handleCameraLayout}>
+            <CameraView
+              style={styles.camera}
+              facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={busy || pendingPair !== null ? undefined : handleBarcodeScanned}
+            />
+            {scanFrame !== null && !busy ? (
+              <View style={styles.overlayLayer} pointerEvents="none">
+                <View style={[styles.scrim, { top: 0, left: 0, right: 0, height: scanFrame.y }]} />
+                <View
+                  style={[
+                    styles.scrim,
+                    { top: scanFrame.y + scanFrame.size, left: 0, right: 0, bottom: 0 },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.scrim,
+                    { top: scanFrame.y, left: 0, width: scanFrame.x, height: scanFrame.size },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.scrim,
+                    {
+                      top: scanFrame.y,
+                      left: scanFrame.x + scanFrame.size,
+                      right: 0,
+                      height: scanFrame.size,
+                    },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.scanSquare,
+                    {
+                      left: scanFrame.x,
+                      top: scanFrame.y,
+                      width: scanFrame.size,
+                      height: scanFrame.size,
+                      borderColor: scanVisual.borderColor,
+                      backgroundColor: scanVisual.fillTint,
+                      borderWidth: alignment.status === "aligned" ? 3 : 2,
+                    },
+                  ]}
+                >
+                  {[
+                    styles.cornerTopLeft,
+                    styles.cornerTopRight,
+                    styles.cornerBottomLeft,
+                    styles.cornerBottomRight,
+                  ].map((cornerStyle, index) => (
+                    <View
+                      key={index}
+                      style={[
+                        styles.cornerAccent,
+                        cornerStyle,
+                        { borderColor: scanVisual.borderColor },
+                      ]}
+                    />
+                  ))}
+                </View>
+                <View style={[styles.hintRow, { top: hintTop }]}>
+                  <View
+                    style={[
+                      styles.hintPill,
+                      alignment.status === "aligned" ? styles.hintPillAligned : undefined,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.hintText,
+                        alignment.status === "aligned" ? styles.hintTextAligned : undefined,
+                      ]}
+                    >
+                      {alignment.message}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            ) : null}
+            {busy ? (
+              <View style={styles.busyOverlay}>
+                <ActivityIndicator size="large" color="#38BDF8" />
+                <Text style={styles.busyText}>Verifying host over LAN...</Text>
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.scanActionRow}>
+            <Button
+              label="Scan"
+              variant="primary"
+              fullWidth
+              loading={busy}
+              disabled={!scanVisual.canScan}
+              onPress={handleManualScanPress}
+            />
+          </View>
+        </>
       )}
 
       <Pressable style={styles.secondaryBtn} onPress={() => setManualMode((v) => !v)}>
@@ -280,10 +433,86 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: "hidden",
     backgroundColor: "#111827",
-    marginBottom: 16,
+    marginBottom: 12,
   },
   camera: {
     flex: 1,
+  },
+  overlayLayer: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  scrim: {
+    position: "absolute",
+    backgroundColor: "rgba(11, 19, 43, 0.58)",
+  },
+  scanSquare: {
+    position: "absolute",
+    borderRadius: 12,
+  },
+  cornerAccent: {
+    position: "absolute",
+    width: 24,
+    height: 24,
+  },
+  cornerTopLeft: {
+    top: -2,
+    left: -2,
+    borderTopWidth: 4,
+    borderLeftWidth: 4,
+    borderTopLeftRadius: 12,
+  },
+  cornerTopRight: {
+    top: -2,
+    right: -2,
+    borderTopWidth: 4,
+    borderRightWidth: 4,
+    borderTopRightRadius: 12,
+  },
+  cornerBottomLeft: {
+    bottom: -2,
+    left: -2,
+    borderBottomWidth: 4,
+    borderLeftWidth: 4,
+    borderBottomLeftRadius: 12,
+  },
+  cornerBottomRight: {
+    bottom: -2,
+    right: -2,
+    borderBottomWidth: 4,
+    borderRightWidth: 4,
+    borderBottomRightRadius: 12,
+  },
+  hintRow: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    alignItems: "center",
+  },
+  hintPill: {
+    backgroundColor: "rgba(11, 19, 43, 0.85)",
+    borderColor: "rgba(148, 163, 184, 0.35)",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  hintPillAligned: {
+    borderColor: "rgba(34, 197, 94, 0.65)",
+  },
+  hintText: {
+    color: "#E2E8F0",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  hintTextAligned: {
+    color: "#86EFAC",
+  },
+  scanActionRow: {
+    marginBottom: 4,
   },
   busyOverlay: {
     position: "absolute",
