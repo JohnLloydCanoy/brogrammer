@@ -19,6 +19,23 @@ export interface SessionHeaderProps {
   onDisconnectLocally: () => void;
 }
 
+export function splitModelAndEffortLabel(label: string): {
+  model: string;
+  effort: string | null;
+} {
+  if (label === "Host Default") {
+    return { model: "Model", effort: null };
+  }
+  const match = label.match(/^(.*\S)\s+\(([^()]+)\)$/);
+  if (!match || label.startsWith("Orchestrator:")) {
+    return { model: label.replace(/^Gemini\s+\d+\s+/i, ""), effort: null };
+  }
+  return {
+    model: match[1].replace(/^Gemini\s+\d+\s+/i, ""),
+    effort: match[2],
+  };
+}
+
 export function SessionHeader({
   topInset,
   projectName,
@@ -32,6 +49,8 @@ export function SessionHeader({
   onOpenFileTree,
   onDisconnectLocally,
 }: SessionHeaderProps) {
+  const modelLabel = splitModelAndEffortLabel(activeModelLabel);
+
   return (
     <>
       <View style={[styles.topBar, { paddingTop: topInset }]}>
@@ -53,7 +72,10 @@ export function SessionHeader({
             disabled={taskRunning}
           >
             <Text style={styles.modelPillText} numberOfLines={1}>
-              {activeModelLabel}
+              {modelLabel.model}
+              {modelLabel.effort ? (
+                <Text style={styles.modelEffortText}> {modelLabel.effort}</Text>
+              ) : null}
             </Text>
             <Ionicons name="chevron-down" size={14} color={COLORS.textMuted} />
           </Pressable>
@@ -125,13 +147,9 @@ const styles = StyleSheet.create({
   modelPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    backgroundColor: COLORS.surfaceCard,
-    borderColor: COLORS.borderSubtle,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     maxWidth: "62%",
   },
   modelPillText: {
@@ -139,6 +157,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     flexShrink: 1,
+  },
+  modelEffortText: {
+    color: COLORS.textMuted,
+    fontWeight: "500",
   },
   shellModePill: {
     backgroundColor: COLORS.surfaceCard,

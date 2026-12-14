@@ -212,7 +212,10 @@ export function ChatScreen({
   }
 
   const activeChatLabel = formatActiveChatLabel(session.activeConversationId, session.sessions);
-  const activeModelLabel = formatModelSelectionLabel(session.modelSelection);
+  const activeModelLabel =
+    session.modelSelection.kind === "default" && session.models.length > 0
+      ? session.models[0].display_name
+      : formatModelSelectionLabel(session.modelSelection);
   const statusColor =
     session.status === "connected"
       ? COLORS.success
