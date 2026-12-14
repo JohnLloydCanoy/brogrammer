@@ -205,6 +205,10 @@ def _default_user_config_dir() -> Path:
     return Path.home() / ".gemini" / "config"
 
 
+def _default_builtin_skills_dir() -> Path:
+    return Path.home() / ".gemini" / "antigravity-cli" / "builtin" / "skills"
+
+
 def _load_json_dict(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
@@ -259,50 +263,65 @@ def _find_skill_markdown(skill_dir: Path) -> Path | None:
     return None
 
 
+def _build_skill_item(
+    skill_dir: Path,
+    *,
+    source: Literal["workspace", "user", "plugin", "builtin"],
+    plugin_name: str | None = None,
+) -> dict[str, Any] | None:
+    skill_md = _find_skill_markdown(skill_dir)
+    if skill_md is None:
+        return None
+    try:
+        raw = skill_md.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        logger.warning("Failed to read %s: %s", skill_md, exc)
+        return None
+
+    fm_name, description = parse_skill_frontmatter(raw)
+    name = (fm_name or skill_dir.name).strip()
+    if not TRIGGER_NAME_RE.fullmatch(name):
+        return None
+
+    item: dict[str, Any] = {
+        "name": name,
+        "trigger": f"/{name}",
+        "description": description,
+        "source": source,
+        "kind": "skill",
+        "editable": source in ("workspace", "user"),
+    }
+    if plugin_name:
+        item["plugin"] = plugin_name[:128]
+    return item
+
+
 def _scan_skills_dir(
     skills_root: Path,
     *,
-    source: Literal["workspace", "user", "plugin"],
+    source: Literal["workspace", "user", "plugin", "builtin"],
     plugin_name: str | None = None,
 ) -> list[dict[str, Any]]:
     if not skills_root.is_dir():
         return []
 
+    items: list[dict[str, Any]] = []
+    root_item = _build_skill_item(skills_root, source=source, plugin_name=plugin_name)
+    if root_item is not None:
+        items.append(root_item)
+
     try:
         entries = sorted(skills_root.iterdir(), key=lambda p: p.name.lower())
     except OSError as exc:
         logger.warning("Failed to list skills directory %s: %s", skills_root, exc)
-        return []
+        return items
 
-    items: list[dict[str, Any]] = []
     for entry in entries:
         if not entry.is_dir():
             continue
-        skill_md = _find_skill_markdown(entry)
-        if skill_md is None:
-            continue
-        try:
-            raw = skill_md.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            logger.warning("Failed to read %s: %s", skill_md, exc)
-            continue
-
-        fm_name, description = parse_skill_frontmatter(raw)
-        name = (fm_name or entry.name).strip()
-        if not TRIGGER_NAME_RE.fullmatch(name):
-            continue
-
-        item: dict[str, Any] = {
-            "name": name,
-            "trigger": f"/{name}",
-            "description": description,
-            "source": source,
-            "kind": "skill",
-            "editable": source in ("workspace", "user"),
-        }
-        if plugin_name:
-            item["plugin"] = plugin_name[:128]
-        items.append(item)
+        item = _build_skill_item(entry, source=source, plugin_name=plugin_name)
+        if item is not None:
+            items.append(item)
     return items
 
 
@@ -343,6 +362,7 @@ def discover_slash_commands(
     project_root: Path,
     *,
     user_config_dir: Path | None = None,
+    builtin_skills_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Discover workspace, user, plugin, and built-in agy slash commands."""
     resolved_root = project_root.resolve()
@@ -358,6 +378,14 @@ def discover_slash_commands(
     candidates.extend(_scan_skills_dir(config_dir / "skills", source="user"))
     candidates.extend(_scan_plugins_dir(config_dir / "plugins", overrides))
     candidates.extend(dict(cmd) for cmd in BUILTIN_AGY_COMMANDS)
+
+    resolved_builtin_dir = (
+        builtin_skills_dir
+        if builtin_skills_dir is not None
+        else (_default_builtin_skills_dir() if user_config_dir is None else None)
+    )
+    if resolved_builtin_dir is not None:
+        candidates.extend(_scan_skills_dir(resolved_builtin_dir.resolve(), source="builtin"))
 
     deduped: list[dict[str, Any]] = []
     seen_names: set[str] = set()

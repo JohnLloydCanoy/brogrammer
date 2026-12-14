@@ -286,6 +286,12 @@ export function ChatScreen({
         speaking={voice.speaking}
         contextFiles={session.contextFiles}
         slashCommands={slashCommands}
+        slashCommandsError={session.commandsError}
+        onRefreshSlashCommands={
+          session.commands.length === 0 && !session.commandsLoading
+            ? () => void session.refreshCommands()
+            : undefined
+        }
         bottomInset={bottomInset}
         voiceStatus={voice.recorderStatus}
         voiceError={voice.recorderError}

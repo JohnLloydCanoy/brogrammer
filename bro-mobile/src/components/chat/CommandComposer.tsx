@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentRef, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, COMMON_UI, RADII } from "../../theme";
@@ -35,6 +35,8 @@ interface CommandComposerProps {
   speaking?: boolean;
   contextFiles?: readonly string[];
   slashCommands?: readonly SlashCommandItem[];
+  slashCommandsError?: string | null;
+  onRefreshSlashCommands?: () => void;
   bottomInset?: number;
   voiceStatus?: RecorderStatus;
   voiceError?: string | null;
@@ -59,6 +61,8 @@ export function CommandComposer({
   speaking = false,
   contextFiles = [],
   slashCommands = [],
+  slashCommandsError = null,
+  onRefreshSlashCommands,
   bottomInset = 0,
   voiceStatus = "idle",
   voiceError = null,
@@ -80,8 +84,17 @@ export function CommandComposer({
     () => (mode === "agent" ? extractLeadingSlashQuery(draft) : null),
     [mode, draft],
   );
+  const slashOpenRef = useRef(false);
+  useEffect(() => {
+    const isOpen = slashQuery !== null;
+    if (isOpen && !slashOpenRef.current) {
+      onRefreshSlashCommands?.();
+    }
+    slashOpenRef.current = isOpen;
+  }, [slashQuery, onRefreshSlashCommands]);
+
   const slashSuggestions = useMemo(
-    () => (slashQuery !== null ? filterSlashCommands(draft, slashCommands, 6) : []),
+    () => (slashQuery !== null ? filterSlashCommands(draft, slashCommands, 30) : []),
     [slashQuery, draft, slashCommands],
   );
   const suggestions = useMemo(
@@ -128,24 +141,35 @@ export function CommandComposer({
 
       {slashQuery !== null ? (
         <View style={styles.slashTray}>
-          {slashSuggestions.map((item) => (
-            <Pressable
-              key={`${item.source}:${item.name}`}
-              style={styles.slashRow}
-              accessibilityRole="button"
-              accessibilityLabel={`Insert ${item.trigger}`}
-              onPress={() => {
-                setValidationError(null);
-                onDraftChange(applySlashCommandToDraft(draft, item.trigger));
-              }}
-            >
-              <Text style={styles.slashTrigger}>{item.trigger}</Text>
-              <Text style={styles.slashDesc} numberOfLines={1}>
-                {item.description || item.kind}
-              </Text>
-              <Text style={styles.slashSource}>{formatSlashSourceLabel(item)}</Text>
-            </Pressable>
-          ))}
+          <ScrollView
+            style={styles.slashList}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {slashSuggestions.map((item) => (
+              <Pressable
+                key={`${item.source}:${item.name}`}
+                style={styles.slashRow}
+                accessibilityRole="button"
+                accessibilityLabel={`Insert ${item.trigger}`}
+                onPress={() => {
+                  setValidationError(null);
+                  onDraftChange(applySlashCommandToDraft(draft, item.trigger));
+                }}
+              >
+                <Text style={styles.slashTrigger}>{item.trigger}</Text>
+                <Text style={styles.slashDesc} numberOfLines={1}>
+                  {item.description || item.kind}
+                </Text>
+                <Text style={styles.slashSource}>{formatSlashSourceLabel(item)}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          {slashCommandsError ? (
+            <Text style={styles.slashErrorHint} numberOfLines={2}>
+              Host commands unavailable ({slashCommandsError})
+            </Text>
+          ) : null}
           {onOpenSlashCommands ? (
             <Pressable
               style={styles.slashCreateRow}
@@ -302,9 +326,6 @@ export function CommandComposer({
 
 const styles = StyleSheet.create({
   wrapper: {
-    backgroundColor: COLORS.bg,
-    borderTopColor: COLORS.surfaceAlt,
-    borderTopWidth: 1,
     paddingHorizontal: 12,
     paddingTop: 8,
     paddingBottom: 10,
@@ -370,8 +391,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
     borderRadius: 28,
     paddingHorizontal: 8,
     paddingVertical: 6,
@@ -455,6 +474,15 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 6,
     gap: 2,
+  },
+  slashList: {
+    maxHeight: 210,
+  },
+  slashErrorHint: {
+    color: COLORS.dangerSoft,
+    fontSize: 11,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   slashRow: {
     flexDirection: "row",

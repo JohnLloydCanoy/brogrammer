@@ -131,6 +131,42 @@ def test_discover_slash_commands_precedence_and_plugin_filtering(tmp_path: Path)
     assert by_name["boost"]["trigger"] == "/boost"
 
 
+def test_discover_root_plugin_skill_and_builtin_skills_dir(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    project_root.mkdir()
+    config_dir = tmp_path / "gemini_config"
+    builtin_dir = tmp_path / "builtin_skills"
+
+    # Plugin with SKILL.md directly under skills/ (e.g. android-cli-plugin)
+    root_plugin_skills = config_dir / "plugins" / "android-cli-plugin" / "skills"
+    root_plugin_skills.mkdir(parents=True)
+    (root_plugin_skills / "SKILL.md").write_text(
+        "---\nname: android-cli\ndescription: Android CLI tool.\n---\n",
+        encoding="utf-8",
+    )
+
+    # Built-in agy skill directory
+    builtin_skill = builtin_dir / "run-workflow"
+    builtin_skill.mkdir(parents=True)
+    (builtin_skill / "SKILL.md").write_text(
+        "---\nname: run-workflow\ndescription: Run a Python workflow script.\n---\n",
+        encoding="utf-8",
+    )
+
+    items = discover_slash_commands(
+        project_root,
+        user_config_dir=config_dir,
+        builtin_skills_dir=builtin_dir,
+    )
+    by_name = {item["name"]: item for item in items}
+
+    assert by_name["android-cli"]["source"] == "plugin"
+    assert by_name["android-cli"]["plugin"] == "android-cli-plugin"
+    assert by_name["run-workflow"]["source"] == "builtin"
+    assert by_name["run-workflow"]["kind"] == "skill"
+    assert by_name["run-workflow"]["editable"] is False
+
+
 def test_commands_and_skills_rest_endpoints(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
     project_root = tmp_path / "project"

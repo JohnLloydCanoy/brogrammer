@@ -96,6 +96,12 @@ describe("slashCommands service", () => {
     expect(merged.some((item) => item.trigger === "/new")).toBe(true);
     expect(merged.some((item) => item.trigger === "/model")).toBe(true);
     expect(merged.some((item) => item.trigger === "/usage")).toBe(true);
+    expect(merged.filter((item) => item.trigger === "/plan")).toHaveLength(1);
+
+    const builtinsOnly = mergeSlashCommands([]);
+    expect(builtinsOnly.some((item) => item.trigger === "/plan")).toBe(true);
+    expect(builtinsOnly.some((item) => item.trigger === "/boost")).toBe(true);
+    expect(builtinsOnly.some((item) => item.trigger === "/new")).toBe(true);
   });
 
   it("slugifies and validates new skill creation input", () => {

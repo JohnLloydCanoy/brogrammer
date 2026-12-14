@@ -203,6 +203,12 @@ export function useBrogrammerSession(
     setSessions((prev) => filterActiveSessions(prev, retentionHours));
   }, [retentionHours]);
 
+  useEffect(() => {
+    if (status === "connected" && commandsResource.dataRef.current.length === 0) {
+      void refreshCommands();
+    }
+  }, [status, refreshCommands, commandsResource.dataRef]);
+
   const handleServerMessage = useCallback(
     (msg: WsServerMessage) => {
       if (msg.type === "ack") {
