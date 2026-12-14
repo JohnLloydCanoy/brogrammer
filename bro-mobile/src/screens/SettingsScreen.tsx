@@ -9,7 +9,6 @@ import {
   View,
 } from "react-native";
 import { Button, ModalSheet } from "../components/ui";
-import { COLORS, COMMON_UI, RADII } from "../theme";
 import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
 import { formatQuotaReset } from "../services/models";
 import {
@@ -20,6 +19,7 @@ import {
   type AppSettings,
   type GeminiKeyTestResult,
 } from "../services/settings";
+import { COLORS, COMMON_UI, RADII } from "../theme";
 import type { UsageResponse, UsageWindow } from "../types/protocol";
 
 export interface SettingsDrawerSessionContext {
@@ -50,6 +50,8 @@ export interface SettingsScreenProps {
   onClose: () => void;
 }
 
+type KeySlot = "primary" | "backup";
+
 function quotaBarColor(percent: number): string {
   if (percent < 10) {
     return COLORS.dangerLight;
@@ -58,6 +60,33 @@ function quotaBarColor(percent: number): string {
     return COLORS.warningBright;
   }
   return COLORS.success;
+}
+
+function ToggleRow({
+  label,
+  helper,
+  value,
+  onValueChange,
+}: {
+  label: string;
+  helper: string;
+  value: boolean;
+  onValueChange: (next: boolean) => void;
+}) {
+  return (
+    <View style={styles.toggleRow}>
+      <View style={styles.toggleCopy}>
+        <Text style={COMMON_UI.fieldLabel}>{label}</Text>
+        <Text style={COMMON_UI.helperText}>{helper}</Text>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onValueChange}
+        trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
+        thumbColor={COLORS.textPrimary}
+      />
+    </View>
+  );
 }
 
 function QuotaWindowRow({ label, win }: { label: string; win: UsageWindow | null }) {
@@ -76,12 +105,7 @@ function QuotaWindowRow({ label, win }: { label: string; win: UsageWindow | null
         <Text style={[styles.quotaWindowPct, { color: quotaBarColor(pct) }]}>{pct}%</Text>
       </View>
       <View style={styles.quotaTrack}>
-        <View
-          style={[
-            styles.quotaFill,
-            { width: `${pct}%`, backgroundColor: quotaBarColor(pct) },
-          ]}
-        />
+        <View style={[styles.quotaFill, { width: `${pct}%`, backgroundColor: quotaBarColor(pct) }]} />
       </View>
     </View>
   );
@@ -101,7 +125,7 @@ function QuotaSection({
   return (
     <View style={styles.sessionSubCard}>
       <View style={styles.labelRow}>
-        <Text style={styles.label}>Account Quota</Text>
+        <Text style={COMMON_UI.fieldLabel}>Account Quota</Text>
         <Button
           label={loading ? "Loading..." : "Refresh"}
           variant="ghost"
@@ -110,14 +134,14 @@ function QuotaSection({
           onPress={onRefresh}
         />
       </View>
-      {error ? <Text style={styles.quotaErrorText}>{error}</Text> : null}
+      {error ? <Text style={COMMON_UI.errorText}>{error}</Text> : null}
       {!usage && loading ? (
         <View style={styles.quotaLoadingRow}>
           <ActivityIndicator size="small" color={COLORS.accent} />
-          <Text style={styles.helperText}>Checking agy quota...</Text>
+          <Text style={COMMON_UI.helperText}>Checking agy quota...</Text>
         </View>
       ) : !usage || usage.buckets.length === 0 ? (
-        <Text style={styles.helperText}>No quota details available yet.</Text>
+        <Text style={COMMON_UI.helperText}>No quota details available yet.</Text>
       ) : (
         usage.buckets.map((bucket) => (
           <View key={bucket.group} style={styles.quotaBucket}>
@@ -139,8 +163,8 @@ function PairedSessionSection({
   onClose: () => void;
 }) {
   return (
-    <View style={styles.sessionCard}>
-      <Text style={styles.sectionTitle}>Active Session</Text>
+    <View style={[COMMON_UI.card, styles.sessionCard]}>
+      <Text style={COMMON_UI.sectionTitle}>Active Session</Text>
 
       <View style={styles.connectionRow}>
         <View style={[styles.statusDot, { backgroundColor: session.statusColor }]} />
@@ -149,23 +173,17 @@ function PairedSessionSection({
         </Text>
       </View>
 
-      <View style={styles.toggleRow}>
-        <View style={styles.toggleCopy}>
-          <Text style={styles.label}>{session.speakerMuted ? "Speaker Muted" : "Speaker On"}</Text>
-          <Text style={styles.helperText}>Toggle spoken voice feedback and reply readback.</Text>
-        </View>
-        <Switch
-          value={!session.speakerMuted}
-          onValueChange={session.onToggleSpeaker}
-          trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
-          thumbColor={COLORS.textPrimary}
-        />
-      </View>
+      <ToggleRow
+        label={session.speakerMuted ? "Speaker Muted" : "Speaker On"}
+        helper="Toggle spoken voice feedback and reply readback."
+        value={!session.speakerMuted}
+        onValueChange={session.onToggleSpeaker}
+      />
 
       <View style={styles.chatRow}>
         <View style={styles.toggleCopy}>
-          <Text style={styles.label}>Active Chat</Text>
-          <Text style={styles.helperText} numberOfLines={1}>
+          <Text style={COMMON_UI.fieldLabel}>Active Chat</Text>
+          <Text style={COMMON_UI.helperText} numberOfLines={1}>
             {session.activeChatLabel}
           </Text>
         </View>
@@ -235,14 +253,14 @@ function ApiKeyField({
   return (
     <View style={styles.fieldGroup}>
       <View style={styles.labelRow}>
-        <Text style={styles.label}>{label}</Text>
-        <Text style={styles.helperText}>
+        <Text style={COMMON_UI.fieldLabel}>{label}</Text>
+        <Text style={COMMON_UI.helperText}>
           {value.trim() ? enteredLabel : "Not configured"}
         </Text>
       </View>
       <View style={styles.keyRow}>
         <TextInput
-          style={[styles.input, styles.keyInput]}
+          style={[COMMON_UI.input, styles.keyInput]}
           placeholder={placeholder}
           placeholderTextColor={COLORS.textSubtle}
           autoCapitalize="none"
@@ -268,23 +286,12 @@ function ApiKeyField({
           disabled={busy}
           onPress={onTest}
         />
-        <Button
-          label={clearLabel}
-          variant="danger"
-          flex
-          disabled={busy}
-          onPress={onClear}
-        />
+        <Button label={clearLabel} variant="danger" flex disabled={busy} onPress={onClear} />
       </View>
 
       {status ? (
-        <View
-          style={[
-            styles.statusBanner,
-            status.ok ? styles.statusOk : styles.statusFail,
-          ]}
-        >
-          <Text style={status.ok ? styles.statusOkText : styles.statusFailText}>
+        <View style={[styles.statusBanner, status.ok ? styles.statusOk : styles.statusFail]}>
+          <Text style={status.ok ? styles.statusOkText : COMMON_UI.errorText}>
             {status.message}
           </Text>
         </View>
@@ -304,100 +311,75 @@ export function SettingsScreen({
   onClearBackupApiKey,
   onClose,
 }: SettingsScreenProps) {
-  const [displayName, setDisplayName] = useState(settings.displayName);
-  const [geminiModelId, setGeminiModelId] = useState(settings.geminiModelId);
-  const [geminiFallbackModelId, setGeminiFallbackModelId] = useState(
-    settings.geminiFallbackModelId,
-  );
-  const [geminiApiKey, setGeminiApiKey] = useState(settings.geminiApiKey);
-  const [geminiBackupApiKey, setGeminiBackupApiKey] = useState(settings.geminiBackupApiKey);
-  const [autoListen, setAutoListen] = useState(settings.autoListen);
-  const [spokenReadback, setSpokenReadback] = useState(settings.spokenReadback);
-  const [autoReviseBeforeSend, setAutoReviseBeforeSend] = useState(
-    settings.autoReviseBeforeSend,
-  );
+  const [draft, setDraft] = useState<AppSettings>(settings);
   const [retentionInput, setRetentionInput] = useState(
     String(settings.conversationRetentionHours),
   );
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [showBackupApiKey, setShowBackupApiKey] = useState(false);
-  const [testingKey, setTestingKey] = useState(false);
-  const [testingBackupKey, setTestingBackupKey] = useState(false);
+  const [showKey, setShowKey] = useState({ primary: false, backup: false });
+  const [testingSlot, setTestingSlot] = useState<KeySlot | null>(null);
   const [saving, setSaving] = useState(false);
-  const [keyStatus, setKeyStatus] = useState<GeminiKeyTestResult | null>(null);
-  const [backupKeyStatus, setBackupKeyStatus] = useState<GeminiKeyTestResult | null>(null);
+  const [keyStatus, setKeyStatus] = useState<Record<KeySlot, GeminiKeyTestResult | null>>({
+    primary: null,
+    backup: null,
+  });
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) {
       return;
     }
-    setDisplayName(settings.displayName);
-    setGeminiModelId(settings.geminiModelId);
-    setGeminiFallbackModelId(settings.geminiFallbackModelId);
-    setGeminiApiKey(settings.geminiApiKey);
-    setGeminiBackupApiKey(settings.geminiBackupApiKey);
-    setAutoListen(settings.autoListen);
-    setSpokenReadback(settings.spokenReadback);
-    setAutoReviseBeforeSend(settings.autoReviseBeforeSend);
+    setDraft(settings);
     setRetentionInput(String(settings.conversationRetentionHours));
-    setShowApiKey(false);
-    setShowBackupApiKey(false);
-    setKeyStatus(null);
-    setBackupKeyStatus(null);
+    setShowKey({ primary: false, backup: false });
+    setKeyStatus({ primary: null, backup: null });
     setSaveError(null);
   }, [visible, settings]);
 
-  const busy = saving || testingKey || testingBackupKey;
+  const busy = saving || testingSlot !== null;
 
-  async function handleTestKey() {
-    setTestingKey(true);
-    setKeyStatus(null);
+  function patchDraft(partial: Partial<AppSettings>) {
+    setDraft((prev) => ({ ...prev, ...partial }));
+  }
+
+  async function handleTestKey(slot: KeySlot) {
+    const keyVal = slot === "primary" ? draft.geminiApiKey : draft.geminiBackupApiKey;
+    setTestingSlot(slot);
+    setKeyStatus((prev) => ({ ...prev, [slot]: null }));
     try {
-      const result = await onTestApiKey(geminiApiKey, geminiModelId);
-      setKeyStatus(result);
+      const result = await onTestApiKey(keyVal, draft.geminiModelId);
+      setKeyStatus((prev) => ({ ...prev, [slot]: result }));
     } finally {
-      setTestingKey(false);
+      setTestingSlot(null);
     }
   }
 
-  async function handleTestBackupKey() {
-    setTestingBackupKey(true);
-    setBackupKeyStatus(null);
-    try {
-      const result = await onTestApiKey(geminiBackupApiKey, geminiModelId);
-      setBackupKeyStatus(result);
-    } finally {
-      setTestingBackupKey(false);
-    }
-  }
-
-  async function handleClearKey() {
+  async function handleClearKey(slot: KeySlot) {
     setSaving(true);
     setSaveError(null);
-    setKeyStatus(null);
+    setKeyStatus((prev) => ({ ...prev, [slot]: null }));
     try {
-      await onClearApiKey();
-      setGeminiApiKey("");
-      setKeyStatus({ ok: true, message: "Stored Gemini API key cleared." });
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Could not clear Gemini API key.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleClearBackupKey() {
-    setSaving(true);
-    setSaveError(null);
-    setBackupKeyStatus(null);
-    try {
-      await onClearBackupApiKey();
-      setGeminiBackupApiKey("");
-      setBackupKeyStatus({ ok: true, message: "Stored Backup Gemini API key cleared." });
+      if (slot === "primary") {
+        await onClearApiKey();
+        patchDraft({ geminiApiKey: "" });
+        setKeyStatus((prev) => ({
+          ...prev,
+          primary: { ok: true, message: "Stored Gemini API key cleared." },
+        }));
+      } else {
+        await onClearBackupApiKey();
+        patchDraft({ geminiBackupApiKey: "" });
+        setKeyStatus((prev) => ({
+          ...prev,
+          backup: { ok: true, message: "Stored Backup Gemini API key cleared." },
+        }));
+      }
     } catch (err) {
       setSaveError(
-        err instanceof Error ? err.message : "Could not clear Backup Gemini API key.",
+        err instanceof Error
+          ? err.message
+          : slot === "primary"
+            ? "Could not clear Gemini API key."
+            : "Could not clear Backup Gemini API key.",
       );
     } finally {
       setSaving(false);
@@ -413,17 +395,7 @@ export function SettingsScreen({
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave({
-        displayName,
-        geminiApiKey,
-        geminiBackupApiKey,
-        geminiModelId,
-        geminiFallbackModelId,
-        autoListen,
-        spokenReadback,
-        autoReviseBeforeSend,
-        conversationRetentionHours: retention.hours,
-      });
+      await onSave({ ...draft, conversationRetentionHours: retention.hours });
       onClose();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not save settings.");
@@ -475,8 +447,8 @@ export function SettingsScreen({
             style={COMMON_UI.input}
             placeholder="Optional (e.g. Alex)"
             placeholderTextColor={COLORS.textSubtle}
-            value={displayName}
-            onChangeText={setDisplayName}
+            value={draft.displayName}
+            onChangeText={(displayName) => patchDraft({ displayName })}
           />
         </View>
 
@@ -488,8 +460,8 @@ export function SettingsScreen({
             placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
             autoCorrect={false}
-            value={geminiModelId}
-            onChangeText={setGeminiModelId}
+            value={draft.geminiModelId}
+            onChangeText={(geminiModelId) => patchDraft({ geminiModelId })}
           />
           <Text style={COMMON_UI.helperText}>Default: {DEFAULT_GEMINI_MODEL_ID}</Text>
         </View>
@@ -502,8 +474,8 @@ export function SettingsScreen({
             placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
             autoCorrect={false}
-            value={geminiFallbackModelId}
-            onChangeText={setGeminiFallbackModelId}
+            value={draft.geminiFallbackModelId}
+            onChangeText={(geminiFallbackModelId) => patchDraft({ geminiFallbackModelId })}
           />
           <Text style={COMMON_UI.helperText}>
             Used automatically on 429/503. Default: {DEFAULT_GEMINI_FALLBACK_MODEL_ID}
@@ -514,40 +486,40 @@ export function SettingsScreen({
           label="Gemini API Key"
           enteredLabel="Key entered"
           placeholder="AIza..."
-          value={geminiApiKey}
-          showValue={showApiKey}
-          testing={testingKey}
+          value={draft.geminiApiKey}
+          showValue={showKey.primary}
+          testing={testingSlot === "primary"}
           testLabel="Test Key"
           clearLabel="Clear Key"
           busy={busy}
-          status={keyStatus}
-          onChangeText={(value) => {
-            setKeyStatus(null);
-            setGeminiApiKey(value);
+          status={keyStatus.primary}
+          onChangeText={(geminiApiKey) => {
+            setKeyStatus((prev) => ({ ...prev, primary: null }));
+            patchDraft({ geminiApiKey });
           }}
-          onToggleShow={() => setShowApiKey((prev) => !prev)}
-          onTest={() => void handleTestKey()}
-          onClear={() => void handleClearKey()}
+          onToggleShow={() => setShowKey((prev) => ({ ...prev, primary: !prev.primary }))}
+          onTest={() => void handleTestKey("primary")}
+          onClear={() => void handleClearKey("primary")}
         />
 
         <ApiKeyField
           label="Backup Gemini API Key (Optional)"
           enteredLabel="Backup entered"
           placeholder="AIza... (optional failover key)"
-          value={geminiBackupApiKey}
-          showValue={showBackupApiKey}
-          testing={testingBackupKey}
+          value={draft.geminiBackupApiKey}
+          showValue={showKey.backup}
+          testing={testingSlot === "backup"}
           testLabel="Test Backup"
           clearLabel="Clear Backup"
           busy={busy}
-          status={backupKeyStatus}
-          onChangeText={(value) => {
-            setBackupKeyStatus(null);
-            setGeminiBackupApiKey(value);
+          status={keyStatus.backup}
+          onChangeText={(geminiBackupApiKey) => {
+            setKeyStatus((prev) => ({ ...prev, backup: null }));
+            patchDraft({ geminiBackupApiKey });
           }}
-          onToggleShow={() => setShowBackupApiKey((prev) => !prev)}
-          onTest={() => void handleTestBackupKey()}
-          onClear={() => void handleClearBackupKey()}
+          onToggleShow={() => setShowKey((prev) => ({ ...prev, backup: !prev.backup }))}
+          onTest={() => void handleTestKey("backup")}
+          onClear={() => void handleClearKey("backup")}
         />
 
         <View style={styles.fieldGroup}>
@@ -566,60 +538,30 @@ export function SettingsScreen({
           </Text>
         </View>
 
-        <View style={styles.toggleRow}>
-          <View style={styles.toggleCopy}>
-            <Text style={styles.label}>Auto-Listen after Pairing</Text>
-            <Text style={styles.helperText}>
-              Start hands-free listening automatically when paired.
-            </Text>
-          </View>
-          <Switch
-            value={autoListen}
-            onValueChange={setAutoListen}
-            trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
-            thumbColor={COLORS.textPrimary}
-          />
-        </View>
+        <ToggleRow
+          label="Auto-Listen after Pairing"
+          helper="Start hands-free listening automatically when paired."
+          value={draft.autoListen}
+          onValueChange={(autoListen) => patchDraft({ autoListen })}
+        />
 
-        <View style={styles.toggleRow}>
-          <View style={styles.toggleCopy}>
-            <Text style={styles.label}>Spoken Reply Readback</Text>
-            <Text style={styles.helperText}>
-              Summarize CLI replies and read them aloud.
-            </Text>
-          </View>
-          <Switch
-            value={spokenReadback}
-            onValueChange={setSpokenReadback}
-            trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
-            thumbColor={COLORS.textPrimary}
-          />
-        </View>
+        <ToggleRow
+          label="Spoken Reply Readback"
+          helper="Summarize CLI replies and read them aloud."
+          value={draft.spokenReadback}
+          onValueChange={(spokenReadback) => patchDraft({ spokenReadback })}
+        />
 
-        <View style={styles.toggleRow}>
-          <View style={styles.toggleCopy}>
-            <Text style={styles.label}>Auto-Revise Voice Prompts</Text>
-            <Text style={styles.helperText}>
-              Clean Agent dictation and filter Shell chatter via Gemini Flash-Lite.
-            </Text>
-          </View>
-          <Switch
-            value={autoReviseBeforeSend}
-            onValueChange={setAutoReviseBeforeSend}
-            trackColor={{ false: COLORS.surfaceAlt, true: COLORS.accent }}
-            thumbColor={COLORS.textPrimary}
-          />
-        </View>
+        <ToggleRow
+          label="Auto-Revise Voice Prompts"
+          helper="Clean Agent dictation and filter Shell chatter via Gemini Flash-Lite."
+          value={draft.autoReviseBeforeSend}
+          onValueChange={(autoReviseBeforeSend) => patchDraft({ autoReviseBeforeSend })}
+        />
       </ScrollView>
 
-      <View style={styles.footer}>
-        <Button
-          label="Cancel"
-          variant="secondary"
-          flex
-          disabled={busy}
-          onPress={onClose}
-        />
+      <View style={[COMMON_UI.actionRow, styles.footer]}>
+        <Button label="Cancel" variant="secondary" flex disabled={busy} onPress={onClose} />
         <Button
           label={saving ? "Saving..." : "Save Settings"}
           variant="primary"
@@ -637,18 +579,6 @@ const styles = StyleSheet.create({
   sheetPadding: {
     gap: 12,
   },
-  errorBanner: {
-    backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
-    borderWidth: 1,
-    borderRadius: RADII.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  errorText: {
-    color: COLORS.dangerSoft,
-    fontSize: 12,
-  },
   scroll: {
     flexGrow: 0,
   },
@@ -663,25 +593,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-  },
-  label: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  helperText: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-  },
-  input: {
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderRadius: RADII.sm,
-    color: COLORS.textPrimary,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
   },
   keyRow: {
     flexDirection: "row",
@@ -714,10 +625,6 @@ const styles = StyleSheet.create({
     color: COLORS.successText,
     fontSize: 12,
   },
-  statusFailText: {
-    color: COLORS.dangerSoft,
-    fontSize: 12,
-  },
   toggleRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -735,23 +642,9 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   footer: {
-    flexDirection: "row",
-    gap: 10,
     paddingTop: 4,
   },
-  sectionTitle: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
-  },
   sessionCard: {
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderRadius: RADII.md,
-    padding: 12,
     gap: 10,
   },
   sessionSubCard: {
@@ -795,10 +688,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     paddingVertical: 4,
-  },
-  quotaErrorText: {
-    color: COLORS.dangerSoft,
-    fontSize: 12,
   },
   quotaBucket: {
     gap: 6,
