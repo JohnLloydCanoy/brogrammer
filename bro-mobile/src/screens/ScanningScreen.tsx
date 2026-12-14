@@ -13,7 +13,7 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
-import { PairConfirmModal } from "../components/PairConfirmModal";
+import { PairConfirmModal } from "../components/modals/PairConfirmModal";
 import { Button } from "../components/ui";
 import { COLORS, COMMON_UI } from "../theme";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";

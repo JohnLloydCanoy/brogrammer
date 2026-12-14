@@ -10,19 +10,19 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import type { FeedEntry, OutputSegment } from "../hooks/useBrogrammerSession";
+import type { FeedEntry, OutputSegment } from "../../hooks/useBrogrammerSession";
 import {
   canRetryEntry,
   formatEmptyFeedGreeting,
   formatThinkingElapsed,
   isNearBottom,
   shouldShowExitCode,
-} from "../services/feedHelpers";
-import { extractAgentToolActivity, parsePlanMarkdown } from "../services/planMarkdown";
-import type { CommandMode } from "../types/protocol";
+} from "../../services/feedHelpers";
+import { extractAgentToolActivity, parsePlanMarkdown } from "../../services/planMarkdown";
+import type { CommandMode } from "../../types/protocol";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { PlanCard } from "./PlanCard";
-import { COLORS } from "../theme";
+import { COLORS } from "../../theme";
 
 interface OutputStreamViewProps {
   entries: readonly FeedEntry[];

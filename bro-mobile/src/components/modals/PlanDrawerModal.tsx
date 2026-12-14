@@ -10,23 +10,23 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, ModalSheet } from "./ui";
-import { COLORS, COMMON_UI, RADII } from "../theme";
-import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
+import { Button, ModalSheet } from "../ui";
+import { COLORS, COMMON_UI, RADII } from "../../theme";
+import { useKeyboardVisible } from "../../hooks/useKeyboardVisible";
 import {
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
-} from "../services/layout";
+} from "../../services/layout";
 import {
   getPlanBadgeCount,
   getPlanStatusBadge,
   selectDefaultPlanId,
   togglePlanViewMode,
   type PlanViewMode,
-} from "../services/planDrawerHelpers";
-import { parsePlanMarkdown } from "../services/planMarkdown";
-import type { ConversationPlanRecord } from "../services/sessionState";
-import { MarkdownBlocks } from "./MarkdownBlocks";
+} from "../../services/planDrawerHelpers";
+import { parsePlanMarkdown } from "../../services/planMarkdown";
+import type { ConversationPlanRecord } from "../../services/sessionState";
+import { MarkdownBlocks } from "../chat/MarkdownBlocks";
 
 interface PlanDrawerModalProps {
   visible: boolean;

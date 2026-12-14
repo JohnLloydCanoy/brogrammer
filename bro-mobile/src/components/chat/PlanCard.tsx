@@ -8,17 +8,17 @@ import {
   Text,
   View,
 } from "react-native";
-import { getSafeAreaPadding } from "../services/layout";
+import { getSafeAreaPadding } from "../../services/layout";
 import {
   buildPlanPreview,
   closePlanReader,
   createPlanReaderState,
   openPlanReader,
-} from "../services/planMarkdown";
-import { togglePlanViewMode, type PlanViewMode } from "../services/planDrawerHelpers";
+} from "../../services/planMarkdown";
+import { togglePlanViewMode, type PlanViewMode } from "../../services/planDrawerHelpers";
 import { MarkdownBlocks } from "./MarkdownBlocks";
-import { ModalSheet } from "./ui";
-import { COLORS, COMMON_UI } from "../theme";
+import { ModalSheet } from "../ui";
+import { COLORS, COMMON_UI } from "../../theme";
 
 interface PlanCardProps {
   markdown: string;

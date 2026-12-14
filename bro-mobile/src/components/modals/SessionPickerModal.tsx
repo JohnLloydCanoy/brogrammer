@@ -1,8 +1,8 @@
 import { Pressable, ScrollView, StyleSheet, Text } from "react-native";
-import { Button, ModalSheet } from "./ui";
-import { COLORS, COMMON_UI } from "../theme";
-import { formatSessionLabel, sortSessionsNewestFirst } from "../services/sessions";
-import type { SessionRecord } from "../types/protocol";
+import { Button, ModalSheet } from "../ui";
+import { COLORS, COMMON_UI } from "../../theme";
+import { formatSessionLabel, sortSessionsNewestFirst } from "../../services/sessions";
+import type { SessionRecord } from "../../types/protocol";
 
 interface SessionPickerModalProps {
   visible: boolean;

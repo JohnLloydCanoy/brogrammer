@@ -11,26 +11,26 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, ModalSheet } from "./ui";
-import { COLORS, COMMON_UI, RADII, SPACING } from "../theme";
-import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
+import { Button, ModalSheet } from "../ui";
+import { COLORS, COMMON_UI, RADII, SPACING } from "../../theme";
+import { useKeyboardVisible } from "../../hooks/useKeyboardVisible";
 import {
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
-} from "../services/layout";
+} from "../../services/layout";
 import {
   formatSlashSourceLabel,
   searchSlashCommandsModal,
   slugifySkillName,
   validateCreateSkillInput,
   type SlashSourceFilter,
-} from "../services/slashCommands";
+} from "../../services/slashCommands";
 import type {
   CreateSkillRequest,
   CreateSkillResponse,
   SkillScope,
   SlashCommandItem,
-} from "../types/protocol";
+} from "../../types/protocol";
 
 export type SlashModalTab = "browse" | "create";
 

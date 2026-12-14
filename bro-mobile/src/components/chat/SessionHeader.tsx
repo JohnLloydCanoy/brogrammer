@@ -1,9 +1,9 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
-import { shouldShowReconnectBanner } from "../services/pairingFlow";
-import type { CommandMode } from "../types/protocol";
-import { COLORS } from "../theme";
+import type { WsConnectionStatus } from "../../hooks/useBrogrammerSession";
+import { shouldShowReconnectBanner } from "../../services/pairingFlow";
+import type { CommandMode } from "../../types/protocol";
+import { COLORS } from "../../theme";
 
 export interface SessionHeaderProps {
   topInset: number;

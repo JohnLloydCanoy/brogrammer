@@ -1,11 +1,11 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { COLORS } from "../theme";
+import { COLORS } from "../../theme";
 import {
   canRevertEditSummary,
   fileStatusBadge,
   shouldRenderEditSummary,
-} from "../services/reviewHelpers";
-import type { EditSummaryMessage, RevertResultMessage } from "../types/protocol";
+} from "../../services/reviewHelpers";
+import type { EditSummaryMessage, RevertResultMessage } from "../../types/protocol";
 
 interface EditSummaryCardProps {
   summary: EditSummaryMessage;

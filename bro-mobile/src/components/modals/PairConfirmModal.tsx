@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
-import { Button, ModalSheet } from "./ui";
-import { COLORS, RADII } from "../theme";
-import type { PendingPairingTarget } from "../services/pairingFlow";
+import { Button, ModalSheet } from "../ui";
+import { COLORS, RADII } from "../../theme";
+import type { PendingPairingTarget } from "../../services/pairingFlow";
 
 interface PairConfirmModalProps {
   pending: PendingPairingTarget | null;

@@ -7,8 +7,8 @@ import {
   Text,
   View,
 } from "react-native";
-import { Button, ModalSheet } from "./ui";
-import { COLORS, RADII } from "../theme";
+import { Button, ModalSheet } from "../ui";
+import { COLORS, RADII } from "../../theme";
 import {
   buildOrchestratorSelection,
   buildStandardSelection,
@@ -17,7 +17,7 @@ import {
   type ModelFamily,
   type ModelSelection,
   type OrchestratorModelFamily,
-} from "../services/models";
+} from "../../services/models";
 
 interface ModelPickerModalProps {
   visible: boolean;

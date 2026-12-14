@@ -1,7 +1,7 @@
 import { useMemo, useState, type ComponentRef, type RefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { COLORS, COMMON_UI, RADII } from "../theme";
+import { COLORS, COMMON_UI, RADII } from "../../theme";
 import {
   getMicButtonPresentation,
   getPlansButtonAccessibilityLabel,
@@ -9,21 +9,21 @@ import {
   shouldShowDraftActions,
   shouldShowVoiceStatusRow,
   trySubmitComposerDraft,
-} from "../services/composerHelpers";
+} from "../../services/composerHelpers";
 import {
   getMaxCommandChars,
   replaceTrailingToken,
   suggestContextFiles,
-} from "../services/validation";
+} from "../../services/validation";
 import {
   applySlashCommandToDraft,
   extractLeadingSlashQuery,
   filterSlashCommands,
   formatSlashSourceLabel,
-} from "../services/slashCommands";
-import type { RecorderStatus } from "../services/voiceLifecycle";
-import type { MicStatusPill, VoiceFlowState } from "../services/voiceSignals";
-import type { CommandMode, SlashCommandItem } from "../types/protocol";
+} from "../../services/slashCommands";
+import type { RecorderStatus } from "../../services/voiceLifecycle";
+import type { MicStatusPill, VoiceFlowState } from "../../services/voiceSignals";
+import type { CommandMode, SlashCommandItem } from "../../types/protocol";
 
 interface CommandComposerProps {
   mode: CommandMode;

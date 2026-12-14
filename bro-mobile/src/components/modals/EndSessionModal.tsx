@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
-import { Button, ModalSheet } from "./ui";
-import { COLORS } from "../theme";
+import { Button, ModalSheet } from "../ui";
+import { COLORS } from "../../theme";
 
 interface EndSessionModalProps {
   visible: boolean;

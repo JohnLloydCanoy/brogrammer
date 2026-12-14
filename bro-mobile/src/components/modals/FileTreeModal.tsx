@@ -10,9 +10,9 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, ModalSheet } from "./ui";
-import { COLORS, COMMON_UI, RADII } from "../theme";
-import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
+import { Button, ModalSheet } from "../ui";
+import { COLORS, COMMON_UI, RADII } from "../../theme";
+import { useKeyboardVisible } from "../../hooks/useKeyboardVisible";
 import {
   buildFileTree,
   filterFileTree,
@@ -21,12 +21,12 @@ import {
   toggleTreePath,
   type FileMentionTemplate,
   type FlattenedTreeRow,
-} from "../services/fileTree";
+} from "../../services/fileTree";
 import {
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
-} from "../services/layout";
-import type { CommandMode } from "../types/protocol";
+} from "../../services/layout";
+import type { CommandMode } from "../../types/protocol";
 
 interface FileTreeModalProps {
   visible: boolean;
