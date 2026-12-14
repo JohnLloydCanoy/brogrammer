@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { FailureModal } from "../components/ui";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { COLORS, COMMON_UI } from "../theme";
 
@@ -7,9 +8,15 @@ export interface HomeProps {
   onStartScan: () => void;
   onOpenSettings?: () => void;
   error?: string | null;
+  onClearError?: () => void;
 }
 
-export function Home({ onStartScan, onOpenSettings, error = null }: HomeProps) {
+export function Home({
+  onStartScan,
+  onOpenSettings,
+  error = null,
+  onClearError,
+}: HomeProps) {
   const { bottomInset, safeArea } = useBottomInset();
 
   return (
@@ -37,12 +44,6 @@ export function Home({ onStartScan, onOpenSettings, error = null }: HomeProps) {
         ) : null}
       </View>
 
-      {error ? (
-        <View style={[COMMON_UI.errorBanner, styles.errorBox]}>
-          <Text style={COMMON_UI.errorText}>{error}</Text>
-        </View>
-      ) : null}
-
       <View style={styles.center}>
         <Pressable
           onPress={onStartScan}
@@ -56,6 +57,8 @@ export function Home({ onStartScan, onOpenSettings, error = null }: HomeProps) {
           <Text style={styles.scanButtonText}>SCAN</Text>
         </Pressable>
       </View>
+
+      {onClearError ? <FailureModal message={error} onClose={onClearError} /> : null}
     </View>
   );
 }
@@ -82,10 +85,6 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.72,
-  },
-  errorBox: {
-    marginTop: 12,
-    padding: 12,
   },
   center: {
     flex: 1,

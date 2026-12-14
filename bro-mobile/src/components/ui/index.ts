@@ -1,4 +1,5 @@
 export { Button, type ButtonProps } from "./Button";
+export { FailureModal, type FailureModalProps } from "./FailureModal";
 export {
   ModalSheet,
   type ModalSheetProps,

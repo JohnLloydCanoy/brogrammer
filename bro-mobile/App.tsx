@@ -16,6 +16,7 @@ export default function App() {
     settings,
     settingsLoadError,
     autoStartListening,
+    clearBootError,
     handlePaired,
     handleUnpair,
     handleSaveSettings,
@@ -53,6 +54,7 @@ export default function App() {
         ) : (
           <Home
             error={bootError}
+            onClearError={clearBootError}
             onStartScan={() => setScannerOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
           />

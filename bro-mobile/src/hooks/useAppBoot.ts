@@ -28,6 +28,7 @@ export interface UseAppBootResult {
   settings: AppSettings;
   settingsLoadError: string | null;
   autoStartListening: boolean;
+  clearBootError: () => void;
   handlePaired: (
     qr: PairingQR,
     host: PairVerifyResponse,
@@ -117,6 +118,10 @@ export function useAppBoot(): UseAppBootResult {
     setBootError(null);
   }, []);
 
+  const clearBootError = useCallback(() => {
+    setBootError(null);
+  }, []);
+
   const handleSaveSettings = useCallback(async (next: AppSettings) => {
     const saved = await saveSettings(next);
     setSettings(saved);
@@ -148,6 +153,7 @@ export function useAppBoot(): UseAppBootResult {
     settings,
     settingsLoadError,
     autoStartListening: paired ? shouldAutoStartListening(paired.pairingConfirmed, settings) : false,
+    clearBootError,
     handlePaired,
     handleUnpair,
     handleSaveSettings,

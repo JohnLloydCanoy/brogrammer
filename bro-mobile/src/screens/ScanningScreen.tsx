@@ -11,7 +11,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { PairConfirmModal } from "../components/modals/PairConfirmModal";
-import { Button } from "../components/ui";
+import { Button, FailureModal } from "../components/ui";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { usePairingFlow } from "../hooks/usePairingFlow";
 import {
@@ -54,6 +54,7 @@ export function ScanningScreen({
     probeQr,
     confirmPendingPair,
     cancelPendingPair,
+    clearError,
   } = usePairingFlow({ initialError, retentionHours, onPaired });
 
   const [cameraViewport, setCameraViewport] = useState<CameraViewportSize>({ width: 0, height: 0 });
@@ -81,14 +82,14 @@ export function ScanningScreen({
       return;
     }
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (pendingPair !== null) {
+      if (pendingPair !== null || error !== null) {
         return false;
       }
       onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack, pendingPair]);
+  }, [onBack, pendingPair, error]);
 
   function handleCameraLayout(event: LayoutChangeEvent) {
     const { width, height } = event.nativeEvent.layout;
@@ -218,12 +219,6 @@ export function ScanningScreen({
         ) : null}
       </View>
 
-      {error ? (
-        <View style={[COMMON_UI.errorBanner, styles.errorOverlay, { top: safeArea.paddingTop + 60 }]}>
-          <Text style={COMMON_UI.errorText}>{error}</Text>
-        </View>
-      ) : null}
-
       {permission?.granted ? (
         <View style={[styles.bottomOverlay, { bottom: 24 + bottomInset }]} pointerEvents="box-none">
           <Pressable
@@ -260,6 +255,8 @@ export function ScanningScreen({
         onCancel={cancelPendingPair}
         onConfirm={() => void confirmPendingPair()}
       />
+
+      <FailureModal message={error} onClose={clearError} />
     </View>
   );
 }
@@ -289,12 +286,6 @@ const styles = StyleSheet.create({
   circleIconSpacer: {
     width: 42,
     height: 42,
-  },
-  errorOverlay: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    padding: 12,
   },
   cameraWrapper: {
     flex: 1,

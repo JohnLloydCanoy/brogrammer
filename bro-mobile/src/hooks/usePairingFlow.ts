@@ -21,6 +21,7 @@ export interface UsePairingFlowResult {
   probeQr: (qr: PairingQR) => Promise<void>;
   confirmPendingPair: () => Promise<void>;
   cancelPendingPair: () => void;
+  clearError: () => void;
 }
 
 /** Coordinate QR probing and pairing confirmation for ScanningScreen. */
@@ -74,6 +75,10 @@ export function usePairingFlow({
     }
   }, [confirming]);
 
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
   return {
     busy,
     confirming,
@@ -82,5 +87,6 @@ export function usePairingFlow({
     probeQr,
     confirmPendingPair,
     cancelPendingPair,
+    clearError,
   };
 }
