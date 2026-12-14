@@ -14,7 +14,8 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { PairConfirmModal } from "../components/PairConfirmModal";
-import { Button, COLORS } from "../components/ui";
+import { Button } from "../components/ui";
+import { COLORS, COMMON_UI } from "../theme";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import { usePairingFlow } from "../hooks/usePairingFlow";
 import {
@@ -158,7 +159,7 @@ export function ScanningScreen({
       </Text>
 
       {error ? (
-        <View style={styles.errorBox}>
+        <View style={[COMMON_UI.errorBanner, styles.errorBox]}>
           <Text style={styles.errorText}>{error}</Text>
         </View>
       ) : null}
@@ -369,10 +370,6 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   errorBox: {
-    backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
-    borderWidth: 1,
-    borderRadius: 8,
     padding: 12,
     marginBottom: 14,
   },

@@ -17,7 +17,8 @@ import {
 } from "../services/planMarkdown";
 import { togglePlanViewMode, type PlanViewMode } from "../services/planDrawerHelpers";
 import { MarkdownBlocks } from "./MarkdownBlocks";
-import { COLORS, ModalSheet } from "./ui";
+import { ModalSheet } from "./ui";
+import { COLORS, COMMON_UI } from "../theme";
 
 interface PlanCardProps {
   markdown: string;
@@ -93,7 +94,7 @@ export function PlanCard({ markdown }: PlanCardProps) {
         }}
         headerActions={
           <Pressable
-            style={styles.viewCapsule}
+            style={COMMON_UI.viewCapsule}
             accessibilityRole="button"
             accessibilityLabel={
               viewMode === "preview"
@@ -104,7 +105,7 @@ export function PlanCard({ markdown }: PlanCardProps) {
           >
             <Text
               style={[
-                styles.capsuleSegment,
+                COMMON_UI.capsuleSegment,
                 viewMode === "preview" ? styles.capsuleSegmentActive : undefined,
               ]}
             >
@@ -112,7 +113,7 @@ export function PlanCard({ markdown }: PlanCardProps) {
             </Text>
             <Text
               style={[
-                styles.capsuleSegment,
+                COMMON_UI.capsuleSegment,
                 viewMode === "raw" ? styles.capsuleSegmentActive : undefined,
               ]}
             >
@@ -213,23 +214,6 @@ const styles = StyleSheet.create({
   readerHeader: {
     backgroundColor: COLORS.surfaceCard,
     borderBottomColor: COLORS.borderSubtle,
-  },
-  viewCapsule: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.bgDeep,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-    borderRadius: 999,
-    padding: 2,
-  },
-  capsuleSegment: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: "600",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
   },
   capsuleSegmentActive: {
     backgroundColor: COLORS.infoDark,

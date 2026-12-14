@@ -12,8 +12,8 @@ import {
   type ViewStyle,
 } from "react-native";
 import { getKeyboardAvoidingConfig, getSafeAreaPadding } from "../../services/layout";
+import { COLORS, RADII, SPACING } from "../../theme";
 import { Button } from "./Button";
-import { COLORS, RADII, SPACING } from "./tokens";
 
 export type ModalSheetVariant = "dialog" | "sheet" | "fullscreen";
 

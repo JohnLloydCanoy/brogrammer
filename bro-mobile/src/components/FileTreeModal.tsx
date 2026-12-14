@@ -10,7 +10,8 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, COLORS, ModalSheet, RADII } from "./ui";
+import { Button, ModalSheet } from "./ui";
+import { COLORS, COMMON_UI, RADII } from "../theme";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
   buildFileTree,
@@ -159,8 +160,8 @@ export function FileTreeModal({
       titleAccessory={
         <View style={styles.titleExtras}>
           <Ionicons name="folder-open-outline" size={20} color={COLORS.warningBright} />
-          <View style={styles.countPill}>
-            <Text style={styles.countPillText}>{files.length}</Text>
+          <View style={COMMON_UI.countPill}>
+            <Text style={COMMON_UI.countPillText}>{files.length}</Text>
           </View>
         </View>
       }
@@ -275,24 +276,6 @@ export function FileTreeModal({
 
 const styles = StyleSheet.create({
   titleExtras: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  countPill: {
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  countPillText: {
-    color: COLORS.accent,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  headerRight: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,

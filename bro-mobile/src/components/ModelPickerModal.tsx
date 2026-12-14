@@ -7,7 +7,8 @@ import {
   Text,
   View,
 } from "react-native";
-import { Button, COLORS, ModalSheet, RADII } from "./ui";
+import { Button, ModalSheet } from "./ui";
+import { COLORS, RADII } from "../theme";
 import {
   buildOrchestratorSelection,
   buildStandardSelection,

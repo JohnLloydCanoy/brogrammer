@@ -1,3 +1,4 @@
+import { COLORS } from "../theme";
 import type {
   EditSummaryMessage,
   FileChangeStatus,
@@ -11,12 +12,12 @@ export interface StatusBadge {
 
 export function fileStatusBadge(status: FileChangeStatus): StatusBadge {
   if (status === "added") {
-    return { label: "A", color: "#34D399" };
+    return { label: "A", color: COLORS.success };
   }
   if (status === "deleted") {
-    return { label: "D", color: "#FB7185" };
+    return { label: "D", color: COLORS.dangerLight };
   }
-  return { label: "M", color: "#FBBF24" };
+  return { label: "M", color: COLORS.warningBright };
 }
 
 export function shouldRenderEditSummary(

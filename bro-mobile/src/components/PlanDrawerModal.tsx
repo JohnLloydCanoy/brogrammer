@@ -10,7 +10,8 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, COLORS, ModalSheet, RADII } from "./ui";
+import { Button, ModalSheet } from "./ui";
+import { COLORS, COMMON_UI, RADII } from "../theme";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
   getKeyboardAwareBottomPadding,
@@ -144,8 +145,8 @@ export function PlanDrawerModal({
         <View style={styles.titleExtras}>
           <Ionicons name="document-text-outline" size={20} color={COLORS.accent} />
           {badgeCount > 0 ? (
-            <View style={styles.countPill}>
-              <Text style={styles.countPillText}>{badgeCount}</Text>
+            <View style={COMMON_UI.countPill}>
+              <Text style={COMMON_UI.countPillText}>{badgeCount}</Text>
             </View>
           ) : null}
         </View>
@@ -153,7 +154,7 @@ export function PlanDrawerModal({
       headerActions={
         selectedPlan ? (
           <Pressable
-            style={styles.viewCapsule}
+            style={COMMON_UI.viewCapsule}
             accessibilityRole="button"
             accessibilityLabel={
               viewMode === "preview"
@@ -164,16 +165,16 @@ export function PlanDrawerModal({
           >
             <Text
               style={[
-                styles.capsuleSegment,
-                viewMode === "preview" ? styles.capsuleSegmentActive : undefined,
+                COMMON_UI.capsuleSegment,
+                viewMode === "preview" ? COMMON_UI.capsuleSegmentActive : undefined,
               ]}
             >
               Preview
             </Text>
             <Text
               style={[
-                styles.capsuleSegment,
-                viewMode === "raw" ? styles.capsuleSegmentActive : undefined,
+                COMMON_UI.capsuleSegment,
+                viewMode === "raw" ? COMMON_UI.capsuleSegmentActive : undefined,
               ]}
             >
               Raw MD
@@ -269,8 +270,8 @@ export function PlanDrawerModal({
             </ScrollView>
 
             {actionError ? (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorText}>{actionError}</Text>
+              <View style={[COMMON_UI.errorBanner, styles.errorSpacing]}>
+                <Text style={COMMON_UI.errorText}>{actionError}</Text>
               </View>
             ) : null}
 
@@ -350,45 +351,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-  },
-  countPill: {
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  countPillText: {
-    color: COLORS.accent,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  headerRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  viewCapsule: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderRadius: RADII.pill,
-    padding: 2,
-  },
-  capsuleSegment: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: "600",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: RADII.pill,
-  },
-  capsuleSegmentActive: {
-    backgroundColor: COLORS.accent,
-    color: COLORS.textOnAccent,
   },
   emptyWrap: {
     flex: 1,
@@ -501,19 +463,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-  errorBanner: {
+  errorSpacing: {
     marginHorizontal: 14,
     marginBottom: 8,
-    backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
-    borderWidth: 1,
-    borderRadius: RADII.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  errorText: {
-    color: COLORS.dangerSoft,
-    fontSize: 12,
   },
   commentPanel: {
     backgroundColor: COLORS.surface,

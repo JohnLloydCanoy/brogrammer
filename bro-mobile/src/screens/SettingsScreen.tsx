@@ -8,7 +8,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Button, COLORS, ModalSheet, RADII } from "../components/ui";
+import { Button, ModalSheet } from "../components/ui";
+import { COLORS, COMMON_UI, RADII } from "../theme";
 import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
 import { formatQuotaReset } from "../services/models";
 import {
@@ -445,14 +446,14 @@ export function SettingsScreen({
       onClose={onClose}
     >
       {loadError ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{loadError}</Text>
+        <View style={COMMON_UI.errorBanner}>
+          <Text style={COMMON_UI.errorText}>{loadError}</Text>
         </View>
       ) : null}
 
       {saveError ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{saveError}</Text>
+        <View style={COMMON_UI.errorBanner}>
+          <Text style={COMMON_UI.errorText}>{saveError}</Text>
         </View>
       ) : null}
 
@@ -466,12 +467,12 @@ export function SettingsScreen({
           <PairedSessionSection session={pairedSession} onClose={onClose} />
         ) : null}
 
-        {pairedSession ? <Text style={styles.sectionTitle}>App Settings</Text> : null}
+        {pairedSession ? <Text style={COMMON_UI.sectionTitle}>App Settings</Text> : null}
 
         <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Display Name / Nickname</Text>
+          <Text style={COMMON_UI.fieldLabel}>Display Name / Nickname</Text>
           <TextInput
-            style={styles.input}
+            style={COMMON_UI.input}
             placeholder="Optional (e.g. Alex)"
             placeholderTextColor={COLORS.textSubtle}
             value={displayName}
@@ -480,9 +481,9 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Gemini Flash-Lite Model ID</Text>
+          <Text style={COMMON_UI.fieldLabel}>Gemini Flash-Lite Model ID</Text>
           <TextInput
-            style={styles.input}
+            style={COMMON_UI.input}
             placeholder={DEFAULT_GEMINI_MODEL_ID}
             placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
@@ -490,13 +491,13 @@ export function SettingsScreen({
             value={geminiModelId}
             onChangeText={setGeminiModelId}
           />
-          <Text style={styles.helperText}>Default: {DEFAULT_GEMINI_MODEL_ID}</Text>
+          <Text style={COMMON_UI.helperText}>Default: {DEFAULT_GEMINI_MODEL_ID}</Text>
         </View>
 
         <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Fallback Gemini Model ID</Text>
+          <Text style={COMMON_UI.fieldLabel}>Fallback Gemini Model ID</Text>
           <TextInput
-            style={styles.input}
+            style={COMMON_UI.input}
             placeholder={DEFAULT_GEMINI_FALLBACK_MODEL_ID}
             placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
@@ -504,7 +505,7 @@ export function SettingsScreen({
             value={geminiFallbackModelId}
             onChangeText={setGeminiFallbackModelId}
           />
-          <Text style={styles.helperText}>
+          <Text style={COMMON_UI.helperText}>
             Used automatically on 429/503. Default: {DEFAULT_GEMINI_FALLBACK_MODEL_ID}
           </Text>
         </View>
@@ -550,16 +551,16 @@ export function SettingsScreen({
         />
 
         <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Conversation Auto-Delete (hours)</Text>
+          <Text style={COMMON_UI.fieldLabel}>Conversation Auto-Delete (hours)</Text>
           <TextInput
-            style={styles.input}
+            style={COMMON_UI.input}
             placeholder={String(DEFAULT_CONVERSATION_RETENTION_HOURS)}
             placeholderTextColor={COLORS.textSubtle}
             keyboardType="number-pad"
             value={retentionInput}
             onChangeText={setRetentionInput}
           />
-          <Text style={styles.helperText}>
+          <Text style={COMMON_UI.helperText}>
             Default: {DEFAULT_CONVERSATION_RETENTION_HOURS}h (0 disables auto-delete). Deletes
             chats idle longer than this.
           </Text>

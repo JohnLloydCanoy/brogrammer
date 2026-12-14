@@ -11,7 +11,8 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, COLORS, ModalSheet, RADII, SPACING } from "./ui";
+import { Button, ModalSheet } from "./ui";
+import { COLORS, COMMON_UI, RADII, SPACING } from "../theme";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
 import {
   getKeyboardAwareBottomPadding,
@@ -232,8 +233,8 @@ export function SlashCommandsModal({
               </ScrollView>
 
               {loadError ? (
-                <View style={styles.errorBanner}>
-                  <Text style={styles.errorText}>{loadError}</Text>
+                <View style={COMMON_UI.errorBanner}>
+                  <Text style={COMMON_UI.errorText}>{loadError}</Text>
                 </View>
               ) : null}
 
@@ -243,7 +244,7 @@ export function SlashCommandsModal({
                 style={styles.list}
                 keyboardShouldPersistTaps="handled"
                 ListEmptyComponent={
-                  <Text style={styles.emptyText}>
+                  <Text style={COMMON_UI.emptyText}>
                     {loading ? "Loading slash commands..." : "No matching commands or skills."}
                   </Text>
                 }
@@ -274,8 +275,8 @@ export function SlashCommandsModal({
           ) : (
             <ScrollView style={styles.formScroll} keyboardShouldPersistTaps="handled">
               {createError ? (
-                <View style={styles.errorBanner}>
-                  <Text style={styles.errorText}>{createError}</Text>
+                <View style={[COMMON_UI.errorBanner, styles.createErrorSpacing]}>
+                  <Text style={COMMON_UI.errorText}>{createError}</Text>
                 </View>
               ) : null}
 
@@ -481,27 +482,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
-  emptyText: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    textAlign: "center",
-    paddingVertical: 24,
-  },
   formScroll: {
     maxHeight: 440,
   },
-  errorBanner: {
-    backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
-    borderWidth: 1,
-    borderRadius: RADII.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+  createErrorSpacing: {
     marginBottom: 8,
-  },
-  errorText: {
-    color: COLORS.dangerSoft,
-    fontSize: 12,
   },
   labelRow: {
     flexDirection: "row",

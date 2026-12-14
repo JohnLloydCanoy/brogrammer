@@ -1,3 +1,4 @@
+import { COLORS } from "../theme";
 import type { CommandMode, EffortLevel } from "../types/protocol";
 import { getMaxCommandChars } from "./validation";
 import type { RecorderStatus } from "./voiceLifecycle";
@@ -807,38 +808,64 @@ export function getMicStatusPill(params: {
   polishing?: boolean;
 }): MicStatusPill {
   if (params.speaking) {
-    return makeMicPill("Speaking", "Speaking", "#38BDF8", "#082F49", "active");
+    return makeMicPill("Speaking", "Speaking", COLORS.info, COLORS.infoBg, "active");
   }
   if (params.recorderStatus === "paused") {
-    return makeMicPill("Paused", "Paused", "#94A3B8", "#1E293B", "muted", "#64748B");
+    return makeMicPill(
+      "Paused",
+      "Paused",
+      COLORS.textMuted,
+      COLORS.surfaceElevated,
+      "muted",
+      COLORS.textSubtle,
+    );
   }
   if (params.polishing || params.flowState === "polishing_send") {
-    return makeMicPill("Polishing...", "Polishing", "#A78BFA", "#2E1065", "active");
+    return makeMicPill("Polishing...", "Polishing", COLORS.purple, COLORS.purpleBg, "active");
   }
   const displaySec =
     params.remainingSec > 0 ? params.remainingSec : Math.round(CONFIRM_TIMEOUT_MS / 1000);
   if (isModelSelectionState(params.flowState)) {
     const label = `${MODEL_STEP_PILL_LABELS[params.flowState]} (${displaySec}s)`;
-    return makeMicPill(label, `Pick (${displaySec}s)`, "#FBBF24", "#451A03", "caution");
+    return makeMicPill(label, `Pick (${displaySec}s)`, COLORS.warningBright, COLORS.warningBg, "caution");
   }
   if (params.flowState === "confirm_send") {
-    return makeMicPill(`Confirm Send (${displaySec}s)`, `Send (${displaySec}s)`, "#FBBF24", "#451A03", "caution");
+    return makeMicPill(
+      `Confirm Send (${displaySec}s)`,
+      `Send (${displaySec}s)`,
+      COLORS.warningBright,
+      COLORS.warningBg,
+      "caution",
+    );
   }
   if (params.flowState === "confirm_stop" || params.flowState === "confirm_stop_session") {
-    return makeMicPill(`Confirm Stop (${displaySec}s)`, `Stop (${displaySec}s)`, "#FB7185", "#3F1D2B", "danger");
+    return makeMicPill(
+      `Confirm Stop (${displaySec}s)`,
+      `Stop (${displaySec}s)`,
+      COLORS.dangerLight,
+      COLORS.dangerBg,
+      "danger",
+    );
   }
   if (params.flowState === "edit_instruction") {
-    return makeMicPill("Edit Mode", "Edit", "#C084FC", "#2E1065", "active");
+    return makeMicPill("Edit Mode", "Edit", COLORS.purpleBright, COLORS.purpleBg, "active");
   }
   if (params.recorderStatus === "loading_model") {
-    return makeMicPill("Loading Mic", "Loading", "#FBBF24", "#451A03", "caution");
+    return makeMicPill("Loading Mic", "Loading", COLORS.warningBright, COLORS.warningBg, "caution");
   }
   if (
     params.recorderStatus === "listening" ||
     params.recorderStatus === "recording" ||
     params.recorderStatus === "transcribing"
   ) {
-    return makeMicPill("Listening", "Listening", "#34D399", "#022C22", "calm");
+    return makeMicPill("Listening", "Listening", COLORS.success, COLORS.successBgDeep, "calm");
   }
-  return makeMicPill("Mic Off", "Mic Off", "#64748B", "#1E293B", "muted", "#475569");
+  return makeMicPill(
+    "Mic Off",
+    "Mic Off",
+    COLORS.textSubtle,
+    COLORS.surfaceElevated,
+    "muted",
+    COLORS.borderMuted,
+  );
 }

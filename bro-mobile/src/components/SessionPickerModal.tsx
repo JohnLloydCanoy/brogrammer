@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, Text } from "react-native";
-import { Button, COLORS, ModalSheet } from "./ui";
+import { Button, ModalSheet } from "./ui";
+import { COLORS, COMMON_UI } from "../theme";
 import { formatSessionLabel, sortSessionsNewestFirst } from "../services/sessions";
 import type { SessionRecord } from "../types/protocol";
 
@@ -46,7 +47,7 @@ export function SessionPickerModal({
 
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
         {ordered.length === 0 ? (
-          <Text style={styles.emptyText}>No past agent sessions saved yet.</Text>
+          <Text style={COMMON_UI.emptyText}>No past agent sessions saved yet.</Text>
         ) : (
           ordered.map((session) => {
             const selected = session.conversation_id === activeConversationId;
@@ -106,11 +107,5 @@ const styles = StyleSheet.create({
   meta: {
     color: COLORS.textMuted,
     fontSize: 11,
-  },
-  emptyText: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    textAlign: "center",
-    paddingVertical: 20,
   },
 });

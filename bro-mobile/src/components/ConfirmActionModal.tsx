@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { Button, COLORS, ModalSheet } from "./ui";
+import { Button, ModalSheet } from "./ui";
+import { COLORS } from "../theme";
 import { computeRemainingSeconds } from "../services/reviewHelpers";
 import type { ConfirmRequestMessage } from "../types/protocol";
 

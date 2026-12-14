@@ -7,11 +7,12 @@ import {
   type ViewStyle,
 } from "react-native";
 import {
+  BUTTON_SIZE_STYLES,
   RADII,
   getButtonVariantStyle,
   type ButtonSize,
   type ButtonVariant,
-} from "./tokens";
+} from "../../theme";
 
 export interface ButtonProps {
   label: string;
@@ -40,6 +41,7 @@ export function Button({
   style,
 }: ButtonProps) {
   const palette = getButtonVariantStyle(variant);
+  const sizeStyle = BUTTON_SIZE_STYLES[size];
   const isDisabled = disabled || loading;
 
   return (
@@ -51,8 +53,12 @@ export function Button({
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       style={({ pressed }) => [
         styles.base,
-        size === "sm" ? styles.sizeSm : styles.sizeMd,
-        { backgroundColor: palette.bg, borderColor: palette.border },
+        {
+          paddingVertical: sizeStyle.paddingVertical,
+          paddingHorizontal: sizeStyle.paddingHorizontal,
+          backgroundColor: palette.bg,
+          borderColor: palette.border,
+        },
         fullWidth ? styles.fullWidth : undefined,
         flex ? styles.flex : undefined,
         pressed && !isDisabled ? styles.pressed : undefined,
@@ -64,8 +70,7 @@ export function Button({
       <Text
         style={[
           styles.label,
-          size === "sm" ? styles.labelSm : styles.labelMd,
-          { color: palette.text },
+          { fontSize: sizeStyle.fontSize, color: palette.text },
         ]}
       >
         {label}
@@ -83,14 +88,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: RADII.sm,
   },
-  sizeSm: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-  },
-  sizeMd: {
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-  },
   fullWidth: {
     width: "100%",
   },
@@ -105,11 +102,5 @@ const styles = StyleSheet.create({
   },
   label: {
     fontWeight: "700",
-  },
-  labelSm: {
-    fontSize: 13,
-  },
-  labelMd: {
-    fontSize: 14,
   },
 });

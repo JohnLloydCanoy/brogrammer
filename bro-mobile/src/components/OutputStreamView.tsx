@@ -22,7 +22,7 @@ import { extractAgentToolActivity, parsePlanMarkdown } from "../services/planMar
 import type { CommandMode } from "../types/protocol";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { PlanCard } from "./PlanCard";
-import { COLORS } from "./ui";
+import { COLORS } from "../theme";
 
 interface OutputStreamViewProps {
   entries: readonly FeedEntry[];

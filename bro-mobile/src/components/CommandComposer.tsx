@@ -1,7 +1,7 @@
 import { useMemo, useState, type ComponentRef, type RefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { COLORS, RADII } from "./ui";
+import { COLORS, COMMON_UI, RADII } from "../theme";
 import {
   getMicButtonPresentation,
   getPlansButtonAccessibilityLabel,
@@ -117,8 +117,8 @@ export function CommandComposer({
   return (
     <View style={[styles.wrapper, bottomInset > 0 ? { paddingBottom: 10 + bottomInset } : undefined]}>
       {activeError ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{activeError}</Text>
+        <View style={COMMON_UI.errorBanner}>
+          <Text style={COMMON_UI.errorText}>{activeError}</Text>
         </View>
       ) : voiceNotice ? (
         <View style={styles.noticeBanner}>
@@ -309,18 +309,6 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 10,
     gap: 6,
-  },
-  errorBanner: {
-    backgroundColor: COLORS.dangerBg,
-    borderColor: COLORS.dangerBorder,
-    borderWidth: 1,
-    borderRadius: RADII.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  errorText: {
-    color: COLORS.dangerSoft,
-    fontSize: 12,
   },
   noticeBanner: {
     backgroundColor: COLORS.surface,

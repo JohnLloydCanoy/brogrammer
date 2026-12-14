@@ -1,3 +1,4 @@
+import { COLORS } from "../theme";
 import type {
   EffortLevel,
   ModelOption,
@@ -370,12 +371,12 @@ export function formatQuotaPill(
   }
   const lowest = Math.min(...percentages);
   if (lowest < 10) {
-    return { label: parts.join(" · "), color: "#FB7185", bgColor: "#3F1D2B" };
+    return { label: parts.join(" · "), color: COLORS.dangerLight, bgColor: COLORS.dangerBg };
   }
   if (lowest < 25) {
-    return { label: parts.join(" · "), color: "#FBBF24", bgColor: "#451A03" };
+    return { label: parts.join(" · "), color: COLORS.warningBright, bgColor: COLORS.warningBg };
   }
-  return { label: parts.join(" · "), color: "#34D399", bgColor: "#022C22" };
+  return { label: parts.join(" · "), color: COLORS.success, bgColor: COLORS.successBgDeep };
 }
 
 export function formatQuotaReset(

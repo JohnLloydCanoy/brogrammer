@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { COLORS } from "./src/components/ui";
+import { COLORS, COMMON_UI } from "./src/theme";
 import { useAppBoot } from "./src/hooks/useAppBoot";
 import { ChatScreen } from "./src/screens/ChatScreen";
 import { ScanningScreen } from "./src/screens/ScanningScreen";
@@ -26,7 +26,7 @@ export default function App() {
 
   if (booting) {
     return (
-      <View style={styles.centered}>
+      <View style={COMMON_UI.centeredScreen}>
         <ActivityIndicator size="large" color={COLORS.info} />
         <Text style={styles.subtitle}>Checking saved laptop pairing...</Text>
         <StatusBar style="light" />
@@ -74,14 +74,6 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  centered: {
-    flex: 1,
-    backgroundColor: COLORS.bgDeep,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 24,
-    gap: 10,
-  },
   subtitle: {
     color: COLORS.textMuted,
     fontSize: 14,

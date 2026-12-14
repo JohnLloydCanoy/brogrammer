@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { COLORS } from "./ui";
+import { COLORS } from "../theme";
 import type { AgentMode, CommandMode } from "../types/protocol";
 
 interface ModeToolbarProps {

@@ -1,3 +1,4 @@
+import { COLORS } from "../theme";
 import { PairingError, parsePairingQR } from "./api";
 import type { PairingQR } from "../types/protocol";
 
@@ -10,13 +11,13 @@ export const ALIGN_EDGE_TOLERANCE_RATIO = 0.15;
 export const ALIGN_MIN_QR_RATIO = 0.15;
 
 export const SCAN_BORDER_COLORS = {
-  idle: "rgba(248, 250, 252, 0.78)",
-  misaligned: "rgba(248, 250, 252, 0.78)",
-  invalid_qr: "#D97706",
-  aligned: "#22C55E",
+  idle: COLORS.qrIdleBorder,
+  misaligned: COLORS.qrIdleBorder,
+  invalid_qr: COLORS.warning,
+  aligned: COLORS.qrAligned,
 } as const;
 
-export const SCAN_ALIGNED_TINT = "rgba(34, 197, 94, 0.12)";
+export const SCAN_ALIGNED_TINT = COLORS.qrAlignedTint;
 
 export interface CameraViewportSize {
   width: number;

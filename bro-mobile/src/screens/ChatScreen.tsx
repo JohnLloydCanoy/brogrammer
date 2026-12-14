@@ -1,11 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import {
-  KeyboardAvoidingView,
-  Platform,
-  StatusBar as RNStatusBar,
-  StyleSheet,
-  TextInput,
-} from "react-native";
+import { KeyboardAvoidingView, Platform, StatusBar as RNStatusBar, TextInput } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { CommandComposer } from "../components/CommandComposer";
 import { ConfirmActionModal } from "../components/ConfirmActionModal";
@@ -19,7 +13,7 @@ import { PlanDrawerModal } from "../components/PlanDrawerModal";
 import { SessionHeader } from "../components/SessionHeader";
 import { SessionPickerModal } from "../components/SessionPickerModal";
 import { SlashCommandsModal, type SlashModalTab } from "../components/SlashCommandsModal";
-import { COLORS } from "../components/ui";
+import { COLORS, COMMON_UI } from "../theme";
 import type { PairedState } from "../hooks/useAppBoot";
 import { useBrogrammerSession, type FeedEntry } from "../hooks/useBrogrammerSession";
 import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
@@ -276,7 +270,7 @@ export function ChatScreen({
 
   return (
     <KeyboardAvoidingView
-      style={styles.workspace}
+      style={COMMON_UI.screen}
       behavior={keyboardConfig.behavior}
       keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
     >
@@ -447,10 +441,3 @@ export function ChatScreen({
     </KeyboardAvoidingView>
   );
 }
-
-const styles = StyleSheet.create({
-  workspace: {
-    flex: 1,
-    backgroundColor: COLORS.bgDeep,
-  },
-});

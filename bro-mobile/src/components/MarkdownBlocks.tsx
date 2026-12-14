@@ -1,5 +1,5 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { COLORS } from "./ui";
+import { COLORS } from "../theme";
 import type { CalloutVariant, InlineSpan, PlanBlock } from "../services/planMarkdown";
 
 const CALLOUT_ACCENTS: Record<CalloutVariant, { border: string; bg: string; label: string }> = {

@@ -1,3 +1,4 @@
+import { COLORS } from "../theme";
 import type { ConversationPlanRecord, PlanStatus } from "./sessionState";
 
 export type PlanViewMode = "preview" | "raw";
@@ -14,27 +15,27 @@ export interface PlanStatusBadgeMeta {
 const PLAN_STATUS_BADGES: Record<PlanStatus, PlanStatusBadgeMeta> = {
   pending: {
     label: "Pending",
-    color: "#FBBF24",
-    bgColor: "#451A03",
-    borderColor: "#B45309",
+    color: COLORS.warningBright,
+    bgColor: COLORS.warningBg,
+    borderColor: COLORS.warningStrong,
   },
   approved: {
     label: "Approved",
-    color: "#34D399",
-    bgColor: "#022C22",
-    borderColor: "#047857",
+    color: COLORS.success,
+    bgColor: COLORS.successBgDeep,
+    borderColor: COLORS.successBorder,
   },
   changes_requested: {
     label: "Changes Requested",
-    color: "#38BDF8",
-    bgColor: "#082F49",
-    borderColor: "#0369A1",
+    color: COLORS.info,
+    bgColor: COLORS.infoBg,
+    borderColor: COLORS.infoBorderAlt,
   },
   disregarded: {
     label: "Disregarded",
-    color: "#94A3B8",
-    bgColor: "#1E293B",
-    borderColor: "#475569",
+    color: COLORS.textMuted,
+    bgColor: COLORS.surfaceElevated,
+    borderColor: COLORS.borderMuted,
   },
 };
 
