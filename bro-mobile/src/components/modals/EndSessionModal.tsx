@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 import { Button, ModalSheet } from "../ui";
-import { COLORS } from "../../theme";
+import { COLORS, COMMON_UI } from "../../theme";
 
 interface EndSessionModalProps {
   visible: boolean;
@@ -28,7 +28,7 @@ export function EndSessionModal({
         This stops active commands and shuts down the host daemon for {projectName}. Saved agent
         chat history will be preserved.
       </Text>
-      <View style={styles.actions}>
+      <View style={COMMON_UI.actionRow}>
         <Button label="Cancel" variant="secondary" flex onPress={onCancel} />
         <Button label="End Session" variant="danger" flex onPress={onConfirmEnd} />
       </View>
@@ -53,10 +53,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 14,
     lineHeight: 20,
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 10,
   },
   localSection: {
     borderTopColor: COLORS.surfaceAlt,

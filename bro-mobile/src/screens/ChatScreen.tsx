@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { KeyboardAvoidingView, Platform, StatusBar as RNStatusBar, TextInput } from "react-native";
+import { KeyboardAvoidingView, Platform, TextInput } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { CommandComposer } from "../components/chat/CommandComposer";
 import { EditSummaryCard } from "../components/chat/EditSummaryCard";
@@ -16,14 +16,10 @@ import { SlashCommandsModal, type SlashModalTab } from "../components/modals/Sla
 import { COLORS, COMMON_UI } from "../theme";
 import type { PairedState } from "../hooks/useAppBoot";
 import { useBrogrammerSession, type FeedEntry } from "../hooks/useBrogrammerSession";
-import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
+import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { useVoiceAssistant } from "../hooks/useVoiceAssistant";
 import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/fileTree";
-import {
-  getKeyboardAvoidingConfig,
-  getKeyboardAwareBottomPadding,
-  getSafeAreaPadding,
-} from "../services/layout";
+import { getKeyboardAvoidingConfig } from "../services/layout";
 import { formatModelSelectionLabel, groupModelOptions } from "../services/models";
 import { PLAN_APPROVE_PROMPT, buildPlanRevisionPrompt } from "../services/planDrawerHelpers";
 import { shouldRenderEditSummary } from "../services/reviewHelpers";
@@ -263,10 +259,8 @@ export function ChatScreen({
         ? COLORS.warningBright
         : COLORS.textMuted;
 
-  const keyboardVisible = useKeyboardVisible();
   const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
-  const safeArea = getSafeAreaPadding(Platform.OS, RNStatusBar.currentHeight);
-  const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+  const { bottomInset, safeArea } = useBottomInset();
 
   return (
     <KeyboardAvoidingView

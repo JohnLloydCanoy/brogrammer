@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import { Button, ModalSheet } from "../ui";
-import { COLORS, RADII } from "../../theme";
+import { COLORS, COMMON_UI, RADII } from "../../theme";
 import {
   buildOrchestratorSelection,
   buildStandardSelection,
@@ -130,8 +130,9 @@ export function ModelPickerModal({
       <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
             <Pressable
               style={[
-                styles.card,
-                selection.kind === "default" ? styles.cardSelected : undefined,
+                COMMON_UI.card,
+                styles.cardSpacing,
+                selection.kind === "default" ? COMMON_UI.cardSelected : undefined,
               ]}
               onPress={() => {
                 onSelect({ kind: "default" });
@@ -152,7 +153,7 @@ export function ModelPickerModal({
             {families.map((family) => {
               if (family.kind === "standard") {
                 return (
-                  <View key={family.familyKey} style={styles.card}>
+                  <View key={family.familyKey} style={[COMMON_UI.card, styles.cardSpacing]}>
                     <Text style={styles.cardTitle}>{family.familyLabel}</Text>
                     <View style={styles.pillRow}>
                       {family.options.map((opt) => {
@@ -188,8 +189,9 @@ export function ModelPickerModal({
             {orchestratorFamily && activePlanner && activeExecutor ? (
               <View
                 style={[
-                  styles.card,
-                  selection.kind === "orchestrator" ? styles.cardSelected : undefined,
+                COMMON_UI.card,
+                styles.cardSpacing,
+                selection.kind === "orchestrator" ? COMMON_UI.cardSelected : undefined,
                 ]}
               >
                 <Text style={styles.cardTitle}>Orchestrator (Planner → Executor)</Text>
@@ -323,17 +325,8 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 12,
   },
-  card: {
-    backgroundColor: COLORS.bg,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: COLORS.surfaceAlt,
-    padding: 12,
+  cardSpacing: {
     marginBottom: 8,
-    gap: 8,
-  },
-  cardSelected: {
-    borderColor: COLORS.accent,
   },
   cardTitle: {
     color: COLORS.textPrimary,

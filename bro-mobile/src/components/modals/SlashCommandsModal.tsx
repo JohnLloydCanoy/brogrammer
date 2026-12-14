@@ -4,20 +4,15 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, ModalSheet } from "../ui";
+import { Button, ModalSheet, SearchInput } from "../ui";
 import { COLORS, COMMON_UI, RADII, SPACING } from "../../theme";
-import { useKeyboardVisible } from "../../hooks/useKeyboardVisible";
-import {
-  getKeyboardAwareBottomPadding,
-  getSafeAreaPadding,
-} from "../../services/layout";
+import { useBottomInset } from "../../hooks/useKeyboardVisible";
 import {
   formatSlashSourceLabel,
   searchSlashCommandsModal,
@@ -76,9 +71,7 @@ export function SlashCommandsModal({
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  const keyboardVisible = useKeyboardVisible();
-  const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
-  const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+  const { bottomInset } = useBottomInset();
 
   useEffect(() => {
     if (visible) {
@@ -188,23 +181,12 @@ export function SlashCommandsModal({
 
           {tab === "browse" ? (
             <>
-              <View style={styles.searchRow}>
-                <Ionicons name="search" size={16} color={COLORS.textMuted} />
-                <TextInput
-                  style={styles.searchInput}
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Filter /commands or skills..."
-                  placeholderTextColor={COLORS.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                {query ? (
-                  <Pressable onPress={() => setQuery("")} accessibilityLabel="Clear filter">
-                    <Ionicons name="close-circle" size={16} color={COLORS.textMuted} />
-                  </Pressable>
-                ) : null}
-              </View>
+              <SearchInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Filter /commands or skills..."
+                clearAccessibilityLabel="Clear filter"
+              />
 
               <ScrollView
                 horizontal
@@ -357,7 +339,7 @@ export function SlashCommandsModal({
                 maxLength={8000}
               />
 
-              <View style={styles.formActions}>
+              <View style={[COMMON_UI.actionRow, styles.formActionsSpacing]}>
                 <Button label="Cancel" variant="secondary" flex onPress={onClose} />
                 <Button
                   label="Create & Insert"
@@ -408,20 +390,6 @@ const styles = StyleSheet.create({
   },
   tabTextActive: {
     color: COLORS.textPrimary,
-  },
-  searchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.sm,
-    paddingHorizontal: 10,
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    paddingVertical: 9,
   },
   filterRow: {
     gap: 6,
@@ -544,9 +512,7 @@ const styles = StyleSheet.create({
     minHeight: 110,
     textAlignVertical: "top",
   },
-  formActions: {
-    flexDirection: "row",
-    gap: 10,
+  formActionsSpacing: {
     marginTop: 14,
     marginBottom: 8,
   },

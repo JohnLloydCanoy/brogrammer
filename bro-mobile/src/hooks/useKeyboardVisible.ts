@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { Keyboard, Platform } from "react-native";
+import { Keyboard, Platform, StatusBar } from "react-native";
+import {
+  getKeyboardAwareBottomPadding,
+  getSafeAreaPadding,
+  type SafeAreaPadding,
+} from "../services/layout";
 
 export function useKeyboardVisible(): boolean {
   const [visible, setVisible] = useState(false);
@@ -16,4 +21,18 @@ export function useKeyboardVisible(): boolean {
   }, []);
 
   return visible;
+}
+
+export interface BottomInsetMetrics {
+  bottomInset: number;
+  safeArea: SafeAreaPadding;
+  keyboardVisible: boolean;
+}
+
+/** Return safe-area metrics and keyboard-aware bottom padding for screens and modals. */
+export function useBottomInset(): BottomInsetMetrics {
+  const keyboardVisible = useKeyboardVisible();
+  const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
+  const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+  return { bottomInset, safeArea, keyboardVisible };
 }

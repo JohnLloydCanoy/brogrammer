@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 import { Button, ModalSheet } from "../ui";
-import { COLORS, RADII } from "../../theme";
+import { COLORS, COMMON_UI, RADII } from "../../theme";
 import type { PendingPairingTarget } from "../../services/pairingFlow";
 
 interface PairConfirmModalProps {
@@ -44,7 +44,7 @@ export function PairConfirmModal({
       <Text style={styles.body}>
         Confirm pairing to connect over local Wi-Fi and open the workspace.
       </Text>
-      <View style={styles.actions}>
+      <View style={[COMMON_UI.actionRow, styles.actionsSpacing]}>
         <Button
           label="Cancel"
           variant="secondary"
@@ -87,9 +87,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
   },
-  actions: {
-    flexDirection: "row",
-    gap: 10,
+  actionsSpacing: {
     marginTop: 2,
   },
 });

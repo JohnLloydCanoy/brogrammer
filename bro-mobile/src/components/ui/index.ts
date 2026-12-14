@@ -4,3 +4,4 @@ export {
   type ModalSheetProps,
   type ModalSheetVariant,
 } from "./ModalSheet";
+export { SearchInput, type SearchInputProps } from "./SearchInput";

@@ -1,22 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Button, ModalSheet } from "../ui";
 import { COLORS, COMMON_UI, RADII } from "../../theme";
-import { useKeyboardVisible } from "../../hooks/useKeyboardVisible";
-import {
-  getKeyboardAwareBottomPadding,
-  getSafeAreaPadding,
-} from "../../services/layout";
+import { useBottomInset } from "../../hooks/useKeyboardVisible";
 import {
   getPlanBadgeCount,
   getPlanStatusBadge,
@@ -55,9 +42,7 @@ export function PlanDrawerModal({
   const [commentDraft, setCommentDraft] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const keyboardVisible = useKeyboardVisible();
-  const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
-  const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+  const { bottomInset } = useBottomInset();
 
   useEffect(() => {
     if (!visible) {

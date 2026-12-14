@@ -5,7 +5,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -16,13 +15,9 @@ import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "ex
 import { PairConfirmModal } from "../components/modals/PairConfirmModal";
 import { Button } from "../components/ui";
 import { COLORS, COMMON_UI } from "../theme";
-import { useKeyboardVisible } from "../hooks/useKeyboardVisible";
+import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { usePairingFlow } from "../hooks/usePairingFlow";
-import {
-  getKeyboardAvoidingConfig,
-  getKeyboardAwareBottomPadding,
-  getSafeAreaPadding,
-} from "../services/layout";
+import { getKeyboardAvoidingConfig } from "../services/layout";
 import {
   ALIGNMENT_HOLD_MS,
   IDLE_QR_ALIGNMENT,
@@ -73,10 +68,9 @@ export function ScanningScreen({
   });
   const [alignment, setAlignment] = useState<QrScanAlignment>(IDLE_QR_ALIGNMENT);
   const staleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const keyboardVisible = useKeyboardVisible();
   const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
-  const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
-  const bottomPadding = 12 + getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+  const { bottomInset, safeArea } = useBottomInset();
+  const bottomPadding = 12 + bottomInset;
 
   function clearAlignmentResetTimer() {
     if (staleTimerRef.current !== null) {

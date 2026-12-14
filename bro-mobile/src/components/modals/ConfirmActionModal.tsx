@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Button, ModalSheet } from "../ui";
-import { COLORS } from "../../theme";
+import { COLORS, COMMON_UI } from "../../theme";
 import { computeRemainingSeconds } from "../../services/reviewHelpers";
 import type { ConfirmRequestMessage } from "../../types/protocol";
 
@@ -50,7 +50,7 @@ export function ConfirmActionModal({ request, onRespond }: ConfirmActionModalPro
     >
       <Text style={styles.reason}>{request.reason}</Text>
 
-      <View style={styles.actions}>
+      <View style={COMMON_UI.actionRow}>
         <Button
           label="Deny"
           variant="secondary"
@@ -83,9 +83,5 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 14,
     lineHeight: 20,
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 10,
   },
 });

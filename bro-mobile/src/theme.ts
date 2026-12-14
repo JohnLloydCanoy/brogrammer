@@ -154,7 +154,9 @@ export const COMMON_UI: {
   screen: ViewStyle;
   centeredScreen: ViewStyle;
   card: ViewStyle;
+  cardSelected: ViewStyle;
   cardDark: ViewStyle;
+  actionRow: ViewStyle;
   input: TextStyle;
   errorBanner: ViewStyle;
   errorText: TextStyle;
@@ -188,6 +190,9 @@ export const COMMON_UI: {
     padding: 12,
     gap: 8,
   },
+  cardSelected: {
+    borderColor: COLORS.accent,
+  },
   cardDark: {
     backgroundColor: COLORS.surfaceDark,
     borderColor: COLORS.border,
@@ -195,6 +200,10 @@ export const COMMON_UI: {
     borderRadius: RADII.sm,
     padding: 10,
     gap: 8,
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 10,
   },
   input: {
     backgroundColor: COLORS.bg,

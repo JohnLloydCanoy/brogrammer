@@ -1,18 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  FlatList,
-  Platform,
-  Pressable,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, ModalSheet } from "../ui";
-import { COLORS, COMMON_UI, RADII } from "../../theme";
-import { useKeyboardVisible } from "../../hooks/useKeyboardVisible";
+import { Button, ModalSheet, SearchInput } from "../ui";
+import { COLORS, COMMON_UI } from "../../theme";
+import { useBottomInset } from "../../hooks/useKeyboardVisible";
 import {
   buildFileTree,
   filterFileTree,
@@ -22,10 +13,6 @@ import {
   type FileMentionTemplate,
   type FlattenedTreeRow,
 } from "../../services/fileTree";
-import {
-  getKeyboardAwareBottomPadding,
-  getSafeAreaPadding,
-} from "../../services/layout";
 import type { CommandMode } from "../../types/protocol";
 
 interface FileTreeModalProps {
@@ -51,9 +38,7 @@ export function FileTreeModal({
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
 
-  const keyboardVisible = useKeyboardVisible();
-  const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
-  const bottomInset = getKeyboardAwareBottomPadding(safeArea.paddingBottom, keyboardVisible);
+  const { bottomInset } = useBottomInset();
 
   const tree = useMemo(() => buildFileTree(files), [files]);
   const filteredTree = useMemo(() => filterFileTree(tree, query), [tree, query]);
@@ -179,28 +164,13 @@ export function FileTreeModal({
       onClose={onClose}
     >
       <View style={styles.searchWrap}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search" size={16} color={COLORS.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search files or folders..."
-            placeholderTextColor={COLORS.textMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {query.length > 0 ? (
-            <Pressable
-              style={styles.searchClearBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Clear file search"
-              onPress={() => setQuery("")}
-            >
-              <Ionicons name="close" size={15} color={COLORS.textSecondary} />
-            </Pressable>
-          ) : null}
-        </View>
+        <SearchInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search files or folders..."
+          clearAccessibilityLabel="Clear file search"
+          bordered
+        />
       </View>
 
       <FlatList
@@ -296,25 +266,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
-  },
-  searchBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderRadius: RADII.sm,
-    paddingHorizontal: 10,
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    paddingVertical: 8,
-  },
-  searchClearBtn: {
-    padding: 4,
   },
   list: {
     flex: 1,

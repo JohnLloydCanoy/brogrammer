@@ -35,7 +35,11 @@ export function SessionPickerModal({
       onClose={onClose}
     >
       <Pressable
-        style={[styles.item, activeConversationId === null ? styles.itemActive : undefined]}
+        style={[
+          COMMON_UI.card,
+          styles.item,
+          activeConversationId === null ? COMMON_UI.cardSelected : undefined,
+        ]}
         onPress={() => {
           onSelect(null);
           onClose();
@@ -54,7 +58,7 @@ export function SessionPickerModal({
             return (
               <Pressable
                 key={session.conversation_id}
-                style={[styles.item, selected ? styles.itemActive : undefined]}
+                style={[COMMON_UI.card, styles.item, selected ? COMMON_UI.cardSelected : undefined]}
                 onPress={() => {
                   onSelect(session.conversation_id);
                   onClose();
@@ -84,15 +88,7 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   item: {
-    backgroundColor: COLORS.bg,
-    borderColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
     gap: 4,
-  },
-  itemActive: {
-    borderColor: COLORS.accent,
   },
   newChatTitle: {
     color: COLORS.accent,
