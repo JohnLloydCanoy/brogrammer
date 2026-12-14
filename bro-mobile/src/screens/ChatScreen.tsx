@@ -13,7 +13,6 @@ import { ModelPickerModal } from "../components/modals/ModelPickerModal";
 import { PlanDrawerModal } from "../components/modals/PlanDrawerModal";
 import { SessionPickerModal } from "../components/modals/SessionPickerModal";
 import { SlashCommandsModal, type SlashModalTab } from "../components/modals/SlashCommandsModal";
-import { COLORS, COMMON_UI } from "../theme";
 import type { PairedState } from "../hooks/useAppBoot";
 import { useBrogrammerSession, type FeedEntry } from "../hooks/useBrogrammerSession";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
@@ -24,7 +23,7 @@ import { formatModelSelectionLabel, groupModelOptions } from "../services/models
 import { PLAN_APPROVE_PROMPT, buildPlanRevisionPrompt } from "../services/planDrawerHelpers";
 import { shouldRenderEditSummary } from "../services/reviewHelpers";
 import { formatActiveChatLabel } from "../services/sessions";
-import type { ConversationPlanRecord } from "../services/sessionState";
+import type { ConversationPlanRecord, PlanStatus } from "../services/sessionState";
 import type { AppSettings, GeminiKeyTestResult } from "../services/settings";
 import {
   applySlashCommandToDraft,
@@ -32,6 +31,7 @@ import {
   mergeSlashCommands,
 } from "../services/slashCommands";
 import { isModelSelectionState } from "../services/voiceSignals";
+import { COLORS, COMMON_UI } from "../theme";
 import type { AgentMode, CommandMode } from "../types/protocol";
 import { SettingsScreen } from "./SettingsScreen";
 
@@ -108,14 +108,27 @@ export function ChatScreen({
   });
 
   const modelFamilies = useMemo(() => groupModelOptions(session.models), [session.models]);
-  const slashCommands = useMemo(
-    () => mergeSlashCommands(session.commands),
-    [session.commands],
-  );
-
+  const slashCommands = useMemo(() => mergeSlashCommands(session.commands), [session.commands]);
+  const taskRunning = session.activeTaskId !== null;
   const closeModal = () => setActiveModal({ type: "none" });
 
-  function scheduleComposerFocus() {
+  function openModal(next: ActiveModal) {
+    if (next.type === "settings") {
+      void session.refreshUsage();
+      void session.refreshMetadata();
+    } else if (next.type === "models") {
+      void session.refreshModels(false);
+    } else if (next.type === "fileTree" || next.type === "sessions") {
+      void session.refreshMetadata();
+    } else if (next.type === "slash") {
+      void session.refreshCommands();
+    }
+    setActiveModal(next);
+  }
+
+  function applyDraftAndFocus(update: () => void) {
+    closeModal();
+    update();
     if (focusTimerRef.current !== null) {
       clearTimeout(focusTimerRef.current);
     }
@@ -127,89 +140,55 @@ export function ChatScreen({
     }, 150);
   }
 
-  function handleOpenSettings() {
-    void session.refreshUsage();
-    void session.refreshMetadata();
-    setActiveModal({ type: "settings" });
+  function submitPlanAction(
+    plan: ConversationPlanRecord,
+    prompt: string | null,
+    status: PlanStatus,
+  ): boolean {
+    if (taskRunning || !prompt) {
+      return false;
+    }
+    if (!session.sendCommand(prompt, "agent", agentMode)) {
+      return false;
+    }
+    session.setPlanStatus(plan.id, status);
+    closeModal();
+    return true;
   }
 
-  function handleOpenModelPicker() {
-    void session.refreshModels(false);
-    setActiveModal({ type: "models" });
-  }
-
-  function handleOpenFileTree() {
-    void session.refreshMetadata();
-    setActiveModal({ type: "fileTree" });
-  }
-
-  function handleOpenSlashCommands(tab: SlashModalTab = "browse") {
-    void session.refreshCommands();
-    setActiveModal({ type: "slash", tab });
+  function leaveSession(endHost: boolean) {
+    closeModal();
+    voice.stopVoiceResources();
+    if (endHost) {
+      session.endSession();
+    } else {
+      session.disconnectLocally();
+    }
   }
 
   function handleRetryEntry(entry: FeedEntry) {
-    if (session.activeTaskId !== null) {
-      return;
+    if (!taskRunning) {
+      session.sendCommand(entry.commandText, entry.mode, agentMode);
     }
-    session.sendCommand(entry.commandText, entry.mode, agentMode);
-  }
-
-  function handleStartPlanFromDrawer() {
-    closeModal();
-    voice.prepareStartPlanDraft();
-    scheduleComposerFocus();
   }
 
   function handleApplyFileMentions(paths: string[], template: FileMentionTemplate) {
-    const mentionPrefix = mode === "shell" ? "" : "@";
-    const nextDraft = insertFileMentionsIntoDraft(draft, paths, template, mentionPrefix);
-    closeModal();
-    voice.handleManualDraftChange(nextDraft);
-    scheduleComposerFocus();
+    const nextDraft = insertFileMentionsIntoDraft(
+      draft,
+      paths,
+      template,
+      mode === "shell" ? "" : "@",
+    );
+    applyDraftAndFocus(() => voice.handleManualDraftChange(nextDraft));
   }
 
   function handleSelectSlashCommand(trigger: string) {
-    closeModal();
-    if (mode !== "agent") {
-      setMode("agent");
-    }
-    voice.handleManualDraftChange(applySlashCommandToDraft(draft, trigger));
-    scheduleComposerFocus();
-  }
-
-  function handleApprovePlan(plan: ConversationPlanRecord): boolean {
-    if (session.activeTaskId !== null) {
-      return false;
-    }
-    const sent = session.sendCommand(PLAN_APPROVE_PROMPT, "agent", agentMode);
-    if (!sent) {
-      return false;
-    }
-    session.setPlanStatus(plan.id, "approved");
-    closeModal();
-    return true;
-  }
-
-  function handleRequestPlanChange(plan: ConversationPlanRecord, comment: string): boolean {
-    if (session.activeTaskId !== null) {
-      return false;
-    }
-    const prompt = buildPlanRevisionPrompt(plan.title, comment);
-    if (!prompt) {
-      return false;
-    }
-    const sent = session.sendCommand(prompt, "agent", agentMode);
-    if (!sent) {
-      return false;
-    }
-    session.setPlanStatus(plan.id, "changes_requested");
-    closeModal();
-    return true;
-  }
-
-  function handleDisregardPlan(plan: ConversationPlanRecord) {
-    session.setPlanStatus(plan.id, "disregarded");
+    applyDraftAndFocus(() => {
+      if (mode !== "agent") {
+        setMode("agent");
+      }
+      voice.handleManualDraftChange(applySlashCommandToDraft(draft, trigger));
+    });
   }
 
   function handleSendCommand(text: string): boolean {
@@ -219,38 +198,20 @@ export function ChatScreen({
         voice.resetAfterCommandSend();
         if (localAction === "new_chat") {
           session.startNewChat();
-        } else if (localAction === "open_models") {
-          handleOpenModelPicker();
         } else {
-          handleOpenSettings();
+          openModal({ type: localAction === "open_models" ? "models" : "settings" });
         }
         return true;
       }
     }
-    const sent = session.sendCommand(text, mode, agentMode);
-    if (!sent) {
+    if (!session.sendCommand(text, mode, agentMode)) {
       return false;
     }
     voice.resetAfterCommandSend();
     return true;
   }
 
-  function handleDisconnectLocally() {
-    closeModal();
-    voice.stopVoiceResources();
-    session.disconnectLocally();
-  }
-
-  function handleConfirmEndSession() {
-    closeModal();
-    voice.stopVoiceResources();
-    session.endSession();
-  }
-
-  const activeChatLabel = formatActiveChatLabel(
-    session.activeConversationId,
-    session.sessions,
-  );
+  const activeChatLabel = formatActiveChatLabel(session.activeConversationId, session.sessions);
   const activeModelLabel = formatModelSelectionLabel(session.modelSelection);
   const statusColor =
     session.status === "connected"
@@ -273,19 +234,19 @@ export function ChatScreen({
         projectName={paired.host.project_name}
         mode={mode}
         activeModelLabel={activeModelLabel}
-        taskRunning={session.activeTaskId !== null}
+        taskRunning={taskRunning}
         connectionStatus={session.status}
-        onOpenMenu={handleOpenSettings}
-        onOpenModelPicker={handleOpenModelPicker}
+        onOpenMenu={() => openModal({ type: "settings" })}
+        onOpenModelPicker={() => openModal({ type: "models" })}
         onStartNewChat={session.startNewChat}
-        onOpenFileTree={handleOpenFileTree}
-        onDisconnectLocally={handleDisconnectLocally}
+        onOpenFileTree={() => openModal({ type: "fileTree" })}
+        onDisconnectLocally={() => leaveSession(false)}
       />
 
       <ModeToolbar
         mode={mode}
         agentMode={agentMode}
-        disabled={session.activeTaskId !== null}
+        disabled={taskRunning}
         onModeChange={voice.handleModeChange}
         onAgentModeChange={setAgentMode}
       />
@@ -293,7 +254,7 @@ export function ChatScreen({
       <OutputStreamView
         entries={session.entries}
         displayName={settings.displayName}
-        taskRunning={session.activeTaskId !== null}
+        taskRunning={taskRunning}
         isVoiceMenuActive={isModelSelectionState(voice.voiceFlow.flowState)}
         speakingEntryId={voice.speakingEntryId}
         onReadAloud={voice.handleReadAloudEntry}
@@ -314,7 +275,7 @@ export function ChatScreen({
 
       <CommandComposer
         mode={mode}
-        taskRunning={session.activeTaskId !== null}
+        taskRunning={taskRunning}
         draft={draft}
         onDraftChange={voice.handleManualDraftChange}
         micPill={voice.micPill}
@@ -327,9 +288,9 @@ export function ChatScreen({
         voiceError={voice.recorderError}
         voiceNotice={voice.voiceNotice}
         planCount={session.activePlans.length}
-        onOpenPlans={() => setActiveModal({ type: "plans" })}
-        onOpenSlashCommands={handleOpenSlashCommands}
-        onOpenFileTree={handleOpenFileTree}
+        onOpenPlans={() => openModal({ type: "plans" })}
+        onOpenSlashCommands={(tab = "browse") => openModal({ type: "slash", tab })}
+        onOpenFileTree={() => openModal({ type: "fileTree" })}
         inputRef={composerInputRef}
         onToggleMic={voice.handleToggleMic}
         onSend={handleSendCommand}
@@ -371,12 +332,9 @@ export function ChatScreen({
           usageError: session.usageError,
           onRefreshUsage: () => void session.refreshUsage(),
           activeChatLabel,
-          onOpenSessions: () => {
-            void session.refreshMetadata();
-            setActiveModal({ type: "sessions" });
-          },
-          onRequestEndSession: () => setActiveModal({ type: "endSession" }),
-          taskRunning: session.activeTaskId !== null,
+          onOpenSessions: () => openModal({ type: "sessions" }),
+          onRequestEndSession: () => openModal({ type: "endSession" }),
+          taskRunning,
         }}
         onSave={onSaveSettings}
         onTestApiKey={onTestApiKey}
@@ -393,11 +351,13 @@ export function ChatScreen({
       <PlanDrawerModal
         visible={activeModal.type === "plans"}
         plans={session.activePlans}
-        taskRunning={session.activeTaskId !== null}
-        onStartPlan={handleStartPlanFromDrawer}
-        onApprovePlan={handleApprovePlan}
-        onRequestPlanChange={handleRequestPlanChange}
-        onDisregardPlan={handleDisregardPlan}
+        taskRunning={taskRunning}
+        onStartPlan={() => applyDraftAndFocus(voice.prepareStartPlanDraft)}
+        onApprovePlan={(plan) => submitPlanAction(plan, PLAN_APPROVE_PROMPT, "approved")}
+        onRequestPlanChange={(plan, comment) =>
+          submitPlanAction(plan, buildPlanRevisionPrompt(plan.title, comment), "changes_requested")
+        }
+        onDisregardPlan={(plan) => session.setPlanStatus(plan.id, "disregarded")}
         onClose={closeModal}
       />
 
@@ -427,8 +387,8 @@ export function ChatScreen({
         visible={activeModal.type === "endSession"}
         projectName={paired.host.project_name}
         onCancel={closeModal}
-        onConfirmEnd={handleConfirmEndSession}
-        onDisconnectLocally={handleDisconnectLocally}
+        onConfirmEnd={() => leaveSession(true)}
+        onDisconnectLocally={() => leaveSession(false)}
       />
 
       <StatusBar style="light" />

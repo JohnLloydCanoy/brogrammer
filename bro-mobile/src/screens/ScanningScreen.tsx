@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,7 +13,6 @@ import {
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { PairConfirmModal } from "../components/modals/PairConfirmModal";
 import { Button } from "../components/ui";
-import { COLORS, COMMON_UI } from "../theme";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { usePairingFlow } from "../hooks/usePairingFlow";
 import { getKeyboardAvoidingConfig } from "../services/layout";
@@ -27,6 +25,7 @@ import {
   type CameraViewportSize,
   type QrScanAlignment,
 } from "../services/qrScanner";
+import { COLORS, COMMON_UI } from "../theme";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
 
 export interface ScanningScreenProps {
@@ -59,18 +58,12 @@ export function ScanningScreen({
   } = usePairingFlow({ initialError, retentionHours, onPaired });
 
   const [manualMode, setManualMode] = useState(false);
-  const [ip, setIp] = useState("");
-  const [port, setPort] = useState("8765");
-  const [key, setKey] = useState("");
-  const [cameraViewport, setCameraViewport] = useState<CameraViewportSize>({
-    width: 0,
-    height: 0,
-  });
+  const [manualForm, setManualForm] = useState({ ip: "", port: "8765", key: "" });
+  const [cameraViewport, setCameraViewport] = useState<CameraViewportSize>({ width: 0, height: 0 });
   const [alignment, setAlignment] = useState<QrScanAlignment>(IDLE_QR_ALIGNMENT);
   const staleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const { bottomInset, safeArea } = useBottomInset();
-  const bottomPadding = 12 + bottomInset;
 
   function clearAlignmentResetTimer() {
     if (staleTimerRef.current !== null) {
@@ -101,8 +94,7 @@ export function ScanningScreen({
     if (busy || pendingPair !== null) {
       return;
     }
-    const frame = computeScanFrameRect(cameraViewport);
-    setAlignment(evaluateQrScanDetection(result, frame));
+    setAlignment(evaluateQrScanDetection(result, computeScanFrameRect(cameraViewport)));
     clearAlignmentResetTimer();
     staleTimerRef.current = setTimeout(() => {
       staleTimerRef.current = null;
@@ -129,12 +121,26 @@ export function ScanningScreen({
         ? scanFrame.y + scanFrame.size + 12
         : Math.max(8, scanFrame.y - 36)
       : 0;
+  const scrimRects = scanFrame
+    ? [
+        { top: 0, left: 0, right: 0, height: scanFrame.y },
+        { top: scanFrame.y + scanFrame.size, left: 0, right: 0, bottom: 0 },
+        { top: scanFrame.y, left: 0, width: scanFrame.x, height: scanFrame.size },
+        {
+          top: scanFrame.y,
+          left: scanFrame.x + scanFrame.size,
+          right: 0,
+          height: scanFrame.size,
+        },
+      ]
+    : [];
 
   return (
     <KeyboardAvoidingView
       style={[
+        COMMON_UI.screen,
         styles.container,
-        { paddingTop: safeArea.paddingTop, paddingBottom: bottomPadding },
+        { paddingTop: safeArea.paddingTop, paddingBottom: 12 + bottomInset },
       ]}
       behavior={keyboardConfig.behavior}
       keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
@@ -142,9 +148,7 @@ export function ScanningScreen({
       <View style={styles.headerRow}>
         <Text style={styles.title}>Pair with Laptop</Text>
         {onOpenSettings ? (
-          <Pressable style={styles.settingsBtn} onPress={onOpenSettings}>
-            <Text style={styles.settingsBtnText}>Settings</Text>
-          </Pressable>
+          <Button label="Settings" variant="secondary" size="sm" onPress={onOpenSettings} />
         ) : null}
       </View>
       <Text style={styles.subtitle}>
@@ -154,7 +158,7 @@ export function ScanningScreen({
 
       {error ? (
         <View style={[COMMON_UI.errorBanner, styles.errorBox]}>
-          <Text style={styles.errorText}>{error}</Text>
+          <Text style={COMMON_UI.errorText}>{error}</Text>
         </View>
       ) : null}
 
@@ -166,46 +170,49 @@ export function ScanningScreen({
           showsVerticalScrollIndicator={false}
         >
           <TextInput
-            style={styles.input}
+            style={COMMON_UI.input}
             placeholder="Host IP (e.g. 192.168.1.53)"
             placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
-            value={ip}
-            onChangeText={setIp}
+            value={manualForm.ip}
+            onChangeText={(ip) => setManualForm((prev) => ({ ...prev, ip }))}
           />
           <TextInput
-            style={styles.input}
+            style={COMMON_UI.input}
             placeholder="Port (8765)"
             placeholderTextColor={COLORS.textSubtle}
             keyboardType="number-pad"
-            value={port}
-            onChangeText={setPort}
+            value={manualForm.port}
+            onChangeText={(port) => setManualForm((prev) => ({ ...prev, port }))}
           />
           <TextInput
-            style={styles.input}
+            style={COMMON_UI.input}
             placeholder="64-char API key"
             placeholderTextColor={COLORS.textSubtle}
             autoCapitalize="none"
             secureTextEntry
-            value={key}
-            onChangeText={setKey}
+            value={manualForm.key}
+            onChangeText={(key) => setManualForm((prev) => ({ ...prev, key }))}
           />
-          <Pressable
-            style={styles.primaryBtn}
-            onPress={() => void pairManual(ip, port, key)}
+          <Button
+            label={busy ? "Pairing..." : "Connect"}
+            variant="primary"
+            fullWidth
+            loading={busy}
             disabled={busy}
-          >
-            <Text style={styles.primaryBtnText}>{busy ? "Pairing..." : "Connect"}</Text>
-          </Pressable>
+            onPress={() => void pairManual(manualForm.ip, manualForm.port, manualForm.key)}
+          />
         </ScrollView>
       ) : !permission?.granted ? (
         <View style={styles.permissionBox}>
           <Text style={styles.permissionText}>
             Camera access is required to scan the Brogrammer pairing QR code.
           </Text>
-          <Pressable style={styles.primaryBtn} onPress={() => void requestPermission()}>
-            <Text style={styles.primaryBtnText}>Grant Camera Access</Text>
-          </Pressable>
+          <Button
+            label="Grant Camera Access"
+            variant="primary"
+            onPress={() => void requestPermission()}
+          />
         </View>
       ) : (
         <>
@@ -217,31 +224,10 @@ export function ScanningScreen({
               onBarcodeScanned={busy || pendingPair !== null ? undefined : handleBarcodeScanned}
             />
             {scanFrame !== null && !busy ? (
-              <View style={styles.overlayLayer} pointerEvents="none">
-                <View style={[styles.scrim, { top: 0, left: 0, right: 0, height: scanFrame.y }]} />
-                <View
-                  style={[
-                    styles.scrim,
-                    { top: scanFrame.y + scanFrame.size, left: 0, right: 0, bottom: 0 },
-                  ]}
-                />
-                <View
-                  style={[
-                    styles.scrim,
-                    { top: scanFrame.y, left: 0, width: scanFrame.x, height: scanFrame.size },
-                  ]}
-                />
-                <View
-                  style={[
-                    styles.scrim,
-                    {
-                      top: scanFrame.y,
-                      left: scanFrame.x + scanFrame.size,
-                      right: 0,
-                      height: scanFrame.size,
-                    },
-                  ]}
-                />
+              <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                {scrimRects.map((rect, index) => (
+                  <View key={index} style={[styles.scrim, rect]} />
+                ))}
                 <View
                   style={[
                     styles.scanSquare,
@@ -292,7 +278,7 @@ export function ScanningScreen({
               </View>
             ) : null}
             {busy ? (
-              <View style={styles.busyOverlay}>
+              <View style={[StyleSheet.absoluteFill, styles.busyOverlay]}>
                 <ActivityIndicator size="large" color={COLORS.info} />
                 <Text style={styles.busyText}>Verifying host over LAN...</Text>
               </View>
@@ -311,11 +297,12 @@ export function ScanningScreen({
         </>
       )}
 
-      <Pressable style={styles.secondaryBtn} onPress={() => setManualMode((v) => !v)}>
-        <Text style={styles.secondaryBtnText}>
-          {manualMode ? "Use QR Scanner" : "Enter Host Manually"}
-        </Text>
-      </Pressable>
+      <Button
+        label={manualMode ? "Use QR Scanner" : "Enter Host Manually"}
+        variant="ghost"
+        fullWidth
+        onPress={() => setManualMode((v) => !v)}
+      />
 
       <PairConfirmModal
         pending={pendingPair}
@@ -329,8 +316,6 @@ export function ScanningScreen({
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
-    backgroundColor: COLORS.bgDeep,
     paddingHorizontal: 20,
   },
   headerRow: {
@@ -345,19 +330,6 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "700",
   },
-  settingsBtn: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderColor: COLORS.border,
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  settingsBtnText: {
-    color: COLORS.textBody,
-    fontSize: 12,
-    fontWeight: "600",
-  },
   subtitle: {
     color: COLORS.textMuted,
     fontSize: 14,
@@ -366,10 +338,6 @@ const styles = StyleSheet.create({
   errorBox: {
     padding: 12,
     marginBottom: 14,
-  },
-  errorText: {
-    color: COLORS.dangerText,
-    fontSize: 13,
   },
   cameraWrapper: {
     flex: 1,
@@ -380,13 +348,6 @@ const styles = StyleSheet.create({
   },
   camera: {
     flex: 1,
-  },
-  overlayLayer: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
   },
   scrim: {
     position: "absolute",
@@ -458,11 +419,6 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   busyOverlay: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
     backgroundColor: COLORS.overlayCard,
     alignItems: "center",
     justifyContent: "center",
@@ -491,34 +447,5 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingTop: 12,
     paddingBottom: 16,
-  },
-  input: {
-    backgroundColor: COLORS.surfaceElevated,
-    color: COLORS.textPrimary,
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-  },
-  primaryBtn: {
-    backgroundColor: COLORS.infoStrong,
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    alignItems: "center",
-  },
-  primaryBtnText: {
-    color: COLORS.textPrimary,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  secondaryBtn: {
-    paddingVertical: 12,
-    alignItems: "center",
-  },
-  secondaryBtnText: {
-    color: COLORS.info,
-    fontSize: 14,
-    fontWeight: "500",
   },
 });
