@@ -1,3 +1,7 @@
+import {
+  COMPOSER_MIC_CONTROL,
+  type MicIconName,
+} from "../constants/composerControls";
 import { validateCommand } from "./validation";
 import {
   isModelSelectionState,
@@ -7,16 +11,7 @@ import {
 import type { RecorderStatus } from "./voiceLifecycle";
 import type { CommandMode } from "../types/protocol";
 
-export type MicIconName =
-  | "mic"
-  | "mic-off"
-  | "volume-high"
-  | "sparkles"
-  | "checkmark"
-  | "hand-left"
-  | "create"
-  | "hourglass"
-  | "options";
+export type { MicIconName };
 
 export interface MicButtonPresentation {
   iconName: MicIconName;
@@ -64,38 +59,39 @@ function resolveMicIconName(
   flowState: VoiceFlowState,
   speaking: boolean,
 ): MicIconName {
+  const { icons } = COMPOSER_MIC_CONTROL;
   if (speaking) {
-    return "volume-high";
+    return icons.speaking;
   }
   if (voiceStatus === "paused") {
-    return "mic-off";
+    return icons.paused;
   }
   if (flowState === "polishing_send" || micPill.shortLabel === "Polishing") {
-    return "sparkles";
+    return icons.polishing;
   }
   if (flowState === "confirm_send") {
-    return "checkmark";
+    return icons.confirmSend;
   }
   if (flowState === "confirm_stop" || flowState === "confirm_stop_session") {
-    return "hand-left";
+    return icons.confirmStop;
   }
   if (isModelSelectionState(flowState)) {
-    return "options";
+    return icons.modelSelection;
   }
   if (flowState === "edit_instruction") {
-    return "create";
+    return icons.editInstruction;
   }
   if (voiceStatus === "loading_model") {
-    return "hourglass";
+    return icons.loadingModel;
   }
   if (
     voiceStatus === "listening" ||
     voiceStatus === "recording" ||
     voiceStatus === "transcribing"
   ) {
-    return "mic";
+    return icons.active;
   }
-  return "mic-off";
+  return icons.idle;
 }
 
 function resolveMicAccessibilityLabel(
@@ -103,26 +99,27 @@ function resolveMicAccessibilityLabel(
   flowState: VoiceFlowState,
   speaking: boolean,
 ): string {
+  const { accessibilityLabels } = COMPOSER_MIC_CONTROL;
   if (speaking) {
-    return "Tap to stop speaking";
+    return accessibilityLabels.speaking;
   }
   if (flowState === "confirm_send") {
-    return "Tap to confirm sending draft";
+    return accessibilityLabels.confirmSend;
   }
   if (voiceStatus === "loading_model") {
-    return "Loading Mic";
+    return accessibilityLabels.loadingModel;
   }
   if (voiceStatus === "paused") {
-    return "Resume Mic";
+    return accessibilityLabels.paused;
   }
   if (
     voiceStatus === "listening" ||
     voiceStatus === "recording" ||
     voiceStatus === "transcribing"
   ) {
-    return "Pause Mic";
+    return accessibilityLabels.active;
   }
-  return "Start Mic";
+  return accessibilityLabels.idle;
 }
 
 /** Map voice and recorder state onto the circular center mic button appearance. */

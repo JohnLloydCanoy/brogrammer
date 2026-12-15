@@ -5,6 +5,12 @@ import { COLORS, COMMON_UI, RADII } from "../../theme";
 import { ActionMenu, type ActionMenuAnchor, type ActionMenuItem } from "../ui";
 import { getVisibleComposerPlusActions } from "../../constants/composerActions";
 import {
+  COMPOSER_MIC_CONTROL,
+  getVisibleComposerRightActions,
+  type ComposerRightActionId,
+  type ComposerRightActionVariant,
+} from "../../constants/composerControls";
+import {
   getMicButtonPresentation,
   getPlansButtonAccessibilityLabel,
   shouldShowCharCounter,
@@ -162,6 +168,10 @@ export function CommandComposer({
 
   const activeError = validationError ?? voiceError;
   const showDraftActions = shouldShowDraftActions(draft, taskRunning);
+  const visibleRightActions = useMemo(
+    () => getVisibleComposerRightActions({ showDraftActions, taskRunning }),
+    [showDraftActions, taskRunning],
+  );
   const showVoiceStatus = shouldShowVoiceStatusRow(voiceStatus, voiceFlowState, speaking);
   const showCharCounter = shouldShowCharCounter(draft.length, maxChars);
   const micView = getMicButtonPresentation({
@@ -312,37 +322,29 @@ export function CommandComposer({
         />
 
         <View style={styles.rightControls}>
-          {showDraftActions ? (
-            <>
+          {visibleRightActions.map((action) => {
+            const variantStyle: Record<ComposerRightActionVariant, object> = {
+              icon: styles.iconActionBtn,
+              send: styles.sendCircleBtn,
+              cancel: styles.cancelCircleBtn,
+            };
+            const actionHandlers: Record<ComposerRightActionId, () => void> = {
+              clear: handleClearDraft,
+              send: handleSend,
+              stop: onCancelTask,
+            };
+            return (
               <Pressable
-                style={styles.iconActionBtn}
+                key={action.id}
+                style={variantStyle[action.variant]}
                 accessibilityRole="button"
-                accessibilityLabel="Clear draft"
-                onPress={handleClearDraft}
+                accessibilityLabel={action.accessibilityLabel}
+                onPress={actionHandlers[action.id]}
               >
-                <Ionicons name="close" size={18} color={COLORS.textSecondary} />
+                <Ionicons name={action.icon} size={action.iconSize} color={action.iconColor} />
               </Pressable>
-              <Pressable
-                style={styles.sendCircleBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Send prompt"
-                onPress={handleSend}
-              >
-                <Ionicons name="arrow-up" size={18} color={COLORS.textOnAccent} />
-              </Pressable>
-            </>
-          ) : null}
-
-          {taskRunning ? (
-            <Pressable
-              style={styles.cancelCircleBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel running task"
-              onPress={onCancelTask}
-            >
-              <Ionicons name="stop" size={16} color={COLORS.textPrimary} />
-            </Pressable>
-          ) : null}
+            );
+          })}
 
           <Pressable
             style={[
@@ -355,7 +357,11 @@ export function CommandComposer({
             onPress={onToggleMic}
             disabled={micView.disabled}
           >
-            <Ionicons name={micView.iconName} size={20} color={micView.accentColor} />
+            <Ionicons
+              name={micView.iconName}
+              size={COMPOSER_MIC_CONTROL.iconSize}
+              color={micView.accentColor}
+            />
           </Pressable>
         </View>
       </View>
