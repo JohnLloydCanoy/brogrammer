@@ -6,15 +6,14 @@ import { ActionMenu, type ActionMenuAnchor, type ActionMenuItem } from "../ui";
 import { getVisibleComposerPlusActions } from "../../constants/composerActions";
 import {
   COMPOSER_MIC_CONTROL,
-  getVisibleComposerRightActions,
-  type ComposerRightActionId,
-  type ComposerRightActionVariant,
+  COMPOSER_RIGHT_ACTION_BY_ID,
+  resolvePrimaryComposerControl,
+  shouldShowClearControl,
 } from "../../constants/composerControls";
 import {
   getMicButtonPresentation,
   getPlansButtonAccessibilityLabel,
   shouldShowCharCounter,
-  shouldShowDraftActions,
   shouldShowVoiceStatusRow,
   trySubmitComposerDraft,
 } from "../../services/composerHelpers";
@@ -167,11 +166,15 @@ export function CommandComposer({
   );
 
   const activeError = validationError ?? voiceError;
-  const showDraftActions = shouldShowDraftActions(draft, taskRunning);
-  const visibleRightActions = useMemo(
-    () => getVisibleComposerRightActions({ showDraftActions, taskRunning }),
-    [showDraftActions, taskRunning],
-  );
+  const controlModeState = {
+    taskRunning,
+    draft,
+    voiceStatus,
+    voiceFlowState,
+    speaking,
+  };
+  const primaryControl = resolvePrimaryComposerControl(controlModeState);
+  const showClear = shouldShowClearControl(controlModeState);
   const showVoiceStatus = shouldShowVoiceStatusRow(voiceStatus, voiceFlowState, speaking);
   const showCharCounter = shouldShowCharCounter(draft.length, maxChars);
   const micView = getMicButtonPresentation({
@@ -322,47 +325,66 @@ export function CommandComposer({
         />
 
         <View style={styles.rightControls}>
-          {visibleRightActions.map((action) => {
-            const variantStyle: Record<ComposerRightActionVariant, object> = {
-              icon: styles.iconActionBtn,
-              send: styles.sendCircleBtn,
-              cancel: styles.cancelCircleBtn,
-            };
-            const actionHandlers: Record<ComposerRightActionId, () => void> = {
-              clear: handleClearDraft,
-              send: handleSend,
-              stop: onCancelTask,
-            };
-            return (
-              <Pressable
-                key={action.id}
-                style={variantStyle[action.variant]}
-                accessibilityRole="button"
-                accessibilityLabel={action.accessibilityLabel}
-                onPress={actionHandlers[action.id]}
-              >
-                <Ionicons name={action.icon} size={action.iconSize} color={action.iconColor} />
-              </Pressable>
-            );
-          })}
+          {showClear ? (
+            <Pressable
+              style={styles.iconActionBtn}
+              accessibilityRole="button"
+              accessibilityLabel={COMPOSER_RIGHT_ACTION_BY_ID.clear.accessibilityLabel}
+              onPress={handleClearDraft}
+            >
+              <Ionicons
+                name={COMPOSER_RIGHT_ACTION_BY_ID.clear.icon}
+                size={COMPOSER_RIGHT_ACTION_BY_ID.clear.iconSize}
+                color={COMPOSER_RIGHT_ACTION_BY_ID.clear.iconColor}
+              />
+            </Pressable>
+          ) : null}
 
-          <Pressable
-            style={[
-              styles.micCircleBtn,
-              { backgroundColor: micView.bgColor, borderColor: micView.ringColor },
-              micView.disabled ? styles.disabledBtn : undefined,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={micView.accessibilityLabel}
-            onPress={onToggleMic}
-            disabled={micView.disabled}
-          >
-            <Ionicons
-              name={micView.iconName}
-              size={COMPOSER_MIC_CONTROL.iconSize}
-              color={micView.accentColor}
-            />
-          </Pressable>
+          {primaryControl === "stop" ? (
+            <Pressable
+              style={styles.cancelCircleBtn}
+              accessibilityRole="button"
+              accessibilityLabel={COMPOSER_RIGHT_ACTION_BY_ID.stop.accessibilityLabel}
+              onPress={onCancelTask}
+            >
+              <Ionicons
+                name={COMPOSER_RIGHT_ACTION_BY_ID.stop.icon}
+                size={COMPOSER_RIGHT_ACTION_BY_ID.stop.iconSize}
+                color={COMPOSER_RIGHT_ACTION_BY_ID.stop.iconColor}
+              />
+            </Pressable>
+          ) : primaryControl === "send" ? (
+            <Pressable
+              style={styles.sendCircleBtn}
+              accessibilityRole="button"
+              accessibilityLabel={COMPOSER_RIGHT_ACTION_BY_ID.send.accessibilityLabel}
+              onPress={handleSend}
+            >
+              <Ionicons
+                name={COMPOSER_RIGHT_ACTION_BY_ID.send.icon}
+                size={COMPOSER_RIGHT_ACTION_BY_ID.send.iconSize}
+                color={COMPOSER_RIGHT_ACTION_BY_ID.send.iconColor}
+              />
+            </Pressable>
+          ) : (
+            <Pressable
+              style={[
+                styles.micCircleBtn,
+                { backgroundColor: micView.bgColor, borderColor: micView.ringColor },
+                micView.disabled ? styles.disabledBtn : undefined,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={micView.accessibilityLabel}
+              onPress={onToggleMic}
+              disabled={micView.disabled}
+            >
+              <Ionicons
+                name={micView.iconName}
+                size={COMPOSER_MIC_CONTROL.iconSize}
+                color={micView.accentColor}
+              />
+            </Pressable>
+          )}
         </View>
       </View>
 

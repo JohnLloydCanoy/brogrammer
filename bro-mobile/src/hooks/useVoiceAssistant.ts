@@ -137,17 +137,20 @@ export function useVoiceAssistant({
     (nextDraft: string) => {
       draftUpdatedByVoiceRef.current = false;
       cancelPendingPolish({ resetLastPolished: true });
-      setDraft(nextDraft);
       const cleared = nextDraft.trim().length === 0;
+      if (!cleared && recorderRef.current?.isListening) {
+        void recorderRef.current.pause();
+      }
+      setDraft(nextDraft);
       setVoiceFlow((prev) => ({
         ...prev,
         draft: nextDraft,
         flowState:
-          prev.flowState === "polishing_send" || (cleared && prev.flowState === "confirm_send")
+          prev.flowState === "polishing_send" || prev.flowState === "confirm_send"
             ? "normal"
             : prev.flowState,
         confirmExpiresAt:
-          cleared && prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
+          prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
     [cancelPendingPolish, setDraft],

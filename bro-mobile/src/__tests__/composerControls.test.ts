@@ -1,38 +1,108 @@
 import {
   COMPOSER_MIC_CONTROL,
   COMPOSER_RIGHT_ACTIONS,
-  getVisibleComposerRightActions,
+  COMPOSER_RIGHT_ACTION_BY_ID,
+  isComposerSpeakingMode,
+  resolvePrimaryComposerControl,
+  shouldShowClearControl,
 } from "../constants/composerControls";
 
 describe("composerControls constants", () => {
   it("defines clear, send, and stop controls in order", () => {
     expect(COMPOSER_RIGHT_ACTIONS.map((item) => item.id)).toEqual(["clear", "send", "stop"]);
-    expect(COMPOSER_RIGHT_ACTIONS.map((item) => item.icon)).toEqual([
-      "close",
-      "arrow-up",
-      "stop",
-    ]);
-    expect(COMPOSER_RIGHT_ACTIONS.map((item) => item.accessibilityLabel)).toEqual([
-      "Clear draft",
-      "Send prompt",
-      "Cancel running task",
-    ]);
+    expect(COMPOSER_RIGHT_ACTION_BY_ID.clear.icon).toBe("close");
+    expect(COMPOSER_RIGHT_ACTION_BY_ID.send.icon).toBe("arrow-up");
+    expect(COMPOSER_RIGHT_ACTION_BY_ID.stop.icon).toBe("stop");
   });
 
-  it("filters visible right-side actions by draft and running state", () => {
+  it("detects Speaking Mode vs Typing Mode accurately", () => {
     expect(
-      getVisibleComposerRightActions({ showDraftActions: false, taskRunning: false }),
-    ).toEqual([]);
+      isComposerSpeakingMode({
+        voiceStatus: "listening",
+        voiceFlowState: "normal",
+        speaking: false,
+      }),
+    ).toBe(true);
     expect(
-      getVisibleComposerRightActions({ showDraftActions: true, taskRunning: false }).map(
-        (item) => item.id,
-      ),
-    ).toEqual(["clear", "send"]);
+      isComposerSpeakingMode({
+        voiceStatus: "paused",
+        voiceFlowState: "confirm_send",
+        speaking: false,
+      }),
+    ).toBe(true);
     expect(
-      getVisibleComposerRightActions({ showDraftActions: false, taskRunning: true }).map(
-        (item) => item.id,
-      ),
-    ).toEqual(["stop"]);
+      isComposerSpeakingMode({
+        voiceStatus: "paused",
+        voiceFlowState: "normal",
+        speaking: true,
+      }),
+    ).toBe(true);
+    expect(
+      isComposerSpeakingMode({
+        voiceStatus: "paused",
+        voiceFlowState: "normal",
+        speaking: false,
+      }),
+    ).toBe(false);
+    expect(
+      isComposerSpeakingMode({
+        voiceStatus: "idle",
+        voiceFlowState: "normal",
+        speaking: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps Mic in Speaking Mode even with a draft, shows Send in Typing Mode, and Stop when running", () => {
+    const speakingWithDraft = {
+      taskRunning: false,
+      draft: "dictated prompt",
+      voiceStatus: "listening" as const,
+      voiceFlowState: "normal" as const,
+      speaking: false,
+    };
+    expect(resolvePrimaryComposerControl(speakingWithDraft)).toBe("mic");
+    expect(shouldShowClearControl(speakingWithDraft)).toBe(false);
+
+    const confirmSend = {
+      taskRunning: false,
+      draft: "dictated prompt",
+      voiceStatus: "paused" as const,
+      voiceFlowState: "confirm_send" as const,
+      speaking: false,
+    };
+    expect(resolvePrimaryComposerControl(confirmSend)).toBe("mic");
+    expect(shouldShowClearControl(confirmSend)).toBe(false);
+
+    const typingEmpty = {
+      taskRunning: false,
+      draft: "   ",
+      voiceStatus: "paused" as const,
+      voiceFlowState: "normal" as const,
+      speaking: false,
+    };
+    expect(resolvePrimaryComposerControl(typingEmpty)).toBe("mic");
+    expect(shouldShowClearControl(typingEmpty)).toBe(false);
+
+    const typingWithDraft = {
+      taskRunning: false,
+      draft: "npm test",
+      voiceStatus: "paused" as const,
+      voiceFlowState: "normal" as const,
+      speaking: false,
+    };
+    expect(resolvePrimaryComposerControl(typingWithDraft)).toBe("send");
+    expect(shouldShowClearControl(typingWithDraft)).toBe(true);
+
+    const runningTask = {
+      taskRunning: true,
+      draft: "npm test",
+      voiceStatus: "paused" as const,
+      voiceFlowState: "normal" as const,
+      speaking: false,
+    };
+    expect(resolvePrimaryComposerControl(runningTask)).toBe("stop");
+    expect(shouldShowClearControl(runningTask)).toBe(false);
   });
 
   it("defines mic icon size, state icons, and accessibility labels", () => {
