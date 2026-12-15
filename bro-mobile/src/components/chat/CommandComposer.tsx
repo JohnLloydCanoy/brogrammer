@@ -251,17 +251,6 @@ export function CommandComposer({
         />
 
         <View style={styles.rightControls}>
-          {mode === "agent" && !showDraftActions && onOpenSlashCommands ? (
-            <Pressable
-              style={styles.iconActionBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Slash commands and skills"
-              onPress={() => onOpenSlashCommands("browse")}
-            >
-              <Text style={styles.slashBtnText}>/</Text>
-            </Pressable>
-          ) : null}
-
           {!showDraftActions && onOpenFileTree ? (
             <Pressable
               style={styles.iconActionBtn}
@@ -456,11 +445,6 @@ const styles = StyleSheet.create({
   },
   disabledBtn: {
     opacity: 0.45,
-  },
-  slashBtnText: {
-    color: COLORS.textMuted,
-    fontSize: 17,
-    fontWeight: "700",
   },
   slashTray: {
     backgroundColor: COLORS.surface,
