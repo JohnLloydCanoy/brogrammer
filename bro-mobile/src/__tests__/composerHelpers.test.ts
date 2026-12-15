@@ -198,9 +198,9 @@ describe("composerHelpers", () => {
         hasToggleHandler: true,
       }),
     ).toMatchObject({
-      iconName: "volume-high",
+      iconName: "mic",
       label: "Speaking",
-      accessibilityLabel: "Tap to stop speaking",
+      accessibilityLabel: "Pause Mic",
       disabled: false,
     });
 

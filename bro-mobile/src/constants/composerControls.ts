@@ -106,7 +106,6 @@ export function shouldShowClearControl(state: ComposerControlModeState): boolean
 export type MicIconName =
   | "mic"
   | "mic-off"
-  | "volume-high"
   | "sparkles"
   | "checkmark"
   | "hand-left"
@@ -118,7 +117,6 @@ export const COMPOSER_MIC_CONTROL = {
   id: "mic",
   iconSize: 20,
   icons: {
-    speaking: "volume-high",
     paused: "mic-off",
     polishing: "sparkles",
     confirmSend: "checkmark",
@@ -130,7 +128,6 @@ export const COMPOSER_MIC_CONTROL = {
     idle: "mic-off",
   },
   accessibilityLabels: {
-    speaking: "Tap to stop speaking",
     confirmSend: "Tap to confirm sending draft",
     loadingModel: "Loading Mic",
     paused: "Resume Mic",

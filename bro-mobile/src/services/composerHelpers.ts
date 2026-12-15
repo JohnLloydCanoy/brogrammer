@@ -57,12 +57,8 @@ function resolveMicIconName(
   micPill: MicStatusPill,
   voiceStatus: RecorderStatus,
   flowState: VoiceFlowState,
-  speaking: boolean,
 ): MicIconName {
   const { icons } = COMPOSER_MIC_CONTROL;
-  if (speaking) {
-    return icons.speaking;
-  }
   if (voiceStatus === "paused") {
     return icons.paused;
   }
@@ -97,12 +93,8 @@ function resolveMicIconName(
 function resolveMicAccessibilityLabel(
   voiceStatus: RecorderStatus,
   flowState: VoiceFlowState,
-  speaking: boolean,
 ): string {
   const { accessibilityLabels } = COMPOSER_MIC_CONTROL;
-  if (speaking) {
-    return accessibilityLabels.speaking;
-  }
   if (flowState === "confirm_send") {
     return accessibilityLabels.confirmSend;
   }
@@ -135,13 +127,11 @@ export function getMicButtonPresentation(params: {
       params.micPill,
       params.voiceStatus,
       params.flowState,
-      params.speaking,
     ),
     label: params.micPill.label,
     accessibilityLabel: resolveMicAccessibilityLabel(
       params.voiceStatus,
       params.flowState,
-      params.speaking,
     ),
     bgColor: params.micPill.bgColor,
     ringColor: params.micPill.ringColor,

@@ -659,10 +659,6 @@ export function useVoiceAssistant({
   ]);
 
   const handleToggleMic = useCallback(() => {
-    if (speaking) {
-      void speakerRef.current?.interrupt();
-      return;
-    }
     if (voiceFlowRef.current.flowState === "confirm_send") {
       const confirmed = confirmSendManually(
         voiceFlowRef.current,
@@ -691,7 +687,7 @@ export function useVoiceAssistant({
       }
       void recorder.start();
     }
-  }, [speaking, recorder, applyEffects]);
+  }, [recorder, applyEffects]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = !speakerMuted;
