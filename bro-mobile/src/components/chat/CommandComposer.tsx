@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, COMMON_UI, RADII } from "../../theme";
+import { ActionMenu, type ActionMenuAnchor, type ActionMenuItem } from "../ui";
+import { getVisibleComposerPlusActions } from "../../constants/composerActions";
 import {
   getMicButtonPresentation,
   getPlansButtonAccessibilityLabel,
@@ -77,8 +79,64 @@ export function CommandComposer({
   onCancelTask,
 }: CommandComposerProps) {
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [plusAnchor, setPlusAnchor] = useState<ActionMenuAnchor | null>(null);
+  const plusBtnRef = useRef<ComponentRef<typeof View> | null>(null);
   const maxChars = getMaxCommandChars(mode);
   const isOverLimit = draft.length > maxChars;
+
+  useEffect(() => {
+    setPlusMenuOpen(false);
+  }, [mode]);
+
+  const visiblePlusOptions = useMemo(
+    () =>
+      getVisibleComposerPlusActions(mode, {
+        files: Boolean(onOpenFileTree),
+        plans: Boolean(onOpenPlans),
+      }),
+    [mode, onOpenFileTree, onOpenPlans],
+  );
+
+  const plusMenuItems = useMemo<ActionMenuItem[]>(
+    () =>
+      visiblePlusOptions.map((option) => {
+        if (option.id === "plans") {
+          return {
+            id: option.id,
+            label: option.label,
+            icon: option.icon,
+            badgeCount: planCount,
+            accessibilityLabel: getPlansButtonAccessibilityLabel(planCount),
+            onPress: () => onOpenPlans?.(),
+          };
+        }
+        return {
+          id: option.id,
+          label: option.label,
+          icon: option.icon,
+          accessibilityLabel: "Browse project files",
+          onPress: () => onOpenFileTree?.(),
+        };
+      }),
+    [visiblePlusOptions, planCount, onOpenPlans, onOpenFileTree],
+  );
+
+  function handleTogglePlusMenu() {
+    if (plusMenuOpen) {
+      setPlusMenuOpen(false);
+      return;
+    }
+    if (plusBtnRef.current) {
+      plusBtnRef.current.measureInWindow((x, y, width, height) => {
+        setPlusAnchor({ x, y, width, height });
+        setPlusMenuOpen(true);
+      });
+      return;
+    }
+    setPlusAnchor(null);
+    setPlusMenuOpen(true);
+  }
 
   const slashQuery = useMemo(
     () => (mode === "agent" ? extractLeadingSlashQuery(draft) : null),
@@ -222,16 +280,19 @@ export function CommandComposer({
       ) : null}
 
       <View style={styles.pillBar}>
-        {mode === "agent" && onOpenPlans ? (
-          <Pressable
-            style={styles.plusPlansBtn}
-            accessibilityRole="button"
-            accessibilityLabel={getPlansButtonAccessibilityLabel(planCount)}
-            onPress={onOpenPlans}
-          >
-            <Ionicons name="add" size={24} color={COLORS.textPrimary} />
-            {planCount > 0 ? <View style={styles.plansDot} /> : null}
-          </Pressable>
+        {visiblePlusOptions.length > 0 ? (
+          <View ref={plusBtnRef} collapsable={false}>
+            <Pressable
+              style={styles.plusPlansBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open composer actions"
+              accessibilityState={{ expanded: plusMenuOpen }}
+              onPress={handleTogglePlusMenu}
+            >
+              <Ionicons name="add" size={24} color={COLORS.textPrimary} />
+              {mode === "agent" && planCount > 0 ? <View style={styles.plansDot} /> : null}
+            </Pressable>
+          </View>
         ) : null}
 
         <TextInput
@@ -251,17 +312,6 @@ export function CommandComposer({
         />
 
         <View style={styles.rightControls}>
-          {!showDraftActions && onOpenFileTree ? (
-            <Pressable
-              style={styles.iconActionBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Browse project files"
-              onPress={onOpenFileTree}
-            >
-              <Ionicons name="folder-open-outline" size={18} color={COLORS.textMuted} />
-            </Pressable>
-          ) : null}
-
           {showDraftActions ? (
             <>
               <Pressable
@@ -309,6 +359,14 @@ export function CommandComposer({
           </Pressable>
         </View>
       </View>
+
+      <ActionMenu
+        visible={plusMenuOpen}
+        items={plusMenuItems}
+        anchor={plusAnchor}
+        placement="top-left"
+        onClose={() => setPlusMenuOpen(false)}
+      />
     </View>
   );
 }
