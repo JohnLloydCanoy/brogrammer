@@ -213,6 +213,8 @@ export function getMicStatusPill(params: {
   flowState: VoiceFlowState;
   speaking: boolean;
   remainingSec: number;
+  isSpeechActive?: boolean;
+  interimTranscript?: string;
 }): MicStatusPill {
   if (params.speaking) {
     return makeMicPill("Speaking", "Speaking", COLORS.info, COLORS.infoBg, "active");
@@ -256,11 +258,34 @@ export function getMicStatusPill(params: {
       "caution",
     );
   }
+  if (params.recorderStatus === "transcribing") {
+    return makeMicPill("Thinking...", "Thinking", COLORS.info, COLORS.infoBg, "active");
+  }
   if (
     params.recorderStatus === "listening" ||
-    params.recorderStatus === "recording" ||
-    params.recorderStatus === "transcribing"
+    params.recorderStatus === "recording"
   ) {
+    const interim = params.interimTranscript?.trim() ?? "";
+    if (interim) {
+      const preview =
+        interim.length > 42 ? `${interim.slice(0, 39)}...` : interim;
+      return makeMicPill(
+        `Hearing: "${preview}"`,
+        "Hearing",
+        COLORS.success,
+        COLORS.successBgDeep,
+        "active",
+      );
+    }
+    if (params.isSpeechActive) {
+      return makeMicPill(
+        "Hearing...",
+        "Hearing",
+        COLORS.success,
+        COLORS.successBgDeep,
+        "active",
+      );
+    }
     return makeMicPill(
       "Listening",
       "Listening",

@@ -100,5 +100,39 @@ describe("voiceConfirmation & UI glue", () => {
     });
     expect(endPill.label).toBe("Confirm End (7s)");
     expect(endPill.tone).toBe("danger");
+
+    expect(
+      getMicStatusPill({
+        recorderStatus: "transcribing",
+        flowState: "normal",
+        speaking: false,
+        remainingSec: 0,
+      }),
+    ).toMatchObject({ label: "Thinking...", shortLabel: "Thinking", tone: "active" });
+
+    expect(
+      getMicStatusPill({
+        recorderStatus: "listening",
+        flowState: "normal",
+        speaking: false,
+        remainingSec: 0,
+        isSpeechActive: true,
+      }),
+    ).toMatchObject({ label: "Hearing...", shortLabel: "Hearing", tone: "active" });
+
+    expect(
+      getMicStatusPill({
+        recorderStatus: "listening",
+        flowState: "normal",
+        speaking: false,
+        remainingSec: 0,
+        isSpeechActive: true,
+        interimTranscript: "explain this repo",
+      }),
+    ).toMatchObject({
+      label: 'Hearing: "explain this repo"',
+      shortLabel: "Hearing",
+      tone: "active",
+    });
   });
 });

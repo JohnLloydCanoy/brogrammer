@@ -100,11 +100,13 @@ describe("stt (Native OS Offline Recognizer)", () => {
     jest.useRealTimers();
   });
 
-  it("checks native availability and confidence thresholds including -1 pass-through", () => {
+  it("checks native availability and confidence thresholds including -1 and 0 pass-through", () => {
     expect(isNativeSttAvailable({ getOptionalNativeModule: () => null })).toBe(false);
     expect(isNativeSttAvailable({ getOptionalNativeModule: () => ({}) })).toBe(true);
 
     expect(isConfidenceAcceptable(-1, MIN_STT_CONFIDENCE)).toBe(true);
+    expect(isConfidenceAcceptable(0, MIN_STT_CONFIDENCE)).toBe(true);
+    expect(isConfidenceAcceptable(0, MIN_SEND_CONFIDENCE)).toBe(true);
     expect(isConfidenceAcceptable(0.49, MIN_STT_CONFIDENCE)).toBe(false);
     expect(isConfidenceAcceptable(0.5, MIN_STT_CONFIDENCE)).toBe(true);
     expect(isConfidenceAcceptable(0.69, MIN_SEND_CONFIDENCE)).toBe(false);
@@ -248,9 +250,11 @@ describe("stt (Native OS Offline Recognizer)", () => {
 
     const utterances: Array<{ text: string; confidence: number }> = [];
     const dropped: number[] = [];
+    const interims: string[] = [];
 
     await engine.startContinuous({
       onUtterance: (r) => utterances.push({ text: r.text, confidence: r.confidence }),
+      onInterimTranscript: (t) => interims.push(t),
       onLowConfidenceDropped: (r) => dropped.push(r.confidence),
     });
 
@@ -260,27 +264,29 @@ describe("stt (Native OS Offline Recognizer)", () => {
       continuous: false,
     });
 
-    // Interim results ignored
+    // Interim results emit preview without triggering onUtterance
     emit("result", {
       isFinal: false,
       results: [{ transcript: "open", confidence: 0.9, segments: [] }],
     } as ExpoSpeechRecognitionResultEvent);
     expect(utterances).toHaveLength(0);
+    expect(interims).toEqual(["open"]);
 
-    // Low confidence dropped
+    // Low confidence dropped (and interim cleared)
     emit("result", {
       isFinal: true,
       results: [{ transcript: "um background", confidence: 0.32, segments: [] }],
     } as ExpoSpeechRecognitionResultEvent);
     expect(dropped).toEqual([0.32]);
     expect(utterances).toHaveLength(0);
+    expect(interims).toEqual(["open", ""]);
 
-    // Valid final result delivered
+    // Android unscored (confidence === 0) passes through
     emit("result", {
       isFinal: true,
-      results: [{ transcript: "  open files  ", confidence: 0.88, segments: [] }],
+      results: [{ transcript: "  open files  ", confidence: 0, segments: [] }],
     } as ExpoSpeechRecognitionResultEvent);
-    expect(utterances).toEqual([{ text: "open files", confidence: 0.88 }]);
+    expect(utterances).toEqual([{ text: "open files", confidence: 0 }]);
 
     // Muted for TTS aborts and drops late results; unmuting schedules restart
     engine.setMutedForTts(true);

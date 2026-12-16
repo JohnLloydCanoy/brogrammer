@@ -21,6 +21,7 @@ export interface UseVoiceRecorderResult {
   isListening: boolean;
   isPaused: boolean;
   isSpeechActive: boolean;
+  interimTranscript: string;
   error: string | null;
   offlinePackMissing: boolean;
   offlinePackReason: "unsupported" | "pack_missing" | null;
@@ -50,6 +51,7 @@ export function useVoiceRecorder(
   const controllerRef = useRef<VoiceSessionController | null>(null);
   const [status, setStatus] = useState<RecorderStatus>("idle");
   const [isSpeechActive, setIsSpeechActive] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [offlinePackMissing, setOfflinePackMissing] = useState(false);
   const [offlinePackReason, setOfflinePackReason] = useState<
@@ -62,7 +64,22 @@ export function useVoiceRecorder(
       {
         onStatusChange: setStatus,
         onTranscribed: (result) => {
+          setInterimTranscript("");
+          reportClientLog(
+            "info",
+            "stt",
+            `Heard (${result.confidence.toFixed(2)}): ${result.text}`,
+          );
           onTranscribedRef.current?.(result);
+        },
+        onInterimTranscript: setInterimTranscript,
+        onLowConfidenceDropped: (result) => {
+          setInterimTranscript("");
+          reportClientLog(
+            "warn",
+            "stt",
+            `Dropped low-confidence speech (${result.confidence.toFixed(2)}): ${result.text}`,
+          );
         },
         onError: (msg) => {
           setError(msg);
@@ -190,6 +207,7 @@ export function useVoiceRecorder(
       status === "listening" || status === "recording" || status === "transcribing",
     isPaused: status === "paused",
     isSpeechActive,
+    interimTranscript,
     error,
     offlinePackMissing,
     offlinePackReason,

@@ -25,7 +25,7 @@ import {
   ACTION_BANNER_AUTO_CLEAR_MS,
   resolveMicTapDecision,
 } from "../services/voiceMicGate";
-import { reportClientError } from "../services/clientLogger";
+import { reportClientError, reportClientLog } from "../services/clientLogger";
 import {
   VOICE_CUES,
   applyConfirmationDecision,
@@ -298,6 +298,7 @@ export function useVoiceAssistant({
 
       try {
         await localModelsRef.current.ensureRuntimeLoaded();
+        const startedAt = Date.now();
 
         if (
           current.flowState === "confirm_send" ||
@@ -317,9 +318,19 @@ export function useVoiceAssistant({
             return;
           }
           if (!parsedConfirm.ok) {
+            reportClientLog(
+              "warn",
+              "llm",
+              `Confirmation parse failed: ${parsedConfirm.error}`,
+            );
             setVoiceNotice(parsedConfirm.error);
             return;
           }
+          reportClientLog(
+            "info",
+            "llm",
+            `Confirm decision (${Date.now() - startedAt}ms): ${parsedConfirm.decision}`,
+          );
           const transition = applyConfirmationDecision(
             current,
             parsedConfirm.decision,
@@ -356,9 +367,15 @@ export function useVoiceAssistant({
           return;
         }
         if (!parsed.ok) {
+          reportClientLog("warn", "llm", `Action parse failed: ${parsed.error}`);
           setVoiceNotice(parsed.error);
           return;
         }
+        reportClientLog(
+          "info",
+          "llm",
+          `Actions (${Date.now() - startedAt}ms): ${parsed.actions.map((a) => a.type).join(", ")}`,
+        );
 
         const summary = executeVoiceActions(
           parsed.actions,
@@ -742,6 +759,8 @@ export function useVoiceAssistant({
     flowState: voiceFlow.flowState,
     speaking,
     remainingSec,
+    isSpeechActive: recorder.isSpeechActive,
+    interimTranscript: recorder.interimTranscript,
   });
 
   return {

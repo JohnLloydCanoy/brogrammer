@@ -99,6 +99,7 @@ export interface SpeechPackPrepareResult {
 
 export interface ContinuousSttCallbacks {
   onUtterance: (result: SttTranscriptionResult) => void;
+  onInterimTranscript?: (text: string) => void;
   onSpeechStateChange?: (speaking: boolean) => void;
   onLowConfidenceDropped?: (result: SttTranscriptionResult) => void;
   onOfflinePackMissing?: (
@@ -360,6 +361,7 @@ export class OfflineSttEngine {
     this.muteEpoch += 1;
     this.clearRestartTimer();
     this.callbacks?.onSpeechStateChange?.(false);
+    this.callbacks?.onInterimTranscript?.("");
     this.removeListeners();
   }
 
@@ -394,14 +396,22 @@ export class OfflineSttEngine {
       !this.running ||
       this.paused ||
       this.isGated() ||
-      this.sessionEpoch !== this.muteEpoch ||
-      !event.isFinal
+      this.sessionEpoch !== this.muteEpoch
     ) {
       return;
     }
 
     const best = event.results[0];
     const text = best?.transcript?.trim() ?? "";
+
+    if (!event.isFinal) {
+      if (text) {
+        this.callbacks?.onInterimTranscript?.(text);
+      }
+      return;
+    }
+
+    this.callbacks?.onInterimTranscript?.("");
     if (!text) {
       return;
     }
@@ -423,6 +433,7 @@ export class OfflineSttEngine {
     }
     this.recognizing = false;
     this.callbacks?.onSpeechStateChange?.(false);
+    this.callbacks?.onInterimTranscript?.("");
 
     if (event.error === "aborted") {
       return;
@@ -518,17 +529,20 @@ export class OfflineSttEngine {
       }),
       adapter.addListener("speechend", () => {
         this.callbacks?.onSpeechStateChange?.(false);
+        this.callbacks?.onInterimTranscript?.("");
       }),
       adapter.addListener("result", this.handleResultEvent),
       adapter.addListener("nomatch", () => {
         this.recognizing = false;
         this.callbacks?.onSpeechStateChange?.(false);
+        this.callbacks?.onInterimTranscript?.("");
         this.scheduleRestart(this.normalRestartDelayMs);
       }),
       adapter.addListener("error", this.handleErrorEvent),
       adapter.addListener("end", () => {
         this.recognizing = false;
         this.callbacks?.onSpeechStateChange?.(false);
+        this.callbacks?.onInterimTranscript?.("");
         this.scheduleRestart(this.normalRestartDelayMs);
       }),
     ];
@@ -590,6 +604,7 @@ export class OfflineSttEngine {
     this.muteEpoch += 1;
     this.clearRestartTimer();
     this.callbacks?.onSpeechStateChange?.(false);
+    this.callbacks?.onInterimTranscript?.("");
     if (this.recognizing) {
       this.recognizing = false;
       this.getAdapter().abort();
@@ -677,6 +692,7 @@ export class OfflineSttEngine {
       this.muteEpoch += 1;
       this.clearRestartTimer();
       this.callbacks?.onSpeechStateChange?.(false);
+      this.callbacks?.onInterimTranscript?.("");
       if (this.recognizing) {
         this.recognizing = false;
         this.getAdapter().abort();

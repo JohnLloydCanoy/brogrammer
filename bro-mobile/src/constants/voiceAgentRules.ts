@@ -16,7 +16,8 @@ export function isConfidenceAcceptable(
   confidence: number,
   minConfidence: number,
 ): boolean {
-  if (confidence < 0) {
+  // Android expo-speech-recognition returns 0f (not -1) when CONFIDENCE_SCORES is absent.
+  if (confidence <= 0) {
     return true;
   }
   return confidence >= minConfidence;
@@ -214,7 +215,8 @@ export const VOICE_AGENT_SYSTEM_PROMPT = [
   "- If the user explicitly asks to polish or clean the existing state.draft, emit the cleaned text via polish_draft.",
   '- In "shell" mode, emit single-line shell commands without inventing destructive flags (-rf, --force, --hard).',
   "- Chain actions in order when requested (e.g. switch_mode -> set_draft -> send_message, or switch_mode -> open_modal).",
-  '- For background chatter, unrelated speech, or non-commands, output {"actions":[{"type":"no_op"}]}.',
+  '- Any direct question, coding request, command, or message for the agent MUST emit set_draft (for example "explain this repo" or "check git status").',
+  '- ONLY emit {"actions":[{"type":"no_op"}]} for obvious unrelated background noise, TV/music, or side conversations.',
   "- Never emit destructive host/git actions (no git revert or plan approval). Use open_modal (files, plans, sessions, models, settings, slash) for UI navigation.",
   '- For toggle_speaker, set "muted":true to mute, "muted":false to unmute, or omit "muted" to toggle.',
 ].join("\n");

@@ -107,10 +107,14 @@ describe("voicePipeline (Native OS Offline STT + WakeLock + EchoGuardedSpeaker)"
 
     const statuses: RecorderStatus[] = [];
     const results: SttTranscriptionResult[] = [];
+    const interims: string[] = [];
+    const dropped: SttTranscriptionResult[] = [];
     const controller = new VoiceSessionController(
       {
         onStatusChange: (s) => statuses.push(s),
         onTranscribed: (r) => results.push(r),
+        onInterimTranscript: (t) => interims.push(t),
+        onLowConfidenceDropped: (r) => dropped.push(r),
         onError: () => undefined,
       },
       { engine, keepAwake },
@@ -134,10 +138,23 @@ describe("voicePipeline (Native OS Offline STT + WakeLock + EchoGuardedSpeaker)"
     expect(getStartCount()).toBe(1);
 
     emit("result", {
+      isFinal: false,
+      results: [{ transcript: "run", confidence: 0.8, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(interims).toEqual(["run"]);
+
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "noise", confidence: 0.25, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(dropped).toHaveLength(1);
+
+    emit("result", {
       isFinal: true,
       results: [{ transcript: "run tests", confidence: 0.91, segments: [] }],
     } as ExpoSpeechRecognitionResultEvent);
     expect(results).toEqual([{ text: "run tests", confidence: 0.91, isFinal: true }]);
+    expect(interims).toEqual(["run", "", ""]);
 
     // Pause during LLM processing, then resume
     controller.setPausedForProcessing(true);

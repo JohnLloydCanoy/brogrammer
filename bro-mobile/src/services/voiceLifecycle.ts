@@ -24,6 +24,8 @@ const defaultKeepAwake: KeepAwakeAdapter = {
 export interface VoiceControllerCallbacks {
   onStatusChange: (status: RecorderStatus) => void;
   onTranscribed: (result: SttTranscriptionResult) => void;
+  onInterimTranscript?: (text: string) => void;
+  onLowConfidenceDropped?: (result: SttTranscriptionResult) => void;
   onError: (message: string | null) => void;
   onSpeechStateChange?: (speaking: boolean) => void;
   onOfflinePackMissing?: (
@@ -73,6 +75,9 @@ export class VoiceSessionController {
 
   setPausedForProcessing(paused: boolean): void {
     this.engine.setPausedForProcessing(paused);
+    if (paused) {
+      this.callbacks.onInterimTranscript?.("");
+    }
     if (this.continuous && (this.status === "listening" || this.status === "transcribing")) {
       this.setStatus(paused ? "transcribing" : "listening");
     }
@@ -127,6 +132,7 @@ export class VoiceSessionController {
     }
     this.engine.pauseContinuous();
     this.callbacks.onSpeechStateChange?.(false);
+    this.callbacks.onInterimTranscript?.("");
     await this.releaseWakeLock();
     this.setStatus("paused");
   }
@@ -155,6 +161,7 @@ export class VoiceSessionController {
       return null;
     }
     this.callbacks.onSpeechStateChange?.(false);
+    this.callbacks.onInterimTranscript?.("");
     await this.releaseWakeLock();
     try {
       const last = await this.engine.stopContinuous();
@@ -174,6 +181,7 @@ export class VoiceSessionController {
   async cancel(): Promise<void> {
     this.engine.cancelRecording();
     this.callbacks.onSpeechStateChange?.(false);
+    this.callbacks.onInterimTranscript?.("");
     await this.releaseWakeLock();
     this.continuous = false;
     this.setStatus("idle");
@@ -181,6 +189,7 @@ export class VoiceSessionController {
 
   async release(): Promise<void> {
     this.callbacks.onSpeechStateChange?.(false);
+    this.callbacks.onInterimTranscript?.("");
     await this.releaseWakeLock();
     this.continuous = false;
     await this.engine.release();
@@ -191,6 +200,12 @@ export class VoiceSessionController {
     await this.engine.startContinuous({
       onUtterance: (result) => {
         this.callbacks.onTranscribed(result);
+      },
+      onInterimTranscript: (text) => {
+        this.callbacks.onInterimTranscript?.(text);
+      },
+      onLowConfidenceDropped: (result) => {
+        this.callbacks.onLowConfidenceDropped?.(result);
       },
       onSpeechStateChange: (speaking) => {
         this.callbacks.onSpeechStateChange?.(speaking);
