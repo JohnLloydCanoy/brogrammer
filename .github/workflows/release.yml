@@ -145,18 +145,38 @@ jobs:
           if-no-files-found: error
 
   build-android-apk:
-    name: Build Android APK (EAS)
+    name: Build Android APK (EAS Local)
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v') || inputs.skip_apk != true
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
+      - name: Free disk space for Android build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk-bundle
+          df -h
+
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: bro-mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('bro-mobile/package-lock.json', 'bro-mobile/app.json') }}
+          restore-keys: ${{ runner.os }}-gradle-
 
       - name: Install EAS CLI
         run: npm install -g eas-cli
@@ -165,39 +185,24 @@ jobs:
         working-directory: bro-mobile
         run: npm ci
 
-      - name: Build production Android APK via EAS
+      - name: Build production Android APK locally via EAS
         working-directory: bro-mobile
         env:
           EXPO_TOKEN: ${{ secrets.BROGRAMMER_TOKEN }}
-        run: eas build --platform android --profile production --non-interactive --wait --json > ../eas-build.json
-
-      - name: Download and verify APK artifact
-        env:
-          EXPO_TOKEN: ${{ secrets.BROGRAMMER_TOKEN }}
         run: |
-          APK_URL="$(python - <<'PY'
-          import json
-          from pathlib import Path
+          mkdir -p ../release-assets
+          eas build --platform android --profile production --local --non-interactive --output ../release-assets/brogrammer-mobile.apk
 
-          data = json.loads(Path("eas-build.json").read_text(encoding="utf-8"))
-          entry = data[0] if isinstance(data, list) else data
-          url = (entry.get("artifacts") or {}).get("buildUrl")
-          if not url:
-              raise SystemExit(f"EAS build output missing artifacts.buildUrl: {entry}")
-          print(url)
-          PY
-          )"
-          mkdir -p release-assets
-          curl -fsSL "$APK_URL" -o release-assets/brogrammer-mobile.apk || \
-            curl -fsSL -H "Authorization: Bearer $EXPO_TOKEN" "$APK_URL" -o release-assets/brogrammer-mobile.apk
+      - name: Verify APK artifact
+        run: |
           python - <<'PY'
           import zipfile
           from pathlib import Path
 
           apk_path = Path("release-assets/brogrammer-mobile.apk")
           if not apk_path.exists() or apk_path.stat().st_size < 1_000_000 or not zipfile.is_zipfile(apk_path):
-              raise SystemExit(f"Downloaded APK failed integrity check: {apk_path}")
-          print(f"Downloaded {apk_path} ({apk_path.stat().st_size / (1024 * 1024):.1f} MB)")
+              raise SystemExit(f"Built APK failed integrity check: {apk_path}")
+          print(f"Built {apk_path} ({apk_path.stat().st_size / (1024 * 1024):.1f} MB)")
           PY
 
       - name: Upload APK artifact
