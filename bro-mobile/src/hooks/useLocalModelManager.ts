@@ -1,0 +1,296 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
+import {
+  LOCAL_MODEL_CATALOG,
+  getLocalModelById,
+  type LocalModelId,
+  type LocalModelSpec,
+} from "../constants/localModels";
+import {
+  LocalLlmEngine,
+  isNativeLlmAvailable,
+  type LocalLlmStatus,
+} from "../services/localLlm";
+import {
+  createExpoLocalModelFsAdapter,
+  createExpoNetworkAdapter,
+  deleteInstalledLocalModel,
+  downloadAndSwapLocalModel,
+  inspectInstalledLocalModel,
+  type LocalModelDownloadProgress,
+  type LocalModelFsAdapter,
+  type LocalModelNetworkAdapter,
+} from "../services/localModelStorage";
+
+export type LocalModelDownloadState =
+  | "idle"
+  | "confirming_cellular"
+  | "downloading"
+  | "verifying"
+  | "error";
+
+export interface UseLocalModelManagerDeps {
+  fs?: LocalModelFsAdapter;
+  network?: LocalModelNetworkAdapter;
+  engine?: LocalLlmEngine;
+  onStopVoiceLoop?: () => Promise<void> | void;
+}
+
+export interface UseLocalModelManagerResult {
+  catalog: readonly LocalModelSpec[];
+  nativeAvailable: boolean;
+  activeModelId: LocalModelId | null;
+  activeModelUri: string | null;
+  downloadState: LocalModelDownloadState;
+  downloadingModelId: LocalModelId | null;
+  progress: LocalModelDownloadProgress | null;
+  pendingCellularModelId: LocalModelId | null;
+  error: string | null;
+  llmStatus: LocalLlmStatus;
+  llmEngine: LocalLlmEngine;
+  refreshInstalledModel: () => void;
+  requestDownload: (modelId: LocalModelId, options?: { allowCellular?: boolean }) => Promise<boolean>;
+  confirmCellularDownload: () => Promise<boolean>;
+  dismissCellularWarning: () => void;
+  cancelDownload: () => void;
+  retryDownload: () => Promise<boolean>;
+  deleteActiveModel: () => Promise<void>;
+  ensureRuntimeLoaded: () => Promise<void>;
+  unloadRuntime: () => Promise<void>;
+}
+
+/**
+ * Own the single on-device GGUF model lifecycle, download/swap state, and
+ * lazy-loaded `llama.rn` runtime so Home, Settings, and Chat share live state.
+ */
+export function useLocalModelManager(
+  deps: UseLocalModelManagerDeps = {},
+): UseLocalModelManagerResult {
+  const fsRef = useRef<LocalModelFsAdapter | null>(null);
+  if (fsRef.current === null) {
+    fsRef.current = deps.fs ?? createExpoLocalModelFsAdapter();
+  }
+  const networkRef = useRef<LocalModelNetworkAdapter | null>(null);
+  if (networkRef.current === null) {
+    networkRef.current = deps.network ?? createExpoNetworkAdapter();
+  }
+  const engineRef = useRef<LocalLlmEngine | null>(null);
+  if (engineRef.current === null) {
+    engineRef.current = deps.engine ?? new LocalLlmEngine();
+  }
+  const stopVoiceRef = useRef(deps.onStopVoiceLoop);
+  stopVoiceRef.current = deps.onStopVoiceLoop;
+
+  const mountedRef = useRef(true);
+  const cancelRef = useRef<(() => void) | null>(null);
+  const lastRequestedRef = useRef<LocalModelId | null>(null);
+
+  const [nativeAvailable] = useState(() => isNativeLlmAvailable());
+  const [activeModelId, setActiveModelId] = useState<LocalModelId | null>(null);
+  const [activeModelUri, setActiveModelUri] = useState<string | null>(null);
+  const [downloadState, setDownloadState] = useState<LocalModelDownloadState>("idle");
+  const [downloadingModelId, setDownloadingModelId] = useState<LocalModelId | null>(null);
+  const [progress, setProgress] = useState<LocalModelDownloadProgress | null>(null);
+  const [pendingCellularModelId, setPendingCellularModelId] =
+    useState<LocalModelId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [llmStatus, setLlmStatus] = useState<LocalLlmStatus>(() =>
+    engineRef.current ? engineRef.current.getStatus() : "unloaded",
+  );
+
+  const refreshInstalledModel = useCallback(() => {
+    const installed = inspectInstalledLocalModel(fsRef.current ?? undefined);
+    setActiveModelId(installed ? installed.model.id : null);
+    setActiveModelUri(installed ? installed.uri : null);
+  }, []);
+
+  const unloadRuntime = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) {
+      return;
+    }
+    await engine.unload();
+    if (mountedRef.current) {
+      setLlmStatus(engine.getStatus());
+    }
+  }, []);
+
+  const ensureRuntimeLoaded = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) {
+      throw new Error("Local LLM engine unavailable.");
+    }
+    if (!activeModelId || !activeModelUri) {
+      throw new Error("No local AI model is downloaded.");
+    }
+    const spec = getLocalModelById(activeModelId);
+    setLlmStatus("loading");
+    try {
+      await engine.ensureLoaded(spec, activeModelUri);
+      if (mountedRef.current) {
+        setLlmStatus(engine.getStatus());
+        setError(null);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setLlmStatus(engine.getStatus());
+        setError(err instanceof Error ? err.message : "Failed to load local model.");
+      }
+      throw err;
+    }
+  }, [activeModelId, activeModelUri]);
+
+  const requestDownload = useCallback(
+    async (
+      modelId: LocalModelId,
+      options: { allowCellular?: boolean } = {},
+    ): Promise<boolean> => {
+      if (cancelRef.current) {
+        return false;
+      }
+
+      const spec = getLocalModelById(modelId);
+      lastRequestedRef.current = modelId;
+      setError(null);
+      setPendingCellularModelId(null);
+      setDownloadingModelId(modelId);
+      setProgress({ bytesWritten: 0, totalBytes: spec.sizeBytes, percent: 0 });
+      setDownloadState("downloading");
+
+      const task = downloadAndSwapLocalModel(spec, {
+        allowCellular: options.allowCellular,
+        fs: fsRef.current ?? undefined,
+        network: networkRef.current ?? undefined,
+        onStopVoiceLoop: () => stopVoiceRef.current?.(),
+        onUnloadModel: unloadRuntime,
+        onPhaseChange: (phase) => {
+          if (mountedRef.current) {
+            setDownloadState(phase);
+          }
+        },
+        onProgress: (nextProgress) => {
+          if (mountedRef.current) {
+            setProgress(nextProgress);
+          }
+        },
+      });
+
+      cancelRef.current = task.cancel;
+      const result = await task.promise;
+      if (cancelRef.current === task.cancel) {
+        cancelRef.current = null;
+      }
+
+      if (!mountedRef.current) {
+        return result.ok;
+      }
+
+      if (result.ok) {
+        setActiveModelId(result.installed.model.id);
+        setActiveModelUri(result.installed.uri);
+        setDownloadingModelId(null);
+        setProgress(null);
+        setDownloadState("idle");
+        setError(null);
+        return true;
+      }
+
+      setDownloadingModelId(null);
+      setProgress(null);
+      if (result.reason === "cellular_confirmation_required") {
+        setPendingCellularModelId(modelId);
+        setDownloadState("confirming_cellular");
+        setError(null);
+      } else if (result.reason === "cancelled") {
+        setDownloadState("idle");
+        setError(null);
+      } else {
+        setDownloadState("error");
+        setError(result.error);
+      }
+      return false;
+    },
+    [unloadRuntime],
+  );
+
+  const confirmCellularDownload = useCallback(async (): Promise<boolean> => {
+    const modelId = pendingCellularModelId ?? lastRequestedRef.current;
+    if (!modelId) {
+      return false;
+    }
+    return requestDownload(modelId, { allowCellular: true });
+  }, [pendingCellularModelId, requestDownload]);
+
+  const dismissCellularWarning = useCallback(() => {
+    setPendingCellularModelId(null);
+    setDownloadState((prev) => (prev === "confirming_cellular" ? "idle" : prev));
+  }, []);
+
+  const cancelDownload = useCallback(() => {
+    cancelRef.current?.();
+  }, []);
+
+  const retryDownload = useCallback(async (): Promise<boolean> => {
+    const modelId = lastRequestedRef.current;
+    if (!modelId) {
+      return false;
+    }
+    return requestDownload(modelId);
+  }, [requestDownload]);
+
+  const deleteActiveModel = useCallback(async () => {
+    if (!activeModelId) {
+      return;
+    }
+    await deleteInstalledLocalModel(activeModelId, {
+      onUnloadModel: unloadRuntime,
+      fs: fsRef.current ?? undefined,
+    });
+    if (mountedRef.current) {
+      setActiveModelId(null);
+      setActiveModelUri(null);
+      setError(null);
+    }
+  }, [activeModelId, unloadRuntime]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    refreshInstalledModel();
+
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background" || nextState === "inactive") {
+        void unloadRuntime();
+      }
+    });
+
+    return () => {
+      mountedRef.current = false;
+      cancelRef.current?.();
+      sub.remove();
+      void engineRef.current?.unload();
+    };
+  }, [refreshInstalledModel, unloadRuntime]);
+
+  return {
+    catalog: LOCAL_MODEL_CATALOG,
+    nativeAvailable,
+    activeModelId,
+    activeModelUri,
+    downloadState,
+    downloadingModelId,
+    progress,
+    pendingCellularModelId,
+    error,
+    llmStatus,
+    llmEngine: engineRef.current,
+    refreshInstalledModel,
+    requestDownload,
+    confirmCellularDownload,
+    dismissCellularWarning,
+    cancelDownload,
+    retryDownload,
+    deleteActiveModel,
+    ensureRuntimeLoaded,
+    unloadRuntime,
+  };
+}

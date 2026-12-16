@@ -46,4 +46,24 @@ describe("Brogrammer Expo Dev Build configuration", () => {
   it("configures Android softwareKeyboardLayoutMode to resize", () => {
     expect(appJson.expo.android.softwareKeyboardLayoutMode).toBe("resize");
   });
+
+  it("includes llama.rn, expo-speech-recognition, expo-network, and expo-file-system", () => {
+    expect(pkgJson.dependencies["llama.rn"]).toBeDefined();
+    expect(pkgJson.dependencies["expo-speech-recognition"]).toBeDefined();
+    expect(pkgJson.dependencies["expo-network"]).toBeDefined();
+    expect(pkgJson.dependencies["expo-file-system"]).toBeDefined();
+  });
+
+  it("configures expo-speech-recognition plugin and deduplicates Android permissions", () => {
+    const perms = appJson.expo.android.permissions;
+    expect(new Set(perms).size).toBe(perms.length);
+
+    const speechPlugin = appJson.expo.plugins.find(
+      (entry: unknown) => Array.isArray(entry) && entry[0] === "expo-speech-recognition",
+    ) as [string, { androidSpeechServicePackages?: string[] }] | undefined;
+    expect(speechPlugin).toBeDefined();
+    expect(speechPlugin?.[1]?.androidSpeechServicePackages).toContain(
+      "com.google.android.googlequicksearchbox",
+    );
+  });
 });

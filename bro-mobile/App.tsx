@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { COLORS, COMMON_UI } from "./src/theme";
 import { useAppBoot } from "./src/hooks/useAppBoot";
+import { useLocalModelManager } from "./src/hooks/useLocalModelManager";
 import { ChatScreen } from "./src/screens/ChatScreen";
 import { Home } from "./src/screens/Home";
 import { ScanningScreen } from "./src/screens/ScanningScreen";
@@ -24,6 +25,7 @@ export default function App() {
     handleClearBackupApiKey,
     handleTestApiKey,
   } = useAppBoot();
+  const localModels = useLocalModelManager();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
 
@@ -82,6 +84,7 @@ export default function App() {
       autoStartListening={autoStartListening}
       onUnpair={() => {
         setScannerOpen(false);
+        void localModels.unloadRuntime();
         void handleUnpair();
       }}
       onSaveSettings={handleSaveSettings}

@@ -1,0 +1,151 @@
+jest.mock("react-native", () => ({
+  NativeModules: {},
+  TurboModuleRegistry: { get: jest.fn(() => null) },
+}));
+
+import { getLocalModelById } from "../constants/localModels";
+import { buildVoiceLiveStateSnapshot } from "../constants/voiceAgentRules";
+import {
+  DEFAULT_LLM_KV_CACHE_TYPE,
+  DEFAULT_LLM_N_CTX,
+  DEFAULT_LLM_N_GPU_LAYERS,
+  LOCAL_LLM_UNAVAILABLE_MESSAGE,
+  LocalLlmEngine,
+  isNativeLlmAvailable,
+  type LlamaInitParams,
+  type LlamaLikeContext,
+} from "../services/localLlm";
+
+describe("localLlm", () => {
+  const defaultModel = getLocalModelById("lfm2.5-1.2b");
+  const qwenModel = getLocalModelById("qwen2.5-1.5b");
+
+  it("detects RNLlama availability across TurboModules, NativeModules, and Expo Go", () => {
+    expect(
+      isNativeLlmAvailable({
+        nativeModules: {},
+        turboModuleRegistry: { get: () => null },
+      }),
+    ).toBe(false);
+    expect(
+      isNativeLlmAvailable({
+        nativeModules: { RNLlama: {} },
+        turboModuleRegistry: { get: () => null },
+      }),
+    ).toBe(true);
+    expect(
+      isNativeLlmAvailable({
+        nativeModules: {},
+        turboModuleRegistry: { get: (name) => (name === "RNLlama" ? {} : null) },
+      }),
+    ).toBe(true);
+  });
+
+  it("fails explicitly in Expo Go when native module is unavailable", async () => {
+    const engine = new LocalLlmEngine({
+      isNativeAvailable: () => false,
+    });
+    expect(engine.getStatus()).toBe("unloaded");
+    await expect(
+      engine.ensureLoaded(defaultModel, "file:///documents/local-llm/model.gguf"),
+    ).rejects.toThrow(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+    expect(engine.getStatus()).toBe("error");
+  });
+
+  it("lazy-loads with q8_0 KV cache, deduplicates concurrent loads, and unloads cleanly", async () => {
+    const initCalls: LlamaInitParams[] = [];
+    const release = jest.fn(async () => undefined);
+    const completion = jest.fn(async () => ({
+      text: '{"actions":[{"type":"no_op"}]}',
+    }));
+    const ctx: LlamaLikeContext = { completion, release };
+
+    const initLlama = jest.fn(async (params: LlamaInitParams) => {
+      initCalls.push(params);
+      return ctx;
+    });
+
+    const engine = new LocalLlmEngine({
+      isNativeAvailable: () => true,
+      initLlama,
+    });
+
+    await Promise.all([
+      engine.ensureLoaded(defaultModel, "file:///lfm.gguf"),
+      engine.ensureLoaded(defaultModel, "file:///lfm.gguf"),
+    ]);
+
+    expect(initCalls).toHaveLength(1);
+    expect(initCalls[0]).toEqual({
+      model: "file:///lfm.gguf",
+      n_ctx: DEFAULT_LLM_N_CTX,
+      cache_type_k: DEFAULT_LLM_KV_CACHE_TYPE,
+      cache_type_v: DEFAULT_LLM_KV_CACHE_TYPE,
+      n_gpu_layers: DEFAULT_LLM_N_GPU_LAYERS,
+      use_mlock: false,
+    });
+    expect(engine.getStatus()).toBe("ready");
+    expect(engine.getLoadedModelId()).toBe(defaultModel.id);
+
+    // Switching models unloads the previous context first.
+    await engine.ensureLoaded(qwenModel, "file:///qwen.gguf");
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(engine.getLoadedModelId()).toBe(qwenModel.id);
+
+    await engine.unload();
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(engine.getStatus()).toBe("unloaded");
+    expect(engine.getLoadedModelId()).toBeNull();
+  });
+
+  it("runs GBNF-constrained action and confirmation inference and validates outputs", async () => {
+    const completion = jest
+      .fn()
+      .mockResolvedValueOnce({
+        text: '{"actions":[{"type":"open_modal","modal":"files"}]}',
+      })
+      .mockResolvedValueOnce({
+        text: '{"decision":"approve"}',
+      })
+      .mockResolvedValueOnce({
+        text: "invalid json",
+      });
+
+    const engine = new LocalLlmEngine({
+      isNativeAvailable: () => true,
+      initLlama: async () => ({
+        completion,
+        release: async () => undefined,
+      }),
+    });
+
+    await engine.ensureLoaded(defaultModel, "file:///lfm.gguf");
+
+    const snapshot = buildVoiceLiveStateSnapshot({
+      mode: "agent",
+      agentMode: "safe",
+      draft: "",
+      activeModal: "none",
+      speakerMuted: false,
+      taskRunning: false,
+      awaitingConfirm: "none",
+      contextFiles: ["bro-mobile/App.tsx"],
+      transcript: "open files",
+    });
+
+    const actionsRes = await engine.inferActions(snapshot, "open files");
+    expect(actionsRes).toEqual({
+      ok: true,
+      actions: [{ type: "open_modal", modal: "files" }],
+    });
+    expect(completion.mock.calls[0][0].grammar).toContain("open-modal");
+    expect(completion.mock.calls[0][0].prompt).toContain("<|startoftext|><|im_start|>system");
+
+    const confirmRes = await engine.inferConfirmation("send_message", "run tests", "go ahead");
+    expect(confirmRes).toEqual({ ok: true, decision: "approve" });
+    expect(completion.mock.calls[1][0].grammar).toContain('"approve"');
+
+    const badRes = await engine.inferActions(snapshot, "broken");
+    expect(badRes.ok).toBe(false);
+  });
+});
