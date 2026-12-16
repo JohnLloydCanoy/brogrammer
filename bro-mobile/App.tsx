@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { AppErrorBoundary } from "./src/components/ui";
+import { installGlobalErrorReporter } from "./src/services/clientLogger";
 import { COLORS, COMMON_UI } from "./src/theme";
 import { useAppBoot } from "./src/hooks/useAppBoot";
 import { useLocalModelManager } from "./src/hooks/useLocalModelManager";
@@ -10,6 +12,16 @@ import { ScanningScreen } from "./src/screens/ScanningScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
 
 export default function App() {
+  useEffect(() => installGlobalErrorReporter(), []);
+
+  return (
+    <AppErrorBoundary>
+      <AppContent />
+    </AppErrorBoundary>
+  );
+}
+
+function AppContent() {
   const {
     booting,
     paired,

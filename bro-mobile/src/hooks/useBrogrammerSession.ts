@@ -28,6 +28,12 @@ import {
   type PlanStatus,
   type PlansByConversation,
 } from "../services/sessionState";
+import {
+  attachClientLogSender,
+  detachClientLogSender,
+  reportClientError,
+  reportClientLog,
+} from "../services/clientLogger";
 import { BrogrammerWsClient, type WsConnectionStatus } from "../services/wsClient";
 export type { WsConnectionStatus };
 import type {
@@ -167,9 +173,14 @@ export function useBrogrammerSession(
 
   const createSkill = useCallback(
     async (payload: CreateSkillRequest): Promise<CreateSkillResponse> => {
-      const created = await apiCreateSkill(qr, payload);
-      await refreshCommands();
-      return created;
+      try {
+        const created = await apiCreateSkill(qr, payload);
+        await refreshCommands();
+        return created;
+      } catch (err) {
+        reportClientError("network", "createSkill", err);
+        throw err;
+      }
     },
     [qr, refreshCommands],
   );
@@ -183,14 +194,19 @@ export function useBrogrammerSession(
     ]);
     if (sessResult.status === "fulfilled") {
       setSessions(filterActiveSessions(sessResult.value.sessions, retentionHoursRef.current));
+    } else {
+      reportClientError("network", "fetchSessions", sessResult.reason, "warn");
     }
     if (mapResult.status === "fulfilled") {
       setContextFiles(mapResult.value.files);
+    } else {
+      reportClientError("network", "fetchContextMap", mapResult.reason, "warn");
     }
     if (cmdResult.status === "fulfilled") {
       commandsResource.setData(cmdResult.value.commands);
       commandsResource.setError(null);
     } else {
+      reportClientError("network", "fetchCommands", cmdResult.reason, "warn");
       commandsResource.setError(
         cmdResult.reason instanceof Error
           ? cmdResult.reason.message
@@ -289,9 +305,24 @@ export function useBrogrammerSession(
   );
 
   useEffect(() => {
-    const client = new BrogrammerWsClient(qr, initialHost.session_boot_id, {
+    let client: BrogrammerWsClient;
+    const sendLog = (msg: Parameters<BrogrammerWsClient["sendClientLog"]>[0]) =>
+      client.sendClientLog(msg);
+
+    client = new BrogrammerWsClient(qr, initialHost.session_boot_id, {
       onMessage: handleServerMessage,
-      onStatusChange: setStatus,
+      onStatusChange: (next) => {
+        setStatus(next);
+        if (next === "connected") {
+          attachClientLogSender(sendLog);
+        } else if (next === "reconnecting") {
+          detachClientLogSender(sendLog);
+          reportClientLog("warn", "network", "WebSocket disconnected — reconnecting...");
+        }
+      },
+      onProtocolError: (err) => {
+        reportClientError("network", "wsProtocol", err);
+      },
       onDaemonRestarted: () => {
         setActiveTaskId(null);
         setPendingConfirm(null);
@@ -307,6 +338,7 @@ export function useBrogrammerSession(
     void refreshUsage();
 
     return () => {
+      detachClientLogSender(sendLog);
       client.disconnect();
       clientRef.current = null;
     };

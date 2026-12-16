@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { reportClientLog } from "../services/clientLogger";
 import {
   checkOfflineEnglishSpeechPack,
   triggerOfflineSpeechPackInstall,
@@ -63,14 +64,25 @@ export function useVoiceRecorder(
         onTranscribed: (result) => {
           onTranscribedRef.current?.(result);
         },
-        onError: setError,
+        onError: (msg) => {
+          setError(msg);
+          if (msg) {
+            reportClientLog("error", "stt", msg);
+          }
+        },
         onSpeechStateChange: setIsSpeechActive,
-        onOfflinePackMissing: (_message, reason) => {
+        onOfflinePackMissing: (message, reason) => {
           setOfflinePackMissing(true);
           setOfflinePackReason(reason ?? "pack_missing");
           setOfflinePackStatus(null);
+          reportClientLog(
+            "warn",
+            "stt",
+            `Offline speech pack ${reason ?? "pack_missing"}: ${message}`,
+          );
         },
         onSttFallback: (_reason, message) => {
+          reportClientLog("warn", "stt", message);
           onSttFallbackRef.current?.(message);
         },
       },
@@ -161,6 +173,7 @@ export function useVoiceRecorder(
       }
     } else {
       setOfflinePackStatus(res.error);
+      reportClientLog("error", "stt", `installOfflineSpeechPack: ${res.error}`);
     }
     return res;
   }, [offlinePackReason, recheckOfflinePack]);

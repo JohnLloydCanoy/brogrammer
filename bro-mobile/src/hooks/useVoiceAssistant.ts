@@ -25,6 +25,7 @@ import {
   ACTION_BANNER_AUTO_CLEAR_MS,
   resolveMicTapDecision,
 } from "../services/voiceMicGate";
+import { reportClientError } from "../services/clientLogger";
 import {
   VOICE_CUES,
   applyConfirmationDecision,
@@ -385,6 +386,7 @@ export function useVoiceAssistant({
           }
         }
       } catch (err) {
+        reportClientError("llm", "handleVoiceUtterance", err);
         if (mountedRef.current) {
           setVoiceNotice(
             err instanceof Error ? err.message : "Local voice inference failed.",
@@ -478,6 +480,7 @@ export function useVoiceAssistant({
           await localModelsRef.current.ensureRuntimeLoaded();
           await recorderRef.current.start();
         } catch (err) {
+          reportClientError("voice", "autoStartListening", err);
           if (mountedRef.current) {
             setVoiceNotice(
               err instanceof Error ? err.message : "Could not start local AI voice.",
@@ -602,6 +605,7 @@ export function useVoiceAssistant({
               setVoiceNotice(decision.message);
             }
           } catch (err) {
+            reportClientError("voice", "handleToggleMic.recheckOfflinePack", err);
             if (mountedRef.current) {
               setModelLoadError(
                 err instanceof Error ? err.message : "Could not load local AI model.",
@@ -627,6 +631,7 @@ export function useVoiceAssistant({
               await recorder.start();
             }
           } catch (err) {
+            reportClientError("voice", "handleToggleMic.start", err);
             if (mountedRef.current) {
               setModelLoadError(
                 err instanceof Error ? err.message : "Could not load local AI model.",

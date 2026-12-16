@@ -133,6 +133,24 @@ export interface EndSessionMessage {
   type: "end_session";
 }
 
+export type ClientLogLevel = "info" | "warn" | "error";
+export type ClientLogSource =
+  | "stt"
+  | "llm"
+  | "voice"
+  | "model"
+  | "ui"
+  | "network"
+  | "storage";
+
+export interface ClientLogMessage {
+  type: "client_log";
+  level: ClientLogLevel;
+  source: ClientLogSource;
+  message: string;
+  timestamp?: string;
+}
+
 export interface ResumeStreamMessage {
   type: "resume_stream";
   last_seq: number;
@@ -144,7 +162,8 @@ export type WsClientMessage =
   | RevertChangesMessage
   | CancelMessage
   | EndSessionMessage
-  | ResumeStreamMessage;
+  | ResumeStreamMessage
+  | ClientLogMessage;
 
 export interface EditedFile {
   path: string;

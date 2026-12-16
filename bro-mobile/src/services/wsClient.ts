@@ -1,5 +1,6 @@
 import type {
   AgentMode,
+  ClientLogMessage,
   CommandMode,
   EffortLevel,
   HealthResponse,
@@ -160,6 +161,14 @@ export class BrogrammerWsClient {
 
   sendEndSession(): boolean {
     return this.send({ type: "end_session" });
+  }
+
+  sendClientLog(msg: ClientLogMessage): boolean {
+    try {
+      return this.send(msg);
+    } catch {
+      return false;
+    }
   }
 
   private openSocket(sendResume: boolean): void {

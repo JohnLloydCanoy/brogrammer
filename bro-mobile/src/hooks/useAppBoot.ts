@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { verifyPairing } from "../services/api";
+import { reportClientError } from "../services/clientLogger";
 import { shouldAutoStartListening } from "../services/pairingFlow";
 import {
   DEFAULT_APP_SETTINGS,
@@ -56,6 +57,7 @@ export function useAppBoot(): UseAppBootResult {
           setSettingsLoadError(null);
         }
       } catch (err) {
+        reportClientError("storage", "loadSettings", err);
         if (active) {
           setSettingsLoadError(
             err instanceof Error ? err.message : "Could not load saved settings.",
@@ -73,6 +75,7 @@ export function useAppBoot(): UseAppBootResult {
           setPaired({ qr: stored, host, pairingConfirmed: false });
         }
       } catch (err) {
+        reportClientError("network", "restorePairing", err, "warn");
         if (active) {
           setBootError(err instanceof Error ? err.message : "Could not reconnect to host.");
         }
@@ -115,9 +118,14 @@ export function useAppBoot(): UseAppBootResult {
   }, []);
 
   const handleSaveSettings = useCallback(async (next: AppSettings) => {
-    const saved = await saveSettings(next);
-    setSettings(saved);
-    setSettingsLoadError(null);
+    try {
+      const saved = await saveSettings(next);
+      setSettings(saved);
+      setSettingsLoadError(null);
+    } catch (err) {
+      reportClientError("storage", "saveSettings", err);
+      throw err;
+    }
   }, []);
 
   return {

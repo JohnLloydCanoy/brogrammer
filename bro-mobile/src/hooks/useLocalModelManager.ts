@@ -7,6 +7,10 @@ import {
   type LocalModelSpec,
 } from "../constants/localModels";
 import {
+  reportClientError,
+  reportClientLog,
+} from "../services/clientLogger";
+import {
   LocalLlmEngine,
   isNativeLlmAvailable,
   type LocalLlmStatus,
@@ -146,6 +150,7 @@ export function useLocalModelManager(
         setError(null);
       }
     } catch (err) {
+      reportClientError("llm", "ensureRuntimeLoaded", err);
       if (mountedRef.current) {
         setLlmStatus(engine.getStatus());
         setError(err instanceof Error ? err.message : "Failed to load local model.");
@@ -211,10 +216,16 @@ export function useLocalModelManager(
           const speechResult = await prepareSpeechRef.current();
           speechMessage = speechResult.message;
         } catch (err) {
-          console.warn("Speech pack preparation failed after model verify:", err);
+          reportClientError("stt", "prepareSpeechPack", err, "warn");
           speechMessage =
             "AI model ready. Standard Android speech recognition will be used.";
         }
+
+        reportClientLog(
+          "info",
+          "model",
+          `Resources ready (${result.installed.model.id}): ${speechMessage}`,
+        );
 
         if (mountedRef.current) {
           setSpeechPackStatus(speechMessage);
@@ -237,6 +248,11 @@ export function useLocalModelManager(
       } else {
         setDownloadState("error");
         setError(result.error);
+        reportClientLog(
+          "error",
+          "model",
+          `Model download failed (${modelId}): ${result.error}`,
+        );
       }
       return false;
     },

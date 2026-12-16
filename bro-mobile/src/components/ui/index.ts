@@ -6,6 +6,10 @@ export {
   type ActionMenuPlacement,
   type ActionMenuProps,
 } from "./ActionMenu";
+export {
+  AppErrorBoundary,
+  type AppErrorBoundaryProps,
+} from "./AppErrorBoundary";
 export { Button, type ButtonProps } from "./Button";
 export { FailureModal, type FailureModalProps } from "./FailureModal";
 export {

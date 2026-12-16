@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { probePairingHost } from "../services/api";
+import { reportClientError } from "../services/clientLogger";
 import { confirmPendingPairing, type PendingPairingTarget } from "../services/pairingFlow";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
 
@@ -43,6 +44,7 @@ export function usePairingFlow({
         const verified = await probePairingHost(qr, { maxAgeHours: retentionHours });
         setPendingPair({ qr, host: verified });
       } catch (err) {
+        reportClientError("network", "probePairingHost", err, "warn");
         setError(err instanceof Error ? err.message : "Pairing failed.");
       } finally {
         setBusy(false);
@@ -62,6 +64,7 @@ export function usePairingFlow({
       setPendingPair(null);
       onPaired(outcome.qr, outcome.host, { pairingConfirmed: outcome.pairingConfirmed });
     } catch (err) {
+      reportClientError("storage", "confirmPendingPairing", err);
       setError(err instanceof Error ? err.message : "Could not save pairing.");
       setPendingPair(null);
     } finally {
