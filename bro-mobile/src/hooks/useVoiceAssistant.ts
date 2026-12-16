@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildVoiceLiveStateSnapshot,
   type VoiceActiveModal,
+  type VoiceAgentAction,
   type VoiceConfirmTarget,
+  type VoiceConfirmationDecision,
   type VoiceModalTarget,
 } from "../constants/voiceAgentRules";
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/localLlm";
@@ -26,6 +28,12 @@ import {
   resolveMicTapDecision,
 } from "../services/voiceMicGate";
 import { reportClientError, reportClientLog } from "../services/clientLogger";
+import {
+  formatActionLogSummary,
+  sanitizeLlmVoiceActions,
+  tryFastRouteConfirmation,
+  tryFastRouteVoiceActions,
+} from "../services/voiceFastRouter";
 import {
   VOICE_CUES,
   applyConfirmationDecision,
@@ -297,43 +305,56 @@ export function useVoiceAssistant({
       recorderRef.current.setPausedForProcessing(true);
 
       try {
-        await localModelsRef.current.ensureRuntimeLoaded();
         const startedAt = Date.now();
 
         if (
           current.flowState === "confirm_send" ||
           current.flowState === "confirm_end_session"
         ) {
-          const confirmTarget: Exclude<VoiceConfirmTarget, "none"> =
-            current.flowState === "confirm_end_session"
-              ? "end_session"
-              : "send_message";
-          const parsedConfirm =
-            await localModelsRef.current.llmEngine.inferConfirmation(
-              confirmTarget,
-              current.draft,
-              result.text,
-            );
-          if (!mountedRef.current) {
-            return;
-          }
-          if (!parsedConfirm.ok) {
-            reportClientLog(
-              "warn",
-              "llm",
-              `Confirmation parse failed: ${parsedConfirm.error}`,
-            );
-            setVoiceNotice(parsedConfirm.error);
-            return;
-          }
-          reportClientLog(
-            "info",
-            "llm",
-            `Confirm decision (${Date.now() - startedAt}ms): ${parsedConfirm.decision}`,
+          let decision: VoiceConfirmationDecision | null = tryFastRouteConfirmation(
+            result.text,
           );
+          if (decision !== null) {
+            reportClientLog(
+              "info",
+              "llm",
+              `Fast confirm (${Date.now() - startedAt}ms): ${decision}`,
+            );
+          } else {
+            await localModelsRef.current.ensureRuntimeLoaded();
+            const confirmTarget: Exclude<VoiceConfirmTarget, "none"> =
+              current.flowState === "confirm_end_session"
+                ? "end_session"
+                : "send_message";
+            const parsedConfirm =
+              await localModelsRef.current.llmEngine.inferConfirmation(
+                confirmTarget,
+                current.draft,
+                result.text,
+              );
+            if (!mountedRef.current) {
+              return;
+            }
+            if (!parsedConfirm.ok) {
+              reportClientLog(
+                "warn",
+                "llm",
+                `Confirmation parse failed: ${parsedConfirm.error}`,
+              );
+              setVoiceNotice(parsedConfirm.error);
+              return;
+            }
+            decision = parsedConfirm.decision;
+            reportClientLog(
+              "info",
+              "llm",
+              `Confirm decision (${Date.now() - startedAt}ms): ${decision}`,
+            );
+          }
+
           const transition = applyConfirmationDecision(
             current,
-            parsedConfirm.decision,
+            decision,
             sessionRef.current.activeTaskId !== null,
           );
           setVoiceFlow(transition.nextState);
@@ -347,38 +368,58 @@ export function useVoiceAssistant({
           return;
         }
 
-        const snapshot = buildVoiceLiveStateSnapshot({
+        const fastMatch = tryFastRouteVoiceActions({
+          transcript: result.text,
           mode: current.mode,
-          agentMode: agentModeRef.current,
           draft: current.draft,
           activeModal: activeModalRef.current,
-          speakerMuted: speakerMutedRef.current,
           taskRunning: sessionRef.current.activeTaskId !== null,
-          awaitingConfirm: "none",
-          contextFiles: sessionRef.current.contextFiles,
-          transcript: result.text,
         });
 
-        const parsed = await localModelsRef.current.llmEngine.inferActions(
-          snapshot,
-          result.text,
-        );
-        if (!mountedRef.current) {
-          return;
+        let actions: VoiceAgentAction[];
+        if (fastMatch !== null) {
+          actions = fastMatch.actions;
+          reportClientLog(
+            "info",
+            "llm",
+            `Fast-route [${fastMatch.reason}] (${Date.now() - startedAt}ms): ${formatActionLogSummary(actions)}`,
+          );
+        } else {
+          await localModelsRef.current.ensureRuntimeLoaded();
+          const snapshot = buildVoiceLiveStateSnapshot({
+            mode: current.mode,
+            agentMode: agentModeRef.current,
+            draft: current.draft,
+            activeModal: activeModalRef.current,
+            speakerMuted: speakerMutedRef.current,
+            taskRunning: sessionRef.current.activeTaskId !== null,
+            awaitingConfirm: "none",
+            contextFiles: sessionRef.current.contextFiles,
+            transcript: result.text,
+          });
+
+          const parsed = await localModelsRef.current.llmEngine.inferActions(
+            snapshot,
+            result.text,
+          );
+          if (!mountedRef.current) {
+            return;
+          }
+          if (!parsed.ok) {
+            reportClientLog("warn", "llm", `Action parse failed: ${parsed.error}`);
+            setVoiceNotice(parsed.error);
+            return;
+          }
+          actions = sanitizeLlmVoiceActions(parsed.actions, result.text);
+          reportClientLog(
+            "info",
+            "llm",
+            `LLM actions (${Date.now() - startedAt}ms): ${formatActionLogSummary(actions)}`,
+          );
         }
-        if (!parsed.ok) {
-          reportClientLog("warn", "llm", `Action parse failed: ${parsed.error}`);
-          setVoiceNotice(parsed.error);
-          return;
-        }
-        reportClientLog(
-          "info",
-          "llm",
-          `Actions (${Date.now() - startedAt}ms): ${parsed.actions.map((a) => a.type).join(", ")}`,
-        );
 
         const summary = executeVoiceActions(
-          parsed.actions,
+          actions,
           {
             mode: current.mode,
             agentMode: agentModeRef.current,

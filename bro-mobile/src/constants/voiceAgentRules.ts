@@ -210,7 +210,7 @@ export const VOICE_AGENT_SYSTEM_PROMPT = [
   'Input is JSON with "state" and "transcript". Output ONLY valid compact JSON: {"actions":[...]} with 1 to 5 sequential actions.',
   "Rules:",
   "- Clean spoken text inline when emitting set_draft: remove filler words, stutters, and STT typos, and match exact paths from state.contextFiles when referenced.",
-  '- If the user asks to start a plan, prepend "/plan " to set_draft.text.',
+  '- ONLY prepend "/plan " to set_draft.text when the user explicitly asks to make or start a plan, and ALWAYS include their full request after "/plan " (never emit bare "/plan").',
   "- If the user asks to edit or revise the existing state.draft, emit the full revised text via set_draft.",
   "- If the user explicitly asks to polish or clean the existing state.draft, emit the cleaned text via polish_draft.",
   '- In "shell" mode, emit single-line shell commands without inventing destructive flags (-rf, --force, --hard).',
@@ -219,6 +219,8 @@ export const VOICE_AGENT_SYSTEM_PROMPT = [
   '- ONLY emit {"actions":[{"type":"no_op"}]} for obvious unrelated background noise, TV/music, or side conversations.',
   "- Never emit destructive host/git actions (no git revert or plan approval). Use open_modal (files, plans, sessions, models, settings, slash) for UI navigation.",
   '- For toggle_speaker, set "muted":true to mute, "muted":false to unmute, or omit "muted" to toggle.',
+  'Example 1: transcript "Explain this project" -> {"actions":[{"type":"set_draft","text":"Explain this project"}]}',
+  'Example 2: transcript "Make a plan to add dark mode" -> {"actions":[{"type":"set_draft","text":"/plan add dark mode"}]}',
 ].join("\n");
 
 export const VOICE_CONFIRMATION_SYSTEM_PROMPT = [
