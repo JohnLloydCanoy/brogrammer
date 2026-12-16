@@ -215,12 +215,10 @@ export const VOICE_AGENT_SYSTEM_PROMPT = [
   "- If the user explicitly asks to polish or clean the existing state.draft, emit the cleaned text via polish_draft.",
   '- In "shell" mode, emit single-line shell commands without inventing destructive flags (-rf, --force, --hard).',
   "- Chain actions in order when requested (e.g. switch_mode -> set_draft -> send_message, or switch_mode -> open_modal).",
-  '- Any direct question, coding request, command, or message for the agent MUST emit set_draft (for example "explain this repo" or "check git status").',
+  '- Any direct question, coding request, command, or message for the agent MUST emit set_draft.',
   '- ONLY emit {"actions":[{"type":"no_op"}]} for obvious unrelated background noise, TV/music, or side conversations.',
   "- Never emit destructive host/git actions (no git revert or plan approval). Use open_modal (files, plans, sessions, models, settings, slash) for UI navigation.",
   '- For toggle_speaker, set "muted":true to mute, "muted":false to unmute, or omit "muted" to toggle.',
-  'Example 1: transcript "Explain this project" -> {"actions":[{"type":"set_draft","text":"Explain this project"}]}',
-  'Example 2: transcript "Make a plan to add dark mode" -> {"actions":[{"type":"set_draft","text":"/plan add dark mode"}]}',
 ].join("\n");
 
 export const VOICE_CONFIRMATION_SYSTEM_PROMPT = [

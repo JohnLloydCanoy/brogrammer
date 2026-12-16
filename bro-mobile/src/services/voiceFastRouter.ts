@@ -23,13 +23,50 @@ const CONTROL_CHAR_RE = /[\x00-\x08\x0b-\x1f\x7f]/;
 const NEGATION_RE = /\b(?:no|nope|nah|not|don'?t|do\s+not|never|cancel|abort|stop)\b/i;
 const EDIT_PREFIX_RE = /^(?:edit|change\s+it|wait\s+change|actually)\b/i;
 const COMPLEX_VOICE_CUE_RE =
-  /\b(?:switch\s+to\s+(?:shell|agent|safe|auto|full\s+auto)|open\s+(?:files|plans|sessions|models|settings|slash|skills|menu)|close\s+(?:modal|menu)|polish\s+(?:my\s+|the\s+)?draft|edit\s+(?:my\s+|the\s+)?draft|clear\s+(?:my\s+|the\s+)?draft|new\s+chat|end\s+(?:the\s+)?session|cancel\s+(?:the\s+)?task|stop\s+listening)\b/i;
+  /\b(?:switch\s+to\s+(?:shell|agent|safe|auto|full\s+auto)|open\s+(?:files|plans|sessions|models|settings|slash|skills|menu)|close\s+(?:modal|menu)|polish\s+(?:it|that|this|(?:my\s+|the\s+)?draft)|edit\s+(?:my\s+|the\s+)?draft|clear\s+(?:my\s+|the\s+)?draft|new\s+chat|end\s+(?:the\s+)?session|cancel\s+(?:the\s+)?task|stop\s+listening)\b/i;
 const TRAILING_SEND_RE =
   /^(.*?)(?:,?\s+(?:and|then)\s+(?:send(?:\s+(?:it|that|message))?|submit(?:\s+it)?))[.!?\s]*$/i;
+const APPEND_PREFIX_RE = /^(?:and\s+also|also|plus),?\s+(.+)$/i;
 const EXPLICIT_PLAN_RE =
   /^(?:please\s+|kindly\s+)?(?:start|make|create|draft|write)\s+(?:me\s+)?(?:a\s+)?plan\s+(?:to|for|about|on)\s+(.+)$/i;
 const PLAN_PREFIX_RE = /^\/plan(?:\s+|$)/i;
 const PLAN_WORD_RE = /\bplan\b/i;
+
+const SPOKEN_SLASH_RULES: ReadonlyArray<{ pattern: RegExp; command?: string }> = [
+  {
+    pattern: /^slash\s+gardener[\s-]+plan(?:\s+(.*)|[.!?,;:]*)$/i,
+    command: "/gardener-plan",
+  },
+  {
+    pattern: /^slash\s+grill[\s-]+me(?:\s+(.*)|[.!?,;:]*)$/i,
+    command: "/grill-me",
+  },
+  {
+    pattern: /^slash\s+antigravity[\s-]+guide(?:\s+(.*)|[.!?,;:]*)$/i,
+    command: "/antigravity-guide",
+  },
+  {
+    pattern:
+      /^slash\s+(plan|compact|goal|boost|learn|schedule|teamwork|browser)(?:\s+(.*)|[.!?,;:]*)$/i,
+  },
+  {
+    pattern: /^slash\s+([a-z][a-z0-9_-]{1,31})(?:\s+(.*)|[.!?,;:]*)$/i,
+  },
+];
+
+function parseSpokenSlashCommand(text: string): string | null {
+  const trimmed = text.trim();
+  for (const rule of SPOKEN_SLASH_RULES) {
+    const match = rule.pattern.exec(trimmed);
+    if (!match) {
+      continue;
+    }
+    const cmd = rule.command ?? `/${match[1].toLowerCase()}`;
+    const args = (rule.command ? match[1] : match[2])?.trim();
+    return args ? `${cmd} ${args}` : cmd;
+  }
+  return null;
+}
 
 const CANCEL_PHRASES = new Set([
   "no",
@@ -287,12 +324,12 @@ export function tryFastRouteVoiceActions(
     };
   }
 
-  // Only fast-path free-form prompts in Agent Mode when the draft is currently empty.
-  if (input.mode !== "agent" || input.draft.trim().length > 0) {
+  // Only fast-path free-form prompts in Agent Mode; Shell Mode & explicit polish fall back to llama.rn.
+  if (input.mode !== "agent") {
     return null;
   }
 
-  if (COMPLEX_VOICE_CUE_RE.test(rawTrimmed)) {
+  if (norm === "polish" || COMPLEX_VOICE_CUE_RE.test(rawTrimmed)) {
     return null;
   }
 
@@ -308,18 +345,29 @@ export function tryFastRouteVoiceActions(
     wantsSend = true;
   }
 
+  const spokenSlash = parseSpokenSlashCommand(promptBody);
   const wordCount = promptBody.split(/\s+/).filter(Boolean).length;
-  if (!promptBody.startsWith("/") && wordCount < 2) {
+  if (spokenSlash === null && !promptBody.startsWith("/") && wordCount < 2) {
     return null;
   }
 
   let finalText = promptBody;
   let reason = wantsSend ? "agent:prompt_and_send" : "agent:prompt";
-  if (!promptBody.startsWith("/")) {
-    const planMatch = EXPLICIT_PLAN_RE.exec(promptBody);
-    if (planMatch && planMatch[1].trim()) {
-      finalText = `/plan ${planMatch[1].trim()}`;
-      reason = wantsSend ? "agent:plan_and_send" : "agent:plan";
+  if (spokenSlash !== null) {
+    finalText = spokenSlash;
+    reason = wantsSend ? "agent:slash_and_send" : "agent:slash";
+  } else if (!promptBody.startsWith("/")) {
+    const appendMatch =
+      input.draft.trim().length > 0 ? APPEND_PREFIX_RE.exec(promptBody) : null;
+    if (appendMatch && appendMatch[1].trim()) {
+      finalText = `${input.draft.trim()} ${appendMatch[1].trim()}`;
+      reason = wantsSend ? "agent:append_and_send" : "agent:append";
+    } else {
+      const planMatch = EXPLICIT_PLAN_RE.exec(promptBody);
+      if (planMatch && planMatch[1].trim()) {
+        finalText = `/plan ${planMatch[1].trim()}`;
+        reason = wantsSend ? "agent:plan_and_send" : "agent:plan";
+      }
     }
   }
 

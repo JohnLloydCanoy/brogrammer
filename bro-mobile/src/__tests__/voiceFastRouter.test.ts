@@ -264,7 +264,100 @@ describe("voiceFastRouter", () => {
       });
     });
 
-    it("falls back to local LLM for Shell Mode, non-empty draft edits, chains, and 1-word noise", () => {
+    it("replaces or appends to an existing draft in Agent Mode and supports spoken slash commands", () => {
+      expect(
+        tryFastRouteVoiceActions({
+          transcript: "Kindly revise the plan to include the file tree structure.",
+          mode: "agent",
+          draft: "add dark mode",
+          activeModal: "none",
+          taskRunning: false,
+        }),
+      ).toEqual({
+        actions: [
+          {
+            type: "set_draft",
+            text: "Kindly revise the plan to include the file tree structure.",
+          },
+        ],
+        reason: "agent:prompt",
+      });
+
+      expect(
+        tryFastRouteVoiceActions({
+          transcript: "Also include unit tests",
+          mode: "agent",
+          draft: "Explain the auth module.",
+          activeModal: "none",
+          taskRunning: false,
+        }),
+      ).toEqual({
+        actions: [
+          {
+            type: "set_draft",
+            text: "Explain the auth module. include unit tests",
+          },
+        ],
+        reason: "agent:append",
+      });
+
+      expect(
+        tryFastRouteVoiceActions({
+          transcript: "slash gardener plan add auth",
+          mode: "agent",
+          draft: "",
+          activeModal: "none",
+          taskRunning: false,
+        }),
+      ).toEqual({
+        actions: [{ type: "set_draft", text: "/gardener-plan add auth" }],
+        reason: "agent:slash",
+      });
+
+      expect(
+        tryFastRouteVoiceActions({
+          transcript: "slash grill me about database schema and send",
+          mode: "agent",
+          draft: "",
+          activeModal: "none",
+          taskRunning: false,
+        }),
+      ).toEqual({
+        actions: [
+          { type: "set_draft", text: "/grill-me about database schema" },
+          { type: "send_message" },
+        ],
+        reason: "agent:slash_and_send",
+      });
+
+      expect(
+        tryFastRouteVoiceActions({
+          transcript: "Slash compact.",
+          mode: "agent",
+          draft: "",
+          activeModal: "none",
+          taskRunning: false,
+        }),
+      ).toEqual({
+        actions: [{ type: "set_draft", text: "/compact" }],
+        reason: "agent:slash",
+      });
+
+      expect(
+        tryFastRouteVoiceActions({
+          transcript: "slash plan fix login",
+          mode: "agent",
+          draft: "",
+          activeModal: "none",
+          taskRunning: false,
+        }),
+      ).toEqual({
+        actions: [{ type: "set_draft", text: "/plan fix login" }],
+        reason: "agent:slash",
+      });
+    });
+
+    it("falls back to local LLM for Shell Mode, explicit polish, chains, and 1-word noise", () => {
       expect(
         tryFastRouteVoiceActions({
           transcript: "check git status",
@@ -277,7 +370,17 @@ describe("voiceFastRouter", () => {
 
       expect(
         tryFastRouteVoiceActions({
-          transcript: "make it shorter",
+          transcript: "polish my draft",
+          mode: "agent",
+          draft: "Explain the architecture in detail.",
+          activeModal: "none",
+          taskRunning: false,
+        }),
+      ).toBeNull();
+
+      expect(
+        tryFastRouteVoiceActions({
+          transcript: "polish",
           mode: "agent",
           draft: "Explain the architecture in detail.",
           activeModal: "none",
