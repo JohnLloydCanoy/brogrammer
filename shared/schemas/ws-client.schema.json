@@ -8,7 +8,8 @@
     { "$ref": "#/$defs/RevertChangesMessage" },
     { "$ref": "#/$defs/CancelMessage" },
     { "$ref": "#/$defs/EndSessionMessage" },
-    { "$ref": "#/$defs/ResumeStreamMessage" }
+    { "$ref": "#/$defs/ResumeStreamMessage" },
+    { "$ref": "#/$defs/ClientLogMessage" }
   ],
   "$defs": {
     "CommandMessage": {
@@ -82,6 +83,21 @@
       "properties": {
         "type": { "const": "resume_stream" },
         "last_seq": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ClientLogMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "level", "source", "message"],
+      "properties": {
+        "type": { "const": "client_log" },
+        "level": { "type": "string", "enum": ["info", "warn", "error"] },
+        "source": {
+          "type": "string",
+          "enum": ["stt", "llm", "voice", "model", "ui", "network", "storage"]
+        },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "timestamp": { "type": "string", "minLength": 1, "maxLength": 64 }
       }
     }
   }

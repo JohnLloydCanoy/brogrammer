@@ -220,6 +220,19 @@
       {
         "type": "resume_stream",
         "last_seq": 12
+      },
+      {
+        "type": "client_log",
+        "level": "error",
+        "source": "llm",
+        "message": "ensureRuntimeLoaded: Error: Failed to load GGUF",
+        "timestamp": "2026-12-16T10:45:22.418Z"
+      },
+      {
+        "type": "client_log",
+        "level": "warn",
+        "source": "stt",
+        "message": "Offline English speech pack unavailable — using standard Android speech recognition."
       }
     ],
     "invalid": [
@@ -268,6 +281,19 @@
         "agent_mode": "safe",
         "text": "check quota",
         "model": ""
+      },
+      {
+        "type": "client_log",
+        "level": "error",
+        "source": "llm",
+        "message": ""
+      },
+      {
+        "type": "client_log",
+        "level": "fatal",
+        "source": "ui",
+        "message": "Unhandled error",
+        "extra": true
       }
     ]
   },

@@ -85,7 +85,7 @@ brogrammer start            # Foreground with Live Activity Log (Ctrl+C to stop)
 brogrammer start --verbose  # Show raw Uvicorn access logs and debug output
 brogrammer start -b         # Background (detached; use `brogrammer stop`)
 ```
-- **Live Activity Log:** In the foreground, `brogrammer start` prints a clean, color-coded, timestamped event stream (`[HH:MM:SS] [TAG] message` for `HOST`, `PAIR`, `WS`, `SESS`, `IN`, `RUN`, `GUARD`, `OUT`, `QUOTA`, `ERR`) with noisy default Uvicorn access logs hidden unless `--verbose` (`-v`) is passed. Agent turns show active `model/effort`, duration, files changed, and post-turn `[QUOTA]` snapshots, while pairing keys, auth headers, and API keys are automatically `[REDACTED]` across logs and `~/.brogrammer/usage-log.jsonl`.
+- **Live Activity Log:** In the foreground, `brogrammer start` prints a clean, color-coded, timestamped event stream (`[HH:MM:SS] [TAG] message` for `HOST`, `PAIR`, `WS`, `SESS`, `IN`, `RUN`, `GUARD`, `OUT`, `QUOTA`, `MOBILE`, `ERR`) with noisy default Uvicorn access logs hidden unless `--verbose` (`-v`) is passed. Phone `warn`/`error` diagnostics stream live under `[MOBILE]` (`--verbose` also prints mobile `info` logs), Agent turns show active `model/effort`, duration, files changed, and post-turn `[QUOTA]` snapshots, and pairing keys, auth headers, and API keys are automatically `[REDACTED]` across logs, `~/.brogrammer/usage-log.jsonl`, and `<project>/.brogrammer/mobile-logs.jsonl`.
 - **Windows Firewall:** On first launch, allow `brogrammer` / Python on **Private** networks for TCP port `8765`.
 - **Wrong IP detected (VPN / Docker / WSL):** Pass your laptop's Wi-Fi IP explicitly with `brogrammer start --host <WIFI-IP>`.
 
@@ -121,6 +121,19 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 - **Natural Phrasing & Sequential Action Chaining:** Speak naturally—no rigid keywords required. The local model cleans filler words/stutters inline, matches `contextFiles` paths, prepends `/plan ` when you ask to start a plan, applies spoken revisions directly onto your current `draft`, filters room chatter silently (`"no_op"`), and chains sequential actions (e.g., *"switch to shell, run git status, and send"*):
   - **Immediate Actions (No Confirmation):** `set_draft`, `polish_draft`, `clear_draft`, `switch_mode` (`shell`/`agent`), `switch_agent_mode` (`safe`/`auto`), `open_modal` (`files`, `plans`, `sessions`, `models`, `settings`, `slash`), `close_modal`, `new_chat`, `cancel_task`, `stop_listening`, `toggle_speaker`, `stop_speaking`. *(Destructive host/git actions such as `git_revert` and plan approval remain tap-only.)*
   - **Tiered Confirmation (`send_message` & `end_session`, `12s` TTL):** `send_message` (also guarded against empty drafts, running tasks, and low STT confidence `< 0.70`) and `end_session` pause for explicit approval. Say natural confirmations (*"okay send"*, *"approved"*, *"go ahead"*, *"implement"*), say *"edit"* / *"wait change it"* to drop back to normal listening with your draft intact, say *"cancel"* / *"never mind"* to abort, or wait `12s` for automatic cancellation.
+
+#### Voice Commands Quick Reference
+
+| Category | Example Natural Phrases | Action(s) Triggered | Confirmation |
+|---|---|---|---|
+| **Draft & Plan** | *"Explain what this repo does"*, *"Make a plan to add dark mode"* | `set_draft` (prepends `/plan ` automatically when planning) | Immediate |
+| **Edit / Clean Draft** | *"Polish my draft"*, *"Change that to check tests"*, *"Clear the draft"* | `polish_draft`, `set_draft`, `clear_draft` | Immediate |
+| **Send** | *"Send it"*, *"Run that"* → *"Okay send"* / *"Edit"* / *"Cancel"* | `send_message` (`approve` / `edit` / `cancel`) | **12s confirm** |
+| **Multi-Action Chain** | *"Switch to shell mode, run git status, and send"* | `switch_mode` → `set_draft` → `send_message` | **12s confirm** on send |
+| **Modes** | *"Switch to shell mode"*, *"Switch to agent mode"*, *"Safe mode"*, *"Full auto"* | `switch_mode`, `switch_agent_mode` | Immediate |
+| **Modals & Chat** | *"Open files / plans / models / settings / sessions / slash commands"*, *"Close"*, *"New chat"* | `open_modal`, `close_modal`, `new_chat` | Immediate |
+| **Tasks & Audio** | *"Cancel the task"*, *"Mute speaker"*, *"Stop talking"*, *"Stop listening"* | `cancel_task`, `toggle_speaker`, `stop_speaking`, `stop_listening` | Immediate |
+| **Session** | *"End session"* → *"Yes, end it"* / *"Cancel"* | `end_session` | **12s confirm** |
 - **Instant Physical Tap Controls (`0 ms`):** Tapping **Mic**, **Stop**, **Confirm Send**, **Confirm End**, or **Cancel** bypasses the LLM completely.
 - **Typing-First Degradation:** Pairing, manual typing, and modals work before any model is downloaded (and in Expo Go). Tapping **Mic** with no model downloaded opens **Settings → Resources Download**; when **Require Offline Speech** is enabled and the Android offline English speech pack is missing, an actionable banner guides you to install it or adjust Settings; Expo Go surfaces an explicit Development Build notice.
 
@@ -170,10 +183,11 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 
 | Command | Flags / Defaults | Purpose |
 |---|---|---|
-| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`) | Start the host daemon, display the scrolling Live Activity Log (`--verbose` reveals Uvicorn/debug output), and print the pairing QR code. |
+| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`) | Start the host daemon, display the scrolling Live Activity Log (including `[MOBILE]` phone errors/warnings; `--verbose` also shows mobile `info` logs and Uvicorn debug output), and print the pairing QR code. |
 | `brogrammer stop` | *(none)* | Stop the running daemon for the current directory and clean up runtime files. |
 | `brogrammer context-map` | *(none)* | Regenerate `<project>/.brogrammer/context-map.json`. |
 | `brogrammer stats` | `-d` / `--days` (`7`)<br>`-n` / `--recent` (`10`) | Show today & multi-day prompt rollups, success rate, average duration, top models/projects, and recent turns with redacted previews. |
+| `brogrammer mobile-logs` | `-n` / `--tail` (`50`)<br>`-l` / `--level` (`all` \| `info` \| `warn` \| `error`) | Inspect recent redacted mobile app errors and diagnostics saved in `<project>/.brogrammer/mobile-logs.jsonl`. |
 
 ### Local Files Created
 
@@ -185,6 +199,7 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 | `<project>/.brogrammer/` | `daemon.pid`, `runtime.json` | Active daemon PID and host/port metadata (removed on clean stop). |
 | | `daemon.log` | Combined log file when started with `--background`. |
 | | `context-map.json` | Project file index for mobile autocomplete and Agent context. |
+| | `mobile-logs.jsonl` | Bounded (`500` entries) redacted mobile error/diagnostic log read by `brogrammer mobile-logs`. |
 | `<project>/.git/hooks/` | `pre-commit` | Appends a `brogrammer context-map` hook block to refresh the index on commit. |
 
 ---

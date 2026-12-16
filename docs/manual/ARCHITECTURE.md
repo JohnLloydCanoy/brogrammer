@@ -63,8 +63,9 @@ flowchart LR
 
 | Area | Path | Responsibility |
 |---|---|---|
-| **Host (`bro-cli`)** | [`bro-cli/src/bro_cli/cli.py`](../../bro-cli/src/bro_cli/cli.py) | Typer CLI (`start`, `stop`, `context-map`, `stats`), `--verbose` flag, foreground/background launch |
-| | [`bro-cli/src/bro_cli/activity_log.py`](../../bro-cli/src/bro_cli/activity_log.py) | Timestamped color-coded scrolling stream (`HOST`..`QUOTA`..`ERR`), token/secret redaction |
+| **Host (`bro-cli`)** | [`bro-cli/src/bro_cli/cli.py`](../../bro-cli/src/bro_cli/cli.py) | Typer CLI (`start`, `stop`, `context-map`, `stats`, `mobile-logs`), `--verbose` flag, foreground/background launch |
+| | [`bro-cli/src/bro_cli/monitor/mobile_logs.py`](../../bro-cli/src/bro_cli/monitor/mobile_logs.py) | `MobileLogMonitor` (`[MOBILE]` stream, secret redaction, bounded `500`-entry `.brogrammer/mobile-logs.jsonl`) & `read_mobile_logs()` |
+| | [`bro-cli/src/bro_cli/services/activity_log.py`](../../bro-cli/src/bro_cli/services/activity_log.py) | Timestamped color-coded scrolling stream (`HOST`..`QUOTA`..`MOBILE`..`ERR`), token/secret redaction |
 | | [`bro-cli/src/bro_cli/agy_info.py`](../../bro-cli/src/bro_cli/agy_info.py) | Async `agy models` (`300s` TTL cache + `refresh`) and `agy usage` parsers, `[QUOTA]` formatter |
 | | [`bro-cli/src/bro_cli/daemon.py`](../../bro-cli/src/bro_cli/daemon.py) | PID helpers, detached child spawn, `psutil` process-tree termination |
 | | [`bro-cli/src/bro_cli/checks.py`](../../bro-cli/src/bro_cli/checks.py) | Startup prerequisite checks (`git` fatal; `agy` + profile warning) |
@@ -92,9 +93,9 @@ flowchart LR
 | | [`bro-mobile/src/services/pairingFlow.ts`](../../bro-mobile/src/services/pairingFlow.ts), [`qrScanner.ts`](../../bro-mobile/src/services/qrScanner.ts), [`planMarkdown.ts`](../../bro-mobile/src/services/planMarkdown.ts), [`planDrawerHelpers.ts`](../../bro-mobile/src/services/planDrawerHelpers.ts), [`fileTree.ts`](../../bro-mobile/src/services/fileTree.ts), [`slashCommands.ts`](../../bro-mobile/src/services/slashCommands.ts) | QR pairing confirm, square viewfinder alignment & Scan gating, Markdown/table/`[tool]` parser, Plans drawer status/mode helpers, searchable file tree & `@path` mentions, slash-command filtering & skill creation validation |
 | | [`bro-mobile/src/services/feedHelpers.ts`](../../bro-mobile/src/services/feedHelpers.ts), [`composerHelpers.ts`](../../bro-mobile/src/services/composerHelpers.ts), [`reviewHelpers.ts`](../../bro-mobile/src/services/reviewHelpers.ts), [`layout.ts`](../../bro-mobile/src/services/layout.ts) | Feed tool-pill/scroll/`Thinking... Ns`/read-aloud helpers, unified mic & safe send helpers, edit-summary suppression, keyboard-safe layout |
 | | [`bro-mobile/src/hooks/useKeyboardVisible.ts`](../../bro-mobile/src/hooks/useKeyboardVisible.ts) & [`validation.ts`](../../bro-mobile/src/services/validation.ts) | Android soft-keyboard listener & mode-aware limits (`500` Shell / `4,000` Agent) |
-| | [`bro-mobile/src/services/api.ts`](../../bro-mobile/src/services/api.ts) & [`wsClient.ts`](../../bro-mobile/src/services/wsClient.ts) | QR validation, host probing, REST client (`/pair/verify`, `/sessions`, `/models`, `/usage`), WS client with reconnect & `resume_stream` |
+| | [`bro-mobile/src/services/api.ts`](../../bro-mobile/src/services/api.ts), [`wsClient.ts`](../../bro-mobile/src/services/wsClient.ts), & [`clientLogger.ts`](../../bro-mobile/src/services/clientLogger.ts) | QR validation, host probing, REST client, WS client with reconnect/`resume_stream`, and 20-entry buffered `ClientLogReporter` + global JS error/rejection hook |
 | | [`bro-mobile/src/services/storage.ts`](../../bro-mobile/src/services/storage.ts) | Android Keystore-backed pairing persistence (`expo-secure-store`) |
-| | [`bro-mobile/src/components/ui/`](../../bro-mobile/src/components/ui/) | Official `#0B132B` / `#1C2541` / `#3A506B` / `#5BC0BE` palette `tokens.ts`, `ActionMenu`, `Button`, `FailureModal`, `ModalSheet`, `SearchInput` |
+| | [`bro-mobile/src/components/ui/`](../../bro-mobile/src/components/ui/) | Official `#0B132B` / `#1C2541` / `#3A506B` / `#5BC0BE` palette `tokens.ts`, `ActionMenu`, `AppErrorBoundary`, `Button`, `FailureModal`, `ModalSheet`, `SearchInput` |
 | | [`bro-mobile/src/components/`](../../bro-mobile/src/components/) | `chat/` (`CommandComposer`, `OutputStreamView`, `SessionHeader`, `ModeToolbar`, `MarkdownBlocks`, `PlanCard`, `EditSummaryCard`) & `modals/` (`PairConfirmModal`, `ModelPickerModal`, `PlanDrawerModal`, `FileTreeModal`, `SessionPickerModal`, `SlashCommandsModal`, `ConfirmActionModal`, `EndSessionModal`) |
 | **Shared & Ops** | [`shared/schemas/`](../../shared/schemas/) | JSON Schema Draft `2020-12` (`rest`, `ws-client`, `ws-server`) & fixtures |
 | | [`shared/documentation/agy-stream-json-spec.md`](../../shared/documentation/agy-stream-json-spec.md) | Headless `agy` NDJSON wire contract |
@@ -134,7 +135,7 @@ All HTTP routes and `/ws` require `Authorization: Bearer <64-hex-key>` verified 
 
 ### 3.4 On-Disk State Schemas
 - **Global (`$BROGRAMMER_HOME` or `~/.brogrammer/`):** `config.json` (`{ version: 1, default_port: 8765 }`, currently unread), `sessions.json` (`{ projects: { "<root>": [{ conversation_id, created_at, updated_at, last_prompt? }] } }`), and `usage-log.jsonl` (append-only per-turn JSONL records with `timestamp`, `project`, `project_root`, `mode`, `agent_mode`, `model`, `effort`, `orchestrator`, `conversation_id`, `duration_ms`, `status`, `exit_code`, `files_changed`, and `<= 100`-char `redact_secrets()`-scrubbed `prompt_preview`).
-- **Per-Project (`<project>/.brogrammer/`):** `daemon.pid` (int), `runtime.json` (`{ host, port, pid, started_at }`), `daemon.log` (append-only `-b` log), `context-map.json` (`{ project_root, generated_at, files[] }`).
+- **Per-Project (`<project>/.brogrammer/`):** `daemon.pid` (int), `runtime.json` (`{ host, port, pid, started_at }`), `daemon.log` (append-only `-b` log), `context-map.json` (`{ project_root, generated_at, files[] }`), `mobile-logs.jsonl` (bounded `500`-entry redacted mobile diagnostics).
 
 ---
 
@@ -217,7 +218,7 @@ sequenceDiagram
     end
 ```
 
-- **WS Client → Server (6):** `command`, `confirm_response`, `revert_changes`, `cancel`, `end_session`, `resume_stream`.
+- **WS Client → Server (7):** `command`, `confirm_response`, `revert_changes`, `cancel`, `end_session`, `resume_stream`, `client_log`.
 - **WS Server → Client (8, all carry monotonic `seq >= 1`):** `ack` (only frame carrying `session_boot_id`), `output_chunk` (`stdout`|`stderr`|`agent`), `confirm_request`, `edit_summary`, `revert_result`, `done` (optional `plan_document` string for `/plan` turns), `error` (free-text, no error code), `session_ended`.
 
 ### Authoritative Limits & Defaults (`v0.4.0a`)
