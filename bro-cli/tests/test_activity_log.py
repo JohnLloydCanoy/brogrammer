@@ -105,6 +105,59 @@ def test_redact_secrets_and_logging_filter() -> None:
         bro_logger.setLevel(prev_level)
 
 
+def test_secret_redacting_filter_preserves_uvicorn_access_and_color_message() -> None:
+    from uvicorn.logging import AccessFormatter, DefaultFormatter
+
+    runtime_key = generate_api_key()
+    redacting_filter = SecretRedactingFilter(secrets=(runtime_key,))
+
+    access_record = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg='%s - "%s %s HTTP/%s" %d',
+        args=("192.168.1.5:43640", "GET", f"/ws?token=tok999&key={runtime_key}", "1.1", 200),
+        exc_info=None,
+    )
+    assert redacting_filter.filter(access_record) is True
+    assert isinstance(access_record.args, tuple)
+    assert len(access_record.args) == 5
+    assert access_record.args[4] == 200
+
+    formatted = AccessFormatter(
+        '%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s',
+        use_colors=False,
+    ).format(access_record)
+    assert runtime_key not in formatted
+    assert "tok999" not in formatted
+    assert (
+        f'192.168.1.5:43640 - "GET /ws?token={REDACTED} HTTP/1.1" 200 OK'
+        in formatted
+    )
+
+    color_record = logging.LogRecord(
+        name="uvicorn.error",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="Running %s on %s",
+        args=(runtime_key, "http://127.0.0.1:8420"),
+        exc_info=None,
+    )
+    color_record.__dict__["color_message"] = "Running \x1b[1m%s\x1b[0m on %s"
+    assert redacting_filter.filter(color_record) is True
+
+    colored_formatted = DefaultFormatter(
+        "%(levelprefix)s %(message)s",
+        use_colors=True,
+    ).format(color_record)
+    assert runtime_key not in colored_formatted
+    assert REDACTED in colored_formatted
+    assert "http://127.0.0.1:8420" in colored_formatted
+    assert "%s" not in colored_formatted
+
+
 def test_live_activity_log_end_to_end_events_and_redaction(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
     key = generate_api_key()
