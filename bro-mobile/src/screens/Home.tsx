@@ -34,7 +34,8 @@ export function Home({
 
   const isBusy =
     localModels.downloadState === "downloading" ||
-    localModels.downloadState === "verifying";
+    localModels.downloadState === "verifying" ||
+    localModels.downloadState === "preparing_speech";
 
   function handleOpenModelMenu() {
     if (downloadBtnRef.current) {
@@ -76,7 +77,7 @@ export function Home({
           ref={downloadBtnRef}
           onPress={handleOpenModelMenu}
           accessibilityRole="button"
-          accessibilityLabel="Download local AI model"
+          accessibilityLabel="Resources Download"
           hitSlop={8}
           style={({ pressed }) => [
             styles.settingsButton,
@@ -113,7 +114,7 @@ export function Home({
       {localModels.downloadState === "confirming_cellular" ? (
         <View style={styles.statusCard}>
           <Text style={COMMON_UI.helperText}>
-            You are on cellular data. Download local AI model anyway?
+            You are on cellular data. Download resources anyway?
           </Text>
           <View style={styles.statusActions}>
             <Button
@@ -139,11 +140,17 @@ export function Home({
           <View style={styles.progressHeader}>
             <Text style={COMMON_UI.helperText}>
               {localModels.downloadState === "verifying"
-                ? "Verifying model..."
-                : "Downloading local AI model..."}
+                ? "Verifying resources..."
+                : localModels.downloadState === "preparing_speech"
+                  ? "Preparing English speech pack..."
+                  : "Downloading resources..."}
             </Text>
             <Text style={styles.progressPct}>
-              {localModels.progress ? `${localModels.progress.percent}%` : "..."}
+              {localModels.downloadState === "preparing_speech"
+                ? "..."
+                : localModels.progress
+                  ? `${localModels.progress.percent}%`
+                  : "..."}
             </Text>
           </View>
           {localModels.downloadState === "downloading" ? (
@@ -154,6 +161,12 @@ export function Home({
               onPress={localModels.cancelDownload}
             />
           ) : null}
+        </View>
+      ) : null}
+
+      {!isBusy && localModels.speechPackStatus ? (
+        <View style={styles.statusCard}>
+          <Text style={COMMON_UI.helperText}>{localModels.speechPackStatus}</Text>
         </View>
       ) : null}
 

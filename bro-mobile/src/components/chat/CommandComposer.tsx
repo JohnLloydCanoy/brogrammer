@@ -54,6 +54,8 @@ interface CommandComposerProps {
   voiceNotice?: string | null;
   modelLoadError?: string | null;
   offlinePackMissing?: boolean;
+  offlinePackReason?: "unsupported" | "pack_missing" | null;
+  offlinePackStatus?: string | null;
   planCount?: number;
   onOpenPlans?: () => void;
   onOpenSlashCommands?: (initialTab?: "browse" | "create") => void;
@@ -85,6 +87,8 @@ export function CommandComposer({
   voiceNotice = null,
   modelLoadError = null,
   offlinePackMissing = false,
+  offlinePackReason = null,
+  offlinePackStatus = null,
   planCount = 0,
   onOpenPlans,
   onOpenSlashCommands,
@@ -184,6 +188,8 @@ export function CommandComposer({
     voiceError,
     modelLoadError,
     offlinePackMissing,
+    offlinePackReason,
+    offlinePackStatus,
     voiceNotice,
     flowState: voiceFlowState,
   });

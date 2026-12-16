@@ -5,6 +5,8 @@ export const MAX_SNAPSHOT_CONTEXT_FILES = 12;
 export const MAX_SNAPSHOT_DRAFT_CHARS = 800;
 export const MIN_STT_CONFIDENCE = 0.5;
 export const MIN_SEND_CONFIDENCE = 0.7;
+export const OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE =
+  "On-device offline speech recognition is not supported on this phone. Turn off 'Require Offline Speech' in Settings to use standard Android speech recognition, or keep typing below.";
 
 /**
  * Return true when confidence meets `minConfidence`, or when the OS omits

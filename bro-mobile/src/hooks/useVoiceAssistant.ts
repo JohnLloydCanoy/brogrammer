@@ -71,6 +71,8 @@ export interface UseVoiceAssistantResult {
   recorderStatus: RecorderStatus;
   recorderError: string | null;
   offlinePackMissing: boolean;
+  offlinePackReason: "unsupported" | "pack_missing" | null;
+  offlinePackStatus: string | null;
   micPill: ReturnType<typeof getMicStatusPill>;
   handleManualDraftChange: (nextDraft: string) => void;
   handleModeChange: (nextMode: CommandMode) => void;
@@ -401,7 +403,15 @@ export function useVoiceAssistant({
     (result) => {
       void handleVoiceUtterance(result);
     },
-    { continuous: true },
+    {
+      continuous: true,
+      requireOfflineSpeech: settings.requireOfflineSpeech,
+      onSttFallback: (message) => {
+        if (mountedRef.current) {
+          setVoiceNotice(message);
+        }
+      },
+    },
   );
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
@@ -539,7 +549,9 @@ export function useVoiceAssistant({
       offlinePackMissing: recorder.offlinePackMissing,
       activeModelId: lm.activeModelId,
       downloadInProgress:
-        lm.downloadState === "downloading" || lm.downloadState === "verifying",
+        lm.downloadState === "downloading" ||
+        lm.downloadState === "verifying" ||
+        lm.downloadState === "preparing_speech",
     });
 
     switch (decision.action) {
@@ -576,6 +588,28 @@ export function useVoiceAssistant({
         onOpenModal("settings");
         return;
       case "prompt_offline_pack":
+        setModelLoadError(null);
+        void (async () => {
+          try {
+            const ok = await recorder.recheckOfflinePack();
+            if (!mountedRef.current) {
+              return;
+            }
+            if (ok) {
+              await lm.ensureRuntimeLoaded();
+              await recorder.start();
+            } else {
+              setVoiceNotice(decision.message);
+            }
+          } catch (err) {
+            if (mountedRef.current) {
+              setModelLoadError(
+                err instanceof Error ? err.message : "Could not load local AI model.",
+              );
+            }
+          }
+        })();
+        return;
       case "notice":
         setVoiceNotice(decision.message);
         return;
@@ -715,6 +749,8 @@ export function useVoiceAssistant({
     recorderStatus: recorder.status,
     recorderError: recorder.error,
     offlinePackMissing: recorder.offlinePackMissing,
+    offlinePackReason: recorder.offlinePackReason,
+    offlinePackStatus: recorder.offlinePackStatus,
     micPill,
     handleManualDraftChange,
     handleModeChange,

@@ -10,6 +10,7 @@ export interface AppSettings {
   displayName: string;
   autoListen: boolean;
   spokenReadback: boolean;
+  requireOfflineSpeech: boolean;
   conversationRetentionHours: number;
 }
 
@@ -17,6 +18,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   displayName: "",
   autoListen: false,
   spokenReadback: true,
+  requireOfflineSpeech: false,
   conversationRetentionHours: DEFAULT_CONVERSATION_RETENTION_HOURS,
 };
 
@@ -69,6 +71,10 @@ export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
       typeof input.spokenReadback === "boolean"
         ? input.spokenReadback
         : DEFAULT_APP_SETTINGS.spokenReadback,
+    requireOfflineSpeech:
+      typeof input.requireOfflineSpeech === "boolean"
+        ? input.requireOfflineSpeech
+        : DEFAULT_APP_SETTINGS.requireOfflineSpeech,
     conversationRetentionHours: normalizeRetentionHours(input.conversationRetentionHours),
   };
 }
@@ -83,6 +89,8 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
     displayName: typeof obj.displayName === "string" ? obj.displayName : undefined,
     autoListen: typeof obj.autoListen === "boolean" ? obj.autoListen : undefined,
     spokenReadback: typeof obj.spokenReadback === "boolean" ? obj.spokenReadback : undefined,
+    requireOfflineSpeech:
+      typeof obj.requireOfflineSpeech === "boolean" ? obj.requireOfflineSpeech : undefined,
     conversationRetentionHours:
       typeof obj.conversationRetentionHours === "number"
         ? obj.conversationRetentionHours
@@ -107,6 +115,7 @@ export async function saveSettings(
     displayName: normalized.displayName,
     autoListen: normalized.autoListen,
     spokenReadback: normalized.spokenReadback,
+    requireOfflineSpeech: normalized.requireOfflineSpeech,
     conversationRetentionHours: normalized.conversationRetentionHours,
   });
   await adapter.setItemAsync(SETTINGS_PROFILE_STORAGE_KEY, serializedProfile);

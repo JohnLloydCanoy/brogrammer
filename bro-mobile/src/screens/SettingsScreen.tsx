@@ -225,14 +225,16 @@ function LocalAiModelSection({
 }) {
   const isBusy =
     localModels.downloadState === "downloading" ||
-    localModels.downloadState === "verifying";
+    localModels.downloadState === "verifying" ||
+    localModels.downloadState === "preparing_speech";
   const hasActiveModel = localModels.activeModelId !== null;
 
   return (
     <View style={styles.fieldGroup}>
-      <Text style={COMMON_UI.sectionTitle}>Local AI Model</Text>
+      <Text style={COMMON_UI.sectionTitle}>Resources Download</Text>
       <Text style={COMMON_UI.helperText}>
-        Runs 100% offline on-device. Only one model is stored at a time.
+        Downloads the on-device AI model and prepares English speech recognition. Only
+        one AI model is stored at a time.
       </Text>
 
       {!localModels.nativeAvailable ? (
@@ -244,7 +246,7 @@ function LocalAiModelSection({
       {localModels.downloadState === "confirming_cellular" ? (
         <View style={styles.cellularBanner}>
           <Text style={COMMON_UI.helperText}>
-            You are on cellular data. Download this model anyway?
+            You are on cellular data. Download these resources anyway?
           </Text>
           <View style={styles.keyActions}>
             <Button
@@ -270,13 +272,17 @@ function LocalAiModelSection({
           <View style={styles.quotaWindowHeader}>
             <Text style={styles.quotaWindowLabel}>
               {localModels.downloadState === "verifying"
-                ? "Verifying GGUF integrity..."
-                : "Downloading model..."}
+                ? "Verifying resources..."
+                : localModels.downloadState === "preparing_speech"
+                  ? "Preparing English speech pack..."
+                  : "Downloading resources..."}
             </Text>
             <Text style={styles.quotaWindowPct}>
-              {localModels.progress
-                ? `${localModels.progress.percent}% (${formatMb(localModels.progress.bytesWritten)} / ${formatMb(localModels.progress.totalBytes)})`
-                : "..."}
+              {localModels.downloadState === "preparing_speech"
+                ? "..."
+                : localModels.progress
+                  ? `${localModels.progress.percent}% (${formatMb(localModels.progress.bytesWritten)} / ${formatMb(localModels.progress.totalBytes)})`
+                  : "..."}
             </Text>
           </View>
           <View style={styles.quotaTrack}>
@@ -284,7 +290,11 @@ function LocalAiModelSection({
               style={[
                 styles.quotaFill,
                 {
-                  width: `${localModels.progress?.percent ?? 0}%`,
+                  width: `${
+                    localModels.downloadState === "preparing_speech"
+                      ? 100
+                      : localModels.progress?.percent ?? 0
+                  }%`,
                   backgroundColor: COLORS.accent,
                 },
               ]}
@@ -298,6 +308,12 @@ function LocalAiModelSection({
               onPress={localModels.cancelDownload}
             />
           ) : null}
+        </View>
+      ) : null}
+
+      {!isBusy && localModels.speechPackStatus ? (
+        <View style={styles.statusBanner}>
+          <Text style={COMMON_UI.helperText}>{localModels.speechPackStatus}</Text>
         </View>
       ) : null}
 
@@ -484,6 +500,15 @@ export function SettingsScreen({
           helper="Summarize CLI replies on-device and read them aloud."
           value={draft.spokenReadback}
           onValueChange={(spokenReadback) => patchDraft({ spokenReadback })}
+        />
+
+        <ToggleRow
+          label="Require Offline Speech"
+          helper="Block voice if an Android offline English speech pack is unavailable. Turn off to allow standard Android speech recognition."
+          value={draft.requireOfflineSpeech}
+          onValueChange={(requireOfflineSpeech) =>
+            patchDraft({ requireOfflineSpeech })
+          }
         />
       </ScrollView>
 

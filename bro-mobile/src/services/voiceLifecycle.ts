@@ -26,7 +26,11 @@ export interface VoiceControllerCallbacks {
   onTranscribed: (result: SttTranscriptionResult) => void;
   onError: (message: string | null) => void;
   onSpeechStateChange?: (speaking: boolean) => void;
-  onOfflinePackMissing?: (message: string) => void;
+  onOfflinePackMissing?: (
+    message: string,
+    reason?: "unsupported" | "pack_missing",
+  ) => void;
+  onSttFallback?: (reason: "unsupported" | "pack_missing", message: string) => void;
 }
 
 export class VoiceSessionController {
@@ -43,11 +47,20 @@ export class VoiceSessionController {
     deps: {
       engine?: OfflineSttEngine;
       keepAwake?: KeepAwakeAdapter;
+      requireOfflineSpeech?: boolean;
     } = {},
   ) {
     this.callbacks = callbacks;
-    this.engine = deps.engine ?? new OfflineSttEngine();
+    this.engine =
+      deps.engine ??
+      new OfflineSttEngine({
+        requireOfflineSpeech: deps.requireOfflineSpeech,
+      });
     this.keepAwake = deps.keepAwake ?? defaultKeepAwake;
+  }
+
+  setRequireOfflineSpeech(required: boolean): void {
+    this.engine.setRequireOfflineSpeech(required);
   }
 
   get currentStatus(): RecorderStatus {
@@ -182,8 +195,11 @@ export class VoiceSessionController {
       onSpeechStateChange: (speaking) => {
         this.callbacks.onSpeechStateChange?.(speaking);
       },
-      onOfflinePackMissing: (message) => {
-        this.callbacks.onOfflinePackMissing?.(message);
+      onOfflinePackMissing: (message, reason) => {
+        this.callbacks.onOfflinePackMissing?.(message, reason);
+      },
+      onSttFallback: (reason, message) => {
+        this.callbacks.onSttFallback?.(reason, message);
       },
       onError: (err) => {
         void this.releaseWakeLock();

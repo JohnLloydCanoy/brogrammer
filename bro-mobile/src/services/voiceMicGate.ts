@@ -1,5 +1,6 @@
 import type { RecorderStatus } from "./voiceLifecycle";
 import type { VoiceFlowState } from "./voiceSignals";
+import { OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE } from "../constants/voiceAgentRules";
 
 export const ACTION_BANNER_AUTO_CLEAR_MS = 4_000;
 
@@ -10,9 +11,9 @@ export const EXPO_GO_LLM_NOTICE =
 export const OFFLINE_PACK_MISSING_NOTICE =
   "Offline English speech pack is missing on this device. Install it in Android Speech settings to use hands-free voice, or keep typing below.";
 export const NO_MODEL_DOWNLOADED_NOTICE =
-  "Pick and download a Local AI Model in Settings to enable hands-free voice.";
+  "Pick and download resources in Settings → Resources Download to enable hands-free voice.";
 export const MODEL_DOWNLOADING_NOTICE =
-  "Local AI model is still downloading. You can keep typing while it finishes.";
+  "Resources are still downloading. You can keep typing while they finish.";
 
 export type BannerTone = "info" | "warning" | "error";
 
@@ -47,6 +48,8 @@ export interface ComposerBannerInput {
   voiceError: string | null;
   modelLoadError: string | null;
   offlinePackMissing: boolean;
+  offlinePackReason?: "unsupported" | "pack_missing" | null;
+  offlinePackStatus?: string | null;
   voiceNotice: string | null;
   flowState: VoiceFlowState;
 }
@@ -113,18 +116,23 @@ export function resolveComposerBanner(
     return { tone: "error", message: input.validationError };
   }
   if (input.offlinePackMissing) {
+    const isUnsupported = input.offlinePackReason === "unsupported";
+    const statusMessage = input.offlinePackStatus?.trim();
+    const baseMessage = isUnsupported
+      ? OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE
+      : OFFLINE_PACK_MISSING_NOTICE;
     return {
       tone: "warning",
-      message: OFFLINE_PACK_MISSING_NOTICE,
-      actionLabel: "Install Offline Speech Pack",
-      actionKind: "install_offline_pack",
+      message: statusMessage || baseMessage,
+      actionLabel: isUnsupported ? "Open Settings" : "Install Offline Speech Pack",
+      actionKind: isUnsupported ? "open_settings" : "install_offline_pack",
     };
   }
   if (input.modelLoadError) {
     return {
       tone: "error",
       message: input.modelLoadError,
-      actionLabel: "Model Settings",
+      actionLabel: "Resources Settings",
       actionKind: "open_settings",
     };
   }

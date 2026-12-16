@@ -10,11 +10,17 @@ import type {
 import {
   MIN_SEND_CONFIDENCE,
   MIN_STT_CONFIDENCE,
+  OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
   isConfidenceAcceptable,
 } from "../constants/voiceAgentRules";
 
 export const DEFAULT_STT_LOCALE = "en-US";
-export { MIN_STT_CONFIDENCE, MIN_SEND_CONFIDENCE, isConfidenceAcceptable };
+export {
+  MIN_STT_CONFIDENCE,
+  MIN_SEND_CONFIDENCE,
+  OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
+  isConfidenceAcceptable,
+};
 export const NORMAL_RESTART_DELAY_MS = 250;
 export const TRANSIENT_BACKOFF_MS = [500, 1000, 2000, 4000] as const;
 export const MAX_CONSECUTIVE_TRANSIENT_ERRORS = 5;
@@ -23,6 +29,8 @@ export const OFFLINE_STT_UNAVAILABLE_MESSAGE =
   "Offline voice is unavailable in Expo Go. Use a Development Build APK for voice, or type commands below.";
 export const OFFLINE_SPEECH_PACK_MISSING_MESSAGE =
   "Offline English speech pack is missing on this device. Install it in Android Speech settings to use hands-free voice, or keep typing below.";
+export const STANDARD_STT_FALLBACK_NOTICE =
+  "Offline English speech pack unavailable — using standard Android speech recognition.";
 
 export interface SttTranscriptionResult {
   text: string;
@@ -72,14 +80,32 @@ export type OfflinePackCheckResult =
   | { ok: false; reason: "unsupported" | "pack_missing"; message: string };
 
 export type OfflinePackInstallResult =
-  | { ok: true; method: "android_download" | "settings"; message: string }
+  | { ok: true; method: "android_download"; status: string; message: string }
+  | { ok: true; method: "settings"; status: "opened_settings"; message: string }
   | { ok: false; error: string };
+
+export type SpeechPackPrepareStatus =
+  | "ready"
+  | "scheduled"
+  | "triggered"
+  | "unsupported"
+  | "fallback"
+  | "unavailable";
+
+export interface SpeechPackPrepareResult {
+  status: SpeechPackPrepareStatus;
+  message: string;
+}
 
 export interface ContinuousSttCallbacks {
   onUtterance: (result: SttTranscriptionResult) => void;
   onSpeechStateChange?: (speaking: boolean) => void;
   onLowConfidenceDropped?: (result: SttTranscriptionResult) => void;
-  onOfflinePackMissing?: (message: string) => void;
+  onOfflinePackMissing?: (
+    message: string,
+    reason?: "unsupported" | "pack_missing",
+  ) => void;
+  onSttFallback?: (reason: "unsupported" | "pack_missing", message: string) => void;
   onError?: (error: Error) => void;
 }
 
@@ -92,6 +118,7 @@ export interface SttDependencies {
   transientBackoffMs?: readonly number[];
   maxTransientErrors?: number;
   platformOs?: string;
+  requireOfflineSpeech?: boolean;
 }
 
 interface SpeechRecognitionRequiredModule {
@@ -124,7 +151,7 @@ export async function checkOfflineEnglishSpeechPack(
     return {
       ok: false,
       reason: "unsupported",
-      message: OFFLINE_SPEECH_PACK_MISSING_MESSAGE,
+      message: OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
     };
   }
 
@@ -154,10 +181,15 @@ export async function triggerOfflineSpeechPackInstall(
   adapter?: SpeechRecognitionAdapter,
   openSettings: () => Promise<void> = () => Linking.openSettings(),
   platformOs: string = Platform.OS,
+  options: { openSettingsOnly?: boolean } = {},
 ): Promise<OfflinePackInstallResult> {
   const speech = adapter ?? (isNativeSttAvailable() ? getDefaultSpeechAdapter() : undefined);
 
-  if (platformOs === "android" && speech?.androidTriggerOfflineModelDownload) {
+  if (
+    !options.openSettingsOnly &&
+    platformOs === "android" &&
+    speech?.androidTriggerOfflineModelDownload
+  ) {
     try {
       const res = await speech.androidTriggerOfflineModelDownload({
         locale: DEFAULT_STT_LOCALE,
@@ -165,6 +197,7 @@ export async function triggerOfflineSpeechPackInstall(
       return {
         ok: true,
         method: "android_download",
+        status: res.status || "opened_dialog",
         message:
           res.message || "Opened offline English speech-pack installer.",
       };
@@ -178,6 +211,7 @@ export async function triggerOfflineSpeechPackInstall(
     return {
       ok: true,
       method: "settings",
+      status: "opened_settings",
       message: "Opened device settings to install the offline English speech pack.",
     };
   } catch (err) {
@@ -189,6 +223,72 @@ export async function triggerOfflineSpeechPackInstall(
           : "Could not open speech settings.",
     };
   }
+}
+
+/**
+ * Non-fatally check and trigger Android offline English speech-pack download
+ * during unified Resources Download without navigating away to OS settings.
+ */
+export async function prepareOfflineEnglishSpeechPack(
+  adapter?: SpeechRecognitionAdapter,
+  platformOs: string = Platform.OS,
+): Promise<SpeechPackPrepareResult> {
+  const speech = adapter ?? (isNativeSttAvailable() ? getDefaultSpeechAdapter() : undefined);
+  if (!speech) {
+    return {
+      status: "unavailable",
+      message: "Speech recognition requires a Development Build APK.",
+    };
+  }
+
+  const check = await checkOfflineEnglishSpeechPack(speech);
+  if (check.ok) {
+    return {
+      status: "ready",
+      message: "Offline English speech pack ready.",
+    };
+  }
+
+  if (check.reason === "unsupported") {
+    return {
+      status: "unsupported",
+      message:
+        "On-device speech pack unavailable on this phone; standard Android speech will be used.",
+    };
+  }
+
+  if (platformOs === "android" && speech.androidTriggerOfflineModelDownload) {
+    try {
+      const res = await speech.androidTriggerOfflineModelDownload({
+        locale: DEFAULT_STT_LOCALE,
+      });
+      if (res.status === "download_success") {
+        return {
+          status: "ready",
+          message: "Offline English speech pack downloaded.",
+        };
+      }
+      if (res.status === "download_scheduled") {
+        return {
+          status: "scheduled",
+          message: "Offline English speech pack download scheduled in background.",
+        };
+      }
+      return {
+        status: "triggered",
+        message:
+          res.message || "Opened Android offline English speech-pack installer.",
+      };
+    } catch {
+      // Fall through to non-fatal adaptive fallback notice.
+    }
+  }
+
+  return {
+    status: "fallback",
+    message:
+      "Offline English speech pack could not be downloaded automatically; standard Android speech will be used.",
+  };
 }
 
 export class OfflineSttEngine {
@@ -208,6 +308,10 @@ export class OfflineSttEngine {
   private mutedForTts = false;
   private pausedForProcessing = false;
   private recognizing = false;
+  private requireOfflineSpeech: boolean;
+  private useOnDeviceRecognition = true;
+  private attemptedStandardFallback = false;
+  private fallbackNotifiedThisRun = false;
   private muteEpoch = 0;
   private sessionEpoch = 0;
   private consecutiveTransientErrors = 0;
@@ -220,6 +324,11 @@ export class OfflineSttEngine {
     this.transientBackoffMs = deps.transientBackoffMs ?? TRANSIENT_BACKOFF_MS;
     this.maxTransientErrors =
       deps.maxTransientErrors ?? MAX_CONSECUTIVE_TRANSIENT_ERRORS;
+    this.requireOfflineSpeech = deps.requireOfflineSpeech ?? false;
+  }
+
+  setRequireOfflineSpeech(required: boolean): void {
+    this.requireOfflineSpeech = required;
   }
 
   private getAdapter(): SpeechRecognitionAdapter {
@@ -263,7 +372,7 @@ export class OfflineSttEngine {
     this.recognizing = true;
     adapter.start({
       lang: this.locale,
-      requiresOnDeviceRecognition: true,
+      requiresOnDeviceRecognition: this.useOnDeviceRecognition,
       interimResults: true,
       continuous: false,
       addsPunctuation: true,
@@ -328,10 +437,40 @@ export class OfflineSttEngine {
       event.error === "language-not-supported" ||
       event.error === "service-not-allowed"
     ) {
+      if (
+        !this.requireOfflineSpeech &&
+        this.useOnDeviceRecognition &&
+        !this.attemptedStandardFallback
+      ) {
+        this.useOnDeviceRecognition = false;
+        this.attemptedStandardFallback = true;
+        if (!this.fallbackNotifiedThisRun) {
+          this.fallbackNotifiedThisRun = true;
+          this.callbacks?.onSttFallback?.(
+            "pack_missing",
+            STANDARD_STT_FALLBACK_NOTICE,
+          );
+        }
+        this.scheduleRestart(this.normalRestartDelayMs);
+        return;
+      }
+
       const cb = this.callbacks;
       this.stopLoopInternal();
-      cb?.onOfflinePackMissing?.(OFFLINE_SPEECH_PACK_MISSING_MESSAGE);
-      cb?.onError?.(new Error(OFFLINE_SPEECH_PACK_MISSING_MESSAGE));
+      if (this.requireOfflineSpeech) {
+        cb?.onOfflinePackMissing?.(
+          OFFLINE_SPEECH_PACK_MISSING_MESSAGE,
+          "pack_missing",
+        );
+        cb?.onError?.(new Error(OFFLINE_SPEECH_PACK_MISSING_MESSAGE));
+      } else {
+        cb?.onError?.(
+          new Error(
+            event.message ||
+              "Speech recognition is not supported on this device.",
+          ),
+        );
+      }
       return;
     }
 
@@ -411,10 +550,23 @@ export class OfflineSttEngine {
       throw new Error("Microphone permission is required for voice commands.");
     }
 
+    this.attemptedStandardFallback = false;
+    this.fallbackNotifiedThisRun = false;
     const packCheck = await checkOfflineEnglishSpeechPack(adapter);
     if (!packCheck.ok) {
-      callbacks.onOfflinePackMissing?.(packCheck.message);
-      throw new Error(packCheck.message);
+      if (this.requireOfflineSpeech) {
+        callbacks.onOfflinePackMissing?.(packCheck.message, packCheck.reason);
+        throw new Error(packCheck.message);
+      }
+      if (!adapter.isRecognitionAvailable()) {
+        throw new Error("Speech recognition is not available on this device.");
+      }
+      this.useOnDeviceRecognition = false;
+      this.attemptedStandardFallback = true;
+      this.fallbackNotifiedThisRun = true;
+      callbacks.onSttFallback?.(packCheck.reason, STANDARD_STT_FALLBACK_NOTICE);
+    } else {
+      this.useOnDeviceRecognition = true;
     }
 
     this.callbacks = callbacks;
@@ -450,8 +602,27 @@ export class OfflineSttEngine {
     }
     const packCheck = await checkOfflineEnglishSpeechPack(this.getAdapter());
     if (!packCheck.ok) {
-      this.callbacks?.onOfflinePackMissing?.(packCheck.message);
-      throw new Error(packCheck.message);
+      if (this.requireOfflineSpeech) {
+        this.callbacks?.onOfflinePackMissing?.(
+          packCheck.message,
+          packCheck.reason,
+        );
+        throw new Error(packCheck.message);
+      }
+      if (!this.getAdapter().isRecognitionAvailable()) {
+        throw new Error("Speech recognition is not available on this device.");
+      }
+      this.useOnDeviceRecognition = false;
+      this.attemptedStandardFallback = true;
+      if (!this.fallbackNotifiedThisRun) {
+        this.fallbackNotifiedThisRun = true;
+        this.callbacks?.onSttFallback?.(
+          packCheck.reason,
+          STANDARD_STT_FALLBACK_NOTICE,
+        );
+      }
+    } else {
+      this.useOnDeviceRecognition = true;
     }
     this.paused = false;
     this.consecutiveTransientErrors = 0;

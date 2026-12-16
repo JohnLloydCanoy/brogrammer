@@ -22,11 +22,17 @@ import {
   type LocalModelNetworkAdapter,
 } from "../services/localModelStorage";
 
+import {
+  prepareOfflineEnglishSpeechPack,
+  type SpeechPackPrepareResult,
+} from "../services/stt";
+
 export type LocalModelDownloadState =
   | "idle"
   | "confirming_cellular"
   | "downloading"
   | "verifying"
+  | "preparing_speech"
   | "error";
 
 export interface UseLocalModelManagerDeps {
@@ -34,6 +40,7 @@ export interface UseLocalModelManagerDeps {
   network?: LocalModelNetworkAdapter;
   engine?: LocalLlmEngine;
   onStopVoiceLoop?: () => Promise<void> | void;
+  prepareSpeechPack?: () => Promise<SpeechPackPrepareResult>;
 }
 
 export interface UseLocalModelManagerResult {
@@ -45,6 +52,7 @@ export interface UseLocalModelManagerResult {
   downloadingModelId: LocalModelId | null;
   progress: LocalModelDownloadProgress | null;
   pendingCellularModelId: LocalModelId | null;
+  speechPackStatus: string | null;
   error: string | null;
   llmStatus: LocalLlmStatus;
   llmEngine: LocalLlmEngine;
@@ -80,6 +88,11 @@ export function useLocalModelManager(
   }
   const stopVoiceRef = useRef(deps.onStopVoiceLoop);
   stopVoiceRef.current = deps.onStopVoiceLoop;
+  const prepareSpeechRef = useRef<() => Promise<SpeechPackPrepareResult>>(
+    deps.prepareSpeechPack ?? (() => prepareOfflineEnglishSpeechPack()),
+  );
+  prepareSpeechRef.current =
+    deps.prepareSpeechPack ?? (() => prepareOfflineEnglishSpeechPack());
 
   const mountedRef = useRef(true);
   const cancelRef = useRef<(() => void) | null>(null);
@@ -93,6 +106,7 @@ export function useLocalModelManager(
   const [progress, setProgress] = useState<LocalModelDownloadProgress | null>(null);
   const [pendingCellularModelId, setPendingCellularModelId] =
     useState<LocalModelId | null>(null);
+  const [speechPackStatus, setSpeechPackStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [llmStatus, setLlmStatus] = useState<LocalLlmStatus>(() =>
     engineRef.current ? engineRef.current.getStatus() : "unloaded",
@@ -152,6 +166,7 @@ export function useLocalModelManager(
       const spec = getLocalModelById(modelId);
       lastRequestedRef.current = modelId;
       setError(null);
+      setSpeechPackStatus(null);
       setPendingCellularModelId(null);
       setDownloadingModelId(modelId);
       setProgress({ bytesWritten: 0, totalBytes: spec.sizeBytes, percent: 0 });
@@ -188,10 +203,25 @@ export function useLocalModelManager(
       if (result.ok) {
         setActiveModelId(result.installed.model.id);
         setActiveModelUri(result.installed.uri);
-        setDownloadingModelId(null);
         setProgress(null);
-        setDownloadState("idle");
-        setError(null);
+        setDownloadState("preparing_speech");
+
+        let speechMessage: string;
+        try {
+          const speechResult = await prepareSpeechRef.current();
+          speechMessage = speechResult.message;
+        } catch (err) {
+          console.warn("Speech pack preparation failed after model verify:", err);
+          speechMessage =
+            "AI model ready. Standard Android speech recognition will be used.";
+        }
+
+        if (mountedRef.current) {
+          setSpeechPackStatus(speechMessage);
+          setDownloadingModelId(null);
+          setDownloadState("idle");
+          setError(null);
+        }
         return true;
       }
 
@@ -249,6 +279,7 @@ export function useLocalModelManager(
     if (mountedRef.current) {
       setActiveModelId(null);
       setActiveModelUri(null);
+      setSpeechPackStatus(null);
       setError(null);
     }
   }, [activeModelId, unloadRuntime]);
@@ -280,6 +311,7 @@ export function useLocalModelManager(
     downloadingModelId,
     progress,
     pendingCellularModelId,
+    speechPackStatus,
     error,
     llmStatus,
     llmEngine: engineRef.current,

@@ -313,6 +313,8 @@ export function ChatScreen({
         voiceNotice={voice.voiceNotice}
         modelLoadError={voice.modelLoadError}
         offlinePackMissing={voice.offlinePackMissing}
+        offlinePackReason={voice.offlinePackReason}
+        offlinePackStatus={voice.offlinePackStatus}
         planCount={session.activePlans.length}
         onOpenPlans={() => openModal({ type: "plans" })}
         onOpenSlashCommands={(tab = "browse") => openModal({ type: "slash", tab })}
