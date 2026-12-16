@@ -88,6 +88,9 @@ function resolveMicAccessibilityLabel(
   if (flowState === "confirm_send") {
     return accessibilityLabels.confirmSend;
   }
+  if (flowState === "confirm_end_session") {
+    return accessibilityLabels.confirmEnd;
+  }
   if (voiceStatus === "loading_model") {
     return accessibilityLabels.loadingModel;
   }

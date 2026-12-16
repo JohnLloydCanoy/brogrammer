@@ -179,6 +179,7 @@ describe("composerHelpers", () => {
     ).toMatchObject({
       iconName: "hand-left",
       label: "Confirm End (5s)",
+      accessibilityLabel: "Tap to confirm ending session",
       accentColor: "#FB7185",
       disabled: false,
     });

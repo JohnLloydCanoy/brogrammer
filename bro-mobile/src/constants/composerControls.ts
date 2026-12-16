@@ -123,6 +123,7 @@ export const COMPOSER_MIC_CONTROL = {
   },
   accessibilityLabels: {
     confirmSend: "Tap to confirm sending draft",
+    confirmEnd: "Tap to confirm ending session",
     loadingModel: "Loading Mic",
     paused: "Resume Mic",
     active: "Pause Mic",

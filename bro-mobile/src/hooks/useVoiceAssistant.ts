@@ -22,6 +22,10 @@ import { validateCommand } from "../services/validation";
 import { executeVoiceActions } from "../services/voiceAgentExecutor";
 import { createVoiceAppActions } from "../services/voiceAppActions";
 import {
+  ACTION_BANNER_AUTO_CLEAR_MS,
+  resolveMicTapDecision,
+} from "../services/voiceMicGate";
+import {
   VOICE_CUES,
   applyConfirmationDecision,
   armVoiceConfirmation,
@@ -63,6 +67,7 @@ export interface UseVoiceAssistantResult {
   speaking: boolean;
   speakingEntryId: string | null;
   voiceNotice: string | null;
+  modelLoadError: string | null;
   recorderStatus: RecorderStatus;
   recorderError: string | null;
   offlinePackMissing: boolean;
@@ -70,6 +75,7 @@ export interface UseVoiceAssistantResult {
   handleManualDraftChange: (nextDraft: string) => void;
   handleModeChange: (nextMode: CommandMode) => void;
   handleToggleMic: () => void;
+  handleCancelConfirmation: () => void;
   handleToggleMute: () => void;
   handleInstallOfflineSpeechPack: () => Promise<OfflinePackInstallResult>;
   handleReadAloudEntry: (entry: FeedEntry) => void;
@@ -105,6 +111,7 @@ export function useVoiceAssistant({
   const [speaking, setSpeaking] = useState(false);
   const [speakingEntryId, setSpeakingEntryId] = useState<string | null>(null);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [modelLoadError, setModelLoadError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const voiceFlowRef = useRef(voiceFlow);
@@ -502,56 +509,111 @@ export function useVoiceAssistant({
     return () => clearInterval(timer);
   }, [voiceFlow.confirmExpiresAt]);
 
+  useEffect(() => {
+    setModelLoadError(null);
+  }, [localModels.activeModelId]);
+
+  useEffect(() => {
+    if (
+      voiceNotice === null ||
+      voiceFlow.flowState !== "normal" ||
+      modelLoadError !== null ||
+      recorder.offlinePackMissing
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setVoiceNotice(null);
+    }, ACTION_BANNER_AUTO_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [voiceNotice, voiceFlow.flowState, modelLoadError, recorder.offlinePackMissing]);
+
   const handleToggleMic = useCallback(() => {
-    if (voiceFlowRef.current.flowState === "confirm_send") {
-      const confirmed = confirmSendManually(
-        voiceFlowRef.current,
-        sessionRef.current.activeTaskId !== null,
-      );
-      setVoiceFlow(confirmed.nextState);
-      setVoiceNotice(confirmed.notice ?? null);
-      applyConfirmEffects(confirmed.effects);
-      if (confirmed.spokenCue) {
-        void speakerRef.current?.speak(confirmed.spokenCue);
-      }
-      return;
-    }
-    if (recorder.isListening) {
-      void recorder.pause();
-      return;
-    }
-    if (recorder.status === "paused" || recorder.status === "idle") {
-      if (!isNativeSttAvailable()) {
-        setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
-        return;
-      }
-      if (!localModelsRef.current.nativeAvailable) {
-        setVoiceNotice(LOCAL_LLM_UNAVAILABLE_MESSAGE);
-        return;
-      }
-      if (!localModelsRef.current.activeModelId) {
-        setVoiceNotice("Download a local AI model in Settings to use hands-free voice.");
-        return;
-      }
-      const isResume = recorder.status === "paused";
-      void (async () => {
-        try {
-          await localModelsRef.current.ensureRuntimeLoaded();
-          if (isResume) {
-            await recorder.resume();
-          } else {
-            await recorder.start();
-          }
-        } catch (err) {
-          if (mountedRef.current) {
-            setVoiceNotice(
-              err instanceof Error ? err.message : "Could not start local AI voice.",
-            );
-          }
+    const lm = localModelsRef.current;
+    const decision = resolveMicTapDecision({
+      flowState: voiceFlowRef.current.flowState,
+      recorderStatus: recorder.status,
+      isListening: recorder.isListening,
+      nativeSttAvailable: isNativeSttAvailable(),
+      nativeLlmAvailable: lm.nativeAvailable,
+      offlinePackMissing: recorder.offlinePackMissing,
+      activeModelId: lm.activeModelId,
+      downloadInProgress:
+        lm.downloadState === "downloading" || lm.downloadState === "verifying",
+    });
+
+    switch (decision.action) {
+      case "confirm_send": {
+        const confirmed = confirmSendManually(
+          voiceFlowRef.current,
+          sessionRef.current.activeTaskId !== null,
+        );
+        setVoiceFlow(confirmed.nextState);
+        setVoiceNotice(confirmed.notice ?? null);
+        applyConfirmEffects(confirmed.effects);
+        if (confirmed.spokenCue) {
+          void speakerRef.current?.speak(confirmed.spokenCue);
         }
-      })();
+        return;
+      }
+      case "confirm_end_session": {
+        const confirmed = applyConfirmationDecision(
+          voiceFlowRef.current,
+          "approve",
+          sessionRef.current.activeTaskId !== null,
+        );
+        setVoiceFlow(confirmed.nextState);
+        setVoiceNotice(confirmed.notice ?? null);
+        applyConfirmEffects(confirmed.effects);
+        return;
+      }
+      case "pause":
+        void recorder.pause();
+        return;
+      case "open_model_settings":
+        setModelLoadError(null);
+        setVoiceNotice(decision.message);
+        onOpenModal("settings");
+        return;
+      case "prompt_offline_pack":
+      case "notice":
+        setVoiceNotice(decision.message);
+        return;
+      case "resume":
+      case "start": {
+        const isResume = decision.action === "resume";
+        setModelLoadError(null);
+        setVoiceNotice(null);
+        void (async () => {
+          try {
+            await lm.ensureRuntimeLoaded();
+            if (isResume) {
+              await recorder.resume();
+            } else {
+              await recorder.start();
+            }
+          } catch (err) {
+            if (mountedRef.current) {
+              setModelLoadError(
+                err instanceof Error ? err.message : "Could not load local AI model.",
+              );
+            }
+          }
+        })();
+      }
     }
-  }, [recorder, applyConfirmEffects]);
+  }, [recorder, applyConfirmEffects, onOpenModal]);
+
+  const handleCancelConfirmation = useCallback(() => {
+    const cancelled = applyConfirmationDecision(
+      voiceFlowRef.current,
+      "cancel",
+      sessionRef.current.activeTaskId !== null,
+    );
+    setVoiceFlow(cancelled.nextState);
+    setVoiceNotice(cancelled.notice ?? "Cancelled.");
+    void speakerRef.current?.interrupt();
+  }, []);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = !speakerMuted;
@@ -649,6 +711,7 @@ export function useVoiceAssistant({
     speaking,
     speakingEntryId,
     voiceNotice,
+    modelLoadError,
     recorderStatus: recorder.status,
     recorderError: recorder.error,
     offlinePackMissing: recorder.offlinePackMissing,
@@ -656,6 +719,7 @@ export function useVoiceAssistant({
     handleManualDraftChange,
     handleModeChange,
     handleToggleMic,
+    handleCancelConfirmation,
     handleToggleMute,
     handleInstallOfflineSpeechPack,
     handleReadAloudEntry,

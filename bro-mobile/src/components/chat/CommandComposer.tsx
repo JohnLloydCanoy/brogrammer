@@ -29,6 +29,10 @@ import {
   formatSlashSourceLabel,
 } from "../../services/slashCommands";
 import type { RecorderStatus } from "../../services/voiceLifecycle";
+import {
+  resolveComposerBanner,
+  type ComposerBannerActionKind,
+} from "../../services/voiceMicGate";
 import type { MicStatusPill, VoiceFlowState } from "../../services/voiceSignals";
 import type { CommandMode, SlashCommandItem } from "../../types/protocol";
 
@@ -48,10 +52,15 @@ interface CommandComposerProps {
   voiceStatus?: RecorderStatus;
   voiceError?: string | null;
   voiceNotice?: string | null;
+  modelLoadError?: string | null;
+  offlinePackMissing?: boolean;
   planCount?: number;
   onOpenPlans?: () => void;
   onOpenSlashCommands?: (initialTab?: "browse" | "create") => void;
   onOpenFileTree?: () => void;
+  onInstallOfflineSpeechPack?: () => void;
+  onOpenModelSettings?: () => void;
+  onCancelConfirmation?: () => void;
   inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
   onToggleMic?: () => void;
   onSend: (cleanedText: string) => boolean;
@@ -74,10 +83,15 @@ export function CommandComposer({
   voiceStatus = "idle",
   voiceError = null,
   voiceNotice = null,
+  modelLoadError = null,
+  offlinePackMissing = false,
   planCount = 0,
   onOpenPlans,
   onOpenSlashCommands,
   onOpenFileTree,
+  onInstallOfflineSpeechPack,
+  onOpenModelSettings,
+  onCancelConfirmation,
   inputRef,
   onToggleMic,
   onSend,
@@ -165,7 +179,38 @@ export function CommandComposer({
     [slashQuery, draft, contextFiles],
   );
 
-  const activeError = validationError ?? voiceError;
+  const banner = resolveComposerBanner({
+    validationError,
+    voiceError,
+    modelLoadError,
+    offlinePackMissing,
+    voiceNotice,
+    flowState: voiceFlowState,
+  });
+
+  function handleBannerAction(kind: ComposerBannerActionKind) {
+    if (kind === "install_offline_pack") {
+      onInstallOfflineSpeechPack?.();
+    } else if (kind === "open_settings") {
+      onOpenModelSettings?.();
+    } else if (kind === "cancel_confirm") {
+      onCancelConfirmation?.();
+    }
+  }
+
+  function hasBannerHandler(kind?: ComposerBannerActionKind): boolean {
+    if (kind === "install_offline_pack") {
+      return Boolean(onInstallOfflineSpeechPack);
+    }
+    if (kind === "open_settings") {
+      return Boolean(onOpenModelSettings);
+    }
+    if (kind === "cancel_confirm") {
+      return Boolean(onCancelConfirmation);
+    }
+    return false;
+  }
+
   const controlModeState = {
     taskRunning,
     draft,
@@ -200,13 +245,38 @@ export function CommandComposer({
 
   return (
     <View style={[styles.wrapper, bottomInset > 0 ? { paddingBottom: 10 + bottomInset } : undefined]}>
-      {activeError ? (
-        <View style={COMMON_UI.errorBanner}>
-          <Text style={COMMON_UI.errorText}>{activeError}</Text>
-        </View>
-      ) : voiceNotice ? (
-        <View style={styles.noticeBanner}>
-          <Text style={styles.noticeText}>{voiceNotice}</Text>
+      {banner ? (
+        <View
+          style={[
+            banner.tone === "error"
+              ? COMMON_UI.errorBanner
+              : banner.tone === "warning"
+                ? styles.warningBanner
+                : styles.noticeBanner,
+            styles.bannerRow,
+          ]}
+        >
+          <Text
+            style={[
+              banner.tone === "error" ? COMMON_UI.errorText : styles.noticeText,
+              styles.bannerMessage,
+            ]}
+          >
+            {banner.message}
+          </Text>
+          {banner.actionLabel && banner.actionKind && hasBannerHandler(banner.actionKind) ? (
+            <Pressable
+              onPress={() => handleBannerAction(banner.actionKind!)}
+              accessibilityRole="button"
+              accessibilityLabel={banner.actionLabel}
+              style={({ pressed }) => [
+                styles.bannerActionBtn,
+                pressed ? styles.bannerActionBtnPressed : undefined,
+              ]}
+            >
+              <Text style={styles.bannerActionText}>{banner.actionLabel}</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -411,6 +481,37 @@ const styles = StyleSheet.create({
     borderRadius: RADII.sm,
     paddingHorizontal: 10,
     paddingVertical: 6,
+  },
+  warningBanner: {
+    backgroundColor: COLORS.warningBg,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    borderColor: COLORS.warningBright,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  bannerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  bannerMessage: {
+    flex: 1,
+  },
+  bannerActionBtn: {
+    backgroundColor: COLORS.accent,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  bannerActionBtnPressed: {
+    opacity: 0.8,
+  },
+  bannerActionText: {
+    color: COLORS.textOnAccent,
+    fontSize: 11,
+    fontWeight: "700",
   },
   noticeText: {
     color: COLORS.textPrimary,
