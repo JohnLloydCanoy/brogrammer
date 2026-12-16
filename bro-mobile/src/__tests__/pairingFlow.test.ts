@@ -176,6 +176,7 @@ describe("disconnectSessionLocally escape hatch", () => {
       displayName: "Alex",
       autoListen: true,
       spokenReadback: true,
+      requireOfflineSpeech: false,
       conversationRetentionHours: 24,
     };
 

@@ -18,12 +18,15 @@ import {
   MIN_STT_CONFIDENCE,
   NORMAL_RESTART_DELAY_MS,
   OFFLINE_SPEECH_PACK_MISSING_MESSAGE,
+  OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
   OFFLINE_STT_UNAVAILABLE_MESSAGE,
   OfflineSttEngine,
+  STANDARD_STT_FALLBACK_NOTICE,
   TRANSIENT_BACKOFF_MS,
   checkOfflineEnglishSpeechPack,
   isConfidenceAcceptable,
   isNativeSttAvailable,
+  prepareOfflineEnglishSpeechPack,
   triggerOfflineSpeechPackInstall,
   type SpeechListenerEventName,
   type SpeechRecognitionAdapter,
@@ -141,7 +144,17 @@ describe("stt (Native OS Offline Recognizer)", () => {
     expect(installRes).toEqual({
       ok: true,
       method: "android_download",
+      status: "opened_dialog",
       message: "Opened offline speech pack download.",
+    });
+
+    const unsupportedFake = createFakeSpeechAdapter({
+      supportsOnDeviceRecognition: () => false,
+    });
+    await expect(checkOfflineEnglishSpeechPack(unsupportedFake.adapter)).resolves.toEqual({
+      ok: false,
+      reason: "unsupported",
+      message: OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
     });
 
     const openSettings = jest.fn(async () => undefined);
@@ -159,7 +172,71 @@ describe("stt (Native OS Offline Recognizer)", () => {
     expect(fallbackRes.ok).toBe(true);
     if (fallbackRes.ok) {
       expect(fallbackRes.method).toBe("settings");
+      expect(fallbackRes.status).toBe("opened_settings");
     }
+  });
+
+  it("prepares offline English speech pack non-fatally during Resources Download", async () => {
+    await expect(
+      prepareOfflineEnglishSpeechPack(createFakeSpeechAdapter().adapter, "android"),
+    ).resolves.toEqual({
+      status: "ready",
+      message: "Offline English speech pack ready.",
+    });
+
+    await expect(
+      prepareOfflineEnglishSpeechPack(
+        createFakeSpeechAdapter({ supportsOnDeviceRecognition: () => false }).adapter,
+        "android",
+      ),
+    ).resolves.toMatchObject({ status: "unsupported" });
+
+    const scheduledFake = createFakeSpeechAdapter({
+      getSupportedLocales: async () => ({
+        locales: ["en-US"],
+        installedLocales: ["fr-FR"],
+      }),
+      androidTriggerOfflineModelDownload: async () => ({
+        status: "download_scheduled",
+        message: "Scheduled",
+      }),
+    });
+    await expect(
+      prepareOfflineEnglishSpeechPack(scheduledFake.adapter, "android"),
+    ).resolves.toEqual({
+      status: "scheduled",
+      message: "Offline English speech pack download scheduled in background.",
+    });
+
+    const successFake = createFakeSpeechAdapter({
+      getSupportedLocales: async () => ({
+        locales: ["en-US"],
+        installedLocales: ["fr-FR"],
+      }),
+      androidTriggerOfflineModelDownload: async () => ({
+        status: "download_success",
+        message: "Done",
+      }),
+    });
+    await expect(
+      prepareOfflineEnglishSpeechPack(successFake.adapter, "android"),
+    ).resolves.toEqual({
+      status: "ready",
+      message: "Offline English speech pack downloaded.",
+    });
+
+    const throwingFake = createFakeSpeechAdapter({
+      getSupportedLocales: async () => ({
+        locales: ["en-US"],
+        installedLocales: ["fr-FR"],
+      }),
+      androidTriggerOfflineModelDownload: async () => {
+        throw new Error("OEM error");
+      },
+    });
+    await expect(
+      prepareOfflineEnglishSpeechPack(throwingFake.adapter, "android"),
+    ).resolves.toMatchObject({ status: "fallback" });
   });
 
   it("enforces requiresOnDeviceRecognition, filters low confidence, and ignores muted/processing epochs", async () => {
@@ -247,7 +324,70 @@ describe("stt (Native OS Offline Recognizer)", () => {
     expect(errors).toEqual(["Recognizer busy"]);
   });
 
-  it("stops and reports offlinePackMissing on language-not-supported or Expo Go", async () => {
+  it("auto-falls back to standard Android STT when requireOfflineSpeech is false", async () => {
+    const { adapter, startCalls } = createFakeSpeechAdapter({
+      supportsOnDeviceRecognition: () => false,
+    });
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+      requireOfflineSpeech: false,
+    });
+    const fallbacks: Array<{ reason: string; message: string }> = [];
+
+    await engine.startContinuous({
+      onUtterance: () => undefined,
+      onSttFallback: (reason, message) => fallbacks.push({ reason, message }),
+    });
+
+    expect(startCalls[0]).toMatchObject({
+      lang: "en-US",
+      requiresOnDeviceRecognition: false,
+    });
+    expect(fallbacks).toEqual([
+      { reason: "unsupported", message: STANDARD_STT_FALLBACK_NOTICE },
+    ]);
+    await engine.stopContinuous();
+  });
+
+  it("flips from on-device to standard STT once on runtime language-not-supported and halts if standard also fails", async () => {
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+      requireOfflineSpeech: false,
+    });
+    const fallbacks: string[] = [];
+    const errors: string[] = [];
+
+    await engine.startContinuous({
+      onUtterance: () => undefined,
+      onSttFallback: (_r, msg) => fallbacks.push(msg),
+      onError: (err) => errors.push(err.message),
+    });
+
+    expect(startCalls[0]?.requiresOnDeviceRecognition).toBe(true);
+    emit("error", {
+      error: "language-not-supported",
+      message: "Offline model not installed",
+    } as ExpoSpeechRecognitionErrorEvent);
+    jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
+
+    expect(startCalls).toHaveLength(2);
+    expect(startCalls[1]?.requiresOnDeviceRecognition).toBe(false);
+    expect(fallbacks).toEqual([STANDARD_STT_FALLBACK_NOTICE]);
+    expect(errors).toEqual([]);
+
+    emit("error", {
+      error: "language-not-supported",
+      message: "Standard recognizer failed",
+    } as ExpoSpeechRecognitionErrorEvent);
+    jest.advanceTimersByTime(5000);
+    expect(startCalls).toHaveLength(2);
+    expect(errors).toEqual(["Standard recognizer failed"]);
+  });
+
+  it("stops and reports offlinePackMissing on language-not-supported when requireOfflineSpeech is true, or Expo Go", async () => {
     const unavailableEngine = new OfflineSttEngine({
       isNativeAvailable: () => false,
     });
@@ -259,6 +399,7 @@ describe("stt (Native OS Offline Recognizer)", () => {
     const engine = new OfflineSttEngine({
       speechModule: adapter,
       isNativeAvailable: () => true,
+      requireOfflineSpeech: true,
     });
     const missingNotices: string[] = [];
     const errors: string[] = [];

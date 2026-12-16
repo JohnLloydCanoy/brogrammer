@@ -34,9 +34,10 @@ function createMemoryStore(): { store: PairingStoreAdapter; data: Map<string, st
 }
 
 describe("storage and settings persistence", () => {
-  it("defaults autoListen to false and spokenReadback to true", () => {
+  it("defaults autoListen to false, requireOfflineSpeech to false, and spokenReadback to true", () => {
     expect(DEFAULT_APP_SETTINGS.autoListen).toBe(false);
     expect(DEFAULT_APP_SETTINGS.spokenReadback).toBe(true);
+    expect(DEFAULT_APP_SETTINGS.requireOfflineSpeech).toBe(false);
     expect(DEFAULT_APP_SETTINGS.conversationRetentionHours).toBe(
       DEFAULT_CONVERSATION_RETENTION_HOURS,
     );
@@ -63,6 +64,7 @@ describe("storage and settings persistence", () => {
       displayName: "Alex",
       autoListen: true,
       spokenReadback: false,
+      requireOfflineSpeech: false,
       conversationRetentionHours: 48,
     });
 
@@ -71,6 +73,7 @@ describe("storage and settings persistence", () => {
         displayName: "Sam",
         autoListen: false,
         spokenReadback: true,
+        requireOfflineSpeech: true,
         conversationRetentionHours: 72,
       },
       store,
@@ -83,8 +86,10 @@ describe("storage and settings persistence", () => {
       "autoListen",
       "conversationRetentionHours",
       "displayName",
+      "requireOfflineSpeech",
       "spokenReadback",
     ]);
+    expect(storedJson.requireOfflineSpeech).toBe(true);
   });
 
   it("normalizes and validates conversation retention hours", () => {

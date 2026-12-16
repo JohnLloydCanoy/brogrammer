@@ -15,6 +15,7 @@ import { EchoGuardedSpeaker, type SpeechEngineAdapter } from "../services/speech
 import {
   NORMAL_RESTART_DELAY_MS,
   OfflineSttEngine,
+  STANDARD_STT_FALLBACK_NOTICE,
   type SpeechListenerEventName,
   type SpeechRecognitionAdapter,
   type SttTranscriptionResult,
@@ -161,5 +162,36 @@ describe("voicePipeline (Native OS Offline STT + WakeLock + EchoGuardedSpeaker)"
 
     await controller.release();
     await speaker.dispose();
+  });
+
+  it("forwards onSttFallback and keeps listening when on-device STT is unsupported in adaptive mode", async () => {
+    const { adapter } = createPipelineAdapter();
+    adapter.supportsOnDeviceRecognition = () => false;
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+      requireOfflineSpeech: false,
+    });
+    const fallbacks: string[] = [];
+    const controller = new VoiceSessionController(
+      {
+        onStatusChange: () => undefined,
+        onTranscribed: () => undefined,
+        onError: () => undefined,
+        onSttFallback: (_reason, message) => fallbacks.push(message),
+      },
+      {
+        engine,
+        keepAwake: {
+          activate: async () => undefined,
+          deactivate: async () => undefined,
+        },
+      },
+    );
+
+    await controller.start(true);
+    expect(controller.currentStatus).toBe("listening");
+    expect(fallbacks).toEqual([STANDARD_STT_FALLBACK_NOTICE]);
+    await controller.release();
   });
 });

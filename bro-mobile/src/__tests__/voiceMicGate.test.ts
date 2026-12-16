@@ -1,3 +1,4 @@
+import { OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE } from "../constants/voiceAgentRules";
 import {
   EXPO_GO_LLM_NOTICE,
   EXPO_GO_STT_NOTICE,
@@ -133,14 +134,33 @@ describe("voiceMicGate", () => {
         voiceError: "Mic error",
         modelLoadError: "Load failed",
         offlinePackMissing: true,
+        offlinePackReason: "pack_missing",
+        offlinePackStatus: "Offline model download has been scheduled.",
         voiceNotice: "Draft updated",
         flowState: "normal",
       }),
     ).toEqual({
       tone: "warning",
-      message: OFFLINE_PACK_MISSING_NOTICE,
+      message: "Offline model download has been scheduled.",
       actionLabel: "Install Offline Speech Pack",
       actionKind: "install_offline_pack",
+    });
+
+    expect(
+      resolveComposerBanner({
+        validationError: null,
+        voiceError: null,
+        modelLoadError: null,
+        offlinePackMissing: true,
+        offlinePackReason: "unsupported",
+        voiceNotice: null,
+        flowState: "normal",
+      }),
+    ).toEqual({
+      tone: "warning",
+      message: OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
+      actionLabel: "Open Settings",
+      actionKind: "open_settings",
     });
 
     expect(
@@ -155,7 +175,7 @@ describe("voiceMicGate", () => {
     ).toEqual({
       tone: "error",
       message: "Failed to load GGUF",
-      actionLabel: "Model Settings",
+      actionLabel: "Resources Settings",
       actionKind: "open_settings",
     });
 
