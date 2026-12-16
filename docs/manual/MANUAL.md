@@ -74,6 +74,17 @@ sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS alt: shasum -a 256 -c SHA
 2. Open the APK on your Android phone and allow sideloading if prompted.
 3. Grant **Camera** (QR pairing) and **Microphone** (offline voice input) permissions.
 
+### 2.3 Development Build (Live-Reload Testing)
+Use this workflow when iterating on `bro-mobile/` JS/TS code without rebuilding the APK on every change (unlike Expo Go, the Development Build includes `llama.rn` and `expo-speech-recognition`):
+1. **Install the Development APK once:** Run the GitHub **Release** workflow manually with **`apk_profile: development`** (`skip_pypi: true`), uninstall any existing Production APK (signing keys differ), and install the downloaded `brogrammer-mobile.apk`.
+2. **Start the live code server (Terminal 1):**
+   ```powershell
+   cd bro-mobile
+   npx expo start --dev-client
+   ```
+3. **Connect your phone:** On the **Brogrammer Development Build** screen, tap your laptop's server or tap **Scan QR Code** to scan the Metro QR code from Terminal 1. *(If Wi-Fi blocks port `8081`, connect via USB and run `adb reverse tcp:8081 tcp:8081`, then connect to `http://localhost:8081`.)*
+4. **Start the host daemon (Terminal 2):** Run `brogrammer start` in your project folder and tap **SCAN** inside Brogrammer to pair. Edits in `bro-mobile/` now reload on your phone in ~1–2 seconds; only native dependency or `app.json` plugin changes require a new Development APK.
+
 ---
 
 ## 3. Starting the Host & Pairing
