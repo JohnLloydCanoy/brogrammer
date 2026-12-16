@@ -2,26 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildVoiceLiveStateSnapshot,
   type VoiceActiveModal,
+  type VoiceConfirmTarget,
   type VoiceModalTarget,
 } from "../constants/voiceAgentRules";
-import {
-  IDLE_POLISH_DEBOUNCE_MS,
-  buildDirectReadAloudText,
-  polishDraftForSend,
-  reviseDraftWithGemini,
-  speakCompletedEntry,
-} from "../services/gemini";
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/localLlm";
 import {
-  formatModelSelectionLabel,
-  groupModelOptions,
-  resolveEffortShortcut,
-  startVoiceModelMenu,
-  stepVoiceModelMenu,
-  type VoiceMenuStepOutput,
-  type VoiceModelMenuContext,
-} from "../services/models";
-import { hasConfiguredGeminiKey, type AppSettings } from "../services/settings";
+  buildDirectReadAloudText,
+  speakCompletedEntry,
+} from "../services/replyReadback";
+import type { AppSettings } from "../services/settings";
 import { EchoGuardedSpeaker } from "../services/speechCue";
 import {
   OFFLINE_STT_UNAVAILABLE_MESSAGE,
@@ -34,15 +23,14 @@ import { executeVoiceActions } from "../services/voiceAgentExecutor";
 import { createVoiceAppActions } from "../services/voiceAppActions";
 import {
   VOICE_CUES,
+  applyConfirmationDecision,
   armVoiceConfirmation,
   confirmSendManually,
   createVoiceState,
   expireVoiceConfirmation,
   formatPairingGreeting,
   getMicStatusPill,
-  isModelSelectionState,
-  processVoiceUtterance,
-  type VoiceEffect,
+  type VoiceConfirmEffect,
   type VoiceFlowState,
   type VoiceStateSnapshot,
 } from "../services/voiceSignals";
@@ -74,7 +62,6 @@ export interface UseVoiceAssistantResult {
   speakerMuted: boolean;
   speaking: boolean;
   speakingEntryId: string | null;
-  polishing: boolean;
   voiceNotice: string | null;
   recorderStatus: RecorderStatus;
   recorderError: string | null;
@@ -94,11 +81,10 @@ export interface UseVoiceAssistantResult {
 }
 
 /**
- * Orchestrate continuous Native OS Offline STT, lazy-loaded `llama.rn` action
- * inference, centralized `voiceAppActions` execution, and EchoGuardedSpeaker TTS.
+ * Orchestrate continuous Native OS Offline STT, lazy-loaded `llama.rn` action &
+ * confirmation inference, centralized `voiceAppActions` execution, and local TTS readback.
  */
 export function useVoiceAssistant({
-  projectName,
   session,
   settings,
   autoStartListening,
@@ -118,7 +104,6 @@ export function useVoiceAssistant({
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [speakingEntryId, setSpeakingEntryId] = useState<string | null>(null);
-  const [polishing, setPolishing] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -130,40 +115,20 @@ export function useVoiceAssistant({
   sessionRef.current = session;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const activeModalRef = useRef(activeModal);
+  activeModalRef.current = activeModal;
+  const localModelsRef = useRef(localModels);
+  localModelsRef.current = localModels;
+  const speakerMutedRef = useRef(speakerMuted);
+  speakerMutedRef.current = speakerMuted;
+
   const speakerRef = useRef<EchoGuardedSpeaker | null>(null);
   const autoStartedRef = useRef(false);
   const mountedRef = useRef(true);
-  const editRequestIdRef = useRef(0);
-  const polishRequestIdRef = useRef(0);
-  const polishAbortRef = useRef<AbortController | null>(null);
-  const idlePolishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastPolishedDraftRef = useRef<string | null>(null);
-  const lastPolishedModeRef = useRef<CommandMode | null>(null);
-  const draftUpdatedByVoiceRef = useRef(false);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
-  const voiceMenuRef = useRef<VoiceModelMenuContext | null>(null);
-
-  const cancelPendingPolish = useCallback((options?: { resetLastPolished?: boolean }) => {
-    if (idlePolishTimerRef.current !== null) {
-      clearTimeout(idlePolishTimerRef.current);
-      idlePolishTimerRef.current = null;
-    }
-    if (polishAbortRef.current) {
-      polishAbortRef.current.abort();
-      polishAbortRef.current = null;
-    }
-    polishRequestIdRef.current += 1;
-    setPolishing(false);
-    if (options?.resetLastPolished) {
-      lastPolishedDraftRef.current = null;
-      lastPolishedModeRef.current = null;
-    }
-  }, []);
 
   const handleManualDraftChange = useCallback(
     (nextDraft: string) => {
-      draftUpdatedByVoiceRef.current = false;
-      cancelPendingPolish({ resetLastPolished: true });
       const cleared = nextDraft.trim().length === 0;
       if (!cleared && recorderRef.current?.isListening) {
         void recorderRef.current.pause();
@@ -172,203 +137,46 @@ export function useVoiceAssistant({
       setVoiceFlow((prev) => ({
         ...prev,
         draft: nextDraft,
-        flowState:
-          prev.flowState === "polishing_send" || prev.flowState === "confirm_send"
-            ? "normal"
-            : prev.flowState,
-        confirmExpiresAt:
-          prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
+        flowState: prev.flowState === "confirm_send" ? "normal" : prev.flowState,
+        confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
-    [cancelPendingPolish, setDraft],
+    [setDraft],
   );
 
   const handleModeChange = useCallback(
     (nextMode: CommandMode) => {
-      cancelPendingPolish({ resetLastPolished: true });
       setMode(nextMode);
       setVoiceFlow((prev) => ({
         ...prev,
         mode: nextMode,
-        flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
       }));
     },
-    [cancelPendingPolish, setMode],
+    [setMode],
   );
 
-  const speakConfirmationCue = useCallback((cue: string, expectedFlow: VoiceFlowState) => {
-    void speakerRef.current?.speak(cue, {
-      onFinished: () => {
-        if (!mountedRef.current || voiceFlowRef.current.flowState !== expectedFlow) {
-          return;
-        }
-        const armedAt = Date.now();
-        setNowMs(armedAt);
-        setVoiceFlow((prev) =>
-          prev.flowState === expectedFlow ? armVoiceConfirmation(prev, armedAt) : prev,
-        );
-      },
-    });
-  }, []);
-
-  const runDraftPolish = useCallback(
-    async (baseDraft: string, targetMode: CommandMode, forSend: boolean) => {
-      cancelPendingPolish();
-      const requestId = polishRequestIdRef.current;
-      const controller = new AbortController();
-      polishAbortRef.current = controller;
-      setPolishing(true);
-      let failoverNotice: string | null = null;
-      try {
-        const res = await polishDraftForSend(
-          {
-            rawDraft: baseDraft,
-            mode: targetMode,
-            projectName,
-            contextFiles: sessionRef.current.contextFiles,
-            settings: settingsRef.current,
-          },
-          {
-            signal: controller.signal,
-            onFailover: (notice) => {
-              failoverNotice = notice;
-              if (mountedRef.current && requestId === polishRequestIdRef.current) {
-                setVoiceNotice(notice);
-              }
-            },
-          },
-        );
-        if (
-          !mountedRef.current ||
-          requestId !== polishRequestIdRef.current ||
-          voiceFlowRef.current.draft !== baseDraft ||
-          voiceFlowRef.current.mode !== targetMode
-        ) {
-          return;
-        }
-        if (res.ok && res.status === "no_command") {
-          lastPolishedDraftRef.current = null;
-          lastPolishedModeRef.current = null;
-          draftUpdatedByVoiceRef.current = false;
-          setDraft("");
-          setVoiceFlow((prev) => ({
-            ...prev,
-            flowState: "normal",
-            draft: "",
-            planPrefixArmed: false,
-            confirmExpiresAt: null,
-          }));
-          setVoiceNotice(forSend ? VOICE_CUES.noShellCommand : res.notice);
-          if (forSend) {
-            void speakerRef.current?.speak(VOICE_CUES.noShellCommand);
+  const speakConfirmationCue = useCallback(
+    (cue: string, expectedFlow: VoiceFlowState) => {
+      void speakerRef.current?.speak(cue, {
+        onFinished: () => {
+          if (!mountedRef.current || voiceFlowRef.current.flowState !== expectedFlow) {
+            return;
           }
-          return;
-        }
-        if (res.ok) {
-          lastPolishedDraftRef.current = res.draft;
-          lastPolishedModeRef.current = targetMode;
-          draftUpdatedByVoiceRef.current = false;
-          setDraft(res.draft);
-          if (forSend) {
-            setVoiceFlow((prev) => ({
-              ...prev,
-              flowState: "confirm_send",
-              draft: res.draft,
-              planPrefixArmed: false,
-              confirmExpiresAt: null,
-            }));
-            setVoiceNotice(failoverNotice ?? "Prompt polished.");
-            speakConfirmationCue(VOICE_CUES.sendConfirmPolished, "confirm_send");
-          } else {
-            setVoiceFlow((prev) => ({ ...prev, draft: res.draft, planPrefixArmed: false }));
-            setVoiceNotice(failoverNotice ?? "Prompt revised.");
-          }
-          return;
-        }
-        if (res.reason !== "aborted") {
-          draftUpdatedByVoiceRef.current = false;
-          setVoiceNotice(res.notice);
-          if (forSend) {
-            setVoiceFlow((prev) => ({
-              ...prev,
-              flowState: "confirm_send",
-              confirmExpiresAt: null,
-            }));
-            speakConfirmationCue(VOICE_CUES.sendConfirm, "confirm_send");
-          }
-        }
-      } finally {
-        if (polishAbortRef.current === controller) {
-          polishAbortRef.current = null;
-        }
-        if (mountedRef.current && requestId === polishRequestIdRef.current) {
-          setPolishing(false);
-        }
-      }
+          const armedAt = Date.now();
+          setNowMs(armedAt);
+          setVoiceFlow((prev) =>
+            prev.flowState === expectedFlow ? armVoiceConfirmation(prev, armedAt) : prev,
+          );
+        },
+      });
     },
-    [cancelPendingPolish, projectName, setDraft, speakConfirmationCue],
+    [],
   );
 
-  const applyVoiceMenuStep = useCallback(
-    (out: VoiceMenuStepOutput) => {
-      voiceMenuRef.current = out.context;
-      if (out.feedTitle && out.feedBody) {
-        sessionRef.current.appendLocalInfo(out.feedTitle, out.feedBody);
-      }
-      if (out.appliedSelection) {
-        sessionRef.current.setModelSelection(out.appliedSelection);
-        setVoiceNotice(`Model: ${formatModelSelectionLabel(out.appliedSelection)}`);
-      }
-      setVoiceFlow((prev) => ({
-        ...prev,
-        flowState: out.nextFlowState,
-        confirmExpiresAt: null,
-      }));
-      if (isModelSelectionState(out.nextFlowState)) {
-        speakConfirmationCue(out.spokenCue, out.nextFlowState);
-      } else if (out.spokenCue) {
-        void speakerRef.current?.speak(out.spokenCue);
-      }
-    },
-    [speakConfirmationCue],
-  );
-
-  const startVoiceModelMenuFlow = useCallback(async () => {
-    setVoiceNotice("Fetching live agy models...");
-    const rawModels = await sessionRef.current.refreshModels(true);
-    if (!mountedRef.current) {
-      return;
-    }
-    const families = groupModelOptions(rawModels);
-    if (families.length === 0) {
-      voiceMenuRef.current = null;
-      setVoiceFlow((prev) => ({ ...prev, flowState: "normal", confirmExpiresAt: null }));
-      setVoiceNotice(VOICE_CUES.modelsUnavailable);
-      void speakerRef.current?.speak(VOICE_CUES.modelsUnavailable);
-      return;
-    }
-    setVoiceNotice(null);
-    applyVoiceMenuStep(startVoiceModelMenu(families));
-  }, [applyVoiceMenuStep]);
-
-  const applyEffects = useCallback(
-    (effects: readonly VoiceEffect[]) => {
+  const applyConfirmEffects = useCallback(
+    (effects: readonly VoiceConfirmEffect[]) => {
       for (const effect of effects) {
-        if (effect.type === "set_draft") {
-          setDraft(effect.draft);
-          const hasText = effect.draft.trim().length > 0;
-          draftUpdatedByVoiceRef.current = hasText;
-          if (!hasText) {
-            cancelPendingPolish({ resetLastPolished: true });
-          }
-        } else if (effect.type === "set_mode") {
-          cancelPendingPolish({ resetLastPolished: true });
-          setMode(effect.mode);
-        } else if (effect.type === "cancel_polish") {
-          cancelPendingPolish();
-        } else if (effect.type === "request_polish_for_send") {
-          void runDraftPolish(effect.draft, effect.mode, true);
-        } else if (effect.type === "dispatch_command") {
+        if (effect.type === "dispatch_command") {
           if (sessionRef.current.activeTaskId !== null) {
             setDraft(effect.text);
             setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
@@ -391,122 +199,19 @@ export function useVoiceAssistant({
               setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
               setVoiceNotice("Not connected to laptop host. Draft kept.");
             } else {
-              cancelPendingPolish({ resetLastPolished: true });
-              draftUpdatedByVoiceRef.current = false;
               setDraft("");
               setVoiceNotice(null);
             }
           }
-        } else if (effect.type === "request_edit_revision") {
-          const requestId = ++editRequestIdRef.current;
-          const baseDraft = effect.currentDraft;
-          const activeMode = voiceFlowRef.current.mode;
-          setVoiceNotice("Revising draft with Gemini...");
-          let failoverNotice: string | null = null;
-          void reviseDraftWithGemini(
-            {
-              currentDraft: baseDraft,
-              editInstruction: effect.editInstruction,
-              mode: activeMode,
-              settings: settingsRef.current,
-            },
-            {
-              onFailover: (notice) => {
-                failoverNotice = notice;
-              },
-            },
-          ).then((res) => {
-            if (
-              !mountedRef.current ||
-              requestId !== editRequestIdRef.current ||
-              voiceFlowRef.current.draft !== baseDraft
-            ) {
-              return;
-            }
-            if (res.ok) {
-              draftUpdatedByVoiceRef.current = false;
-              lastPolishedDraftRef.current = res.draft;
-              lastPolishedModeRef.current = activeMode;
-              setDraft(res.draft);
-              setVoiceFlow((prev) => ({ ...prev, draft: res.draft }));
-              setVoiceNotice(failoverNotice ?? "Draft updated. Review or say Send.");
-              void speakerRef.current?.speak("Draft updated. Review or say Send.");
-            } else {
-              setVoiceNotice(res.notice);
-            }
-          });
-        } else if (effect.type === "request_change_model") {
-          cancelPendingPolish({ resetLastPolished: true });
-          void startVoiceModelMenuFlow();
-        } else if (effect.type === "request_effort_shortcut") {
-          const families = groupModelOptions(sessionRef.current.models);
-          const resolved = resolveEffortShortcut(
-            sessionRef.current.modelSelection,
-            families,
-            effect.effort,
-          );
-          if (resolved.ok) {
-            sessionRef.current.setModelSelection(resolved.nextSelection);
-            setVoiceNotice(`Model: ${formatModelSelectionLabel(resolved.nextSelection)}`);
-          } else {
-            setVoiceNotice(resolved.spokenCue);
-          }
-          void speakerRef.current?.speak(resolved.spokenCue);
-        } else if (effect.type === "select_voice_choice") {
-          const ctx = voiceMenuRef.current;
-          if (!ctx) {
-            setVoiceFlow((prev) => ({ ...prev, flowState: "normal", confirmExpiresAt: null }));
-            continue;
-          }
-          applyVoiceMenuStep(
-            stepVoiceModelMenu(
-              ctx,
-              sessionRef.current.modelSelection,
-              effect.step,
-              effect.choiceIndex,
-            ),
-          );
-        } else if (effect.type === "timeout_voice_choice") {
-          const ctx = voiceMenuRef.current;
-          if (ctx) {
-            applyVoiceMenuStep(
-              stepVoiceModelMenu(ctx, sessionRef.current.modelSelection, effect.step, null),
-            );
-          }
-        } else if (effect.type === "stop_active") {
-          if (sessionRef.current.activeTaskId !== null) {
-            sessionRef.current.cancelActiveTask();
-          } else {
-            void recorderRef.current.stop();
-          }
-        } else if (effect.type === "stop_session_now") {
-          cancelPendingPolish({ resetLastPolished: true });
+        } else if (effect.type === "end_session_now") {
           void speakerRef.current?.dispose();
           void recorderRef.current.stop();
-          if (sessionRef.current.status === "connected") {
-            sessionRef.current.endSession();
-          } else {
-            sessionRef.current.disconnectLocally();
-          }
+          onEndSession();
         }
       }
     },
-    [
-      applyVoiceMenuStep,
-      cancelPendingPolish,
-      runDraftPolish,
-      setDraft,
-      setMode,
-      startVoiceModelMenuFlow,
-    ],
+    [onEndSession, setDraft],
   );
-
-  const activeModalRef = useRef(activeModal);
-  activeModalRef.current = activeModal;
-  const localModelsRef = useRef(localModels);
-  localModelsRef.current = localModels;
-  const speakerMutedRef = useRef(speakerMuted);
-  speakerMutedRef.current = speakerMuted;
 
   const voiceAppActions = useMemo(
     () =>
@@ -521,7 +226,7 @@ export function useVoiceAssistant({
         },
         clearDraft: () => {
           setDraft("");
-          setVoiceFlow((prev) => ({ ...prev, draft: "", planPrefixArmed: false }));
+          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
         },
         switchMode: (nextMode) => {
           setMode(nextMode);
@@ -545,7 +250,7 @@ export function useVoiceAssistant({
           sessionRef.current.sendCommand(nextDraft, nextMode, agentModeRef.current),
         requestConfirmation: (target, nextDraft) => {
           const nextFlow: VoiceFlowState =
-            target === "end_session" ? "confirm_stop_session" : "confirm_send";
+            target === "end_session" ? "confirm_end_session" : "confirm_send";
           setVoiceFlow((prev) => ({
             ...prev,
             flowState: nextFlow,
@@ -578,42 +283,49 @@ export function useVoiceAssistant({
   const handleVoiceUtterance = useCallback(
     async (result: SttTranscriptionResult) => {
       const current = voiceFlowRef.current;
-      if (current.flowState !== "normal") {
-        const now = Date.now();
-        setNowMs(now);
-        const transition = processVoiceUtterance(current, result.text, now, {
-          taskRunning: sessionRef.current.activeTaskId !== null,
-          shouldPolishOnSend: false,
-          deferConfirmTimer: true,
-          pauseExpiry: recorderRef.current.status === "transcribing",
-          maxChoiceCount: voiceMenuRef.current?.maxChoiceCount,
-        });
-        setVoiceFlow(transition.nextState);
-        setVoiceNotice(transition.notice ?? null);
-        if (transition.nextState.flowState === "normal" && !isModelSelectionState(current.flowState)) {
-          voiceMenuRef.current = null;
-        }
-        applyEffects(transition.effects);
-        if (transition.spokenCue) {
-          const nextFlow = transition.nextState.flowState;
-          if (
-            nextFlow === "confirm_send" ||
-            nextFlow === "confirm_stop" ||
-            nextFlow === "confirm_stop_session" ||
-            isModelSelectionState(nextFlow)
-          ) {
-            speakConfirmationCue(transition.spokenCue, nextFlow);
-          } else {
-            void speakerRef.current?.speak(transition.spokenCue);
-          }
-        }
-        return;
-      }
-
       let stoppedListening = false;
       recorderRef.current.setPausedForProcessing(true);
+
       try {
         await localModelsRef.current.ensureRuntimeLoaded();
+
+        if (
+          current.flowState === "confirm_send" ||
+          current.flowState === "confirm_end_session"
+        ) {
+          const confirmTarget: Exclude<VoiceConfirmTarget, "none"> =
+            current.flowState === "confirm_end_session"
+              ? "end_session"
+              : "send_message";
+          const parsedConfirm =
+            await localModelsRef.current.llmEngine.inferConfirmation(
+              confirmTarget,
+              current.draft,
+              result.text,
+            );
+          if (!mountedRef.current) {
+            return;
+          }
+          if (!parsedConfirm.ok) {
+            setVoiceNotice(parsedConfirm.error);
+            return;
+          }
+          const transition = applyConfirmationDecision(
+            current,
+            parsedConfirm.decision,
+            sessionRef.current.activeTaskId !== null,
+          );
+          setVoiceFlow(transition.nextState);
+          if (transition.notice !== undefined) {
+            setVoiceNotice(transition.notice);
+          }
+          applyConfirmEffects(transition.effects);
+          if (transition.spokenCue) {
+            void speakerRef.current?.speak(transition.spokenCue);
+          }
+          return;
+        }
+
         const snapshot = buildVoiceLiveStateSnapshot({
           mode: current.mode,
           agentMode: agentModeRef.current,
@@ -657,7 +369,7 @@ export function useVoiceAssistant({
             if (summary.pendingConfirmation === "send_message") {
               speakConfirmationCue(summary.spokenCue, "confirm_send");
             } else if (summary.pendingConfirmation === "end_session") {
-              speakConfirmationCue(summary.spokenCue, "confirm_stop_session");
+              speakConfirmationCue(summary.spokenCue, "confirm_end_session");
             } else {
               void speakerRef.current?.speak(summary.spokenCue);
             }
@@ -675,7 +387,7 @@ export function useVoiceAssistant({
         }
       }
     },
-    [applyEffects, speakConfirmationCue, voiceAppActions],
+    [applyConfirmEffects, speakConfirmationCue, voiceAppActions],
   );
 
   const recorder = useVoiceRecorder(
@@ -704,10 +416,9 @@ export function useVoiceAssistant({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      cancelPendingPolish();
       void speakerRef.current?.dispose();
     };
-  }, [cancelPendingPolish]);
+  }, []);
 
   useEffect(() => {
     const newlyCompleted = session.entries.filter(
@@ -726,10 +437,10 @@ export function useVoiceAssistant({
     const latestEntry = speakable[speakable.length - 1];
     void speakCompletedEntry({
       entry: latestEntry,
-      settings: settingsRef.current,
+      spokenReadback: settingsRef.current.spokenReadback,
       speaker: speakerRef.current,
+      llmEngine: localModelsRef.current.llmEngine,
       isStillActive: () => mountedRef.current && settingsRef.current.spokenReadback,
-      onNotice: (msg) => setVoiceNotice(msg),
     });
   }, [session.entries]);
 
@@ -741,8 +452,21 @@ export function useVoiceAssistant({
     void (async () => {
       if (!isNativeSttAvailable()) {
         setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
+      } else if (!localModelsRef.current.nativeAvailable) {
+        setVoiceNotice(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+      } else if (!localModelsRef.current.activeModelId) {
+        setVoiceNotice("Download a local AI model in Settings to use hands-free voice.");
       } else {
-        await recorderRef.current.start();
+        try {
+          await localModelsRef.current.ensureRuntimeLoaded();
+          await recorderRef.current.start();
+        } catch (err) {
+          if (mountedRef.current) {
+            setVoiceNotice(
+              err instanceof Error ? err.message : "Could not start local AI voice.",
+            );
+          }
+        }
       }
       await speakerRef.current?.speak(formatPairingGreeting(settings.displayName));
     })();
@@ -769,58 +493,14 @@ export function useVoiceAssistant({
       const expired = expireVoiceConfirmation(voiceFlowRef.current, now);
       if (expired) {
         setVoiceFlow(expired.nextState);
-        applyEffects(expired.effects);
+        setVoiceNotice(expired.notice ?? null);
         if (expired.spokenCue) {
           void speakerRef.current?.speak(expired.spokenCue);
         }
       }
     }, 250);
     return () => clearInterval(timer);
-  }, [voiceFlow.confirmExpiresAt, applyEffects]);
-
-  useEffect(() => {
-    if (recorder.isSpeechActive || recorder.status === "transcribing") {
-      if (voiceFlowRef.current.flowState !== "polishing_send") {
-        cancelPendingPolish();
-      }
-      return;
-    }
-    const alreadyPolished =
-      lastPolishedDraftRef.current === draft && lastPolishedModeRef.current === mode;
-    if (
-      !draftUpdatedByVoiceRef.current ||
-      voiceFlow.flowState !== "normal" ||
-      !settings.autoReviseBeforeSend ||
-      !hasConfiguredGeminiKey(settings) ||
-      !draft.trim() ||
-      alreadyPolished ||
-      polishing
-    ) {
-      return;
-    }
-    idlePolishTimerRef.current = setTimeout(() => {
-      idlePolishTimerRef.current = null;
-      void runDraftPolish(draft, mode, false);
-    }, IDLE_POLISH_DEBOUNCE_MS);
-    return () => {
-      if (idlePolishTimerRef.current !== null) {
-        clearTimeout(idlePolishTimerRef.current);
-        idlePolishTimerRef.current = null;
-      }
-    };
-  }, [
-    draft,
-    mode,
-    voiceFlow.flowState,
-    recorder.isSpeechActive,
-    recorder.status,
-    settings.autoReviseBeforeSend,
-    settings.geminiApiKey,
-    settings.geminiBackupApiKey,
-    polishing,
-    cancelPendingPolish,
-    runDraftPolish,
-  ]);
+  }, [voiceFlow.confirmExpiresAt]);
 
   const handleToggleMic = useCallback(() => {
     if (voiceFlowRef.current.flowState === "confirm_send") {
@@ -829,8 +509,8 @@ export function useVoiceAssistant({
         sessionRef.current.activeTaskId !== null,
       );
       setVoiceFlow(confirmed.nextState);
-      setVoiceNotice(null);
-      applyEffects(confirmed.effects);
+      setVoiceNotice(confirmed.notice ?? null);
+      applyConfirmEffects(confirmed.effects);
       if (confirmed.spokenCue) {
         void speakerRef.current?.speak(confirmed.spokenCue);
       }
@@ -871,7 +551,13 @@ export function useVoiceAssistant({
         }
       })();
     }
-  }, [recorder, applyEffects]);
+  }, [recorder, applyConfirmEffects]);
+
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = !speakerMuted;
+    setSpeakerMuted(nextMuted);
+    void speakerRef.current?.setMuted(nextMuted);
+  }, [speakerMuted]);
 
   const handleInstallOfflineSpeechPack = useCallback(async () => {
     const res = await recorder.installOfflineSpeechPack();
@@ -880,12 +566,6 @@ export function useVoiceAssistant({
     }
     return res;
   }, [recorder]);
-
-  const handleToggleMute = useCallback(() => {
-    const nextMuted = !speakerMuted;
-    setSpeakerMuted(nextMuted);
-    void speakerRef.current?.setMuted(nextMuted);
-  }, [speakerMuted]);
 
   const handleReadAloudEntry = useCallback(
     (entry: FeedEntry) => {
@@ -913,22 +593,17 @@ export function useVoiceAssistant({
       if (targetMode !== mode) {
         setMode(targetMode);
       }
-      cancelPendingPolish({ resetLastPolished: true });
-      draftUpdatedByVoiceRef.current = false;
       setDraft(text);
       setVoiceFlow((prev) => ({
         ...prev,
         mode: targetMode,
         draft: text,
-        flowState: prev.flowState === "polishing_send" ? "normal" : prev.flowState,
       }));
     },
-    [cancelPendingPolish, mode, setDraft, setMode],
+    [mode, setDraft, setMode],
   );
 
   const prepareStartPlanDraft = useCallback(() => {
-    cancelPendingPolish({ resetLastPolished: true });
-    draftUpdatedByVoiceRef.current = false;
     if (mode !== "agent") {
       setMode("agent");
     }
@@ -937,35 +612,25 @@ export function useVoiceAssistant({
       ...prev,
       mode: "agent",
       draft: "/plan ",
-      planPrefixArmed: false,
-      flowState:
-        prev.flowState === "polishing_send" || prev.flowState === "confirm_send"
-          ? "normal"
-          : prev.flowState,
+      flowState: prev.flowState === "confirm_send" ? "normal" : prev.flowState,
       confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
     }));
-  }, [cancelPendingPolish, mode, setDraft, setMode]);
+  }, [mode, setDraft, setMode]);
 
   const resetAfterCommandSend = useCallback(() => {
-    draftUpdatedByVoiceRef.current = false;
-    cancelPendingPolish({ resetLastPolished: true });
     setVoiceNotice(null);
     setVoiceFlow((prev) => ({
       ...prev,
       draft: "",
-      flowState:
-        prev.flowState === "polishing_send" || prev.flowState === "confirm_send"
-          ? "normal"
-          : prev.flowState,
+      flowState: prev.flowState === "confirm_send" ? "normal" : prev.flowState,
       confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
     }));
-  }, [cancelPendingPolish]);
+  }, []);
 
   const stopVoiceResources = useCallback(() => {
-    cancelPendingPolish({ resetLastPolished: true });
     void speakerRef.current?.dispose();
     void recorderRef.current.stop();
-  }, [cancelPendingPolish]);
+  }, []);
 
   const remainingSec =
     voiceFlow.confirmExpiresAt !== null
@@ -976,7 +641,6 @@ export function useVoiceAssistant({
     flowState: voiceFlow.flowState,
     speaking,
     remainingSec,
-    polishing,
   });
 
   return {
@@ -984,7 +648,6 @@ export function useVoiceAssistant({
     speakerMuted,
     speaking,
     speakingEntryId,
-    polishing,
     voiceNotice,
     recorderStatus: recorder.status,
     recorderError: recorder.error,

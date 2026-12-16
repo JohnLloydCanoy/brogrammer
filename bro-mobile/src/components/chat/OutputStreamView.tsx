@@ -28,7 +28,6 @@ interface OutputStreamViewProps {
   entries: readonly FeedEntry[];
   displayName?: string;
   taskRunning?: boolean;
-  isVoiceMenuActive?: boolean;
   speakingEntryId?: string | null;
   onReadAloud?: (entry: FeedEntry) => void;
   onStopReadAloud?: () => void;
@@ -309,7 +308,6 @@ export function OutputStreamView({
   entries,
   displayName,
   taskRunning = false,
-  isVoiceMenuActive = false,
   speakingEntryId = null,
   onReadAloud,
   onStopReadAloud,
@@ -376,7 +374,7 @@ export function OutputStreamView({
             <SystemMenuCard
               key={entry.taskId}
               entry={entry}
-              autoExpand={isVoiceMenuActive && entry.taskId === latestSystemTaskId}
+              autoExpand={entry.taskId === latestSystemTaskId}
             />
           ) : (
             <FeedTurnItem

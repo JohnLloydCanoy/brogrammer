@@ -21,9 +21,6 @@ export default function App() {
     handlePaired,
     handleUnpair,
     handleSaveSettings,
-    handleClearApiKey,
-    handleClearBackupApiKey,
-    handleTestApiKey,
   } = useAppBoot();
   const localModels = useLocalModelManager();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -55,6 +52,7 @@ export default function App() {
           />
         ) : (
           <Home
+            localModels={localModels}
             error={bootError}
             onClearError={clearBootError}
             onStartScan={() => setScannerOpen(true)}
@@ -64,11 +62,9 @@ export default function App() {
         <SettingsScreen
           visible={settingsOpen}
           settings={settings}
+          localModels={localModels}
           loadError={settingsLoadError}
           onSave={handleSaveSettings}
-          onTestApiKey={handleTestApiKey}
-          onClearApiKey={handleClearApiKey}
-          onClearBackupApiKey={handleClearBackupApiKey}
           onClose={() => setSettingsOpen(false)}
         />
         <StatusBar style="light" />
@@ -89,9 +85,6 @@ export default function App() {
         void handleUnpair();
       }}
       onSaveSettings={handleSaveSettings}
-      onTestApiKey={handleTestApiKey}
-      onClearApiKey={handleClearApiKey}
-      onClearBackupApiKey={handleClearBackupApiKey}
     />
   );
 }

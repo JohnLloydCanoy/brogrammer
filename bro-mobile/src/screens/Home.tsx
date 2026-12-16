@@ -1,10 +1,19 @@
+import { useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { FailureModal } from "../components/ui";
+import {
+  ActionMenu,
+  Button,
+  FailureModal,
+  type ActionMenuAnchor,
+  type ActionMenuItem,
+} from "../components/ui";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
-import { COLORS, COMMON_UI } from "../theme";
+import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
+import { COLORS, COMMON_UI, RADII } from "../theme";
 
 export interface HomeProps {
+  localModels: UseLocalModelManagerResult;
   onStartScan: () => void;
   onOpenSettings?: () => void;
   error?: string | null;
@@ -12,12 +21,47 @@ export interface HomeProps {
 }
 
 export function Home({
+  localModels,
   onStartScan,
   onOpenSettings,
   error = null,
   onClearError,
 }: HomeProps) {
   const { bottomInset, safeArea } = useBottomInset();
+  const downloadBtnRef = useRef<ComponentRef<typeof Pressable> | null>(null);
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<ActionMenuAnchor | null>(null);
+
+  const isBusy =
+    localModels.downloadState === "downloading" ||
+    localModels.downloadState === "verifying";
+
+  function handleOpenModelMenu() {
+    if (downloadBtnRef.current) {
+      downloadBtnRef.current.measureInWindow((x, y, width, height) => {
+        setMenuAnchor({ x, y, width, height });
+        setMenuVisible(true);
+      });
+      return;
+    }
+    setMenuAnchor(null);
+    setMenuVisible(true);
+  }
+
+  const menuItems: ActionMenuItem[] = localModels.catalog.map((model) => {
+    const isActive = localModels.activeModelId === model.id;
+    return {
+      id: model.id,
+      label: isActive
+        ? `${model.name} (${model.sizeLabel}) · Active`
+        : `${model.name} (${model.sizeLabel}) · ${model.tag}`,
+      icon: isActive ? "checkmark-circle" : "cloud-download-outline",
+      disabled: isActive || isBusy,
+      onPress: () => {
+        void localModels.requestDownload(model.id);
+      },
+    };
+  });
 
   return (
     <View
@@ -28,6 +72,28 @@ export function Home({
       ]}
     >
       <View style={styles.topBar}>
+        <Pressable
+          ref={downloadBtnRef}
+          onPress={handleOpenModelMenu}
+          accessibilityRole="button"
+          accessibilityLabel="Download local AI model"
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.settingsButton,
+            pressed ? styles.pressed : undefined,
+          ]}
+        >
+          <Ionicons
+            name={
+              localModels.activeModelId
+                ? "checkmark-circle-outline"
+                : "cloud-download-outline"
+            }
+            size={22}
+            color={localModels.activeModelId ? COLORS.success : COLORS.textPrimary}
+          />
+        </Pressable>
+
         {onOpenSettings ? (
           <Pressable
             onPress={onOpenSettings}
@@ -44,6 +110,65 @@ export function Home({
         ) : null}
       </View>
 
+      {localModels.downloadState === "confirming_cellular" ? (
+        <View style={styles.statusCard}>
+          <Text style={COMMON_UI.helperText}>
+            You are on cellular data. Download local AI model anyway?
+          </Text>
+          <View style={styles.statusActions}>
+            <Button
+              label="Download anyway"
+              variant="primary"
+              size="sm"
+              flex
+              onPress={() => void localModels.confirmCellularDownload()}
+            />
+            <Button
+              label="Cancel"
+              variant="secondary"
+              size="sm"
+              flex
+              onPress={localModels.dismissCellularWarning}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {isBusy ? (
+        <View style={styles.statusCard}>
+          <View style={styles.progressHeader}>
+            <Text style={COMMON_UI.helperText}>
+              {localModels.downloadState === "verifying"
+                ? "Verifying model..."
+                : "Downloading local AI model..."}
+            </Text>
+            <Text style={styles.progressPct}>
+              {localModels.progress ? `${localModels.progress.percent}%` : "..."}
+            </Text>
+          </View>
+          {localModels.downloadState === "downloading" ? (
+            <Button
+              label="Cancel"
+              variant="secondary"
+              size="sm"
+              onPress={localModels.cancelDownload}
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      {localModels.downloadState === "error" && localModels.error ? (
+        <View style={[styles.statusCard, styles.errorCard]}>
+          <Text style={COMMON_UI.errorText}>{localModels.error}</Text>
+          <Button
+            label="Retry"
+            variant="secondary"
+            size="sm"
+            onPress={() => void localModels.retryDownload()}
+          />
+        </View>
+      ) : null}
+
       <View style={styles.center}>
         <Pressable
           onPress={onStartScan}
@@ -57,6 +182,15 @@ export function Home({
           <Text style={styles.scanButtonText}>SCAN</Text>
         </Pressable>
       </View>
+
+      <ActionMenu
+        visible={menuVisible}
+        items={menuItems}
+        anchor={menuAnchor}
+        placement="bottom-right"
+        minWidth={260}
+        onClose={() => setMenuVisible(false)}
+      />
 
       {onClearError ? <FailureModal message={error} onClose={onClearError} /> : null}
     </View>
@@ -72,6 +206,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     alignItems: "center",
     minHeight: 42,
+    gap: 10,
   },
   settingsButton: {
     width: 42,
@@ -83,6 +218,30 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.72,
+  },
+  statusCard: {
+    marginTop: 10,
+    padding: 10,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.surface,
+    gap: 8,
+  },
+  errorCard: {
+    backgroundColor: COLORS.dangerBg,
+  },
+  statusActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  progressHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  progressPct: {
+    color: COLORS.accent,
+    fontSize: 12,
+    fontWeight: "700",
   },
   center: {
     flex: 1,

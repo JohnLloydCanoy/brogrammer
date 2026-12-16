@@ -7,9 +7,14 @@ import type {
   ExpoSpeechRecognitionResultEvent,
 } from "expo-speech-recognition";
 
+import {
+  MIN_SEND_CONFIDENCE,
+  MIN_STT_CONFIDENCE,
+  isConfidenceAcceptable,
+} from "../constants/voiceAgentRules";
+
 export const DEFAULT_STT_LOCALE = "en-US";
-export const MIN_STT_CONFIDENCE = 0.5;
-export const MIN_SEND_CONFIDENCE = 0.7;
+export { MIN_STT_CONFIDENCE, MIN_SEND_CONFIDENCE, isConfidenceAcceptable };
 export const NORMAL_RESTART_DELAY_MS = 250;
 export const TRANSIENT_BACKOFF_MS = [500, 1000, 2000, 4000] as const;
 export const MAX_CONSECUTIVE_TRANSIENT_ERRORS = 5;
@@ -104,20 +109,6 @@ function getDefaultSpeechAdapter(): SpeechRecognitionAdapter {
 export function isNativeSttAvailable(runtime?: NativeSttRuntime): boolean {
   const getter = runtime?.getOptionalNativeModule ?? requireOptionalNativeModule;
   return Boolean(getter("ExpoSpeechRecognition"));
-}
-
-/**
- * Return true when confidence meets `minConfidence`, or when the OS omits
- * confidence scoring (`confidence < 0`).
- */
-export function isConfidenceAcceptable(
-  confidence: number,
-  minConfidence: number,
-): boolean {
-  if (confidence < 0) {
-    return true;
-  }
-  return confidence >= minConfidence;
 }
 
 /** Return true if any installed offline locale is English (`en`, `en-US`, `en_GB`, etc.). */

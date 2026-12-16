@@ -10,14 +10,13 @@ import {
 } from "react-native";
 import { Button, ModalSheet } from "../components/ui";
 import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
+import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
+import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/localLlm";
 import { formatQuotaReset } from "../services/models";
 import {
   DEFAULT_CONVERSATION_RETENTION_HOURS,
-  DEFAULT_GEMINI_FALLBACK_MODEL_ID,
-  DEFAULT_GEMINI_MODEL_ID,
   parseRetentionHoursInput,
   type AppSettings,
-  type GeminiKeyTestResult,
 } from "../services/settings";
 import { COLORS, COMMON_UI, RADII } from "../theme";
 import type { UsageResponse, UsageWindow } from "../types/protocol";
@@ -41,16 +40,12 @@ export interface SettingsDrawerSessionContext {
 export interface SettingsScreenProps {
   visible: boolean;
   settings: AppSettings;
+  localModels: UseLocalModelManagerResult;
   loadError?: string | null;
   pairedSession?: SettingsDrawerSessionContext;
   onSave: (next: AppSettings) => Promise<void>;
-  onTestApiKey: (apiKey: string, modelId?: string) => Promise<GeminiKeyTestResult>;
-  onClearApiKey: () => Promise<void>;
-  onClearBackupApiKey: () => Promise<void>;
   onClose: () => void;
 }
-
-type KeySlot = "primary" | "backup";
 
 function quotaBarColor(percent: number): string {
   if (percent < 10) {
@@ -219,83 +214,145 @@ function PairedSessionSection({
   );
 }
 
-function ApiKeyField({
-  label,
-  enteredLabel,
-  placeholder,
-  value,
-  showValue,
-  testing,
-  testLabel,
-  clearLabel,
-  busy,
-  status,
-  onChangeText,
-  onToggleShow,
-  onTest,
-  onClear,
+function formatMb(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+function LocalAiModelSection({
+  localModels,
 }: {
-  label: string;
-  enteredLabel: string;
-  placeholder: string;
-  value: string;
-  showValue: boolean;
-  testing: boolean;
-  testLabel: string;
-  clearLabel: string;
-  busy: boolean;
-  status: GeminiKeyTestResult | null;
-  onChangeText: (value: string) => void;
-  onToggleShow: () => void;
-  onTest: () => void;
-  onClear: () => void;
+  localModels: UseLocalModelManagerResult;
 }) {
+  const isBusy =
+    localModels.downloadState === "downloading" ||
+    localModels.downloadState === "verifying";
+  const hasActiveModel = localModels.activeModelId !== null;
+
   return (
     <View style={styles.fieldGroup}>
-      <View style={styles.labelRow}>
-        <Text style={COMMON_UI.fieldLabel}>{label}</Text>
-        <Text style={COMMON_UI.helperText}>
-          {value.trim() ? enteredLabel : "Not configured"}
-        </Text>
-      </View>
-      <View style={styles.keyRow}>
-        <TextInput
-          style={[COMMON_UI.input, styles.keyInput]}
-          placeholder={placeholder}
-          placeholderTextColor={COLORS.textSubtle}
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry={!showValue}
-          value={value}
-          onChangeText={onChangeText}
-        />
-        <Button
-          label={showValue ? "Hide" : "Show"}
-          variant="secondary"
-          size="sm"
-          onPress={onToggleShow}
-        />
-      </View>
+      <Text style={COMMON_UI.sectionTitle}>Local AI Model</Text>
+      <Text style={COMMON_UI.helperText}>
+        Runs 100% offline on-device. Only one model is stored at a time.
+      </Text>
 
-      <View style={styles.keyActions}>
-        <Button
-          label={testing ? "Testing..." : testLabel}
-          variant="secondary"
-          flex
-          loading={testing}
-          disabled={busy}
-          onPress={onTest}
-        />
-        <Button label={clearLabel} variant="danger" flex disabled={busy} onPress={onClear} />
-      </View>
-
-      {status ? (
-        <View style={[styles.statusBanner, status.ok ? styles.statusOk : styles.statusFail]}>
-          <Text style={status.ok ? styles.statusOkText : COMMON_UI.errorText}>
-            {status.message}
-          </Text>
+      {!localModels.nativeAvailable ? (
+        <View style={styles.statusBanner}>
+          <Text style={COMMON_UI.helperText}>{LOCAL_LLM_UNAVAILABLE_MESSAGE}</Text>
         </View>
       ) : null}
+
+      {localModels.downloadState === "confirming_cellular" ? (
+        <View style={styles.cellularBanner}>
+          <Text style={COMMON_UI.helperText}>
+            You are on cellular data. Download this model anyway?
+          </Text>
+          <View style={styles.keyActions}>
+            <Button
+              label="Download anyway"
+              variant="primary"
+              size="sm"
+              flex
+              onPress={() => void localModels.confirmCellularDownload()}
+            />
+            <Button
+              label="Cancel"
+              variant="secondary"
+              size="sm"
+              flex
+              onPress={localModels.dismissCellularWarning}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {isBusy ? (
+        <View style={styles.progressCard}>
+          <View style={styles.quotaWindowHeader}>
+            <Text style={styles.quotaWindowLabel}>
+              {localModels.downloadState === "verifying"
+                ? "Verifying GGUF integrity..."
+                : "Downloading model..."}
+            </Text>
+            <Text style={styles.quotaWindowPct}>
+              {localModels.progress
+                ? `${localModels.progress.percent}% (${formatMb(localModels.progress.bytesWritten)} / ${formatMb(localModels.progress.totalBytes)})`
+                : "..."}
+            </Text>
+          </View>
+          <View style={styles.quotaTrack}>
+            <View
+              style={[
+                styles.quotaFill,
+                {
+                  width: `${localModels.progress?.percent ?? 0}%`,
+                  backgroundColor: COLORS.accent,
+                },
+              ]}
+            />
+          </View>
+          {localModels.downloadState === "downloading" ? (
+            <Button
+              label="Cancel Download"
+              variant="secondary"
+              size="sm"
+              onPress={localModels.cancelDownload}
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      {localModels.downloadState === "error" && localModels.error ? (
+        <View style={[styles.statusBanner, styles.statusFail]}>
+          <Text style={COMMON_UI.errorText}>{localModels.error}</Text>
+          <Button
+            label="Retry"
+            variant="secondary"
+            size="sm"
+            onPress={() => void localModels.retryDownload()}
+          />
+        </View>
+      ) : null}
+
+      {localModels.catalog.map((model) => {
+        const isActive = localModels.activeModelId === model.id;
+        return (
+          <View key={model.id} style={styles.modelRow}>
+            <View style={styles.modelInfo}>
+              <View style={styles.modelTitleRow}>
+                <Text style={styles.modelName}>{model.name}</Text>
+                <View style={styles.tagPill}>
+                  <Text style={styles.tagText}>{model.tag}</Text>
+                </View>
+                {isActive ? (
+                  <View style={[styles.tagPill, styles.activePill]}>
+                    <Text style={styles.activePillText}>Active</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={COMMON_UI.helperText}>
+                {model.sizeLabel} · Q4_K_M
+              </Text>
+            </View>
+            {isActive ? (
+              <Button
+                label="Delete"
+                variant="danger"
+                size="sm"
+                disabled={isBusy}
+                onPress={() => void localModels.deleteActiveModel()}
+              />
+            ) : (
+              <Button
+                label={hasActiveModel ? "Switch" : "Download"}
+                variant="secondary"
+                size="sm"
+                disabled={isBusy}
+                onPress={() => void localModels.requestDownload(model.id)}
+              />
+            )}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -303,25 +360,17 @@ function ApiKeyField({
 export function SettingsScreen({
   visible,
   settings,
+  localModels,
   loadError = null,
   pairedSession,
   onSave,
-  onTestApiKey,
-  onClearApiKey,
-  onClearBackupApiKey,
   onClose,
 }: SettingsScreenProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [retentionInput, setRetentionInput] = useState(
     String(settings.conversationRetentionHours),
   );
-  const [showKey, setShowKey] = useState({ primary: false, backup: false });
-  const [testingSlot, setTestingSlot] = useState<KeySlot | null>(null);
   const [saving, setSaving] = useState(false);
-  const [keyStatus, setKeyStatus] = useState<Record<KeySlot, GeminiKeyTestResult | null>>({
-    primary: null,
-    backup: null,
-  });
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -330,60 +379,13 @@ export function SettingsScreen({
     }
     setDraft(settings);
     setRetentionInput(String(settings.conversationRetentionHours));
-    setShowKey({ primary: false, backup: false });
-    setKeyStatus({ primary: null, backup: null });
     setSaveError(null);
   }, [visible, settings]);
 
-  const busy = saving || testingSlot !== null;
+  const busy = saving;
 
   function patchDraft(partial: Partial<AppSettings>) {
     setDraft((prev) => ({ ...prev, ...partial }));
-  }
-
-  async function handleTestKey(slot: KeySlot) {
-    const keyVal = slot === "primary" ? draft.geminiApiKey : draft.geminiBackupApiKey;
-    setTestingSlot(slot);
-    setKeyStatus((prev) => ({ ...prev, [slot]: null }));
-    try {
-      const result = await onTestApiKey(keyVal, draft.geminiModelId);
-      setKeyStatus((prev) => ({ ...prev, [slot]: result }));
-    } finally {
-      setTestingSlot(null);
-    }
-  }
-
-  async function handleClearKey(slot: KeySlot) {
-    setSaving(true);
-    setSaveError(null);
-    setKeyStatus((prev) => ({ ...prev, [slot]: null }));
-    try {
-      if (slot === "primary") {
-        await onClearApiKey();
-        patchDraft({ geminiApiKey: "" });
-        setKeyStatus((prev) => ({
-          ...prev,
-          primary: { ok: true, message: "Stored Gemini API key cleared." },
-        }));
-      } else {
-        await onClearBackupApiKey();
-        patchDraft({ geminiBackupApiKey: "" });
-        setKeyStatus((prev) => ({
-          ...prev,
-          backup: { ok: true, message: "Stored Backup Gemini API key cleared." },
-        }));
-      }
-    } catch (err) {
-      setSaveError(
-        err instanceof Error
-          ? err.message
-          : slot === "primary"
-            ? "Could not clear Gemini API key."
-            : "Could not clear Backup Gemini API key.",
-      );
-    } finally {
-      setSaving(false);
-    }
   }
 
   async function handleSave() {
@@ -452,75 +454,7 @@ export function SettingsScreen({
           />
         </View>
 
-        <View style={styles.fieldGroup}>
-          <Text style={COMMON_UI.fieldLabel}>Gemini Flash-Lite Model ID</Text>
-          <TextInput
-            style={COMMON_UI.input}
-            placeholder={DEFAULT_GEMINI_MODEL_ID}
-            placeholderTextColor={COLORS.textSubtle}
-            autoCapitalize="none"
-            autoCorrect={false}
-            value={draft.geminiModelId}
-            onChangeText={(geminiModelId) => patchDraft({ geminiModelId })}
-          />
-          <Text style={COMMON_UI.helperText}>Default: {DEFAULT_GEMINI_MODEL_ID}</Text>
-        </View>
-
-        <View style={styles.fieldGroup}>
-          <Text style={COMMON_UI.fieldLabel}>Fallback Gemini Model ID</Text>
-          <TextInput
-            style={COMMON_UI.input}
-            placeholder={DEFAULT_GEMINI_FALLBACK_MODEL_ID}
-            placeholderTextColor={COLORS.textSubtle}
-            autoCapitalize="none"
-            autoCorrect={false}
-            value={draft.geminiFallbackModelId}
-            onChangeText={(geminiFallbackModelId) => patchDraft({ geminiFallbackModelId })}
-          />
-          <Text style={COMMON_UI.helperText}>
-            Used automatically on 429/503. Default: {DEFAULT_GEMINI_FALLBACK_MODEL_ID}
-          </Text>
-        </View>
-
-        <ApiKeyField
-          label="Gemini API Key"
-          enteredLabel="Key entered"
-          placeholder="AIza..."
-          value={draft.geminiApiKey}
-          showValue={showKey.primary}
-          testing={testingSlot === "primary"}
-          testLabel="Test Key"
-          clearLabel="Clear Key"
-          busy={busy}
-          status={keyStatus.primary}
-          onChangeText={(geminiApiKey) => {
-            setKeyStatus((prev) => ({ ...prev, primary: null }));
-            patchDraft({ geminiApiKey });
-          }}
-          onToggleShow={() => setShowKey((prev) => ({ ...prev, primary: !prev.primary }))}
-          onTest={() => void handleTestKey("primary")}
-          onClear={() => void handleClearKey("primary")}
-        />
-
-        <ApiKeyField
-          label="Backup Gemini API Key (Optional)"
-          enteredLabel="Backup entered"
-          placeholder="AIza... (optional failover key)"
-          value={draft.geminiBackupApiKey}
-          showValue={showKey.backup}
-          testing={testingSlot === "backup"}
-          testLabel="Test Backup"
-          clearLabel="Clear Backup"
-          busy={busy}
-          status={keyStatus.backup}
-          onChangeText={(geminiBackupApiKey) => {
-            setKeyStatus((prev) => ({ ...prev, backup: null }));
-            patchDraft({ geminiBackupApiKey });
-          }}
-          onToggleShow={() => setShowKey((prev) => ({ ...prev, backup: !prev.backup }))}
-          onTest={() => void handleTestKey("backup")}
-          onClear={() => void handleClearKey("backup")}
-        />
+        <LocalAiModelSection localModels={localModels} />
 
         <View style={styles.fieldGroup}>
           <Text style={COMMON_UI.fieldLabel}>Conversation Auto-Delete (hours)</Text>
@@ -547,16 +481,9 @@ export function SettingsScreen({
 
         <ToggleRow
           label="Spoken Reply Readback"
-          helper="Summarize CLI replies and read them aloud."
+          helper="Summarize CLI replies on-device and read them aloud."
           value={draft.spokenReadback}
           onValueChange={(spokenReadback) => patchDraft({ spokenReadback })}
-        />
-
-        <ToggleRow
-          label="Auto-Revise Voice Prompts"
-          helper="Clean Agent dictation and filter Shell chatter via Gemini Flash-Lite."
-          value={draft.autoReviseBeforeSend}
-          onValueChange={(autoReviseBeforeSend) => patchDraft({ autoReviseBeforeSend })}
         />
       </ScrollView>
 
@@ -715,5 +642,63 @@ const styles = StyleSheet.create({
   quotaFill: {
     height: "100%",
     borderRadius: 3,
+  },
+  cellularBanner: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 10,
+    padding: 10,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: COLORS.warningBright,
+  },
+  progressCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 10,
+    padding: 10,
+    gap: 8,
+  },
+  modelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.bg,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  modelInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  modelTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  modelName: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  tagPill: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  tagText: {
+    color: COLORS.textSecondary,
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  activePill: {
+    backgroundColor: COLORS.successBgDeep,
+  },
+  activePillText: {
+    color: COLORS.success,
+    fontSize: 10,
+    fontWeight: "700",
   },
 });

@@ -170,17 +170,12 @@ describe("disconnectSessionLocally escape hatch", () => {
     expect(await loadPairing(store)).toBeNull();
   });
 
-  it("preserves user Settings and Gemini API key during local unpair", async () => {
+  it("preserves user Settings during local unpair", async () => {
     const store = createMemoryStore();
     const userSettings = {
       displayName: "Alex",
-      geminiApiKey: "AIzaPreserveAcrossLocalUnpair",
-      geminiBackupApiKey: "",
-      geminiModelId: "gemini-3.5-flash-lite",
-      geminiFallbackModelId: "gemini-2.5-flash-lite",
       autoListen: true,
       spokenReadback: true,
-      autoReviseBeforeSend: true,
       conversationRetentionHours: 24,
     };
 

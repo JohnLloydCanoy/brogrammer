@@ -106,23 +106,17 @@ export function shouldShowClearControl(state: ComposerControlModeState): boolean
 export type MicIconName =
   | "mic"
   | "mic-off"
-  | "sparkles"
   | "checkmark"
   | "hand-left"
-  | "create"
-  | "hourglass"
-  | "options";
+  | "hourglass";
 
 export const COMPOSER_MIC_CONTROL = {
   id: "mic",
   iconSize: 20,
   icons: {
     paused: "mic-off",
-    polishing: "sparkles",
     confirmSend: "checkmark",
     confirmStop: "hand-left",
-    modelSelection: "options",
-    editInstruction: "create",
     loadingModel: "hourglass",
     active: "mic",
     idle: "mic-off",

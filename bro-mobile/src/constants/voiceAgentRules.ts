@@ -3,6 +3,22 @@ import type { AgentMode, CommandMode } from "../types/protocol";
 export const MAX_VOICE_ACTIONS_PER_TURN = 5;
 export const MAX_SNAPSHOT_CONTEXT_FILES = 12;
 export const MAX_SNAPSHOT_DRAFT_CHARS = 800;
+export const MIN_STT_CONFIDENCE = 0.5;
+export const MIN_SEND_CONFIDENCE = 0.7;
+
+/**
+ * Return true when confidence meets `minConfidence`, or when the OS omits
+ * confidence scoring (`confidence < 0`).
+ */
+export function isConfidenceAcceptable(
+  confidence: number,
+  minConfidence: number,
+): boolean {
+  if (confidence < 0) {
+    return true;
+  }
+  return confidence >= minConfidence;
+}
 
 export const VOICE_MODAL_TARGETS = [
   "files",

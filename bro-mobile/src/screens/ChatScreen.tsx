@@ -28,13 +28,12 @@ import { PLAN_APPROVE_PROMPT, buildPlanRevisionPrompt } from "../services/planDr
 import { shouldRenderEditSummary } from "../services/reviewHelpers";
 import { formatActiveChatLabel } from "../services/sessions";
 import type { ConversationPlanRecord, PlanStatus } from "../services/sessionState";
-import type { AppSettings, GeminiKeyTestResult } from "../services/settings";
+import type { AppSettings } from "../services/settings";
 import {
   applySlashCommandToDraft,
   matchLocalSlashAction,
   mergeSlashCommands,
 } from "../services/slashCommands";
-import { isModelSelectionState } from "../services/voiceSignals";
 import { COLORS, COMMON_UI } from "../theme";
 import type { AgentMode, CommandMode } from "../types/protocol";
 import { SettingsScreen } from "./SettingsScreen";
@@ -57,9 +56,6 @@ export interface ChatScreenProps {
   localModels: UseLocalModelManagerResult;
   onUnpair: () => void;
   onSaveSettings: (next: AppSettings) => Promise<void>;
-  onTestApiKey: (apiKey: string, modelId?: string) => Promise<GeminiKeyTestResult>;
-  onClearApiKey: () => Promise<void>;
-  onClearBackupApiKey: () => Promise<void>;
 }
 
 export function ChatScreen({
@@ -70,9 +66,6 @@ export function ChatScreen({
   localModels,
   onUnpair,
   onSaveSettings,
-  onTestApiKey,
-  onClearApiKey,
-  onClearBackupApiKey,
 }: ChatScreenProps) {
   const session = useBrogrammerSession(
     paired.qr,
@@ -282,7 +275,6 @@ export function ChatScreen({
         entries={session.entries}
         displayName={settings.displayName}
         taskRunning={taskRunning}
-        isVoiceMenuActive={isModelSelectionState(voice.voiceFlow.flowState)}
         speakingEntryId={voice.speakingEntryId}
         onReadAloud={voice.handleReadAloudEntry}
         onStopReadAloud={voice.handleStopReadAloud}
@@ -374,6 +366,7 @@ export function ChatScreen({
       <SettingsScreen
         visible={activeModal.type === "settings"}
         settings={settings}
+        localModels={localModels}
         loadError={settingsLoadError}
         pairedSession={{
           hostAddress: `${paired.qr.ip}:${paired.qr.port}`,
@@ -391,9 +384,6 @@ export function ChatScreen({
           taskRunning,
         }}
         onSave={onSaveSettings}
-        onTestApiKey={onTestApiKey}
-        onClearApiKey={onClearApiKey}
-        onClearBackupApiKey={onClearBackupApiKey}
         onClose={closeModal}
       />
 

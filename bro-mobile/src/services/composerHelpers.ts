@@ -4,7 +4,6 @@ import {
 } from "../constants/composerControls";
 import { validateCommand } from "./validation";
 import {
-  isModelSelectionState,
   type MicStatusPill,
   type VoiceFlowState,
 } from "./voiceSignals";
@@ -54,7 +53,7 @@ export function getPlansButtonAccessibilityLabel(planCount: number): string {
 }
 
 function resolveMicIconName(
-  micPill: MicStatusPill,
+  _micPill: MicStatusPill,
   voiceStatus: RecorderStatus,
   flowState: VoiceFlowState,
 ): MicIconName {
@@ -62,20 +61,11 @@ function resolveMicIconName(
   if (voiceStatus === "paused") {
     return icons.paused;
   }
-  if (flowState === "polishing_send" || micPill.shortLabel === "Polishing") {
-    return icons.polishing;
-  }
   if (flowState === "confirm_send") {
     return icons.confirmSend;
   }
-  if (flowState === "confirm_stop" || flowState === "confirm_stop_session") {
+  if (flowState === "confirm_end_session") {
     return icons.confirmStop;
-  }
-  if (isModelSelectionState(flowState)) {
-    return icons.modelSelection;
-  }
-  if (flowState === "edit_instruction") {
-    return icons.editInstruction;
   }
   if (voiceStatus === "loading_model") {
     return icons.loadingModel;

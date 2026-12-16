@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { verifyPairing } from "../services/api";
-import { resetGeminiFailoverState } from "../services/gemini";
 import { shouldAutoStartListening } from "../services/pairingFlow";
 import {
   DEFAULT_APP_SETTINGS,
-  clearGeminiApiKey,
-  clearGeminiBackupApiKey,
   loadSettings,
   saveSettings,
-  testGeminiApiKey,
   type AppSettings,
-  type GeminiKeyTestResult,
 } from "../services/settings";
 import { clearPairing, loadPairing } from "../services/storage";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
@@ -36,9 +31,6 @@ export interface UseAppBootResult {
   ) => void;
   handleUnpair: () => Promise<void>;
   handleSaveSettings: (next: AppSettings) => Promise<void>;
-  handleClearApiKey: () => Promise<void>;
-  handleClearBackupApiKey: () => Promise<void>;
-  handleTestApiKey: (apiKey: string, modelId?: string) => Promise<GeminiKeyTestResult>;
 }
 
 /**
@@ -126,25 +118,7 @@ export function useAppBoot(): UseAppBootResult {
     const saved = await saveSettings(next);
     setSettings(saved);
     setSettingsLoadError(null);
-    resetGeminiFailoverState();
   }, []);
-
-  const handleClearApiKey = useCallback(async () => {
-    await clearGeminiApiKey();
-    setSettings((prev) => ({ ...prev, geminiApiKey: "" }));
-    resetGeminiFailoverState();
-  }, []);
-
-  const handleClearBackupApiKey = useCallback(async () => {
-    await clearGeminiBackupApiKey();
-    setSettings((prev) => ({ ...prev, geminiBackupApiKey: "" }));
-    resetGeminiFailoverState();
-  }, []);
-
-  const handleTestApiKey = useCallback(
-    (apiKey: string, modelId?: string) => testGeminiApiKey(apiKey, modelId),
-    [],
-  );
 
   return {
     booting,
@@ -152,13 +126,12 @@ export function useAppBoot(): UseAppBootResult {
     bootError,
     settings,
     settingsLoadError,
-    autoStartListening: paired ? shouldAutoStartListening(paired.pairingConfirmed, settings) : false,
+    autoStartListening: paired
+      ? shouldAutoStartListening(paired.pairingConfirmed, settings)
+      : false,
     clearBootError,
     handlePaired,
     handleUnpair,
     handleSaveSettings,
-    handleClearApiKey,
-    handleClearBackupApiKey,
-    handleTestApiKey,
   };
 }

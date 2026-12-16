@@ -1,9 +1,10 @@
-import type {
-  VoiceActionType,
-  VoiceAgentAction,
+import {
+  MIN_SEND_CONFIDENCE,
+  isConfidenceAcceptable,
+  type VoiceActionType,
+  type VoiceAgentAction,
 } from "../constants/voiceAgentRules";
 import type { AgentMode, CommandMode } from "../types/protocol";
-import { MIN_SEND_CONFIDENCE, isConfidenceAcceptable } from "./stt";
 import type { VoiceAppActionRegistry } from "./voiceAppActions";
 
 export interface VoiceExecutionContext {

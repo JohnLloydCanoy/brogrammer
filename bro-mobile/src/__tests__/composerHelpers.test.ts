@@ -164,7 +164,7 @@ describe("composerHelpers", () => {
 
     const confirmStopPill = getMicStatusPill({
       recorderStatus: "listening",
-      flowState: "confirm_stop",
+      flowState: "confirm_end_session",
       speaking: false,
       remainingSec: 5,
     });
@@ -172,13 +172,13 @@ describe("composerHelpers", () => {
       getMicButtonPresentation({
         micPill: confirmStopPill,
         voiceStatus: "listening",
-        flowState: "confirm_stop",
+        flowState: "confirm_end_session",
         speaking: false,
         hasToggleHandler: true,
       }),
     ).toMatchObject({
       iconName: "hand-left",
-      label: "Confirm Stop (5s)",
+      label: "Confirm End (5s)",
       accentColor: "#FB7185",
       disabled: false,
     });
@@ -202,64 +202,6 @@ describe("composerHelpers", () => {
       label: "Speaking",
       accessibilityLabel: "Pause Mic",
       disabled: false,
-    });
-
-    const polishingPill = getMicStatusPill({
-      recorderStatus: "listening",
-      flowState: "polishing_send",
-      speaking: false,
-      remainingSec: 0,
-      polishing: true,
-    });
-    expect(
-      getMicButtonPresentation({
-        micPill: polishingPill,
-        voiceStatus: "listening",
-        flowState: "polishing_send",
-        speaking: false,
-        hasToggleHandler: true,
-      }),
-    ).toMatchObject({
-      iconName: "sparkles",
-      label: "Polishing...",
-    });
-
-    const editPill = getMicStatusPill({
-      recorderStatus: "listening",
-      flowState: "edit_instruction",
-      speaking: false,
-      remainingSec: 0,
-    });
-    expect(
-      getMicButtonPresentation({
-        micPill: editPill,
-        voiceStatus: "listening",
-        flowState: "edit_instruction",
-        speaking: false,
-        hasToggleHandler: true,
-      }),
-    ).toMatchObject({
-      iconName: "create",
-      label: "Edit Mode",
-    });
-
-    const modelMenuPill = getMicStatusPill({
-      recorderStatus: "listening",
-      flowState: "select_model",
-      speaking: false,
-      remainingSec: 6,
-    });
-    expect(
-      getMicButtonPresentation({
-        micPill: modelMenuPill,
-        voiceStatus: "listening",
-        flowState: "select_model",
-        speaking: false,
-        hasToggleHandler: true,
-      }),
-    ).toMatchObject({
-      iconName: "options",
-      label: "Pick Model (6s)",
     });
 
     const loadingPill = getMicStatusPill({
