@@ -279,3 +279,29 @@ def test_ws_command_length_limits_are_mode_aware(tmp_path: Path) -> None:
         assert shell_err["type"] == "error"
         assert shell_err["task_id"] == "t-shell-over"
         assert "shell commands are limited to 500 characters" in shell_err["message"]
+
+
+def test_ws_client_log_is_non_blocking_and_does_not_bump_seq(tmp_path: Path) -> None:
+    key = "a" * 64
+    app = create_app(tmp_path, api_key=key)
+    client = TestClient(app)
+
+    with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
+        ws.send_json(
+            {
+                "type": "client_log",
+                "level": "error",
+                "source": "llm",
+                "message": "ensureRuntimeLoaded: Error: OOM",
+                "timestamp": "2026-12-16T10:45:22Z",
+            }
+        )
+        ws.send_json({"type": "end_session"})
+        ended = _assert_valid_server_frame(ws.receive_json())
+        assert ended["type"] == "session_ended"
+        assert ended["seq"] == 1
+
+    log_file = tmp_path / ".brogrammer" / "mobile-logs.jsonl"
+    assert log_file.exists()
+    content = log_file.read_text(encoding="utf-8")
+    assert "ensureRuntimeLoaded: Error: OOM" in content

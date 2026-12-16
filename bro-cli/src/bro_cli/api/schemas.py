@@ -6,8 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 SHELL_MAX_CHARS = 500
 AGENT_MAX_CHARS = 4000
+CLIENT_LOG_MAX_CHARS = 500
 
 EffortLevel = Literal["none", "low", "medium", "high", "xhigh", "max"]
+ClientLogLevel = Literal["info", "warn", "error"]
+ClientLogSource = Literal["stt", "llm", "voice", "model", "ui", "network", "storage"]
 
 
 class _StrictModel(BaseModel):
@@ -68,6 +71,14 @@ class ResumeStreamMessage(_StrictModel):
     last_seq: int = Field(ge=0)
 
 
+class ClientLogMessage(_StrictModel):
+    type: Literal["client_log"]
+    level: ClientLogLevel
+    source: ClientLogSource
+    message: str = Field(min_length=1, max_length=CLIENT_LOG_MAX_CHARS)
+    timestamp: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 ClientMessage = Annotated[
     Union[
         CommandMessage,
@@ -76,6 +87,7 @@ ClientMessage = Annotated[
         CancelMessage,
         EndSessionMessage,
         ResumeStreamMessage,
+        ClientLogMessage,
     ],
     Field(discriminator="type"),
 ]

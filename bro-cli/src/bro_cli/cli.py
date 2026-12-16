@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, cast, Optional
 
 import typer
 import uvicorn
@@ -11,6 +11,12 @@ import uvicorn
 from bro_cli import __version__
 from bro_cli.app import create_app
 from bro_cli.common import DEFAULT_PORT
+from bro_cli.monitor import (
+    MobileLogFilterLevel,
+    format_mobile_log_entries,
+    mobile_logs_path,
+    read_mobile_logs,
+)
 from bro_cli.services.activity_log import ActivityLog, configure_verbose_logging
 from bro_cli.services.checks import check_prerequisites
 from bro_cli.services.context_map import generate_context_map, install_pre_commit_hook
@@ -116,6 +122,7 @@ def _run_server(
         on_startup=_on_startup,
         on_end_session=_request_shutdown,
         activity_log=activity_log,
+        verbose=verbose,
     )
     config = build_uvicorn_config(fast_app, bind_host, port, verbose=verbose)
     server = uvicorn.Server(config)
@@ -267,3 +274,34 @@ def stats(
 ) -> None:
     """Show today & 7-day Brogrammer usage statistics from ~/.brogrammer/usage-log.jsonl."""
     typer.echo(format_usage_stats(load_usage_records(), days=days, recent=recent))
+
+
+@app.command("mobile-logs")
+def mobile_logs(
+    tail: int = typer.Option(
+        50,
+        "--tail",
+        "-n",
+        min=1,
+        max=500,
+        help="Number of recent mobile log entries to display.",
+    ),
+    level: str = typer.Option(
+        "all",
+        "--level",
+        "-l",
+        help="Minimum severity filter: all, info, warn, or error.",
+    ),
+) -> None:
+    """Inspect recent redacted mobile app logs from <project>/.brogrammer/mobile-logs.jsonl."""
+    normalized = level.strip().lower()
+    if normalized not in ("all", "info", "warn", "error"):
+        typer.echo("Error: --level must be one of: all, info, warn, error.", err=True)
+        raise typer.Exit(code=1)
+    log_path = mobile_logs_path(Path.cwd().resolve())
+    entries = read_mobile_logs(
+        log_path,
+        tail=tail,
+        level=cast(MobileLogFilterLevel, normalized),
+    )
+    typer.echo(format_mobile_log_entries(entries, log_path))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -14,6 +15,7 @@ from bro_cli.api.schemas import (
     CLIENT_MESSAGE_ADAPTER,
     SHELL_MAX_CHARS,
     CancelMessage,
+    ClientLogMessage,
     ClientMessage,
     CommandMessage,
     ConfirmResponseMessage,
@@ -33,6 +35,7 @@ EmitFn = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 CommandHandler = Callable[[CommandMessage, EmitFn], Awaitable[None]]
 ConfirmHandler = Callable[[ConfirmResponseMessage], Awaitable[bool]]
 RevertHandler = Callable[[RevertChangesMessage, EmitFn], Awaitable[None]]
+ClientLogHandler = Callable[[ClientLogMessage], Any]
 EndSessionCallback = Callable[[], Awaitable[None] | None]
 
 
@@ -55,6 +58,7 @@ class WsSessionManager:
         command_handler: CommandHandler | None = None,
         confirm_handler: ConfirmHandler | None = None,
         revert_handler: RevertHandler | None = None,
+        client_log_handler: ClientLogHandler | None = None,
         on_end_session: EndSessionCallback | None = None,
         activity_log: ActivityLog | None = None,
     ) -> None:
@@ -68,6 +72,7 @@ class WsSessionManager:
         self._command_handler = command_handler or _default_command_handler
         self._confirm_handler = confirm_handler
         self._revert_handler = revert_handler
+        self._client_log_handler = client_log_handler
         self._on_end_session = on_end_session
         self._activity_log = activity_log if activity_log is not None else ActivityLog(enabled=False)
 
@@ -152,6 +157,12 @@ class WsSessionManager:
             await self.emit(err)
             return True
 
+        if isinstance(msg, ClientLogMessage):
+            if self._client_log_handler is not None:
+                outcome = self._client_log_handler(msg)
+                if inspect.isawaitable(outcome):
+                    await outcome
+            return True
         if isinstance(msg, ResumeStreamMessage):
             sent = await self.replay_since(msg.last_seq)
             self._activity_log.log(

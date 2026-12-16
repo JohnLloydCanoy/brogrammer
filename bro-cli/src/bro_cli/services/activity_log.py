@@ -12,7 +12,7 @@ from typing import Literal, TextIO
 import click
 
 ActivityTag = Literal[
-    "HOST", "PAIR", "WS", "SESS", "IN", "RUN", "GUARD", "OUT", "QUOTA", "ERR"
+    "HOST", "PAIR", "WS", "SESS", "IN", "RUN", "GUARD", "OUT", "QUOTA", "MOBILE", "ERR"
 ]
 
 ALL_TAGS: tuple[ActivityTag, ...] = (
@@ -25,6 +25,7 @@ ALL_TAGS: tuple[ActivityTag, ...] = (
     "GUARD",
     "OUT",
     "QUOTA",
+    "MOBILE",
     "ERR",
 )
 
@@ -38,6 +39,7 @@ TAG_COLORS: dict[ActivityTag, str] = {
     "GUARD": "bright_yellow",
     "OUT": "green",
     "QUOTA": "bright_blue",
+    "MOBILE": "bright_magenta",
     "ERR": "red",
 }
 
@@ -130,7 +132,12 @@ class ActivityLog:
             return f"[{timestamp}] [{tag}] {clean}"
         ts_part = click.style(f"[{timestamp}]", fg="bright_black")
         tag_part = click.style(f"[{tag}]", fg=TAG_COLORS[tag], bold=True)
-        msg_part = click.style(clean, fg="red") if tag == "ERR" else clean
+        if tag == "ERR" or (tag == "MOBILE" and clean.startswith("[ERROR]")):
+            msg_part = click.style(clean, fg="red")
+        elif tag == "MOBILE" and clean.startswith("[WARN]"):
+            msg_part = click.style(clean, fg="yellow")
+        else:
+            msg_part = clean
         return f"{ts_part} {tag_part} {msg_part}"
 
     def log(self, tag: ActivityTag, message: str) -> str | None:

@@ -18,6 +18,7 @@ from bro_cli.api.ws import (
     RevertHandler,
     WsSessionManager,
 )
+from bro_cli.monitor import MobileLogMonitor, mobile_logs_path
 from bro_cli.runners.agent_runner import AgentRunner
 from bro_cli.runners.dispatcher import TurnDispatcher
 from bro_cli.runners.guardrails import DEFAULT_CONFIRM_TIMEOUT_SEC, ConfirmationManager
@@ -39,6 +40,7 @@ class ServerState:
     confirm_manager: ConfirmationManager
     activity_log: ActivityLog
     agy_info: AgyInfoService
+    mobile_monitor: MobileLogMonitor
     user_config_dir: Path | None = None
 
 
@@ -58,6 +60,8 @@ def create_app(
     agent_runner: AgentRunner | None = None,
     activity_log: ActivityLog | None = None,
     agy_info: AgyInfoService | None = None,
+    mobile_monitor: MobileLogMonitor | None = None,
+    verbose: bool = False,
     user_config_dir: Path | None = None,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
@@ -93,11 +97,23 @@ def create_app(
             if asyncio.iscoroutine(outcome):
                 await outcome
 
+    active_mobile_monitor = (
+        mobile_monitor
+        if mobile_monitor is not None
+        else MobileLogMonitor(
+            log,
+            verbose=verbose,
+            log_path=mobile_logs_path(resolved_root),
+            secrets=(api_key,),
+        )
+    )
+
     ws_manager = WsSessionManager(
         session_boot_id=boot_id,
         command_handler=command_handler or dispatcher.dispatch,
         confirm_handler=confirm_handler or confirm_manager.resolve,
         revert_handler=revert_handler or dispatcher.revert,
+        client_log_handler=active_mobile_monitor.record,
         on_end_session=_handle_session_end,
         activity_log=log,
     )
@@ -112,6 +128,7 @@ def create_app(
         confirm_manager=confirm_manager,
         activity_log=log,
         agy_info=active_agy_info,
+        mobile_monitor=active_mobile_monitor,
         user_config_dir=user_config_dir,
     )
 
