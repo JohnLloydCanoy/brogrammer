@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  buildVoiceLiveStateSnapshot,
+  type VoiceActiveModal,
+  type VoiceModalTarget,
+} from "../constants/voiceAgentRules";
 import {
   IDLE_POLISH_DEBOUNCE_MS,
   buildDirectReadAloudText,
@@ -6,6 +11,7 @@ import {
   reviseDraftWithGemini,
   speakCompletedEntry,
 } from "../services/gemini";
+import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/localLlm";
 import {
   formatModelSelectionLabel,
   groupModelOptions,
@@ -17,8 +23,15 @@ import {
 } from "../services/models";
 import { hasConfiguredGeminiKey, type AppSettings } from "../services/settings";
 import { EchoGuardedSpeaker } from "../services/speechCue";
-import { OFFLINE_STT_UNAVAILABLE_MESSAGE, isNativeSttAvailable } from "../services/stt";
+import {
+  OFFLINE_STT_UNAVAILABLE_MESSAGE,
+  isNativeSttAvailable,
+  type OfflinePackInstallResult,
+  type SttTranscriptionResult,
+} from "../services/stt";
 import { validateCommand } from "../services/validation";
+import { executeVoiceActions } from "../services/voiceAgentExecutor";
+import { createVoiceAppActions } from "../services/voiceAppActions";
 import {
   VOICE_CUES,
   armVoiceConfirmation,
@@ -27,7 +40,6 @@ import {
   expireVoiceConfirmation,
   formatPairingGreeting,
   getMicStatusPill,
-  getWhisperPrompt,
   isModelSelectionState,
   processVoiceUtterance,
   type VoiceEffect,
@@ -36,6 +48,7 @@ import {
 } from "../services/voiceSignals";
 import type { AgentMode, CommandMode } from "../types/protocol";
 import type { FeedEntry, UseBrogrammerSessionResult } from "./useBrogrammerSession";
+import type { UseLocalModelManagerResult } from "./useLocalModelManager";
 import { useVoiceRecorder, type RecorderStatus } from "./useVoiceRecorder";
 
 export interface UseVoiceAssistantOptions {
@@ -43,11 +56,17 @@ export interface UseVoiceAssistantOptions {
   session: UseBrogrammerSessionResult;
   settings: AppSettings;
   autoStartListening: boolean;
+  localModels: UseLocalModelManagerResult;
+  activeModal: VoiceActiveModal;
   mode: CommandMode;
   setMode: (next: CommandMode) => void;
   agentMode: AgentMode;
+  setAgentMode: (next: AgentMode) => void;
   draft: string;
   setDraft: (next: string) => void;
+  onOpenModal: (modal: VoiceModalTarget) => void;
+  onCloseModal: () => void;
+  onEndSession: () => void;
 }
 
 export interface UseVoiceAssistantResult {
@@ -59,11 +78,13 @@ export interface UseVoiceAssistantResult {
   voiceNotice: string | null;
   recorderStatus: RecorderStatus;
   recorderError: string | null;
+  offlinePackMissing: boolean;
   micPill: ReturnType<typeof getMicStatusPill>;
   handleManualDraftChange: (nextDraft: string) => void;
   handleModeChange: (nextMode: CommandMode) => void;
   handleToggleMic: () => void;
   handleToggleMute: () => void;
+  handleInstallOfflineSpeechPack: () => Promise<OfflinePackInstallResult>;
   handleReadAloudEntry: (entry: FeedEntry) => void;
   handleStopReadAloud: () => void;
   loadPromptIntoDraft: (text: string, targetMode: CommandMode) => void;
@@ -73,19 +94,25 @@ export interface UseVoiceAssistantResult {
 }
 
 /**
- * Orchestrate continuous STT recording, TTS cues, Gemini draft polish/revision,
- * voice confirmation countdowns, and spoken reply readback.
+ * Orchestrate continuous Native OS Offline STT, lazy-loaded `llama.rn` action
+ * inference, centralized `voiceAppActions` execution, and EchoGuardedSpeaker TTS.
  */
 export function useVoiceAssistant({
   projectName,
   session,
   settings,
   autoStartListening,
+  localModels,
+  activeModal,
   mode,
   setMode,
   agentMode,
+  setAgentMode,
   draft,
   setDraft,
+  onOpenModal,
+  onCloseModal,
+  onEndSession,
 }: UseVoiceAssistantOptions): UseVoiceAssistantResult {
   const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("agent"));
   const [speakerMuted, setSpeakerMuted] = useState(false);
@@ -474,52 +501,189 @@ export function useVoiceAssistant({
     ],
   );
 
+  const activeModalRef = useRef(activeModal);
+  activeModalRef.current = activeModal;
+  const localModelsRef = useRef(localModels);
+  localModelsRef.current = localModels;
+  const speakerMutedRef = useRef(speakerMuted);
+  speakerMutedRef.current = speakerMuted;
+
+  const voiceAppActions = useMemo(
+    () =>
+      createVoiceAppActions({
+        setDraft: (nextText) => {
+          setDraft(nextText);
+          setVoiceFlow((prev) => ({ ...prev, draft: nextText }));
+        },
+        polishDraft: (nextText) => {
+          setDraft(nextText);
+          setVoiceFlow((prev) => ({ ...prev, draft: nextText }));
+        },
+        clearDraft: () => {
+          setDraft("");
+          setVoiceFlow((prev) => ({ ...prev, draft: "", planPrefixArmed: false }));
+        },
+        switchMode: (nextMode) => {
+          setMode(nextMode);
+          setVoiceFlow((prev) => ({ ...prev, mode: nextMode }));
+        },
+        switchAgentMode: (nextAgentMode) => {
+          setAgentMode(nextAgentMode);
+        },
+        openModal: (modal) => {
+          onOpenModal(modal);
+        },
+        closeModal: () => {
+          onCloseModal();
+        },
+        newChat: () => {
+          setDraft("");
+          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+          sessionRef.current.startNewChat();
+        },
+        sendMessage: (nextDraft, nextMode) =>
+          sessionRef.current.sendCommand(nextDraft, nextMode, agentModeRef.current),
+        requestConfirmation: (target, nextDraft) => {
+          const nextFlow: VoiceFlowState =
+            target === "end_session" ? "confirm_stop_session" : "confirm_send";
+          setVoiceFlow((prev) => ({
+            ...prev,
+            flowState: nextFlow,
+            draft: nextDraft,
+            confirmExpiresAt: null,
+          }));
+        },
+        cancelTask: () => {
+          sessionRef.current.cancelActiveTask();
+        },
+        endSession: () => {
+          onEndSession();
+        },
+        stopListening: () => {
+          void recorderRef.current.pause();
+        },
+        toggleSpeaker: (muted) => {
+          const nextMuted = muted ?? !speakerMutedRef.current;
+          setSpeakerMuted(nextMuted);
+          void speakerRef.current?.setMuted(nextMuted);
+        },
+        stopSpeaking: () => {
+          setSpeakingEntryId(null);
+          void speakerRef.current?.interrupt();
+        },
+      }),
+    [onCloseModal, onEndSession, onOpenModal, setAgentMode, setDraft, setMode],
+  );
+
   const handleVoiceUtterance = useCallback(
-    (utterance: string) => {
-      const now = Date.now();
-      setNowMs(now);
+    async (result: SttTranscriptionResult) => {
       const current = voiceFlowRef.current;
-      const alreadyPolished =
-        lastPolishedDraftRef.current === current.draft &&
-        lastPolishedModeRef.current === current.mode;
-      const shouldPolishOnSend =
-        settingsRef.current.autoReviseBeforeSend &&
-        hasConfiguredGeminiKey(settingsRef.current) &&
-        !alreadyPolished;
-      const transition = processVoiceUtterance(current, utterance, now, {
-        taskRunning: sessionRef.current.activeTaskId !== null,
-        shouldPolishOnSend,
-        deferConfirmTimer: true,
-        pauseExpiry: recorderRef.current.status === "transcribing",
-        maxChoiceCount: voiceMenuRef.current?.maxChoiceCount,
-      });
-      setVoiceFlow(transition.nextState);
-      setVoiceNotice(transition.notice ?? null);
-      if (transition.nextState.flowState === "normal" && !isModelSelectionState(current.flowState)) {
-        voiceMenuRef.current = null;
+      if (current.flowState !== "normal") {
+        const now = Date.now();
+        setNowMs(now);
+        const transition = processVoiceUtterance(current, result.text, now, {
+          taskRunning: sessionRef.current.activeTaskId !== null,
+          shouldPolishOnSend: false,
+          deferConfirmTimer: true,
+          pauseExpiry: recorderRef.current.status === "transcribing",
+          maxChoiceCount: voiceMenuRef.current?.maxChoiceCount,
+        });
+        setVoiceFlow(transition.nextState);
+        setVoiceNotice(transition.notice ?? null);
+        if (transition.nextState.flowState === "normal" && !isModelSelectionState(current.flowState)) {
+          voiceMenuRef.current = null;
+        }
+        applyEffects(transition.effects);
+        if (transition.spokenCue) {
+          const nextFlow = transition.nextState.flowState;
+          if (
+            nextFlow === "confirm_send" ||
+            nextFlow === "confirm_stop" ||
+            nextFlow === "confirm_stop_session" ||
+            isModelSelectionState(nextFlow)
+          ) {
+            speakConfirmationCue(transition.spokenCue, nextFlow);
+          } else {
+            void speakerRef.current?.speak(transition.spokenCue);
+          }
+        }
+        return;
       }
-      applyEffects(transition.effects);
-      if (transition.spokenCue) {
-        const nextFlow = transition.nextState.flowState;
-        if (
-          nextFlow === "confirm_send" ||
-          nextFlow === "confirm_stop" ||
-          nextFlow === "confirm_stop_session" ||
-          isModelSelectionState(nextFlow)
-        ) {
-          speakConfirmationCue(transition.spokenCue, nextFlow);
-        } else {
-          void speakerRef.current?.speak(transition.spokenCue);
+
+      let stoppedListening = false;
+      recorderRef.current.setPausedForProcessing(true);
+      try {
+        await localModelsRef.current.ensureRuntimeLoaded();
+        const snapshot = buildVoiceLiveStateSnapshot({
+          mode: current.mode,
+          agentMode: agentModeRef.current,
+          draft: current.draft,
+          activeModal: activeModalRef.current,
+          speakerMuted: speakerMutedRef.current,
+          taskRunning: sessionRef.current.activeTaskId !== null,
+          awaitingConfirm: "none",
+          contextFiles: sessionRef.current.contextFiles,
+          transcript: result.text,
+        });
+
+        const parsed = await localModelsRef.current.llmEngine.inferActions(
+          snapshot,
+          result.text,
+        );
+        if (!mountedRef.current) {
+          return;
+        }
+        if (!parsed.ok) {
+          setVoiceNotice(parsed.error);
+          return;
+        }
+
+        const summary = executeVoiceActions(
+          parsed.actions,
+          {
+            mode: current.mode,
+            agentMode: agentModeRef.current,
+            draft: current.draft,
+            taskRunning: sessionRef.current.activeTaskId !== null,
+            sttConfidence: result.confidence,
+          },
+          voiceAppActions,
+        );
+        stoppedListening = summary.stoppedListening;
+
+        if (!summary.silent) {
+          setVoiceNotice(summary.statusBanner);
+          if (summary.spokenCue) {
+            if (summary.pendingConfirmation === "send_message") {
+              speakConfirmationCue(summary.spokenCue, "confirm_send");
+            } else if (summary.pendingConfirmation === "end_session") {
+              speakConfirmationCue(summary.spokenCue, "confirm_stop_session");
+            } else {
+              void speakerRef.current?.speak(summary.spokenCue);
+            }
+          }
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setVoiceNotice(
+            err instanceof Error ? err.message : "Local voice inference failed.",
+          );
+        }
+      } finally {
+        if (!stoppedListening) {
+          recorderRef.current.setPausedForProcessing(false);
         }
       }
     },
-    [applyEffects, speakConfirmationCue],
+    [applyEffects, speakConfirmationCue, voiceAppActions],
   );
 
-  const recorder = useVoiceRecorder(handleVoiceUtterance, {
-    continuous: true,
-    getPrompt: () => getWhisperPrompt(voiceFlowRef.current.flowState),
-  });
+  const recorder = useVoiceRecorder(
+    (result) => {
+      void handleVoiceUtterance(result);
+    },
+    { continuous: true },
+  );
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
 
@@ -672,22 +836,50 @@ export function useVoiceAssistant({
       }
       return;
     }
-    if (recorder.status === "paused") {
-      if (!isNativeSttAvailable()) {
-        setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
-        return;
-      }
-      void recorder.resume();
-    } else if (recorder.isListening) {
+    if (recorder.isListening) {
       void recorder.pause();
-    } else if (recorder.status === "idle") {
+      return;
+    }
+    if (recorder.status === "paused" || recorder.status === "idle") {
       if (!isNativeSttAvailable()) {
         setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
         return;
       }
-      void recorder.start();
+      if (!localModelsRef.current.nativeAvailable) {
+        setVoiceNotice(LOCAL_LLM_UNAVAILABLE_MESSAGE);
+        return;
+      }
+      if (!localModelsRef.current.activeModelId) {
+        setVoiceNotice("Download a local AI model in Settings to use hands-free voice.");
+        return;
+      }
+      const isResume = recorder.status === "paused";
+      void (async () => {
+        try {
+          await localModelsRef.current.ensureRuntimeLoaded();
+          if (isResume) {
+            await recorder.resume();
+          } else {
+            await recorder.start();
+          }
+        } catch (err) {
+          if (mountedRef.current) {
+            setVoiceNotice(
+              err instanceof Error ? err.message : "Could not start local AI voice.",
+            );
+          }
+        }
+      })();
     }
   }, [recorder, applyEffects]);
+
+  const handleInstallOfflineSpeechPack = useCallback(async () => {
+    const res = await recorder.installOfflineSpeechPack();
+    if (mountedRef.current) {
+      setVoiceNotice(res.ok ? res.message : res.error);
+    }
+    return res;
+  }, [recorder]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = !speakerMuted;
@@ -796,11 +988,13 @@ export function useVoiceAssistant({
     voiceNotice,
     recorderStatus: recorder.status,
     recorderError: recorder.error,
+    offlinePackMissing: recorder.offlinePackMissing,
     micPill,
     handleManualDraftChange,
     handleModeChange,
     handleToggleMic,
     handleToggleMute,
+    handleInstallOfflineSpeechPack,
     handleReadAloudEntry,
     handleStopReadAloud,
     loadPromptIntoDraft,

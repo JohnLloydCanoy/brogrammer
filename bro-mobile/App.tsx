@@ -82,6 +82,7 @@ export default function App() {
       settings={settings}
       settingsLoadError={settingsLoadError}
       autoStartListening={autoStartListening}
+      localModels={localModels}
       onUnpair={() => {
         setScannerOpen(false);
         void localModels.unloadRuntime();

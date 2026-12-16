@@ -23,10 +23,10 @@ const defaultKeepAwake: KeepAwakeAdapter = {
 
 export interface VoiceControllerCallbacks {
   onStatusChange: (status: RecorderStatus) => void;
-  onTranscribed: (text: string, result: SttTranscriptionResult) => void;
+  onTranscribed: (result: SttTranscriptionResult) => void;
   onError: (message: string | null) => void;
   onSpeechStateChange?: (speaking: boolean) => void;
-  onAutoStop?: () => void;
+  onOfflinePackMissing?: (message: string) => void;
 }
 
 export class VoiceSessionController {
@@ -43,11 +43,10 @@ export class VoiceSessionController {
     deps: {
       engine?: OfflineSttEngine;
       keepAwake?: KeepAwakeAdapter;
-      getPrompt?: () => string;
     } = {},
   ) {
     this.callbacks = callbacks;
-    this.engine = deps.engine ?? new OfflineSttEngine({ getPrompt: deps.getPrompt });
+    this.engine = deps.engine ?? new OfflineSttEngine();
     this.keepAwake = deps.keepAwake ?? defaultKeepAwake;
   }
 
@@ -57,6 +56,13 @@ export class VoiceSessionController {
 
   setMutedForTts(muted: boolean): void {
     this.engine.setMutedForTts(muted);
+  }
+
+  setPausedForProcessing(paused: boolean): void {
+    this.engine.setPausedForProcessing(paused);
+    if (this.continuous && (this.status === "listening" || this.status === "transcribing")) {
+      this.setStatus(paused ? "transcribing" : "listening");
+    }
   }
 
   private setStatus(next: RecorderStatus): void {
@@ -80,27 +86,25 @@ export class VoiceSessionController {
     await this.keepAwake.deactivate(VOICE_KEEP_AWAKE_TAG);
   }
 
-  async start(continuous: boolean, onAutoStop?: () => void): Promise<void> {
+  async start(_continuous = true): Promise<void> {
     if (this.status !== "idle" && this.status !== "paused") {
       return;
     }
-    this.continuous = continuous;
+    this.continuous = true;
     this.callbacks.onError(null);
     this.setStatus("loading_model");
 
     try {
       await this.activateWakeLock();
-      if (continuous) {
-        await this.startContinuousEngine();
-        this.setStatus("listening");
-      } else {
-        await this.engine.startRecording(onAutoStop ?? this.callbacks.onAutoStop);
-        this.setStatus("recording");
-      }
+      await this.startContinuousEngine();
+      this.setStatus("listening");
     } catch (err) {
       await this.releaseWakeLock();
+      this.continuous = false;
       this.setStatus("idle");
-      this.callbacks.onError(err instanceof Error ? err.message : "Could not start recording.");
+      this.callbacks.onError(
+        err instanceof Error ? err.message : "Could not start voice recognition.",
+      );
     }
   }
 
@@ -127,50 +131,28 @@ export class VoiceSessionController {
     } catch (err) {
       await this.releaseWakeLock();
       this.setStatus("paused");
-      this.callbacks.onError(err instanceof Error ? err.message : "Could not resume listening.");
+      this.callbacks.onError(
+        err instanceof Error ? err.message : "Could not resume listening.",
+      );
     }
   }
 
   async stop(): Promise<string | null> {
-    if (this.continuous) {
-      if (this.status === "idle") {
-        return null;
-      }
-      this.callbacks.onSpeechStateChange?.(false);
-      await this.releaseWakeLock();
-      this.setStatus("transcribing");
-      try {
-        const last = await this.engine.stopContinuous();
-        this.setStatus("idle");
-        this.continuous = false;
-        return last?.text ?? null;
-      } catch (err) {
-        this.setStatus("idle");
-        this.continuous = false;
-        this.callbacks.onError(
-          err instanceof Error ? err.message : "Offline transcription failed.",
-        );
-        return null;
-      }
-    }
-
-    if (this.status !== "recording") {
+    if (this.status === "idle") {
       return null;
     }
     this.callbacks.onSpeechStateChange?.(false);
     await this.releaseWakeLock();
-    this.setStatus("transcribing");
     try {
-      const res = await this.engine.stopAndTranscribe();
+      const last = await this.engine.stopContinuous();
       this.setStatus("idle");
-      if (res.text) {
-        this.callbacks.onTranscribed(res.text, res);
-      }
-      return res.text;
+      this.continuous = false;
+      return last?.text ?? null;
     } catch (err) {
       this.setStatus("idle");
+      this.continuous = false;
       this.callbacks.onError(
-        err instanceof Error ? err.message : "Offline transcription failed.",
+        err instanceof Error ? err.message : "Offline speech recognition failed.",
       );
       return null;
     }
@@ -195,17 +177,18 @@ export class VoiceSessionController {
   private async startContinuousEngine(): Promise<void> {
     await this.engine.startContinuous({
       onUtterance: (result) => {
-        this.callbacks.onTranscribed(result.text, result);
+        this.callbacks.onTranscribed(result);
       },
       onSpeechStateChange: (speaking) => {
         this.callbacks.onSpeechStateChange?.(speaking);
       },
-      onTranscribingChange: (transcribing) => {
-        if (this.continuous && (this.status === "listening" || this.status === "transcribing")) {
-          this.setStatus(transcribing ? "transcribing" : "listening");
-        }
+      onOfflinePackMissing: (message) => {
+        this.callbacks.onOfflinePackMissing?.(message);
       },
       onError: (err) => {
+        void this.releaseWakeLock();
+        this.continuous = false;
+        this.setStatus("idle");
         this.callbacks.onError(err.message);
       },
     });

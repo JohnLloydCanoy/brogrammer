@@ -1,323 +1,282 @@
+jest.mock("expo", () => ({
+  requireOptionalNativeModule: jest.fn(() => null),
+}));
 jest.mock("react-native", () => ({
-  Platform: { OS: "ios" },
-  PermissionsAndroid: {
-    PERMISSIONS: { RECORD_AUDIO: "android.permission.RECORD_AUDIO" },
-    RESULTS: { GRANTED: "granted" },
-    request: jest.fn(),
-  },
+  Platform: { OS: "android" },
+  Linking: { openSettings: jest.fn(async () => undefined) },
 }));
-jest.mock("expo-asset", () => ({
-  Asset: { fromModule: jest.fn() },
-}));
-jest.mock("whisper.rn", () => ({
-  initWhisper: jest.fn(),
-  initWhisperVad: jest.fn(),
-}));
-jest.mock("@fugood/react-native-audio-pcm-stream", () => ({
-  __esModule: true,
-  default: { init: jest.fn(), start: jest.fn(), stop: jest.fn(), on: jest.fn() },
-}));
-jest.mock("../../assets/models/ggml-tiny.en-q5_1.bin", () => 1, { virtual: true });
-jest.mock("../../assets/models/ggml-silero-v6.2.0.bin", () => 2, { virtual: true });
 
-import type { AudioPcmInitOptions, AudioPcmStreamModule } from "@fugood/react-native-audio-pcm-stream";
+import type {
+  ExpoSpeechRecognitionErrorEvent,
+  ExpoSpeechRecognitionNativeEventMap,
+  ExpoSpeechRecognitionOptions,
+  ExpoSpeechRecognitionResultEvent,
+} from "expo-speech-recognition";
 import {
-  MAX_RECORDING_MS,
+  MAX_CONSECUTIVE_TRANSIENT_ERRORS,
+  MIN_SEND_CONFIDENCE,
+  MIN_STT_CONFIDENCE,
+  NORMAL_RESTART_DELAY_MS,
+  OFFLINE_SPEECH_PACK_MISSING_MESSAGE,
   OFFLINE_STT_UNAVAILABLE_MESSAGE,
   OfflineSttEngine,
-  STT_BITS_PER_SAMPLE,
-  STT_CHANNELS,
-  STT_SAMPLE_RATE,
+  TRANSIENT_BACKOFF_MS,
+  checkOfflineEnglishSpeechPack,
+  isConfidenceAcceptable,
   isNativeSttAvailable,
-  isWhisperPromptEcho,
-  type WhisperLikeContext,
-  type WhisperVadLikeContext,
+  triggerOfflineSpeechPackInstall,
+  type SpeechListenerEventName,
+  type SpeechRecognitionAdapter,
 } from "../services/stt";
-import { base64ToBytes, buildWavBuffer, bytesToBase64 } from "../services/wav";
 
-describe("wav and base64 helpers", () => {
-  it("roundtrips arbitrary byte arrays through base64", () => {
-    const sample = new Uint8Array([0, 1, 2, 127, 128, 254, 255, 42]);
-    const encoded = bytesToBase64(sample);
-    expect(Array.from(base64ToBytes(encoded))).toEqual(Array.from(sample));
-  });
+function createFakeSpeechAdapter(overrides: Partial<SpeechRecognitionAdapter> = {}) {
+  const listeners = new Map<
+    SpeechListenerEventName,
+    Set<(event: unknown) => void>
+  >();
+  const startCalls: ExpoSpeechRecognitionOptions[] = [];
+  const abortCalls: number[] = [];
 
-  it("writes a valid 16 kHz mono 16-bit PCM RIFF/WAVE header", () => {
-    const chunkA = new Uint8Array([1, 2, 3, 4]);
-    const chunkB = new Uint8Array([5, 6]);
-    const wav = buildWavBuffer([chunkA, chunkB], 16000, 1, 16);
-    const view = new DataView(wav.buffer);
+  const adapter: SpeechRecognitionAdapter = {
+    start: jest.fn((options: ExpoSpeechRecognitionOptions) => {
+      startCalls.push(options);
+    }),
+    stop: jest.fn(),
+    abort: jest.fn(() => {
+      abortCalls.push(Date.now());
+    }),
+    requestPermissionsAsync: jest.fn(async () => ({ granted: true })),
+    supportsOnDeviceRecognition: jest.fn(() => true),
+    isRecognitionAvailable: jest.fn(() => true),
+    getSupportedLocales: jest.fn(async () => ({
+      locales: ["en-US"],
+      installedLocales: ["en-US"],
+    })),
+    androidTriggerOfflineModelDownload: jest.fn(async () => ({
+      status: "opened_dialog",
+      message: "Opened offline speech pack download.",
+    })),
+    addListener: <K extends SpeechListenerEventName>(
+      eventName: K,
+      listener: (event: ExpoSpeechRecognitionNativeEventMap[K]) => void,
+    ) => {
+      let set = listeners.get(eventName);
+      if (!set) {
+        set = new Set();
+        listeners.set(eventName, set);
+      }
+      const fn = listener as (event: unknown) => void;
+      set.add(fn);
+      return {
+        remove: () => {
+          set?.delete(fn);
+        },
+      };
+    },
+    ...overrides,
+  };
 
-    expect(wav.length).toBe(44 + 6);
-    expect(String.fromCharCode(...wav.slice(0, 4))).toBe("RIFF");
-    expect(view.getUint32(4, true)).toBe(36 + 6);
-    expect(String.fromCharCode(...wav.slice(8, 12))).toBe("WAVE");
-    expect(view.getUint16(20, true)).toBe(1); // PCM
-    expect(view.getUint16(22, true)).toBe(1); // mono
-    expect(view.getUint32(24, true)).toBe(16000); // 16 kHz
-    expect(view.getUint32(28, true)).toBe(32000); // byteRate
-    expect(view.getUint16(34, true)).toBe(16); // 16-bit
-    expect(String.fromCharCode(...wav.slice(36, 40))).toBe("data");
-    expect(view.getUint32(40, true)).toBe(6);
-    expect(Array.from(wav.slice(44))).toEqual([1, 2, 3, 4, 5, 6]);
-  });
-});
-
-describe("OfflineSttEngine", () => {
-  it("captures 16 kHz mono 16-bit PCM, transcribes offline with zero fetch calls, and initializes once", async () => {
-    const fetchSpy = jest.fn();
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = fetchSpy as unknown as typeof fetch;
-
-    let initOpts: AudioPcmInitOptions | null = null;
-    const callOrder: string[] = [];
-    const listener: { onData: ((chunk: string) => void) | null } = { onData: null };
-    const removeMock = jest.fn();
-    const stopMock = jest.fn();
-
-    const fakeAudio: AudioPcmStreamModule = {
-      init: async (opts) => {
-        await Promise.resolve();
-        initOpts = opts;
-        callOrder.push("init");
-      },
-      start: jest.fn(() => {
-        callOrder.push("start");
-      }),
-      stop: stopMock,
-      on: (_event, cb) => {
-        listener.onData = cb;
-        return { remove: removeMock };
-      },
-    };
-
-    const transcribeDataMock = jest.fn(() => ({
-      promise: Promise.resolve({ result: "  git   status \n" }),
-    }));
-    const releaseMock = jest.fn(async () => {});
-    const fakeCtx: WhisperLikeContext = {
-      transcribeData: transcribeDataMock,
-      release: releaseMock,
-    };
-    const vadReleaseMock = jest.fn(async () => {});
-    const fakeVadCtx: WhisperVadLikeContext = {
-      detectSpeechData: jest.fn(async () => [{ t0: 0, t1: 100 }]),
-      release: vadReleaseMock,
-    };
-    const initWhisperMock = jest.fn(async () => fakeCtx);
-    const initVadMock = jest.fn(async () => fakeVadCtx);
-    const resolveModelMock = jest.fn(async () => "file:///assets/ggml-tiny.en-q5_1.bin");
-    const resolveVadModelMock = jest.fn(async () => "file:///assets/ggml-silero-v6.2.0.bin");
-
-    let clock = 1000;
-    const engine = new OfflineSttEngine({
-      audioStream: fakeAudio,
-      resolveModelPath: resolveModelMock,
-      resolveVadModelPath: resolveVadModelMock,
-      initWhisperContext: initWhisperMock,
-      initVadContext: initVadMock,
-      requestMicPermission: async () => true,
-      now: () => {
-        clock += 250;
-        return clock;
-      },
-    });
-
-    try {
-      await engine.startRecording();
-      expect(callOrder).toEqual(["init", "start"]);
-      expect(initOpts).toMatchObject({
-        sampleRate: STT_SAMPLE_RATE,
-        channels: STT_CHANNELS,
-        bitsPerSample: STT_BITS_PER_SAMPLE,
-      });
-
-      const pcmSample = new Uint8Array(64).fill(7);
-      listener.onData?.(bytesToBase64(pcmSample));
-
-      const res = await engine.stopAndTranscribe();
-      expect(res.text).toBe("git status");
-      expect(res.durationMs).toBe(250);
-      expect(stopMock).toHaveBeenCalledTimes(1);
-      expect(removeMock).toHaveBeenCalledTimes(1);
-      expect(transcribeDataMock).toHaveBeenCalledTimes(1);
-      const [passedBuf, passedOpts] = transcribeDataMock.mock.calls[0] as unknown as [
-        ArrayBuffer,
-        { language?: string; prompt?: string },
-      ];
-      expect(passedBuf).toBeInstanceOf(ArrayBuffer);
-      expect(Array.from(new Uint8Array(passedBuf))).toEqual(Array.from(pcmSample));
-      expect(passedOpts).toEqual({ language: "en" });
-
-      // Second recording reuses initialized Whisper and VAD contexts.
-      await engine.startRecording();
-      engine.cancelRecording();
-      expect(initWhisperMock).toHaveBeenCalledTimes(1);
-      expect(initVadMock).toHaveBeenCalledTimes(1);
-      expect(fetchSpy).not.toHaveBeenCalled();
-
-      await engine.release();
-      expect(releaseMock).toHaveBeenCalledTimes(1);
-      expect(vadReleaseMock).toHaveBeenCalledTimes(1);
-    } finally {
-      globalThis.fetch = originalFetch;
+  function emit<K extends SpeechListenerEventName>(
+    eventName: K,
+    event: ExpoSpeechRecognitionNativeEventMap[K],
+  ) {
+    for (const fn of listeners.get(eventName) ?? []) {
+      fn(event);
     }
-  });
+  }
 
-  it("triggers auto-stop callback at MAX_RECORDING_MS (15s)", async () => {
+  return { adapter, startCalls, abortCalls, emit };
+}
+
+describe("stt (Native OS Offline Recognizer)", () => {
+  beforeEach(() => {
     jest.useFakeTimers();
-    const fakeAudio: AudioPcmStreamModule = {
-      init: jest.fn(),
-      start: jest.fn(),
-      stop: jest.fn(),
-      on: () => ({ remove: jest.fn() }),
-    };
-    const engine = new OfflineSttEngine({
-      audioStream: fakeAudio,
-      resolveModelPath: async () => "model.bin",
-      resolveVadModelPath: async () => "vad.bin",
-      initWhisperContext: async () => ({
-        transcribeData: () => ({ promise: Promise.resolve({ result: "" }) }),
-        release: async () => {},
-      }),
-      initVadContext: async () => ({
-        detectSpeechData: async () => [],
-        release: async () => {},
-      }),
-      requestMicPermission: async () => true,
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("checks native availability and confidence thresholds including -1 pass-through", () => {
+    expect(isNativeSttAvailable({ getOptionalNativeModule: () => null })).toBe(false);
+    expect(isNativeSttAvailable({ getOptionalNativeModule: () => ({}) })).toBe(true);
+
+    expect(isConfidenceAcceptable(-1, MIN_STT_CONFIDENCE)).toBe(true);
+    expect(isConfidenceAcceptable(0.49, MIN_STT_CONFIDENCE)).toBe(false);
+    expect(isConfidenceAcceptable(0.5, MIN_STT_CONFIDENCE)).toBe(true);
+    expect(isConfidenceAcceptable(0.69, MIN_SEND_CONFIDENCE)).toBe(false);
+    expect(isConfidenceAcceptable(0.7, MIN_SEND_CONFIDENCE)).toBe(true);
+  });
+
+  it("verifies offline English speech pack and triggers Android download or Settings fallback", async () => {
+    const okFake = createFakeSpeechAdapter();
+    await expect(checkOfflineEnglishSpeechPack(okFake.adapter)).resolves.toEqual({
+      ok: true,
     });
 
-    const onAutoStop = jest.fn();
-    try {
-      await engine.startRecording(onAutoStop);
-      jest.advanceTimersByTime(MAX_RECORDING_MS - 1);
-      expect(onAutoStop).not.toHaveBeenCalled();
-      jest.advanceTimersByTime(1);
-      expect(onAutoStop).toHaveBeenCalledTimes(1);
-      engine.cancelRecording();
-    } finally {
-      jest.useRealTimers();
+    const missingPackFake = createFakeSpeechAdapter({
+      getSupportedLocales: async () => ({
+        locales: ["en-US", "fr-FR"],
+        installedLocales: ["fr-FR"],
+      }),
+    });
+    await expect(checkOfflineEnglishSpeechPack(missingPackFake.adapter)).resolves.toEqual({
+      ok: false,
+      reason: "pack_missing",
+      message: OFFLINE_SPEECH_PACK_MISSING_MESSAGE,
+    });
+
+    const android12EmptyFake = createFakeSpeechAdapter({
+      getSupportedLocales: async () => ({ locales: [], installedLocales: [] }),
+    });
+    await expect(checkOfflineEnglishSpeechPack(android12EmptyFake.adapter)).resolves.toEqual({
+      ok: true,
+    });
+
+    const installRes = await triggerOfflineSpeechPackInstall(
+      missingPackFake.adapter,
+      async () => undefined,
+      "android",
+    );
+    expect(installRes).toEqual({
+      ok: true,
+      method: "android_download",
+      message: "Opened offline speech pack download.",
+    });
+
+    const openSettings = jest.fn(async () => undefined);
+    const fallbackFake = createFakeSpeechAdapter({
+      androidTriggerOfflineModelDownload: async () => {
+        throw new Error("Unsupported");
+      },
+    });
+    const fallbackRes = await triggerOfflineSpeechPackInstall(
+      fallbackFake.adapter,
+      openSettings,
+      "android",
+    );
+    expect(openSettings).toHaveBeenCalledTimes(1);
+    expect(fallbackRes.ok).toBe(true);
+    if (fallbackRes.ok) {
+      expect(fallbackRes.method).toBe("settings");
     }
   });
 
-  it("passes dynamic prompt when non-empty, omits when empty, and filters prompt-echo hallucinations", async () => {
-    const listener: { onData: ((chunk: string) => void) | null } = { onData: null };
-    const fakeAudio: AudioPcmStreamModule = {
-      init: jest.fn(async () => {}),
-      start: jest.fn(),
-      stop: jest.fn(),
-      on: (_event, cb) => {
-        listener.onData = cb;
-        return { remove: jest.fn() };
-      },
-    };
-
-    const transcribeDataMock = jest
-      .fn()
-      .mockReturnValueOnce({
-        promise: Promise.resolve({
-          result: "Agent mode, Shell mode, Start a plan, Clear draft, Edit, Send it, Stop.",
-        }),
-      })
-      .mockReturnValueOnce({
-        promise: Promise.resolve({ result: "Yes, I want to send. Yes, send it." }),
-      })
-      .mockReturnValueOnce({
-        promise: Promise.resolve({ result: "Yes, send it." }),
-      })
-      .mockReturnValueOnce({
-        promise: Promise.resolve({ result: "also inspect tests" }),
-      });
-
-    let activePrompt = "Agent mode, Shell mode, Start a plan, Clear draft, Edit, Send it, Stop.";
+  it("enforces requiresOnDeviceRecognition, filters low confidence, and ignores muted/processing epochs", async () => {
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
     const engine = new OfflineSttEngine({
-      audioStream: fakeAudio,
-      resolveModelPath: async () => "model.bin",
-      resolveVadModelPath: async () => "vad.bin",
-      initWhisperContext: async () => ({
-        transcribeData: transcribeDataMock,
-        release: async () => {},
-      }),
-      initVadContext: async () => ({
-        detectSpeechData: async () => [{ t0: 0, t1: 40 }],
-        release: async () => {},
-      }),
-      requestMicPermission: async () => true,
-      getPrompt: () => activePrompt,
+      speechModule: adapter,
+      isNativeAvailable: () => true,
     });
 
-    const pcm = bytesToBase64(new Uint8Array(64).fill(5));
+    const utterances: Array<{ text: string; confidence: number }> = [];
+    const dropped: number[] = [];
 
-    // 1. Full prompt echo in normal state is filtered out.
-    await engine.startRecording();
-    listener.onData?.(pcm);
-    const fullEcho = await engine.stopAndTranscribe();
-    expect(fullEcho.text).toBe("");
-    expect(transcribeDataMock.mock.calls[0]?.[1]).toEqual({
-      language: "en",
-      prompt: activePrompt,
+    await engine.startContinuous({
+      onUtterance: (r) => utterances.push({ text: r.text, confidence: r.confidence }),
+      onLowConfidenceDropped: (r) => dropped.push(r.confidence),
     });
 
-    // 2. Multi-clause echo in confirm_send is filtered out.
-    activePrompt = "Yes, I want to send. Yes, send it. Cancel. No.";
-    await engine.startRecording();
-    listener.onData?.(pcm);
-    const multiClauseEcho = await engine.stopAndTranscribe();
-    expect(multiClauseEcho.text).toBe("");
-    expect(transcribeDataMock.mock.calls[1]?.[1]).toEqual({
-      language: "en",
-      prompt: activePrompt,
+    expect(startCalls[0]).toMatchObject({
+      lang: "en-US",
+      requiresOnDeviceRecognition: true,
+      continuous: false,
     });
 
-    // 3. Single legitimate confirmation phrase passes through intact.
-    await engine.startRecording();
-    listener.onData?.(pcm);
-    const validConfirm = await engine.stopAndTranscribe();
-    expect(validConfirm.text).toBe("Yes, send it.");
+    // Interim results ignored
+    emit("result", {
+      isFinal: false,
+      results: [{ transcript: "open", confidence: 0.9, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(utterances).toHaveLength(0);
 
-    // 4. Empty prompt omits prompt option completely.
-    activePrompt = "   ";
-    await engine.startRecording();
-    listener.onData?.(pcm);
-    const noPrompt = await engine.stopAndTranscribe();
-    expect(noPrompt.text).toBe("also inspect tests");
-    expect(transcribeDataMock.mock.calls[3]?.[1]).toEqual({ language: "en" });
+    // Low confidence dropped
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "um background", confidence: 0.32, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(dropped).toEqual([0.32]);
+    expect(utterances).toHaveLength(0);
 
-    expect(isWhisperPromptEcho("Cancel. No.", "Yes, I want to send. Cancel. No.")).toBe(true);
-    expect(isWhisperPromptEcho("Agent mode, Shell mode, Start a plan", "Agent mode, Shell mode, Start a plan, Clear draft")).toBe(true);
-    expect(isWhisperPromptEcho("Send it.", "Agent mode, Shell mode, Start a plan, Clear draft, Edit, Send it, Stop.")).toBe(false);
-    expect(isWhisperPromptEcho("Agent mode", "Agent mode, Shell mode, Start a plan")).toBe(false);
-    await engine.release();
+    // Valid final result delivered
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "  open files  ", confidence: 0.88, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(utterances).toEqual([{ text: "open files", confidence: 0.88 }]);
+
+    // Muted for TTS aborts and drops late results; unmuting schedules restart
+    engine.setMutedForTts(true);
+    expect(adapter.abort).toHaveBeenCalledTimes(1);
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "tts echo", confidence: 0.99, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(utterances).toHaveLength(1);
+
+    engine.setMutedForTts(false);
+    jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
+    expect(startCalls).toHaveLength(2);
+
+    await engine.stopContinuous();
   });
 
-  it("detects missing native STT modules in Expo Go and fails cleanly on init", async () => {
-    expect(isNativeSttAvailable()).toBe(false);
-    expect(
-      isNativeSttAvailable({
-        nativeModules: { RNLiveAudioStream: {} },
-        turboModuleRegistry: { get: () => null },
-      }),
-    ).toBe(false);
-    expect(
-      isNativeSttAvailable({
-        nativeModules: {},
-        turboModuleRegistry: { get: () => ({}) },
-      }),
-    ).toBe(false);
-    expect(
-      isNativeSttAvailable({
-        nativeModules: { RNLiveAudioStream: {} },
-        turboModuleRegistry: { get: (name) => (name === "RNWhisper" ? {} : null) },
-      }),
-    ).toBe(true);
-    expect(
-      isNativeSttAvailable({
-        nativeModules: { RNLiveAudioStream: {}, RNWhisper: {} },
-        turboModuleRegistry: { get: () => null },
-      }),
-    ).toBe(true);
+  it("applies exponential transient backoff and halts after max consecutive errors", async () => {
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+    });
 
-    const engine = new OfflineSttEngine();
-    await expect(engine.init()).rejects.toThrow(OFFLINE_STT_UNAVAILABLE_MESSAGE);
+    const errors: string[] = [];
+    await engine.startContinuous({
+      onUtterance: () => undefined,
+      onError: (err) => errors.push(err.message),
+    });
+
+    expect(startCalls).toHaveLength(1);
+    for (let i = 0; i < MAX_CONSECUTIVE_TRANSIENT_ERRORS - 1; i += 1) {
+      emit("error", { error: "busy", message: "Recognizer busy" } as ExpoSpeechRecognitionErrorEvent);
+      jest.advanceTimersByTime(TRANSIENT_BACKOFF_MS[i] ?? 4000);
+      expect(startCalls).toHaveLength(i + 2);
+    }
+
+    emit("error", { error: "busy", message: "Recognizer busy" } as ExpoSpeechRecognitionErrorEvent);
+    jest.advanceTimersByTime(10000);
+    expect(startCalls).toHaveLength(MAX_CONSECUTIVE_TRANSIENT_ERRORS);
+    expect(errors).toEqual(["Recognizer busy"]);
+  });
+
+  it("stops and reports offlinePackMissing on language-not-supported or Expo Go", async () => {
+    const unavailableEngine = new OfflineSttEngine({
+      isNativeAvailable: () => false,
+    });
+    await expect(
+      unavailableEngine.startContinuous({ onUtterance: () => undefined }),
+    ).rejects.toThrow(OFFLINE_STT_UNAVAILABLE_MESSAGE);
+
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+    });
+    const missingNotices: string[] = [];
+    const errors: string[] = [];
+
+    await engine.startContinuous({
+      onUtterance: () => undefined,
+      onOfflinePackMissing: (msg) => missingNotices.push(msg),
+      onError: (err) => errors.push(err.message),
+    });
+
+    emit("error", {
+      error: "language-not-supported",
+      message: "Offline model not installed",
+    } as ExpoSpeechRecognitionErrorEvent);
+    jest.advanceTimersByTime(5000);
+
+    expect(startCalls).toHaveLength(1);
+    expect(missingNotices).toEqual([OFFLINE_SPEECH_PACK_MISSING_MESSAGE]);
+    expect(errors).toEqual([OFFLINE_SPEECH_PACK_MISSING_MESSAGE]);
   });
 });

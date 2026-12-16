@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { KeyboardAvoidingView, Platform, TextInput } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import type { VoiceModalTarget } from "../constants/voiceAgentRules";
+import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
+import { OFFLINE_SPEECH_PACK_MISSING_MESSAGE } from "../services/stt";
+import { mapChatModalToVoiceModal } from "../services/voiceAppActions";
 import { CommandComposer } from "../components/chat/CommandComposer";
 import { EditSummaryCard } from "../components/chat/EditSummaryCard";
 import { ModeToolbar } from "../components/chat/ModeToolbar";
@@ -50,6 +54,7 @@ export interface ChatScreenProps {
   settings: AppSettings;
   settingsLoadError: string | null;
   autoStartListening: boolean;
+  localModels: UseLocalModelManagerResult;
   onUnpair: () => void;
   onSaveSettings: (next: AppSettings) => Promise<void>;
   onTestApiKey: (apiKey: string, modelId?: string) => Promise<GeminiKeyTestResult>;
@@ -62,6 +67,7 @@ export function ChatScreen({
   settings,
   settingsLoadError,
   autoStartListening,
+  localModels,
   onUnpair,
   onSaveSettings,
   onTestApiKey,
@@ -95,16 +101,34 @@ export function ChatScreen({
     };
   }, []);
 
+  function openVoiceModal(modal: VoiceModalTarget) {
+    if (modal === "files") {
+      openModal({ type: "fileTree" });
+      return;
+    }
+    if (modal === "slash") {
+      openModal({ type: "slash", tab: "browse" });
+      return;
+    }
+    openModal({ type: modal });
+  }
+
   const voice = useVoiceAssistant({
     projectName: paired.host.project_name,
     session,
     settings,
     autoStartListening,
+    localModels,
+    activeModal: mapChatModalToVoiceModal(activeModal.type),
     mode,
     setMode,
     agentMode,
+    setAgentMode,
     draft,
     setDraft,
+    onOpenModal: openVoiceModal,
+    onCloseModal: () => setActiveModal({ type: "none" }),
+    onEndSession: () => leaveSession(true),
   });
 
   const modelFamilies = useMemo(() => groupModelOptions(session.models), [session.models]);
@@ -276,6 +300,27 @@ export function ChatScreen({
         }
       />
 
+      {voice.offlinePackMissing ? (
+        <View style={styles.offlinePackBanner}>
+          <Text style={styles.offlinePackText}>
+            {OFFLINE_SPEECH_PACK_MISSING_MESSAGE}
+          </Text>
+          <Pressable
+            onPress={() => void voice.handleInstallOfflineSpeechPack()}
+            accessibilityRole="button"
+            accessibilityLabel="Install Offline Speech Pack"
+            style={({ pressed }) => [
+              styles.offlinePackButton,
+              pressed ? styles.offlinePackButtonPressed : undefined,
+            ]}
+          >
+            <Text style={styles.offlinePackButtonText}>
+              Install Offline Speech Pack
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <CommandComposer
         mode={mode}
         taskRunning={taskRunning}
@@ -404,3 +449,36 @@ export function ChatScreen({
     </KeyboardAvoidingView>
   );
 }
+
+const styles = StyleSheet.create({
+  offlinePackBanner: {
+    marginHorizontal: 12,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 8,
+  },
+  offlinePackText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  offlinePackButton: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: COLORS.accent,
+  },
+  offlinePackButtonPressed: {
+    opacity: 0.85,
+  },
+  offlinePackButtonText: {
+    color: COLORS.textOnAccent,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+});

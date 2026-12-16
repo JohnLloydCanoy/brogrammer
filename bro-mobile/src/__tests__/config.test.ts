@@ -16,7 +16,15 @@ describe("Brogrammer Expo Dev Build configuration", () => {
     expect(pkgJson.dependencies["expo-speech"]).toBeDefined();
     expect(pkgJson.dependencies["expo-keep-awake"]).toBeDefined();
     expect(pkgJson.dependencies["@expo/vector-icons"]).toBeDefined();
-    expect(pkgJson.scripts["eas-build-pre-install"]).toBe("npm run setup:whisper");
+    const scripts = pkgJson.scripts as Record<string, unknown>;
+    expect(scripts["eas-build-pre-install"]).toBeUndefined();
+    expect(scripts["setup:whisper"]).toBeUndefined();
+    expect((pkgJson.dependencies as Record<string, unknown>)["whisper.rn"]).toBeUndefined();
+    expect(
+      (pkgJson.dependencies as Record<string, unknown>)[
+        "@fugood/react-native-audio-pcm-stream"
+      ],
+    ).toBeUndefined();
   });
 
   it("configures EAS standalone Android APK profiles with OTA channels", () => {
@@ -36,11 +44,11 @@ describe("Brogrammer Expo Dev Build configuration", () => {
     expect(appJson.expo.ios.infoPlist.NSAppTransportSecurity.NSAllowsLocalNetworking).toBe(true);
   });
 
-  it("registers .bin in Metro resolver assetExts for Whisper weights", () => {
+  it("keeps default Metro resolver without .bin Whisper asset override", () => {
     const metroConfig = require("../../metro.config.js") as {
       resolver: { assetExts: string[] };
     };
-    expect(metroConfig.resolver.assetExts).toContain("bin");
+    expect(Array.isArray(metroConfig.resolver.assetExts)).toBe(true);
   });
 
   it("configures Android softwareKeyboardLayoutMode to resize", () => {
