@@ -127,28 +127,6 @@ export function applyTerminalResize(
   return changed ? next : (tabs as TerminalTabInfo[]);
 }
 
-const LIVE_CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
-
-/** Strip control chars and newlines so live draft mirroring never executes commands early. */
-export function sanitizeLiveTerminalDraft(raw: string): string {
-  return raw.replace(LIVE_CONTROL_CHARS_RE, "");
-}
-
-/**
- * Compute minimal PTY input (DEL backspaces + appended suffix) to transform
- * the previously mirrored prompt text into the next composer draft.
- */
-export function computeTerminalDraftDelta(prev: string, next: string): string {
-  const safePrev = sanitizeLiveTerminalDraft(prev);
-  const safeNext = sanitizeLiveTerminalDraft(next);
-  let lcp = 0;
-  const maxPrefix = Math.min(safePrev.length, safeNext.length);
-  while (lcp < maxPrefix && safePrev[lcp] === safeNext[lcp]) {
-    lcp += 1;
-  }
-  return "\x7f".repeat(safePrev.length - lcp) + safeNext.slice(lcp);
-}
-
 export function applyTerminalClosed(
   state: TerminalTabsState,
   tabId: string,

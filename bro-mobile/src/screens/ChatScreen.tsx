@@ -1,10 +1,16 @@
-import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { KeyboardAvoidingView, Platform, TextInput } from "react-native";
+import { useState } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
+import { COMPOSER_MIC_CONTROL } from "../constants/composerControls";
 import type { VoiceModalTarget } from "../constants/voiceAgentRules";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { mapChatModalToVoiceModal } from "../services/voice/voiceAppActions";
-import { CommandComposer } from "../components/chat/CommandComposer";
+import {
+  resolveComposerBanner,
+  type ComposerBannerActionKind,
+} from "../services/voice/voiceMicGate";
+import { getMicButtonPresentation } from "../services/ui/composerHelpers";
 import { SessionHeader } from "../components/chat/SessionHeader";
 import { TerminalTabBar } from "../components/chat/TerminalTabBar";
 import { XtermView } from "../components/chat/XtermView";
@@ -18,13 +24,8 @@ import { useBrogrammerSession } from "../hooks/useBrogrammerSession";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { useVoiceAssistant } from "../hooks/useVoiceAssistant";
 import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/session/fileTree";
-import {
-  computeTerminalDraftDelta,
-  sanitizeLiveTerminalDraft,
-} from "../services/session/terminalTabs";
 import type { SavedProjectRecord } from "../services/session/projects";
 import { getKeyboardAvoidingConfig } from "../services/ui/layout";
-import { validateTerminalInput } from "../services/ui/validation";
 import type { AppSettings } from "../services/core/settings";
 import { COLORS, COMMON_UI } from "../theme";
 import type { AgentMode, CommandMode } from "../types/protocol";
@@ -83,48 +84,28 @@ export function ChatScreen({
   const [mode] = useState<CommandMode>("shell");
   const [agentMode] = useState<AgentMode>("safe");
   const [draft, setDraft] = useState("");
+  const [focusSignal, setFocusSignal] = useState(0);
   const [activeModal, setActiveModal] = useState<ActiveModal>({ type: "none" });
   const [drawerAlertError, setDrawerAlertError] = useState<string | null>(null);
 
-  const composerInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
-  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mirroredDraftByTabRef = useRef<Record<string, string>>({});
-  const lastActiveTabIdRef = useRef<string | null>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (focusTimerRef.current !== null) {
-        clearTimeout(focusTimerRef.current);
-        focusTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const activeTabId = session.activeTabId;
-  const activeTabStatus = session.activeTab?.status ?? null;
   const activeProvider = session.activeTab?.provider ?? "shell";
   const isAiCliTab = activeProvider !== "shell";
 
-  // Keep per-tab mirrored drafts isolated across tab switches, exits, and closes.
-  useEffect(() => {
-    const validIds = new Set(session.terminalTabs.map((tab) => tab.tab_id));
-    for (const id of Object.keys(mirroredDraftByTabRef.current)) {
-      if (!validIds.has(id)) {
-        delete mirroredDraftByTabRef.current[id];
-      }
+  function sendTextToActiveTerminal(raw: string): boolean {
+    const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
+    if (!clean || !session.activeTabId || session.activeTab?.status !== "running") {
+      return false;
     }
-    if (activeTabId && activeTabStatus === "exited") {
-      delete mirroredDraftByTabRef.current[activeTabId];
+    return session.sendTerminalInput(clean, session.activeTabId);
+  }
+
+  function handleVoiceDraft(nextDraft: string) {
+    if (nextDraft.trim().length > 0 && sendTextToActiveTerminal(nextDraft)) {
+      setDraft("");
+      return;
     }
-    if (lastActiveTabIdRef.current !== activeTabId) {
-      lastActiveTabIdRef.current = activeTabId;
-      const saved = activeTabId ? mirroredDraftByTabRef.current[activeTabId] ?? "" : "";
-      setDraft(saved);
-    }
-  }, [activeTabId, activeTabStatus, session.terminalTabs]);
+    setDraft(nextDraft);
+  }
 
   function openVoiceModal(modal: VoiceModalTarget) {
     if (modal === "files") {
@@ -148,7 +129,7 @@ export function ChatScreen({
     agentMode,
     setAgentMode: () => {},
     draft,
-    setDraft,
+    setDraft: handleVoiceDraft,
     onOpenModal: openVoiceModal,
     onCloseModal: () => setActiveModal({ type: "none" }),
     onEndSession: () => leaveSession(true),
@@ -167,20 +148,6 @@ export function ChatScreen({
     setActiveModal(next);
   }
 
-  function applyDraftAndFocus(update: () => void) {
-    closeModal();
-    update();
-    if (focusTimerRef.current !== null) {
-      clearTimeout(focusTimerRef.current);
-    }
-    focusTimerRef.current = setTimeout(() => {
-      focusTimerRef.current = null;
-      if (mountedRef.current) {
-        composerInputRef.current?.focus();
-      }
-    }, 150);
-  }
-
   function leaveSession(endHost: boolean) {
     closeModal();
     voice.stopVoiceResources();
@@ -191,72 +158,44 @@ export function ChatScreen({
     }
   }
 
-  function syncDraftToTerminal(nextDraft: string, tabId: string | null) {
-    if (!tabId || session.activeTab?.status !== "running") {
-      return;
-    }
-    const prevMirrored = mirroredDraftByTabRef.current[tabId] ?? "";
-    const delta = computeTerminalDraftDelta(prevMirrored, nextDraft);
-    if (!delta) {
-      return;
-    }
-    if (session.sendTerminalInput(delta, tabId)) {
-      mirroredDraftByTabRef.current[tabId] = sanitizeLiveTerminalDraft(nextDraft);
-    }
-  }
-
-  function clearMirroredDraft(tabId: string | null) {
-    if (tabId) {
-      delete mirroredDraftByTabRef.current[tabId];
-    }
-    setDraft("");
-  }
-
-  function handleComposerDraftChange(nextDraft: string) {
-    voice.handleManualDraftChange(nextDraft);
-    syncDraftToTerminal(nextDraft, session.activeTabId);
-  }
-
-  function handleTerminalSurfaceInput(data: string) {
-    const sent = session.sendTerminalInput(data);
-    if (sent && session.activeTabId && (data === "\x03" || data === "\r")) {
-      clearMirroredDraft(session.activeTabId);
-    }
-  }
-
-  function handleRestartTab(tabId: string) {
-    if (session.restartTerminalTab(tabId)) {
-      delete mirroredDraftByTabRef.current[tabId];
-      if (tabId === session.activeTabId) {
-        setDraft("");
-      }
-    }
-  }
-
   function handleApplyFileMentions(paths: string[], template: FileMentionTemplate) {
+    closeModal();
     const prefix = isAiCliTab ? "@" : "";
-    const nextDraft = insertFileMentionsIntoDraft(draft, paths, template, prefix);
-    applyDraftAndFocus(() => handleComposerDraftChange(nextDraft));
+    const formatted = insertFileMentionsIntoDraft("", paths, template, prefix);
+    if (formatted) {
+      sendTextToActiveTerminal(formatted);
+    }
+    setFocusSignal((prev) => prev + 1);
   }
 
-  function handleSendTerminalLine(text: string): boolean {
-    const tabId = session.activeTabId;
-    if (!tabId || session.activeTab?.status !== "running") {
-      return false;
+  const banner = resolveComposerBanner({
+    validationError: null,
+    voiceError: voice.recorderError,
+    modelLoadError: voice.modelLoadError,
+    offlinePackMissing: voice.offlinePackMissing,
+    offlinePackReason: voice.offlinePackReason,
+    offlinePackStatus: voice.offlinePackStatus,
+    voiceNotice: voice.voiceNotice,
+    flowState: voice.voiceFlow.flowState,
+  });
+
+  function handleBannerAction(kind: ComposerBannerActionKind) {
+    if (kind === "install_offline_pack") {
+      void voice.handleInstallOfflineSpeechPack();
+    } else if (kind === "open_settings") {
+      openModal({ type: "settings" });
+    } else if (kind === "cancel_confirm") {
+      voice.handleCancelConfirmation();
     }
-    const prevMirrored = mirroredDraftByTabRef.current[tabId] ?? "";
-    const safePrev = sanitizeLiveTerminalDraft(prevMirrored);
-    const safeDraft = sanitizeLiveTerminalDraft(draft);
-    // Avoid re-sending already mirrored text or trimming a trailing space the user just typed.
-    const payload =
-      safePrev === safeDraft ? "\r" : `${computeTerminalDraftDelta(safePrev, text)}\r`;
-    if (!session.sendTerminalInput(payload, tabId)) {
-      return false;
-    }
-    mirroredDraftByTabRef.current[tabId] = "";
-    voice.resetAfterCommandSend();
-    return true;
   }
+
+  const micView = getMicButtonPresentation({
+    micPill: voice.micPill,
+    voiceStatus: voice.recorderStatus,
+    flowState: voice.voiceFlow.flowState,
+    speaking: voice.speaking,
+    hasToggleHandler: true,
+  });
 
   const statusColor =
     session.status === "connected"
@@ -267,6 +206,54 @@ export function ChatScreen({
 
   const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
   const { bottomInset, safeArea } = useBottomInset();
+
+  const noticeSlot = banner ? (
+    <View
+      style={[
+        styles.bannerRow,
+        banner.tone === "error"
+          ? styles.bannerError
+          : banner.tone === "warning"
+            ? styles.bannerWarning
+            : styles.bannerNotice,
+      ]}
+    >
+      <Text
+        style={[
+          styles.bannerText,
+          banner.tone === "error" ? styles.bannerTextError : styles.bannerTextNotice,
+        ]}
+      >
+        {banner.message}
+      </Text>
+      {banner.actionLabel && banner.actionKind ? (
+        <Pressable
+          onPress={() => handleBannerAction(banner.actionKind!)}
+          accessibilityRole="button"
+          accessibilityLabel={banner.actionLabel}
+          style={styles.bannerActionBtn}
+        >
+          <Text style={styles.bannerActionText}>{banner.actionLabel}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  ) : null;
+
+  const micSlot = (
+    <Pressable
+      style={[styles.micBtn, micView.disabled ? styles.micBtnDisabled : undefined]}
+      accessibilityRole="button"
+      accessibilityLabel={micView.accessibilityLabel}
+      disabled={micView.disabled}
+      onPress={voice.handleToggleMic}
+    >
+      <Ionicons
+        name={micView.iconName}
+        size={COMPOSER_MIC_CONTROL.iconSize}
+        color={COLORS.textOnAccent}
+      />
+    </Pressable>
+  );
 
   return (
     <KeyboardAvoidingView
@@ -296,48 +283,18 @@ export function ChatScreen({
       <XtermView
         activeTab={session.activeTab}
         buffer={session.activeTabId ? session.terminalBuffers[session.activeTabId] ?? "" : ""}
-        onSendInput={handleTerminalSurfaceInput}
+        onSendInput={(data) => session.sendTerminalInput(data)}
         onResize={(cols, rows) => {
           if (session.activeTabId) {
             session.resizeTerminal(session.activeTabId, cols, rows);
           }
         }}
-        onRestartTab={handleRestartTab}
+        onRestartTab={session.restartTerminalTab}
         onCreateTab={() => session.createTerminalTab()}
-        onTapViewport={() => composerInputRef.current?.focus()}
-      />
-
-      <CommandComposer
-        mode={mode}
-        taskRunning={taskRunning}
-        draft={draft}
-        onDraftChange={handleComposerDraftChange}
-        micPill={voice.micPill}
-        voiceFlowState={voice.voiceFlow.flowState}
-        speaking={voice.speaking}
-        contextFiles={session.contextFiles}
-        onRefreshContextFiles={
-          session.contextFiles.length === 0 ? () => void session.refreshMetadata() : undefined
-        }
         bottomInset={bottomInset}
-        voiceStatus={voice.recorderStatus}
-        voiceError={voice.recorderError}
-        voiceNotice={voice.voiceNotice}
-        modelLoadError={voice.modelLoadError}
-        offlinePackMissing={voice.offlinePackMissing}
-        offlinePackReason={voice.offlinePackReason}
-        offlinePackStatus={voice.offlinePackStatus}
-        onOpenFileTree={() => openModal({ type: "fileTree" })}
-        onInstallOfflineSpeechPack={() => void voice.handleInstallOfflineSpeechPack()}
-        onOpenModelSettings={() => openModal({ type: "settings" })}
-        onCancelConfirmation={voice.handleCancelConfirmation}
-        inputRef={composerInputRef}
-        onToggleMic={voice.handleToggleMic}
-        validateDraft={validateTerminalInput}
-        onSend={handleSendTerminalLine}
-        onCancelTask={() => handleTerminalSurfaceInput("\x03")}
-        onEmptyBackspace={() => handleTerminalSurfaceInput("\x7f")}
-        onEmptyEnter={() => handleTerminalSurfaceInput("\r")}
+        micSlot={micSlot}
+        noticeSlot={noticeSlot}
+        focusSignal={focusSignal}
       />
 
       <SideNavDrawer
@@ -437,3 +394,60 @@ export function ChatScreen({
     </KeyboardAvoidingView>
   );
 }
+
+const styles = StyleSheet.create({
+  micBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  micBtnDisabled: {
+    opacity: 0.45,
+  },
+  bannerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  bannerError: {
+    backgroundColor: COLORS.dangerBg,
+    borderTopColor: COLORS.dangerBorder,
+  },
+  bannerWarning: {
+    backgroundColor: COLORS.warningBgAlt,
+    borderTopColor: COLORS.warningStrong,
+  },
+  bannerNotice: {
+    backgroundColor: COLORS.bgCode,
+    borderTopColor: COLORS.borderSubtle,
+  },
+  bannerText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  bannerTextError: {
+    color: COLORS.dangerTint,
+  },
+  bannerTextNotice: {
+    color: COLORS.textSecondary,
+  },
+  bannerActionBtn: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  bannerActionText: {
+    color: COLORS.textPrimary,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+});

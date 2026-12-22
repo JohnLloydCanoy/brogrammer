@@ -91,7 +91,15 @@ export function SessionHeader({
           ) : null}
         </View>
 
-        <View style={styles.rightSpacer} />
+        <Pressable
+          style={styles.addFilesBtn}
+          accessibilityRole="button"
+          accessibilityLabel={`Add files from ${projectName}`}
+          onPress={onOpenFileTree}
+          hitSlop={6}
+        >
+          <Ionicons name="add" size={24} color={COLORS.textPrimary} />
+        </Pressable>
       </View>
 
       {shouldShowReconnectBanner(connectionStatus) ? (
@@ -157,8 +165,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
   },
-  rightSpacer: {
+  addFilesBtn: {
     width: 38,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
     flexShrink: 0,
   },
   reconnectBanner: {

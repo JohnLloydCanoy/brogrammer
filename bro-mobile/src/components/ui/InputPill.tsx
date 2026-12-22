@@ -20,11 +20,6 @@ export interface InputPillProps {
   maxLength?: number;
   autoCapitalize?: TextInputProps["autoCapitalize"];
   autoCorrect?: boolean;
-  multiline?: boolean;
-  returnKeyType?: TextInputProps["returnKeyType"];
-  submitBehavior?: TextInputProps["submitBehavior"];
-  onSubmitEditing?: TextInputProps["onSubmitEditing"];
-  onKeyPress?: TextInputProps["onKeyPress"];
   showClear?: boolean;
   onClear?: () => void;
   onSend?: () => void;
@@ -44,11 +39,6 @@ export function InputPill({
   maxLength,
   autoCapitalize = "none",
   autoCorrect = true,
-  multiline = true,
-  returnKeyType,
-  submitBehavior,
-  onSubmitEditing,
-  onKeyPress,
   showClear = false,
   onClear,
   onSend,
@@ -67,10 +57,7 @@ export function InputPill({
       <TextInput
         ref={inputRef}
         style={styles.input}
-        multiline={multiline}
-        returnKeyType={returnKeyType}
-        submitBehavior={submitBehavior}
-        onSubmitEditing={onSubmitEditing}
+        multiline
         maxLength={maxLength}
         placeholder={placeholder}
         placeholderTextColor={COLORS.textMuted}
@@ -78,7 +65,6 @@ export function InputPill({
         autoCorrect={autoCorrect}
         value={value}
         onChangeText={onChangeText}
-        onKeyPress={onKeyPress}
       />
 
       <View style={styles.rightControls}>

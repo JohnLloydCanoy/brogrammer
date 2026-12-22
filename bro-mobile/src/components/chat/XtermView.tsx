@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from "../../assets/xtermAssets";
@@ -123,7 +123,7 @@ html, body, #terminal {
   }
   term.open(container);
 
-  var directKeys = false;
+  var directKeys = true;
   var lastCols = 0;
   var lastRows = 0;
   var resizeTimer = null;
@@ -131,11 +131,15 @@ html, body, #terminal {
   function syncTextareaMode() {
     var ta = term.textarea || container.querySelector(".xterm-helper-textarea");
     if (!ta) return;
+    // Disable Gboard autocorrect/predictive composition inside the PTY textarea.
+    ta.setAttribute("autocomplete", "off");
+    ta.setAttribute("autocorrect", "off");
+    ta.setAttribute("autocapitalize", "off");
+    ta.setAttribute("spellcheck", "false");
     if (directKeys) {
       ta.removeAttribute("readonly");
       ta.removeAttribute("inputmode");
     } else {
-      // Prevent Android WebView from opening its own keyboard when direct key mode is off.
       ta.setAttribute("readonly", "readonly");
       ta.setAttribute("inputmode", "none");
       if (document.activeElement === ta) {
@@ -301,9 +305,6 @@ html, body, #terminal {
       post({ type: "menu_select", sequences: sequences });
     } else if (directKeys) {
       term.focus();
-    } else {
-      term.blur();
-      post({ type: "viewport_tap" });
     }
   }, { passive: true });
 
@@ -346,12 +347,15 @@ export interface XtermViewProps {
   onResize: (cols: number, rows: number) => void;
   onRestartTab: (tabId: string) => void;
   onCreateTab: () => void;
-  onTapViewport?: () => void;
+  bottomInset?: number;
+  micSlot?: ReactNode;
+  noticeSlot?: ReactNode;
+  focusSignal?: number;
 }
 
 const MENU_SEQUENCE_DELAY_MS = 20;
 
-/** Offline xterm.js terminal surface with menu-tap handling, banners, and quick keys. */
+/** Offline xterm.js terminal surface with direct typing, menu taps, banners, and quick keys. */
 export function XtermView({
   activeTab,
   buffer,
@@ -359,7 +363,10 @@ export function XtermView({
   onResize,
   onRestartTab,
   onCreateTab,
-  onTapViewport,
+  bottomInset = 0,
+  micSlot,
+  noticeSlot,
+  focusSignal = 0,
 }: XtermViewProps) {
   const WebViewComponent = useMemo(() => loadWebViewComponent(), []);
   const html = useMemo(() => buildXtermHtml(), []);
@@ -371,12 +378,12 @@ export function XtermView({
   });
   const lastReportedSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const pendingTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
-  const [directKeys, setDirectKeys] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const tabId = activeTab?.tab_id ?? null;
   const activeCols = activeTab?.cols ?? null;
   const activeRows = activeTab?.rows ?? null;
+  const directKeys = activeTab?.status === "running";
 
   useEffect(() => {
     return () => {
@@ -425,7 +432,16 @@ export function XtermView({
     webViewRef.current.injectJavaScript(
       `window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
     );
-  }, [directKeys]);
+  }, [directKeys, tabId]);
+
+  useEffect(() => {
+    if (focusSignal <= 0 || !directKeys || !webViewRef.current || !webReadyRef.current) {
+      return;
+    }
+    webViewRef.current.injectJavaScript(
+      "window.__broTerm && window.__broTerm.focus(); true;",
+    );
+  }, [focusSignal, directKeys]);
 
   // Re-sync the phone's fitted dimensions when switching to or restarting a tab whose size differs.
   useEffect(() => {
@@ -499,13 +515,9 @@ export function XtermView({
         if (cleanSeqs.length > 0) {
           sendMenuSequences(cleanSeqs);
         }
-        return;
-      }
-      if (parsed.type === "viewport_tap") {
-        onTapViewport?.();
       }
     },
-    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, onTapViewport, sendMenuSequences, tabId],
+    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, tabId],
   );
 
   if (!activeTab) {
@@ -588,10 +600,13 @@ export function XtermView({
         )}
       </View>
 
-      <View style={styles.quickKeyBar}>
+      {noticeSlot}
+
+      <View style={[styles.quickKeyBar, bottomInset > 0 ? { paddingBottom: 6 + bottomInset } : undefined]}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          style={styles.quickKeyScroll}
           contentContainerStyle={styles.quickKeyContent}
         >
           {QUICK_KEYS.map((key) => (
@@ -606,25 +621,8 @@ export function XtermView({
               <Text style={styles.quickKeyText}>{key.label}</Text>
             </Pressable>
           ))}
-          <Pressable
-            style={[
-              styles.quickKeyBtn,
-              directKeys ? styles.quickKeyBtnActive : undefined,
-              isExited ? styles.quickKeyDisabled : undefined,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Toggle direct keyboard input"
-            accessibilityState={{ selected: directKeys }}
-            disabled={isExited}
-            onPress={() => setDirectKeys((prev) => !prev)}
-          >
-            <Ionicons
-              name="keypad-outline"
-              size={14}
-              color={directKeys ? COLORS.textOnAccent : COLORS.textBody}
-            />
-          </Pressable>
         </ScrollView>
+        {micSlot ? <View style={styles.micSlot}>{micSlot}</View> : null}
       </View>
     </View>
   );
@@ -732,11 +730,20 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   quickKeyBar: {
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: COLORS.bgDeep,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.borderSubtle,
     paddingVertical: 6,
     paddingHorizontal: 10,
+    gap: 8,
+  },
+  quickKeyScroll: {
+    flex: 1,
+  },
+  micSlot: {
+    flexShrink: 0,
   },
   quickKeyContent: {
     flexDirection: "row",
@@ -744,7 +751,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   quickKeyBtn: {
-    height: 30,
+    height: 32,
     minWidth: 42,
     paddingHorizontal: 10,
     borderRadius: 8,
@@ -753,10 +760,6 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderSubtle,
     alignItems: "center",
     justifyContent: "center",
-  },
-  quickKeyBtnActive: {
-    backgroundColor: COLORS.accent,
-    borderColor: COLORS.accent,
   },
   quickKeyDisabled: {
     opacity: 0.4,

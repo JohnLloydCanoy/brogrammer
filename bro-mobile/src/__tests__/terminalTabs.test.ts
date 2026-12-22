@@ -9,10 +9,8 @@ import {
   applyTerminalProviderChanged,
   applyTerminalResize,
   clearTerminalBuffer,
-  computeTerminalDraftDelta,
   createInitialTerminalTabsState,
   resolveTerminalMenuTap,
-  sanitizeLiveTerminalDraft,
 } from "../services/session/terminalTabs";
 import type { TerminalTabInfo } from "../types/protocol";
 
@@ -137,16 +135,5 @@ describe("terminalTabs reducers and quick keys", () => {
     expect(resolveTerminalMenuTap(["> git status"], 0)).toBeNull();
     expect(resolveTerminalMenuTap(["plain output line", "second line"], 0)).toBeNull();
     expect(resolveTerminalMenuTap(["1. Only one row"], 0)).toBeNull();
-  });
-
-  it("computes live terminal draft deltas and strips newlines/control chars", () => {
-    expect(sanitizeLiveTerminalDraft("echo hi\r\n\x03")).toBe("echo hi");
-    expect(computeTerminalDraftDelta("", "git")).toBe("git");
-    expect(computeTerminalDraftDelta("git", "git status")).toBe(" status");
-    expect(computeTerminalDraftDelta("git", "gi")).toBe("\x7f");
-    expect(computeTerminalDraftDelta("git sttaus", "git status")).toBe("\x7f\x7f\x7f\x7fatus");
-    expect(computeTerminalDraftDelta("ls", "")).toBe("\x7f\x7f");
-    expect(computeTerminalDraftDelta("ls", "ls")).toBe("");
-    expect(computeTerminalDraftDelta("ls", "ls\nrm -rf /")).toBe("rm -rf /");
   });
 });
