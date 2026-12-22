@@ -106,6 +106,26 @@ export function applyTerminalExited(
   );
 }
 
+export function applyTerminalResize(
+  tabs: readonly TerminalTabInfo[],
+  tabId: string,
+  cols: number,
+  rows: number,
+): TerminalTabInfo[] {
+  let changed = false;
+  const next = tabs.map((tab) => {
+    if (tab.tab_id !== tabId) {
+      return tab;
+    }
+    if (tab.cols === cols && tab.rows === rows) {
+      return tab;
+    }
+    changed = true;
+    return { ...tab, cols, rows };
+  });
+  return changed ? next : (tabs as TerminalTabInfo[]);
+}
+
 export function applyTerminalClosed(
   state: TerminalTabsState,
   tabId: string,

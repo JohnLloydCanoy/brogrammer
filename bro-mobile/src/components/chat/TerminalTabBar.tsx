@@ -40,7 +40,7 @@ function ProviderIcon({
   );
 }
 
-/** Icon-only horizontal tab strip for concurrent PTY terminals. */
+/** Folder-style icon tab bar for concurrent PTY terminals. */
 export function TerminalTabBar({
   tabs,
   activeTabId,
@@ -52,111 +52,130 @@ export function TerminalTabBar({
 
   return (
     <View style={styles.bar}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {tabs.map((tab) => {
-          const isActive = tab.tab_id === activeTabId;
-          const spec = TERMINAL_PROVIDER_ICONS[tab.provider];
-          const isExited = tab.status === "exited";
-          const exitDotColor =
-            tab.exit_code !== undefined && tab.exit_code !== null && tab.exit_code !== 0
-              ? COLORS.dangerBright
-              : COLORS.textSubtle;
+      <View style={styles.folderShelf}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {tabs.map((tab) => {
+            const isActive = tab.tab_id === activeTabId;
+            const spec = TERMINAL_PROVIDER_ICONS[tab.provider];
+            const isExited = tab.status === "exited";
+            const exitDotColor =
+              tab.exit_code !== undefined && tab.exit_code !== null && tab.exit_code !== 0
+                ? COLORS.dangerBright
+                : COLORS.textSubtle;
 
-          return (
-            <View
-              key={tab.tab_id}
-              style={[styles.tabPill, isActive ? styles.tabPillActive : undefined]}
-            >
-              <Pressable
-                style={styles.tabIconBtn}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: isActive }}
-                accessibilityLabel={spec.accessibilityLabel}
-                onPress={() => onSelectTab(tab.tab_id)}
+            return (
+              <View
+                key={tab.tab_id}
+                style={[styles.tabFolder, isActive ? styles.tabFolderActive : undefined]}
               >
-                <ProviderIcon tab={tab} active={isActive} />
-                {isExited ? (
-                  <View style={[styles.exitDot, { backgroundColor: exitDotColor }]} />
-                ) : null}
-              </Pressable>
-              {isActive ? (
-                <Pressable
-                  style={styles.closeBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close terminal tab"
-                  onPress={() => onCloseTab(tab.tab_id)}
-                  hitSlop={6}
-                >
-                  <Ionicons name="close" size={14} color={COLORS.textMuted} />
-                </Pressable>
-              ) : null}
-            </View>
-          );
-        })}
-      </ScrollView>
+                <View style={styles.tabRow}>
+                  <Pressable
+                    style={styles.tabIconBtn}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isActive }}
+                    accessibilityLabel={spec.accessibilityLabel}
+                    onPress={() => onSelectTab(tab.tab_id)}
+                  >
+                    <ProviderIcon tab={tab} active={isActive} />
+                    {isExited ? (
+                      <View style={[styles.exitDot, { backgroundColor: exitDotColor }]} />
+                    ) : null}
+                  </Pressable>
+                  {isActive ? (
+                    <Pressable
+                      style={styles.closeBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close terminal tab"
+                      onPress={() => onCloseTab(tab.tab_id)}
+                      hitSlop={6}
+                    >
+                      <Ionicons name="close" size={14} color={COLORS.textMuted} />
+                    </Pressable>
+                  ) : null}
+                </View>
+                {isActive ? <View style={styles.activeIndicator} /> : null}
+              </View>
+            );
+          })}
+        </ScrollView>
 
-      <Pressable
-        style={[styles.addBtn, atLimit ? styles.addBtnDisabled : undefined]}
-        accessibilityRole="button"
-        accessibilityLabel="New terminal tab"
-        disabled={atLimit}
-        onPress={onCreateTab}
-      >
-        <Ionicons
-          name="add"
-          size={20}
-          color={atLimit ? COLORS.textSubtle : COLORS.textPrimary}
-        />
-      </Pressable>
+        <Pressable
+          style={[styles.addBtn, atLimit ? styles.addBtnDisabled : undefined]}
+          accessibilityRole="button"
+          accessibilityLabel="New terminal tab"
+          disabled={atLimit}
+          onPress={onCreateTab}
+          hitSlop={6}
+        >
+          <Ionicons
+            name="add"
+            size={20}
+            color={atLimit ? COLORS.textSubtle : COLORS.textPrimary}
+          />
+        </Pressable>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.bgDeep,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.borderSubtle,
+    backgroundColor: "transparent",
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    gap: 8,
+    paddingTop: 6,
+  },
+  folderShelf: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    backgroundColor: "transparent",
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 14,
+    paddingRight: 4,
+    overflow: "hidden",
   },
   scrollContent: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingRight: 4,
+    alignItems: "flex-end",
+    flexGrow: 1,
   },
-  tabPill: {
+  tabFolder: {
+    alignItems: "center",
+    justifyContent: "flex-end",
+    height: 38,
+    paddingHorizontal: 6,
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 14,
+    backgroundColor: "transparent",
+  },
+  tabFolderActive: {
+    backgroundColor: COLORS.bgDeep,
+  },
+  tabRow: {
     flexDirection: "row",
     alignItems: "center",
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: "transparent",
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    paddingHorizontal: 4,
+    flex: 1,
   },
-  tabPillActive: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.borderMuted,
+  activeIndicator: {
+    width: 24,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: COLORS.textPrimary,
+    marginBottom: 4,
   },
   tabIconBtn: {
-    width: 32,
-    height: 30,
+    width: 34,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
   },
   exitDot: {
     position: "absolute",
-    top: 4,
+    top: 3,
     right: 4,
     width: 7,
     height: 7,
@@ -172,14 +191,11 @@ const styles = StyleSheet.create({
     marginLeft: -2,
   },
   addBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    width: 36,
+    height: 38,
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: "transparent",
     flexShrink: 0,
   },
   addBtnDisabled: {

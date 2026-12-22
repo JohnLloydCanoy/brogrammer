@@ -53,6 +53,7 @@ import {
   applyTerminalExited,
   applyTerminalList,
   applyTerminalProviderChanged,
+  applyTerminalResize,
   clearTerminalBuffer,
   createInitialTerminalTabsState,
   type TerminalTabsState,
@@ -151,6 +152,7 @@ export function useBrogrammerSession(
   const terminalStateRef = useRef<TerminalTabsState>(terminalState);
   terminalStateRef.current = terminalState;
   const autoCreatedTerminalRef = useRef(false);
+  const lastTerminalSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const [entries, setEntries] = useState<FeedEntry[]>(() => [...initialEntries]);
   const entriesRef = useRef<FeedEntry[]>(entries);
   entriesRef.current = entries;
@@ -287,8 +289,10 @@ export function useBrogrammerSession(
         if (msg.terminals.length > 0) {
           autoCreatedTerminalRef.current = true;
         } else if (!autoCreatedTerminalRef.current) {
-          autoCreatedTerminalRef.current = true;
-          clientRef.current?.sendCreateTerminal();
+          const size = lastTerminalSizeRef.current;
+          if (clientRef.current?.sendCreateTerminal(size ?? undefined)) {
+            autoCreatedTerminalRef.current = true;
+          }
         }
         return;
       }
@@ -411,6 +415,7 @@ export function useBrogrammerSession(
       if (msg.type === "session_ended") {
         setActiveTaskId(null);
         setPendingConfirm(null);
+        autoCreatedTerminalRef.current = false;
         const resetTabs = createInitialTerminalTabsState();
         terminalStateRef.current = resetTabs;
         setTerminalState(resetTabs);
@@ -438,6 +443,9 @@ export function useBrogrammerSession(
         if (next === "connected") {
           attachClientLogSender(sendLog);
         } else if (next === "reconnecting") {
+          if (terminalStateRef.current.tabs.length === 0) {
+            autoCreatedTerminalRef.current = false;
+          }
           detachClientLogSender(sendLog);
           reportClientLog("warn", "network", "WebSocket disconnected — reconnecting...");
         }
@@ -449,6 +457,9 @@ export function useBrogrammerSession(
         reportClientError("network", "wsReconnectUnauthorized", err, "warn");
       },
       onDaemonRestarted: () => {
+        if (terminalStateRef.current.tabs.length === 0) {
+          autoCreatedTerminalRef.current = false;
+        }
         setActiveTaskId(null);
         setPendingConfirm(null);
         void refreshMetadata();
@@ -623,8 +634,10 @@ export function useBrogrammerSession(
     }
     const timer = setTimeout(() => {
       if (!autoCreatedTerminalRef.current && terminalStateRef.current.tabs.length === 0) {
-        autoCreatedTerminalRef.current = true;
-        clientRef.current?.sendCreateTerminal();
+        const size = lastTerminalSizeRef.current;
+        if (clientRef.current?.sendCreateTerminal(size ?? undefined)) {
+          autoCreatedTerminalRef.current = true;
+        }
       }
     }, 150);
     return () => clearTimeout(timer);
@@ -643,12 +656,24 @@ export function useBrogrammerSession(
 
   const createTerminalTab = useCallback((cols?: number, rows?: number): boolean => {
     autoCreatedTerminalRef.current = true;
-    return clientRef.current?.sendCreateTerminal({ cols, rows }) ?? false;
+    const measured = lastTerminalSizeRef.current;
+    return (
+      clientRef.current?.sendCreateTerminal({
+        cols: cols ?? measured?.cols,
+        rows: rows ?? measured?.rows,
+      }) ?? false
+    );
   }, []);
 
   const restartTerminalTab = useCallback(
     (tabId: string, cols?: number, rows?: number): boolean => {
-      const sent = clientRef.current?.sendRestartTerminal(tabId, cols, rows) ?? false;
+      const measured = lastTerminalSizeRef.current;
+      const sent =
+        clientRef.current?.sendRestartTerminal(
+          tabId,
+          cols ?? measured?.cols,
+          rows ?? measured?.rows,
+        ) ?? false;
       if (sent) {
         setTerminalState((prev) => {
           const next = {
@@ -682,7 +707,20 @@ export function useBrogrammerSession(
   );
 
   const resizeTerminal = useCallback((tabId: string, cols: number, rows: number): boolean => {
-    return clientRef.current?.sendTerminalResize(tabId, cols, rows) ?? false;
+    lastTerminalSizeRef.current = { cols, rows };
+    const sent = clientRef.current?.sendTerminalResize(tabId, cols, rows) ?? false;
+    if (sent) {
+      setTerminalState((prev) => {
+        const nextTabs = applyTerminalResize(prev.tabs, tabId, cols, rows);
+        if (nextTabs === prev.tabs) {
+          return prev;
+        }
+        const next = { ...prev, tabs: nextTabs };
+        terminalStateRef.current = next;
+        return next;
+      });
+    }
+    return sent;
   }, []);
 
   const openActiveTabModelPicker = useCallback(

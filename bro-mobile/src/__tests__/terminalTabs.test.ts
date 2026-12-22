@@ -7,6 +7,7 @@ import {
   applyTerminalExited,
   applyTerminalList,
   applyTerminalProviderChanged,
+  applyTerminalResize,
   clearTerminalBuffer,
   createInitialTerminalTabsState,
   resolveTerminalMenuTap,
@@ -64,6 +65,14 @@ describe("terminalTabs reducers and quick keys", () => {
     state = { ...state, tabs: applyTerminalProviderChanged(state.tabs, "tab-1", "codex") };
     expect(state.tabs[0].provider).toBe("codex");
     expect(state.tabs[1].provider).toBe("claude");
+
+    // Resize updates target tab dimensions and returns same reference when unchanged.
+    const resizedTabs = applyTerminalResize(state.tabs, "tab-1", 56, 32);
+    expect(resizedTabs[0].cols).toBe(56);
+    expect(resizedTabs[0].rows).toBe(32);
+    expect(resizedTabs[1].cols).toBe(80);
+    expect(applyTerminalResize(resizedTabs, "tab-1", 56, 32)).toBe(resizedTabs);
+    state = { ...state, tabs: resizedTabs };
 
     // Exit keeps tab open with status + exit_code.
     state = { ...state, tabs: applyTerminalExited(state.tabs, "tab-1", 137) };

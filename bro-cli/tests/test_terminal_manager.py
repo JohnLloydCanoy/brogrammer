@@ -186,8 +186,9 @@ def test_terminal_manager_lifecycle_cap_exit_retention_and_restart(tmp_path: Pat
         first_id = tabs[0]["tab_id"]
         first_backend = created_backends[0]
 
-        # Input and resize forward to backend.
+        # Input and resize forward to backend; duplicate size is skipped.
         manager.send_input(first_id, "echo hi\r")
+        manager.resize(first_id, 120, 40)
         manager.resize(first_id, 120, 40)
         assert first_backend.written == ["echo hi\r"]
         assert first_backend.resizes == [(120, 40)]

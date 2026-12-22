@@ -472,6 +472,8 @@ class TerminalManager:
         tab = self._tabs.get(tab_id)
         if tab is None:
             raise KeyError(f"terminal tab not found: {tab_id}")
+        if tab.cols == cols and tab.rows == rows:
+            return
         tab.cols = cols
         tab.rows = rows
         if tab.status == "running":

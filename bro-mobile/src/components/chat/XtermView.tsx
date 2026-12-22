@@ -71,6 +71,9 @@ html, body, #terminal {
 #terminal {
   position: relative;
 }
+.xterm-screen {
+  margin: 0 auto;
+}
 #tap-flash {
   position: absolute;
   left: 0;
@@ -102,7 +105,7 @@ html, body, #terminal {
   var container = document.getElementById("terminal");
   var flashEl = document.getElementById("tap-flash");
   var term = new TerminalCtor({
-    fontSize: 12,
+    fontSize: 11,
     fontFamily: "monospace",
     scrollback: 5000,
     cursorBlink: true,
@@ -336,11 +339,14 @@ export function XtermView({
     tabId: null,
     text: "",
   });
+  const lastReportedSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const pendingTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const [directKeys, setDirectKeys] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const tabId = activeTab?.tab_id ?? null;
+  const activeCols = activeTab?.cols ?? null;
+  const activeRows = activeTab?.rows ?? null;
 
   useEffect(() => {
     return () => {
@@ -391,6 +397,17 @@ export function XtermView({
     );
   }, [directKeys]);
 
+  // Re-sync the phone's fitted dimensions when switching to or restarting a tab whose size differs.
+  useEffect(() => {
+    const measured = lastReportedSizeRef.current;
+    if (!webReadyRef.current || !tabId || !measured) {
+      return;
+    }
+    if (activeCols !== measured.cols || activeRows !== measured.rows) {
+      onResize(measured.cols, measured.rows);
+    }
+  }, [tabId, activeCols, activeRows, onResize]);
+
   const sendMenuSequences = useCallback(
     (sequences: string[]) => {
       sequences.forEach((seq, index) => {
@@ -428,6 +445,10 @@ export function XtermView({
         webViewRef.current?.injectJavaScript(
           `window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
         );
+        const measured = lastReportedSizeRef.current;
+        if (measured && tabId && (activeCols !== measured.cols || activeRows !== measured.rows)) {
+          onResize(measured.cols, measured.rows);
+        }
         return;
       }
       if (parsed.type === "input" && typeof parsed.data === "string") {
@@ -439,6 +460,7 @@ export function XtermView({
         typeof parsed.cols === "number" &&
         typeof parsed.rows === "number"
       ) {
+        lastReportedSizeRef.current = { cols: parsed.cols, rows: parsed.rows };
         onResize(parsed.cols, parsed.rows);
         return;
       }
@@ -449,7 +471,7 @@ export function XtermView({
         }
       }
     },
-    [buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, tabId],
+    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, tabId],
   );
 
   if (!activeTab) {
@@ -652,6 +674,8 @@ const styles = StyleSheet.create({
   },
   terminalSurface: {
     flex: 1,
+    // 0.5% per side = 1% total horizontal margin.
+    marginHorizontal: "0.5%",
     backgroundColor: COLORS.bgDeep,
   },
   webView: {
