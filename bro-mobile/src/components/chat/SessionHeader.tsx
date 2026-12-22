@@ -1,6 +1,7 @@
+import { useMemo, useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { DrawerMenuButton } from "../ui";
+import { ActionMenu, DrawerMenuButton, type ActionMenuAnchor, type ActionMenuItem } from "../ui";
 import type { WsConnectionStatus } from "../../hooks/useBrogrammerSession";
 import { shouldShowReconnectBanner } from "../../services/network/pairingFlow";
 import type { AgentMode, CommandMode, TerminalProvider } from "../../types/protocol";
@@ -12,6 +13,8 @@ export interface SessionHeaderProps {
   connectionStatus: WsConnectionStatus;
   onOpenMenu: () => void;
   onOpenFileTree: () => void;
+  onOpenPlans?: () => void;
+  planCount?: number;
   onDisconnectLocally: () => void;
   activeProvider?: TerminalProvider;
   onOpenCliModelPicker?: () => void;
@@ -54,10 +57,72 @@ export function SessionHeader({
   connectionStatus,
   onOpenMenu,
   onOpenFileTree,
+  onOpenPlans,
+  planCount = 0,
   onDisconnectLocally,
   onOpenCliModelPicker,
 }: SessionHeaderProps) {
   const showModelEffort = activeProvider !== "shell" && Boolean(onOpenCliModelPicker);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<ActionMenuAnchor | null>(null);
+  const plusBtnRef = useRef<ComponentRef<typeof View> | null>(null);
+
+  const menuItems = useMemo<ActionMenuItem[]>(() => {
+    const items: ActionMenuItem[] = [
+      {
+        id: "files",
+        label: "Project Files",
+        icon: "folder-open-outline",
+        accessibilityLabel: `Browse files in ${projectName}`,
+        onPress: onOpenFileTree,
+      },
+    ];
+    if (onOpenPlans) {
+      items.push({
+        id: "plans",
+        label: "Plans",
+        icon: "document-text-outline",
+        badgeCount: planCount,
+        accessibilityLabel: planCount > 0 ? `Open plans (${planCount})` : "Open plans",
+        onPress: onOpenPlans,
+      });
+    }
+    items.push(
+      {
+        id: "image",
+        label: "Image",
+        icon: "image-outline",
+        disabled: true,
+        accessibilityLabel: "Attach image (not yet available)",
+        onPress: () => {},
+      },
+      {
+        id: "file",
+        label: "File",
+        icon: "document-outline",
+        disabled: true,
+        accessibilityLabel: "Attach document (not yet available)",
+        onPress: () => {},
+      },
+    );
+    return items;
+  }, [onOpenFileTree, onOpenPlans, planCount, projectName]);
+
+  function handleToggleMenu() {
+    if (menuOpen) {
+      setMenuOpen(false);
+      return;
+    }
+    if (plusBtnRef.current) {
+      plusBtnRef.current.measureInWindow((x, y, width, height) => {
+        setMenuAnchor({ x, y, width, height });
+        setMenuOpen(true);
+      });
+      return;
+    }
+    setMenuAnchor(null);
+    setMenuOpen(true);
+  }
 
   return (
     <>
@@ -91,16 +156,27 @@ export function SessionHeader({
           ) : null}
         </View>
 
-        <Pressable
-          style={styles.addFilesBtn}
-          accessibilityRole="button"
-          accessibilityLabel={`Add files from ${projectName}`}
-          onPress={onOpenFileTree}
-          hitSlop={6}
-        >
-          <Ionicons name="add" size={24} color={COLORS.textPrimary} />
-        </Pressable>
+        <View ref={plusBtnRef} collapsable={false}>
+          <Pressable
+            style={styles.addFilesBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Open actions menu"
+            accessibilityState={{ expanded: menuOpen }}
+            onPress={handleToggleMenu}
+            hitSlop={6}
+          >
+            <Ionicons name="add" size={24} color={COLORS.textPrimary} />
+          </Pressable>
+        </View>
       </View>
+
+      <ActionMenu
+        visible={menuOpen}
+        items={menuItems}
+        anchor={menuAnchor}
+        placement="bottom-right"
+        onClose={() => setMenuOpen(false)}
+      />
 
       {shouldShowReconnectBanner(connectionStatus) ? (
         <View style={styles.reconnectBanner}>

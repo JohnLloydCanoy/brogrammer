@@ -17,6 +17,7 @@ import { XtermView } from "../components/chat/XtermView";
 import { ConfirmActionModal } from "../components/modals/ConfirmActionModal";
 import { EndSessionModal } from "../components/modals/EndSessionModal";
 import { FileTreeModal } from "../components/modals/FileTreeModal";
+import { PlanDrawerModal } from "../components/modals/PlanDrawerModal";
 import { SideNavDrawer } from "../components/modals/SideNavDrawer";
 import { FailureModal } from "../components/ui";
 import type { ConnectConversationResult, PairedState } from "../hooks/useAppBoot";
@@ -36,6 +37,7 @@ type ActiveModal =
   | { type: "settings" }
   | { type: "sessions" }
   | { type: "fileTree" }
+  | { type: "plans" }
   | { type: "endSession" };
 
 export interface ChatScreenProps {
@@ -268,6 +270,8 @@ export function ChatScreen({
         connectionStatus={session.status}
         onOpenMenu={() => openModal({ type: "sessions" })}
         onOpenFileTree={() => openModal({ type: "fileTree" })}
+        onOpenPlans={() => openModal({ type: "plans" })}
+        planCount={session.activePlans.length}
         onOpenCliModelPicker={session.openActiveTabModelPicker}
         onDisconnectLocally={() => leaveSession(false)}
       />
@@ -379,6 +383,45 @@ export function ChatScreen({
         mode={isAiCliTab ? "agent" : "shell"}
         onRefresh={() => void session.refreshMetadata()}
         onApplyMentions={handleApplyFileMentions}
+        onClose={closeModal}
+      />
+
+      <PlanDrawerModal
+        visible={activeModal.type === "plans"}
+        plans={session.activePlans}
+        projectFiles={session.contextFiles}
+        taskRunning={taskRunning}
+        micPill={voice.micPill}
+        voiceStatus={voice.recorderStatus}
+        voiceFlowState={voice.voiceFlow.flowState}
+        speaking={voice.speaking}
+        onToggleMic={voice.handleToggleMic}
+        onStartPlan={() => {
+          closeModal();
+          sendTextToActiveTerminal("/plan ");
+          setFocusSignal((prev) => prev + 1);
+        }}
+        onApprovePlan={(plan) => {
+          const sent =
+            sendTextToActiveTerminal("Approved. Proceed with the plan.") &&
+            session.sendTerminalInput("\r", session.activeTabId ?? undefined);
+          if (sent) {
+            session.setPlanStatus(plan.id, "approved");
+          }
+          return sent;
+        }}
+        onRequestPlanChange={(plan, comment) => {
+          const sent =
+            sendTextToActiveTerminal(comment) &&
+            session.sendTerminalInput("\r", session.activeTabId ?? undefined);
+          if (sent) {
+            session.setPlanStatus(plan.id, "changes_requested");
+          }
+          return sent;
+        }}
+        onDisregardPlan={(plan) => {
+          session.setPlanStatus(plan.id, "disregarded");
+        }}
         onClose={closeModal}
       />
 

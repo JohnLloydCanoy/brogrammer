@@ -73,6 +73,12 @@ html, body, #terminal {
 }
 .xterm-screen {
   margin: 0 auto;
+  touch-action: none;
+}
+.xterm .xterm-viewport {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 #tap-flash {
   position: absolute;
@@ -265,21 +271,53 @@ html, body, #terminal {
 
   var touchStartX = 0;
   var touchStartY = 0;
+  var lastTouchY = 0;
+  var scrollAccumPx = 0;
   var touchMoved = false;
+  var isVerticalScroll = false;
+
+  function getRowHeightPx() {
+    var screen = term.element && term.element.querySelector(".xterm-screen");
+    if (screen && term.rows > 0) {
+      var h = screen.getBoundingClientRect().height;
+      if (h > 0) return h / term.rows;
+    }
+    return 14;
+  }
 
   container.addEventListener("touchstart", function (e) {
     if (e.touches.length !== 1) return;
     touchStartX = e.touches[0].clientX;
     touchStartY = e.touches[0].clientY;
+    lastTouchY = touchStartY;
+    scrollAccumPx = 0;
     touchMoved = false;
+    isVerticalScroll = false;
   }, { passive: true });
 
   container.addEventListener("touchmove", function (e) {
     if (e.touches.length !== 1) return;
-    var dx = e.touches[0].clientX - touchStartX;
-    var dy = e.touches[0].clientY - touchStartY;
-    if (Math.hypot(dx, dy) >= 10) touchMoved = true;
-  }, { passive: true });
+    var curX = e.touches[0].clientX;
+    var curY = e.touches[0].clientY;
+    var totalDx = curX - touchStartX;
+    var totalDy = curY - touchStartY;
+    if (!touchMoved && Math.hypot(totalDx, totalDy) >= 10) {
+      touchMoved = true;
+      isVerticalScroll = Math.abs(totalDy) >= Math.abs(totalDx);
+    }
+    var deltaY = lastTouchY - curY;
+    lastTouchY = curY;
+    if (touchMoved && isVerticalScroll) {
+      e.preventDefault();
+      var rowHeight = getRowHeightPx();
+      scrollAccumPx += deltaY;
+      var linesToScroll = Math.trunc(scrollAccumPx / rowHeight);
+      if (linesToScroll !== 0) {
+        scrollAccumPx -= linesToScroll * rowHeight;
+        term.scrollLines(linesToScroll);
+      }
+    }
+  }, { passive: false });
 
   container.addEventListener("touchend", function (e) {
     if (touchMoved || !e.changedTouches || e.changedTouches.length !== 1) return;
