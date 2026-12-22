@@ -51,6 +51,7 @@ def test_all_rest_endpoints_reject_missing_wrong_or_query_auth(
         ("GET", "/health"),
         ("POST", "/pair/verify"),
         ("GET", "/sessions"),
+        ("GET", "/terminals"),
         ("GET", "/context-map"),
         ("GET", "/models"),
         ("GET", "/usage"),
@@ -90,9 +91,17 @@ def test_rest_endpoints_return_schema_valid_payloads(tmp_path: Path, monkeypatch
     verify_body = verify.json()
     _validate_rest_def("PairVerifyResponse", verify_body)
     assert verify_body["project_name"] == tmp_path.name
+    assert isinstance(verify_body.get("host_id"), str) and verify_body["host_id"]
+    assert isinstance(verify_body.get("project_id"), str) and verify_body["project_id"]
     assert verify_body["session_boot_id"] == "boot-test-1"
     assert len(verify_body["sessions"]) == 1
     assert verify_body["sessions"][0]["conversation_id"] == "conv-abc"
+
+    terminals = client.get("/terminals", headers=headers)
+    assert terminals.status_code == 200
+    terminals_body = terminals.json()
+    _validate_rest_def("TerminalsResponse", terminals_body)
+    assert terminals_body == {"terminals": []}
 
     sessions = client.get("/sessions", headers=headers)
     assert sessions.status_code == 200
@@ -227,3 +236,70 @@ def test_sessions_and_pair_verify_prune_expired_conversations(
 
     assert client.get("/sessions?max_age_hours=-1", headers=headers).status_code == 422
     assert client.post("/pair/verify?max_age_hours=9000", headers=headers).status_code == 422
+
+
+def test_pair_exchange_pin_flow_and_rate_limits(tmp_path: Path, monkeypatch) -> None:
+    from bro_cli.services.pairing import PairingPinManager
+
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    key = generate_api_key()
+    now_box = [100.0]
+    pin_manager = PairingPinManager(
+        ttl_sec=300.0,
+        max_attempts_per_ip=5,
+        max_global_attempts=15,
+        clock=lambda: now_box[0],
+        initial_pin="482917",
+    )
+    client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            session_boot_id="boot-pin-1",
+            pairing_pin_manager=pin_manager,
+        )
+    )
+
+    # Validation rejects non-6-digit PINs.
+    assert client.post("/pair/exchange", json={"pin": "12345"}).status_code == 422
+
+    # 4 invalid tries return 403; 5th returns 429 and locks that client IP.
+    for _ in range(4):
+        assert client.post("/pair/exchange", json={"pin": "000000"}).status_code == 403
+    assert client.post("/pair/exchange", json={"pin": "000000"}).status_code == 429
+    assert client.post("/pair/exchange", json={"pin": "482917"}).status_code == 429
+
+    # Fresh manager verifies happy path + single-use 410 on replay.
+    ok_manager = PairingPinManager(initial_pin="654321", clock=lambda: now_box[0])
+    ok_client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            session_boot_id="boot-pin-2",
+            pairing_pin_manager=ok_manager,
+        )
+    )
+    ok_resp = ok_client.post("/pair/exchange", json={"pin": "654321", "device_name": "Pixel 9"})
+    assert ok_resp.status_code == 200
+    body = ok_resp.json()
+    _validate_rest_def("PairExchangeResponse", body)
+    assert body["key"] == key
+    assert body["project_name"] == tmp_path.name
+    assert body["session_boot_id"] == "boot-pin-2"
+    assert isinstance(body["host_id"], str) and body["host_id"]
+    assert isinstance(body["project_id"], str) and body["project_id"]
+
+    # Reusing a consumed PIN returns 410.
+    assert ok_client.post("/pair/exchange", json={"pin": "654321"}).status_code == 410
+
+    # Expired PIN returns 410.
+    exp_manager = PairingPinManager(ttl_sec=10.0, initial_pin="111222", clock=lambda: now_box[0])
+    exp_client = TestClient(
+        create_app(tmp_path, api_key=key, pairing_pin_manager=exp_manager)
+    )
+    now_box[0] += 11.0
+    assert exp_client.post("/pair/exchange", json={"pin": "111222"}).status_code == 410
+
+    # Disabled PIN pairing returns 410.
+    disabled_client = TestClient(create_app(tmp_path, api_key=key))
+    assert disabled_client.post("/pair/exchange", json={"pin": "111222"}).status_code == 410

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { reportClientLog } from "../services/clientLogger";
+import { reportClientLog } from "../services/core/clientLogger";
 import {
   checkOfflineEnglishSpeechPack,
   triggerOfflineSpeechPackInstall,
   type OfflinePackInstallResult,
   type SttTranscriptionResult,
-} from "../services/stt";
-import { VoiceSessionController, type RecorderStatus } from "../services/voiceLifecycle";
+} from "../services/speech/stt";
+import { VoiceSessionController, type RecorderStatus } from "../services/voice/voiceLifecycle";
 
-export type { RecorderStatus } from "../services/voiceLifecycle";
+export type { RecorderStatus } from "../services/voice/voiceLifecycle";
 
 export interface UseVoiceRecorderOptions {
   continuous?: boolean;

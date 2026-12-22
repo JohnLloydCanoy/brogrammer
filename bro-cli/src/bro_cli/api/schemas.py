@@ -4,13 +4,15 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-SHELL_MAX_CHARS = 500
+SHELL_MAX_CHARS = 4000
 AGENT_MAX_CHARS = 4000
 CLIENT_LOG_MAX_CHARS = 500
+TERMINAL_INPUT_MAX_CHARS = 4000
 
 EffortLevel = Literal["none", "low", "medium", "high", "xhigh", "max"]
 ClientLogLevel = Literal["info", "warn", "error"]
 ClientLogSource = Literal["stt", "llm", "voice", "model", "ui", "network", "storage"]
+TerminalProvider = Literal["shell", "agy", "claude", "codex"]
 
 
 class _StrictModel(BaseModel):
@@ -35,6 +37,7 @@ class CommandMessage(_StrictModel):
     agent_mode: Literal["safe", "auto"]
     text: str = Field(min_length=1, max_length=AGENT_MAX_CHARS)
     conversation_id: str | None = Field(default=None, min_length=1)
+    tab_id: str | None = Field(default=None, min_length=1, max_length=64)
     model: str | None = Field(default=None, min_length=1, max_length=128)
     effort: EffortLevel | None = None
     orchestrator: OrchestratorConfig | None = None
@@ -60,6 +63,7 @@ class RevertChangesMessage(_StrictModel):
 class CancelMessage(_StrictModel):
     type: Literal["cancel"]
     task_id: str = Field(min_length=1)
+    tab_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class EndSessionMessage(_StrictModel):
@@ -69,6 +73,7 @@ class EndSessionMessage(_StrictModel):
 class ResumeStreamMessage(_StrictModel):
     type: Literal["resume_stream"]
     last_seq: int = Field(ge=0)
+    tab_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class ClientLogMessage(_StrictModel):
@@ -77,6 +82,38 @@ class ClientLogMessage(_StrictModel):
     source: ClientLogSource
     message: str = Field(min_length=1, max_length=CLIENT_LOG_MAX_CHARS)
     timestamp: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class CreateTerminalMessage(_StrictModel):
+    type: Literal["create_terminal"]
+    title: str | None = Field(default=None, min_length=1, max_length=64)
+    cols: int | None = Field(default=None, ge=10, le=500)
+    rows: int | None = Field(default=None, ge=2, le=200)
+
+
+class RestartTerminalMessage(_StrictModel):
+    type: Literal["restart_terminal"]
+    tab_id: str = Field(min_length=1, max_length=64)
+    cols: int | None = Field(default=None, ge=10, le=500)
+    rows: int | None = Field(default=None, ge=2, le=200)
+
+
+class CloseTerminalMessage(_StrictModel):
+    type: Literal["close_terminal"]
+    tab_id: str = Field(min_length=1, max_length=64)
+
+
+class TerminalInputMessage(_StrictModel):
+    type: Literal["terminal_input"]
+    tab_id: str = Field(min_length=1, max_length=64)
+    data: str = Field(min_length=1, max_length=TERMINAL_INPUT_MAX_CHARS)
+
+
+class TerminalResizeMessage(_StrictModel):
+    type: Literal["terminal_resize"]
+    tab_id: str = Field(min_length=1, max_length=64)
+    cols: int = Field(ge=10, le=500)
+    rows: int = Field(ge=2, le=200)
 
 
 ClientMessage = Annotated[
@@ -88,10 +125,20 @@ ClientMessage = Annotated[
         EndSessionMessage,
         ResumeStreamMessage,
         ClientLogMessage,
+        CreateTerminalMessage,
+        RestartTerminalMessage,
+        CloseTerminalMessage,
+        TerminalInputMessage,
+        TerminalResizeMessage,
     ],
     Field(discriminator="type"),
 ]
 CLIENT_MESSAGE_ADAPTER: TypeAdapter[Any] = TypeAdapter(ClientMessage)
+
+
+class PairExchangeBody(_StrictModel):
+    pin: str = Field(pattern=r"^[0-9]{6}$")
+    device_name: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class CreateSkillBody(_StrictModel):

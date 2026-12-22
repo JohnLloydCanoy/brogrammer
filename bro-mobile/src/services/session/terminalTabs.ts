@@ -1,0 +1,231 @@
+import type { TerminalProvider, TerminalTabInfo } from "../../types/protocol";
+
+export const MAX_TERMINAL_TABS = 6;
+export const MAX_TAB_BUFFER_CHARS = 262_144;
+
+export interface QuickKeySpec {
+  id: string;
+  label: string;
+  data: string;
+  accessibilityLabel: string;
+}
+
+export const QUICK_KEYS: readonly QuickKeySpec[] = [
+  { id: "ctrl_c", label: "Ctrl+C", data: "\x03", accessibilityLabel: "Send Ctrl+C" },
+  { id: "esc", label: "Esc", data: "\x1b", accessibilityLabel: "Send Escape" },
+  { id: "tab", label: "Tab", data: "\t", accessibilityLabel: "Send Tab" },
+  { id: "up", label: "↑", data: "\x1b[A", accessibilityLabel: "Send Up Arrow" },
+  { id: "down", label: "↓", data: "\x1b[B", accessibilityLabel: "Send Down Arrow" },
+  { id: "enter", label: "Enter", data: "\r", accessibilityLabel: "Send Enter" },
+];
+
+export interface TerminalTabsState {
+  tabs: TerminalTabInfo[];
+  activeTabId: string | null;
+  buffers: Record<string, string>;
+}
+
+export function createInitialTerminalTabsState(): TerminalTabsState {
+  return {
+    tabs: [],
+    activeTabId: null,
+    buffers: {},
+  };
+}
+
+export function applyTerminalList(
+  state: TerminalTabsState,
+  terminals: readonly TerminalTabInfo[],
+): TerminalTabsState {
+  const nextTabs = [...terminals];
+  const validIds = new Set(nextTabs.map((t) => t.tab_id));
+  const nextBuffers: Record<string, string> = {};
+  for (const [tabId, text] of Object.entries(state.buffers)) {
+    if (validIds.has(tabId)) {
+      nextBuffers[tabId] = text;
+    }
+  }
+  const activeTabId =
+    state.activeTabId && validIds.has(state.activeTabId)
+      ? state.activeTabId
+      : (nextTabs[0]?.tab_id ?? null);
+  return {
+    tabs: nextTabs,
+    activeTabId,
+    buffers: nextBuffers,
+  };
+}
+
+export function appendTerminalOutput(
+  buffers: Record<string, string>,
+  tabId: string,
+  data: string,
+): Record<string, string> {
+  if (!data) {
+    return buffers;
+  }
+  const combined = (buffers[tabId] ?? "") + data;
+  const capped =
+    combined.length > MAX_TAB_BUFFER_CHARS
+      ? combined.slice(combined.length - MAX_TAB_BUFFER_CHARS)
+      : combined;
+  return {
+    ...buffers,
+    [tabId]: capped,
+  };
+}
+
+export function clearTerminalBuffer(
+  buffers: Record<string, string>,
+  tabId: string,
+): Record<string, string> {
+  if (!(tabId in buffers) || buffers[tabId] === "") {
+    return buffers;
+  }
+  return {
+    ...buffers,
+    [tabId]: "",
+  };
+}
+
+export function applyTerminalProviderChanged(
+  tabs: readonly TerminalTabInfo[],
+  tabId: string,
+  provider: TerminalProvider,
+): TerminalTabInfo[] {
+  return tabs.map((tab) => (tab.tab_id === tabId ? { ...tab, provider } : tab));
+}
+
+export function applyTerminalExited(
+  tabs: readonly TerminalTabInfo[],
+  tabId: string,
+  exitCode: number,
+): TerminalTabInfo[] {
+  return tabs.map((tab) =>
+    tab.tab_id === tabId ? { ...tab, status: "exited", exit_code: exitCode } : tab,
+  );
+}
+
+export function applyTerminalClosed(
+  state: TerminalTabsState,
+  tabId: string,
+): TerminalTabsState {
+  const closedIndex = state.tabs.findIndex((t) => t.tab_id === tabId);
+  if (closedIndex === -1) {
+    return state;
+  }
+  const nextTabs = state.tabs.filter((t) => t.tab_id !== tabId);
+  const nextBuffers = { ...state.buffers };
+  delete nextBuffers[tabId];
+
+  let nextActiveId = state.activeTabId;
+  if (state.activeTabId === tabId) {
+    const fallback = nextTabs[Math.min(closedIndex, nextTabs.length - 1)];
+    nextActiveId = fallback ? fallback.tab_id : null;
+  }
+  return {
+    tabs: nextTabs,
+    activeTabId: nextActiveId,
+    buffers: nextBuffers,
+  };
+}
+
+const CURSOR_ROW_RE = /^(\s*)([❯▸›●>])\s+\S/;
+const NUMBERED_ROW_RE = /^\s*(\d+)[.)]\s+\S/;
+const ALPHA_ROW_RE = /^\s*[a-zA-Z][.)]\s+\S/;
+const BULLET_ROW_RE = /^\s*[○◯◻☐☑✓·•\-*]\s+\S/;
+
+function isCursorSiblingRow(line: string, textIndent: number): boolean {
+  if (!line.trim()) {
+    return false;
+  }
+  if (
+    CURSOR_ROW_RE.test(line) ||
+    NUMBERED_ROW_RE.test(line) ||
+    ALPHA_ROW_RE.test(line) ||
+    BULLET_ROW_RE.test(line)
+  ) {
+    return true;
+  }
+  const leadingSpaces = line.length - line.trimStart().length;
+  return leadingSpaces >= Math.max(2, textIndent);
+}
+
+/**
+ * Resolve a tapped terminal row into ANSI arrow/enter or numbered choice sequences.
+ * Returns null when the row is blank, non-interactive, or ambiguous.
+ */
+export function resolveTerminalMenuTap(
+  lines: readonly string[],
+  clickedRow: number,
+): string[] | null {
+  if (clickedRow < 0 || clickedRow >= lines.length) {
+    return null;
+  }
+  const clickedLine = lines[clickedRow];
+  if (!clickedLine || !clickedLine.trim()) {
+    return null;
+  }
+
+  // First check for a cursor-arrow menu containing the clicked row.
+  let blockStart = clickedRow;
+  while (blockStart > 0 && lines[blockStart - 1]?.trim()) {
+    blockStart -= 1;
+  }
+  let blockEnd = clickedRow;
+  while (blockEnd < lines.length - 1 && lines[blockEnd + 1]?.trim()) {
+    blockEnd += 1;
+  }
+
+  const cursorRows: Array<{ row: number; textIndent: number }> = [];
+  for (let row = blockStart; row <= blockEnd; row += 1) {
+    const match = lines[row].match(CURSOR_ROW_RE);
+    if (match) {
+      const markerEnd = lines[row].indexOf(match[2], match[1].length) + 1;
+      const rest = lines[row].slice(markerEnd);
+      const gap = rest.length - rest.trimStart().length;
+      cursorRows.push({ row, textIndent: markerEnd + gap });
+    }
+  }
+
+  if (cursorRows.length === 1) {
+    const cursor = cursorRows[0];
+    // Expand contiguous option rows matching the cursor row's style/indentation.
+    let menuStart = cursor.row;
+    while (menuStart > blockStart && isCursorSiblingRow(lines[menuStart - 1], cursor.textIndent)) {
+      menuStart -= 1;
+    }
+    let menuEnd = cursor.row;
+    while (menuEnd < blockEnd && isCursorSiblingRow(lines[menuEnd + 1], cursor.textIndent)) {
+      menuEnd += 1;
+    }
+    if (menuEnd > menuStart && clickedRow >= menuStart && clickedRow <= menuEnd) {
+      const delta = clickedRow - cursor.row;
+      if (delta === 0) {
+        return ["\r"];
+      }
+      const key = delta > 0 ? "\x1b[B" : "\x1b[A";
+      const sequences = Array<string>(Math.abs(delta)).fill(key);
+      sequences.push("\r");
+      return sequences;
+    }
+  }
+
+  // Next check for a contiguous numbered choice list without a cursor marker.
+  const clickedNumber = clickedLine.match(NUMBERED_ROW_RE);
+  if (clickedNumber) {
+    let listStart = clickedRow;
+    while (listStart > blockStart && NUMBERED_ROW_RE.test(lines[listStart - 1])) {
+      listStart -= 1;
+    }
+    let listEnd = clickedRow;
+    while (listEnd < blockEnd && NUMBERED_ROW_RE.test(lines[listEnd + 1])) {
+      listEnd += 1;
+    }
+    if (listEnd > listStart) {
+      return [`${clickedNumber[1]}\r`];
+    }
+  }
+
+  return null;
+}

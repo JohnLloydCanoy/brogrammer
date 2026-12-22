@@ -1,34 +1,15 @@
-import { useMemo, useState } from "react";
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import { getSafeAreaPadding } from "../../services/layout";
-import {
-  buildPlanPreview,
-  closePlanReader,
-  createPlanReaderState,
-  openPlanReader,
-} from "../../services/planMarkdown";
-import { togglePlanViewMode, type PlanViewMode } from "../../services/planDrawerHelpers";
-import { MarkdownBlocks } from "./MarkdownBlocks";
-import { ModalSheet } from "../ui";
-import { COLORS, COMMON_UI } from "../../theme";
+import { useMemo } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { buildPlanPreview } from "../../services/session/planMarkdown";
+import { CHAT_COLORS, COLORS } from "../../theme";
 
 interface PlanCardProps {
   markdown: string;
+  onPress?: () => void;
 }
 
-export function PlanCard({ markdown }: PlanCardProps) {
-  const [reader, setReader] = useState(createPlanReaderState);
-  const [viewMode, setViewMode] = useState<PlanViewMode>("preview");
+export function PlanCard({ markdown, onPress }: PlanCardProps) {
   const preview = useMemo(() => buildPlanPreview(markdown), [markdown]);
-  const safeArea = getSafeAreaPadding(Platform.OS, StatusBar.currentHeight);
 
   const metaParts: string[] = [];
   if (preview.stepCount > 0) {
@@ -39,109 +20,24 @@ export function PlanCard({ markdown }: PlanCardProps) {
   }
 
   return (
-    <>
-      <Pressable
-        style={styles.card}
-        onPress={() => {
-          setViewMode("preview");
-          setReader(openPlanReader(markdown));
-        }}
-      >
-        <View style={styles.cardTopRow}>
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>PLAN</Text>
-          </View>
-          {metaParts.length > 0 ? (
-            <Text style={styles.metaText}>{metaParts.join(" • ")}</Text>
-          ) : null}
-          <Text style={styles.openLink}>Tap to read</Text>
+    <Pressable style={styles.card} onPress={onPress} disabled={!onPress}>
+      <View style={styles.cardTopRow}>
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>PLAN</Text>
         </View>
-
-        <Text style={styles.cardTitle} numberOfLines={2}>
-          {preview.title}
-        </Text>
-        <Text style={styles.cardSummary} numberOfLines={2}>
-          {preview.summary}
-        </Text>
-
-        {preview.fileChips.length > 0 ? (
-          <View style={styles.chipRow}>
-            {preview.fileChips.map((chip) => (
-              <View key={chip} style={styles.previewChip}>
-                <Text style={styles.previewChipText} numberOfLines={1}>
-                  {chip}
-                </Text>
-              </View>
-            ))}
-          </View>
+        {metaParts.length > 0 ? (
+          <Text style={styles.metaText}>{metaParts.join(" • ")}</Text>
         ) : null}
-      </Pressable>
+        {onPress ? <Text style={styles.openLink}>Tap to read</Text> : null}
+      </View>
 
-      <ModalSheet
-        visible={reader.open}
-        variant="fullscreen"
-        backgroundColor={COLORS.bgDeep}
-        headerStyle={styles.readerHeader}
-        title={reader.title}
-        titleAccessory={
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>PLAN</Text>
-          </View>
-        }
-        onClose={() => {
-          setViewMode("preview");
-          setReader(closePlanReader());
-        }}
-        headerActions={
-          <Pressable
-            style={COMMON_UI.viewCapsule}
-            accessibilityRole="button"
-            accessibilityLabel={
-              viewMode === "preview"
-                ? "Switch to raw Markdown"
-                : "Switch to Markdown preview"
-            }
-            onPress={() => setViewMode((cur) => togglePlanViewMode(cur))}
-          >
-            <Text
-              style={[
-                COMMON_UI.capsuleSegment,
-                viewMode === "preview" ? styles.capsuleSegmentActive : undefined,
-              ]}
-            >
-              Preview
-            </Text>
-            <Text
-              style={[
-                COMMON_UI.capsuleSegment,
-                viewMode === "raw" ? styles.capsuleSegmentActive : undefined,
-              ]}
-            >
-              Raw MD
-            </Text>
-          </Pressable>
-        }
-        showCloseButton
-      >
-        <ScrollView
-          style={styles.readerScroll}
-          contentContainerStyle={[
-            styles.readerContent,
-            { paddingBottom: safeArea.paddingBottom + 24 },
-          ]}
-        >
-          {viewMode === "preview" ? (
-            <MarkdownBlocks blocks={reader.blocks} />
-          ) : (
-            <View style={styles.rawBox}>
-              <Text selectable style={styles.rawText}>
-                {markdown}
-              </Text>
-            </View>
-          )}
-        </ScrollView>
-      </ModalSheet>
-    </>
+      <Text style={styles.cardTitle} numberOfLines={2}>
+        {preview.title}
+      </Text>
+      <Text style={styles.cardSummary} numberOfLines={2}>
+        {preview.summary}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -149,22 +45,24 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surfaceDark,
     borderRadius: 10,
-    padding: 12,
+    padding: 14,
     gap: 8,
+    alignItems: "flex-start",
   },
   cardTopRow: {
     flexDirection: "row",
     alignItems: "center",
+    alignSelf: "stretch",
     gap: 8,
   },
   badge: {
-    backgroundColor: COLORS.infoBorder,
-    borderRadius: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    backgroundColor: "transparent",
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    borderRadius: 7,
   },
   badgeText: {
-    color: COLORS.infoText,
+    color: CHAT_COLORS.badgeText,
     fontSize: 10,
     fontWeight: "700",
   },
@@ -175,7 +73,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   openLink: {
-    color: COLORS.info,
+    color: CHAT_COLORS.link,
     fontSize: 12,
     fontWeight: "600",
     marginLeft: "auto",
@@ -189,48 +87,5 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 13,
     lineHeight: 18,
-  },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  previewChip: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    maxWidth: "100%",
-  },
-  previewChipText: {
-    color: COLORS.infoSoft,
-    fontFamily: "monospace",
-    fontSize: 11,
-  },
-  readerHeader: {
-    backgroundColor: COLORS.surfaceCard,
-    borderBottomColor: COLORS.borderSubtle,
-  },
-  capsuleSegmentActive: {
-    backgroundColor: COLORS.infoDark,
-    color: COLORS.textPrimary,
-  },
-  rawBox: {
-    backgroundColor: COLORS.surfaceDark,
-    borderRadius: 10,
-    padding: 12,
-  },
-  rawText: {
-    color: COLORS.textBody,
-    fontFamily: "monospace",
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  readerScroll: {
-    flex: 1,
-  },
-  readerContent: {
-    padding: 16,
-    gap: 12,
   },
 });

@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+import secrets
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 STATE_DIR_NAME = ".brogrammer"
 CONFIG_FILE_NAME = "config.json"
+HOST_KEY_FILE_NAME = "host-key"
 SESSIONS_FILE_NAME = "sessions.json"
 USAGE_LOG_FILE_NAME = "usage-log.jsonl"
 USAGE_PREVIEW_MAX_LEN = 100
@@ -52,6 +54,39 @@ def context_map_path(project_root: Path) -> Path:
 
 def usage_log_path() -> Path:
     return global_state_dir() / USAGE_LOG_FILE_NAME
+
+
+def host_key_path() -> Path:
+    return global_state_dir() / HOST_KEY_FILE_NAME
+
+
+def load_or_create_host_key(*, rotate: bool = False) -> str:
+    """Return the persistent 256-bit host Bearer key, generating or rotating it atomically."""
+    init_global_state()
+    path = host_key_path()
+    if not rotate and path.exists():
+        existing = path.read_text(encoding="utf-8").strip()
+        if len(existing) == 64:
+            try:
+                int(existing, 16)
+                return existing
+            except ValueError:
+                pass
+
+    new_key = secrets.token_hex(32)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp_path.write_text(new_key + "\n", encoding="utf-8")
+        if os.name != "nt":
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return new_key
 
 
 def init_global_state() -> Path:

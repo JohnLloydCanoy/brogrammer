@@ -12,7 +12,7 @@ import {
   toggleTreePath,
   type FileMentionTemplate,
   type FlattenedTreeRow,
-} from "../../services/fileTree";
+} from "../../services/session/fileTree";
 import type { CommandMode } from "../../types/protocol";
 
 interface FileTreeModalProps {
@@ -143,11 +143,8 @@ export function FileTreeModal({
       avoidKeyboard
       title={projectName}
       titleAccessory={
-        <View style={styles.titleExtras}>
-          <Ionicons name="folder-open-outline" size={20} color={COLORS.warningBright} />
-          <View style={COMMON_UI.countPill}>
-            <Text style={COMMON_UI.countPillText}>{files.length}</Text>
-          </View>
+        <View style={COMMON_UI.countPill}>
+          <Text style={COMMON_UI.countPillText}>{files.length}</Text>
         </View>
       }
       headerActions={
@@ -161,7 +158,9 @@ export function FileTreeModal({
         </Pressable>
       }
       showCloseButton
+      closeLabel="Close project files"
       onClose={onClose}
+      headerStyle={styles.headerNoBorder}
     >
       <View style={styles.searchWrap}>
         <SearchInput
@@ -245,10 +244,8 @@ export function FileTreeModal({
 }
 
 const styles = StyleSheet.create({
-  titleExtras: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+  headerNoBorder: {
+    borderBottomWidth: 0,
   },
   iconBtn: {
     backgroundColor: COLORS.bg,
@@ -260,8 +257,6 @@ const styles = StyleSheet.create({
   },
   searchWrap: {
     backgroundColor: COLORS.bg,
-    borderBottomColor: COLORS.surfaceAlt,
-    borderBottomWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },

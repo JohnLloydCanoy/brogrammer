@@ -11,13 +11,13 @@ import {
 import { Button, ModalSheet } from "../components/ui";
 import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
-import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/localLlm";
-import { formatQuotaReset } from "../services/models";
+import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/speech/localLlm";
+import { formatQuotaReset } from "../services/session/models";
 import {
   DEFAULT_CONVERSATION_RETENTION_HOURS,
   parseRetentionHoursInput,
   type AppSettings,
-} from "../services/settings";
+} from "../services/core/settings";
 import { COLORS, COMMON_UI, RADII } from "../theme";
 import type { UsageResponse, UsageWindow } from "../types/protocol";
 
@@ -31,8 +31,6 @@ export interface SettingsDrawerSessionContext {
   usageLoading: boolean;
   usageError: string | null;
   onRefreshUsage: () => void;
-  activeChatLabel: string;
-  onOpenSessions: () => void;
   onRequestEndSession: () => void;
   taskRunning: boolean;
 }
@@ -43,6 +41,8 @@ export interface SettingsScreenProps {
   localModels: UseLocalModelManagerResult;
   loadError?: string | null;
   pairedSession?: SettingsDrawerSessionContext;
+  savedConversationCount?: number;
+  onClearSavedHistory?: () => Promise<void> | void;
   onSave: (next: AppSettings) => Promise<void>;
   onClose: () => void;
 }
@@ -174,25 +174,6 @@ function PairedSessionSection({
         value={!session.speakerMuted}
         onValueChange={session.onToggleSpeaker}
       />
-
-      <View style={styles.chatRow}>
-        <View style={styles.toggleCopy}>
-          <Text style={COMMON_UI.fieldLabel}>Active Chat</Text>
-          <Text style={COMMON_UI.helperText} numberOfLines={1}>
-            {session.activeChatLabel}
-          </Text>
-        </View>
-        <Button
-          label="Switch"
-          variant="secondary"
-          size="sm"
-          disabled={session.taskRunning}
-          onPress={() => {
-            onClose();
-            session.onOpenSessions();
-          }}
-        />
-      </View>
 
       <QuotaSection
         usage={session.usage}
@@ -379,6 +360,8 @@ export function SettingsScreen({
   localModels,
   loadError = null,
   pairedSession,
+  savedConversationCount = 0,
+  onClearSavedHistory,
   onSave,
   onClose,
 }: SettingsScreenProps) {
@@ -425,24 +408,22 @@ export function SettingsScreen({
   return (
     <ModalSheet
       visible={visible}
-      variant="sheet"
+      variant="fullscreen"
       animationType="slide"
       avoidKeyboard
-      title={pairedSession ? "Menu & Settings" : "Settings"}
-      maxHeight="88%"
-      contentStyle={styles.sheetPadding}
+      title="Profile & Settings"
       showCloseButton
       closeDisabled={busy}
       onClose={onClose}
     >
       {loadError ? (
-        <View style={COMMON_UI.errorBanner}>
+        <View style={[COMMON_UI.errorBanner, styles.bannerSpacing]}>
           <Text style={COMMON_UI.errorText}>{loadError}</Text>
         </View>
       ) : null}
 
       {saveError ? (
-        <View style={COMMON_UI.errorBanner}>
+        <View style={[COMMON_UI.errorBanner, styles.bannerSpacing]}>
           <Text style={COMMON_UI.errorText}>{saveError}</Text>
         </View>
       ) : null}
@@ -486,6 +467,15 @@ export function SettingsScreen({
             Default: {DEFAULT_CONVERSATION_RETENTION_HOURS}h (0 disables auto-delete). Deletes
             chats idle longer than this.
           </Text>
+          {onClearSavedHistory && savedConversationCount > 0 ? (
+            <Button
+              label={`Clear Saved History (${savedConversationCount})`}
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onPress={() => void onClearSavedHistory()}
+            />
+          ) : null}
         </View>
 
         <ToggleRow
@@ -528,15 +518,18 @@ export function SettingsScreen({
 }
 
 const styles = StyleSheet.create({
-  sheetPadding: {
-    gap: 12,
+  bannerSpacing: {
+    marginHorizontal: 16,
+    marginTop: 10,
   },
   scroll: {
-    flexGrow: 0,
+    flex: 1,
   },
   scrollContent: {
     gap: 14,
-    paddingBottom: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 16,
   },
   fieldGroup: {
     gap: 6,
@@ -589,7 +582,12 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   footer: {
-    paddingTop: 4,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 18,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bg,
   },
   sessionCard: {
     gap: 10,
@@ -615,16 +613,6 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: "600",
-  },
-  chatRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: COLORS.surface,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 10,
   },
   quotaLoadingRow: {
     flexDirection: "row",

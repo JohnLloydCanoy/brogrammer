@@ -1,0 +1,394 @@
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { SideDrawer } from "../ui";
+import type { SavedConversationSummary } from "../../services/session/chatCache";
+import type { SavedProjectRecord } from "../../services/session/projects";
+import type { TerminalProvider, TerminalTabInfo } from "../../types/protocol";
+import { COLORS, RADII } from "../../theme";
+
+export interface SideNavDrawerProps {
+  visible: boolean;
+  displayName: string;
+  onOpenSettings: () => void;
+  onClose: () => void;
+  projects?: readonly SavedProjectRecord[];
+  activeProjectId?: string | null;
+  activeProjectName?: string | null;
+  onlineProjectIds?: ReadonlySet<string>;
+  connectingProjectId?: string | null;
+  activeTabs?: readonly TerminalTabInfo[];
+  activeTabId?: string | null;
+  onSelectProject?: (projectId: string) => void;
+  onRemoveProject?: (projectId: string) => void;
+  onSelectTab?: (tabId: string) => void;
+  onCreateTerminal?: () => void;
+  // Legacy optional props retained until Phase 2 cleans up ChatScreen callers.
+  conversations?: readonly SavedConversationSummary[];
+  activeConversationId?: string | null;
+  connectingConversationId?: string | null;
+  taskRunning?: boolean;
+  onNewChat?: () => void;
+  onSelectConversation?: (conversation: SavedConversationSummary) => void;
+}
+
+function ProviderIcon({ provider, active }: { provider: TerminalProvider; active: boolean }) {
+  const color = active ? COLORS.accent : COLORS.textMuted;
+  switch (provider) {
+    case "claude":
+      return <Ionicons name="sparkles-outline" size={14} color={color} />;
+    case "codex":
+      return <Ionicons name="code-slash-outline" size={14} color={color} />;
+    case "agy":
+      return <MaterialCommunityIcons name="robot-outline" size={14} color={color} />;
+    default:
+      return <Ionicons name="terminal-outline" size={14} color={color} />;
+  }
+}
+
+export function SideNavDrawer({
+  visible,
+  displayName,
+  onOpenSettings,
+  onClose,
+  projects = [],
+  activeProjectId = null,
+  activeProjectName = null,
+  onlineProjectIds,
+  connectingProjectId = null,
+  activeTabs = [],
+  activeTabId = null,
+  onSelectProject,
+  onRemoveProject,
+  onSelectTab,
+  onCreateTerminal,
+  connectingConversationId = null,
+}: SideNavDrawerProps) {
+  const isConnecting = connectingProjectId !== null || connectingConversationId !== null;
+  const profileLabel = displayName.trim() || "Profile & Settings";
+
+  return (
+    <SideDrawer
+      visible={visible}
+      title="Brogrammer"
+      disabled={isConnecting}
+      onClose={onClose}
+      footer={
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open profile and settings"
+          disabled={isConnecting}
+          onPress={() => {
+            onClose();
+            onOpenSettings();
+          }}
+          style={({ pressed }) => [
+            styles.profileRow,
+            pressed && !isConnecting ? styles.rowPressed : undefined,
+            isConnecting ? styles.rowDisabled : undefined,
+          ]}
+        >
+          <Ionicons name="person-circle-outline" size={24} color={COLORS.textSecondary} />
+          <View style={styles.profileCopy}>
+            <Text style={styles.profileTitle} numberOfLines={1}>
+              {profileLabel}
+            </Text>
+            {displayName.trim() ? (
+              <Text style={styles.profileSubtitle}>Settings & preferences</Text>
+            ) : null}
+          </View>
+          <Ionicons name="settings-outline" size={18} color={COLORS.textMuted} />
+        </Pressable>
+      }
+    >
+      {onCreateTerminal ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New Terminal"
+          disabled={isConnecting}
+          onPress={() => {
+            onClose();
+            onCreateTerminal();
+          }}
+          style={({ pressed }) => [
+            styles.newTerminalRow,
+            pressed && !isConnecting ? styles.rowPressed : undefined,
+            isConnecting ? styles.rowDisabled : undefined,
+          ]}
+        >
+          <Ionicons name="add-circle-outline" size={20} color={COLORS.accent} />
+          <Text style={styles.newTerminalText}>New Terminal</Text>
+        </Pressable>
+      ) : null}
+
+      <Text style={styles.sectionLabel}>Projects</Text>
+
+      <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+        {projects.length === 0 ? (
+          <Text style={styles.emptyText}>No saved projects yet.</Text>
+        ) : (
+          projects.map((project) => {
+            const isActive =
+              project.projectId === activeProjectId ||
+              (activeProjectId === null &&
+                activeProjectName !== null &&
+                project.projectName === activeProjectName);
+            const isOnline = onlineProjectIds ? onlineProjectIds.has(project.projectId) : false;
+            const isItemConnecting = connectingProjectId === project.projectId;
+
+            return (
+              <View key={project.projectId} style={styles.projectGroup}>
+                <View style={[styles.projectRow, isActive ? styles.projectRowActive : undefined]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${project.projectName}, ${isOnline ? "online" : "offline"}`}
+                    disabled={isConnecting}
+                    onPress={() => onSelectProject?.(project.projectId)}
+                    style={({ pressed }) => [
+                      styles.projectMainPress,
+                      pressed && !isConnecting ? styles.rowPressed : undefined,
+                      isConnecting && !isItemConnecting ? styles.rowDisabled : undefined,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.statusDot,
+                        isOnline ? styles.statusDotOnline : styles.statusDotOffline,
+                      ]}
+                    />
+                    <View style={styles.projectCopy}>
+                      <Text
+                        style={[
+                          styles.projectTitle,
+                          isActive ? styles.projectTitleActive : undefined,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {project.projectName}
+                      </Text>
+                      <Text style={styles.projectMeta} numberOfLines={1}>
+                        {isOnline ? "Online" : "Offline"} · {project.qr.ip}:{project.qr.port}
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  {isItemConnecting ? (
+                    <ActivityIndicator size="small" color={COLORS.accent} />
+                  ) : onRemoveProject ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${project.projectName}`}
+                      hitSlop={6}
+                      disabled={isConnecting}
+                      onPress={() => onRemoveProject(project.projectId)}
+                      style={({ pressed }) => [
+                        styles.removeBtn,
+                        pressed && !isConnecting ? styles.rowPressed : undefined,
+                        isConnecting ? styles.rowDisabled : undefined,
+                      ]}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={COLORS.textMuted} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {isActive && activeTabs.length > 0 ? (
+                  <View style={styles.tabList}>
+                    {activeTabs.map((tab) => {
+                      const isTabActive = tab.tab_id === activeTabId;
+                      const isExited = tab.status === "exited";
+                      return (
+                        <Pressable
+                          key={tab.tab_id}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${tab.title}${isExited ? ", exited" : ""}`}
+                          disabled={isConnecting}
+                          onPress={() => {
+                            onSelectTab?.(tab.tab_id);
+                            onClose();
+                          }}
+                          style={({ pressed }) => [
+                            styles.tabRow,
+                            isTabActive ? styles.tabRowActive : undefined,
+                            pressed && !isConnecting ? styles.rowPressed : undefined,
+                          ]}
+                        >
+                          <ProviderIcon provider={tab.provider} active={isTabActive} />
+                          <Text
+                            style={[
+                              styles.tabTitle,
+                              isTabActive ? styles.tabTitleActive : undefined,
+                              isExited ? styles.tabTitleExited : undefined,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {tab.title}
+                          </Text>
+                          {isExited ? <Text style={styles.exitedBadge}>Exited</Text> : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })
+        )}
+      </ScrollView>
+    </SideDrawer>
+  );
+}
+
+const styles = StyleSheet.create({
+  newTerminalRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: COLORS.surfaceElevated,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  newTerminalText: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  sectionLabel: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: "600",
+    paddingHorizontal: 6,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  list: {
+    flex: 1,
+  },
+  listContent: {
+    gap: 4,
+    paddingBottom: 8,
+  },
+  emptyText: {
+    color: COLORS.textSubtle,
+    fontSize: 13,
+    paddingHorizontal: 6,
+    paddingVertical: 12,
+  },
+  projectGroup: {
+    gap: 2,
+  },
+  projectRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: RADII.sm,
+    paddingRight: 6,
+  },
+  projectRowActive: {
+    backgroundColor: COLORS.surface,
+  },
+  projectMainPress: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusDotOnline: {
+    backgroundColor: COLORS.success,
+  },
+  statusDotOffline: {
+    backgroundColor: COLORS.textSubtle,
+  },
+  projectCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  projectTitle: {
+    color: COLORS.textBody,
+    fontSize: 14,
+    fontWeight: "500",
+  },
+  projectTitleActive: {
+    color: COLORS.textPrimary,
+    fontWeight: "600",
+  },
+  projectMeta: {
+    color: COLORS.textSubtle,
+    fontSize: 11,
+  },
+  removeBtn: {
+    padding: 6,
+    borderRadius: RADII.sm,
+  },
+  tabList: {
+    marginLeft: 20,
+    gap: 2,
+    paddingBottom: 4,
+  },
+  tabRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  tabRowActive: {
+    backgroundColor: COLORS.bgCode,
+  },
+  tabTitle: {
+    flex: 1,
+    color: COLORS.textSecondary,
+    fontSize: 13,
+  },
+  tabTitleActive: {
+    color: COLORS.textPrimary,
+    fontWeight: "600",
+  },
+  tabTitleExited: {
+    color: COLORS.textSubtle,
+  },
+  exitedBadge: {
+    color: COLORS.textMuted,
+    fontSize: 10,
+    fontWeight: "600",
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.bg,
+  },
+  profileRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: RADII.md,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+  },
+  profileCopy: {
+    flex: 1,
+    gap: 1,
+  },
+  profileTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  profileSubtitle: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+  },
+  rowPressed: {
+    opacity: 0.72,
+  },
+  rowDisabled: {
+    opacity: 0.45,
+  },
+});

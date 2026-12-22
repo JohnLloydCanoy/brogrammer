@@ -1,0 +1,710 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from "../../assets/xtermAssets";
+import { QUICK_KEYS } from "../../services/session/terminalTabs";
+import { COLORS, TYPOGRAPHY } from "../../theme";
+import type { TerminalTabInfo } from "../../types/protocol";
+
+interface WebViewMessageEvent {
+  nativeEvent: { data: string };
+}
+
+interface WebViewHandle {
+  injectJavaScript: (script: string) => void;
+}
+
+interface WebViewComponentProps {
+  source: { html: string };
+  originWhitelist?: string[];
+  javaScriptEnabled?: boolean;
+  domStorageEnabled?: boolean;
+  scrollEnabled?: boolean;
+  bounces?: boolean;
+  overScrollMode?: "always" | "content" | "never";
+  keyboardDisplayRequiresUserAction?: boolean;
+  hideKeyboardAccessoryView?: boolean;
+  style?: object;
+  onMessage?: (event: WebViewMessageEvent) => void;
+  ref?: (instance: WebViewHandle | null) => void;
+}
+
+function loadWebViewComponent(): ComponentType<WebViewComponentProps> | null {
+  try {
+    // Lazy-load so Node Jest tests and Expo Go do not crash when the native module is absent.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("react-native-webview") as {
+      WebView?: ComponentType<WebViewComponentProps>;
+      default?: ComponentType<WebViewComponentProps>;
+    };
+    return mod.WebView ?? mod.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function escapeInlineAsset(asset: string, tagName: "script" | "style"): string {
+  return asset.replace(new RegExp(`</${tagName}`, "gi"), `<\\/${tagName}`);
+}
+
+function buildXtermHtml(): string {
+  const safeCss = escapeInlineAsset(XTERM_CSS, "style");
+  const safeXtermJs = escapeInlineAsset(XTERM_JS, "script");
+  const safeFitJs = escapeInlineAsset(XTERM_FIT_JS, "script");
+
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<style>
+${safeCss}
+html, body, #terminal {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: ${COLORS.bgDeep};
+  overflow: hidden;
+  -webkit-touch-callout: none;
+}
+#terminal {
+  position: relative;
+}
+#tap-flash {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: rgba(140, 179, 29, 0.28);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+  z-index: 20;
+}
+</style>
+</head>
+<body>
+<div id="terminal"><div id="tap-flash"></div></div>
+<script>${safeXtermJs}</script>
+<script>${safeFitJs}</script>
+<script>
+(function () {
+  var post = function (payload) {
+    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+      window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+    }
+  };
+
+  var TerminalCtor = window.Terminal || (typeof Terminal !== "undefined" ? Terminal : null);
+  var FitAddonNs = window.FitAddon || (typeof FitAddon !== "undefined" ? FitAddon : null);
+  var FitAddonCtor = FitAddonNs && FitAddonNs.FitAddon ? FitAddonNs.FitAddon : null;
+
+  var container = document.getElementById("terminal");
+  var flashEl = document.getElementById("tap-flash");
+  var term = new TerminalCtor({
+    fontSize: 12,
+    fontFamily: "monospace",
+    scrollback: 5000,
+    cursorBlink: true,
+    convertEol: false,
+    theme: {
+      background: "${COLORS.bgDeep}",
+      foreground: "${COLORS.textBody}",
+      cursor: "${COLORS.accent}",
+      selectionBackground: "rgba(140, 179, 29, 0.35)"
+    }
+  });
+  var fitAddon = FitAddonCtor ? new FitAddonCtor() : null;
+  if (fitAddon) {
+    term.loadAddon(fitAddon);
+  }
+  term.open(container);
+
+  var directKeys = false;
+  var lastCols = 0;
+  var lastRows = 0;
+  var resizeTimer = null;
+
+  function reportSize() {
+    if (!fitAddon) return;
+    try {
+      fitAddon.fit();
+    } catch (e) {
+      return;
+    }
+    var cols = Math.max(10, Math.min(500, term.cols || 80));
+    var rows = Math.max(2, Math.min(200, term.rows || 24));
+    if (cols !== lastCols || rows !== lastRows) {
+      lastCols = cols;
+      lastRows = rows;
+      post({ type: "resize", cols: cols, rows: rows });
+    }
+  }
+
+  function scheduleResize() {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(reportSize, 60);
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(scheduleResize).observe(container);
+  }
+  window.addEventListener("resize", scheduleResize);
+
+  term.onData(function (data) {
+    if (directKeys && data) {
+      post({ type: "input", data: data });
+    }
+  });
+
+  var CURSOR_ROW_RE = /^(\\s*)([❯▸›●>])\\s+\\S/;
+  var NUMBERED_ROW_RE = /^\\s*(\\d+)[.)]\\s+\\S/;
+  var ALPHA_ROW_RE = /^\\s*[a-zA-Z][.)]\\s+\\S/;
+  var BULLET_ROW_RE = /^\\s*[○◯◻☐☑✓·•\\-*]\\s+\\S/;
+
+  function isSibling(line, textIndent) {
+    if (!line || !line.trim()) return false;
+    if (
+      CURSOR_ROW_RE.test(line) ||
+      NUMBERED_ROW_RE.test(line) ||
+      ALPHA_ROW_RE.test(line) ||
+      BULLET_ROW_RE.test(line)
+    ) {
+      return true;
+    }
+    var lead = line.length - line.trimStart().length;
+    return lead >= Math.max(2, textIndent);
+  }
+
+  function resolveMenuTap(lines, clickedRow) {
+    if (clickedRow < 0 || clickedRow >= lines.length) return null;
+    var clicked = lines[clickedRow];
+    if (!clicked || !clicked.trim()) return null;
+
+    var blockStart = clickedRow;
+    while (blockStart > 0 && lines[blockStart - 1] && lines[blockStart - 1].trim()) blockStart--;
+    var blockEnd = clickedRow;
+    while (blockEnd < lines.length - 1 && lines[blockEnd + 1] && lines[blockEnd + 1].trim()) blockEnd++;
+
+    var cursors = [];
+    for (var r = blockStart; r <= blockEnd; r++) {
+      var m = lines[r].match(CURSOR_ROW_RE);
+      if (m) {
+        var end = lines[r].indexOf(m[2], m[1].length) + 1;
+        var rest = lines[r].slice(end);
+        var gap = rest.length - rest.trimStart().length;
+        cursors.push({ row: r, indent: end + gap });
+      }
+    }
+
+    if (cursors.length === 1) {
+      var cur = cursors[0];
+      var mStart = cur.row;
+      while (mStart > blockStart && isSibling(lines[mStart - 1], cur.indent)) mStart--;
+      var mEnd = cur.row;
+      while (mEnd < blockEnd && isSibling(lines[mEnd + 1], cur.indent)) mEnd++;
+      if (mEnd > mStart && clickedRow >= mStart && clickedRow <= mEnd) {
+        var delta = clickedRow - cur.row;
+        if (delta === 0) return ["\\r"];
+        var seq = [];
+        var arrow = delta > 0 ? "\\x1b[B" : "\\x1b[A";
+        for (var i = 0; i < Math.abs(delta); i++) seq.push(arrow);
+        seq.push("\\r");
+        return seq;
+      }
+    }
+
+    var numMatch = clicked.match(NUMBERED_ROW_RE);
+    if (numMatch) {
+      var lStart = clickedRow;
+      while (lStart > blockStart && NUMBERED_ROW_RE.test(lines[lStart - 1])) lStart--;
+      var lEnd = clickedRow;
+      while (lEnd < blockEnd && NUMBERED_ROW_RE.test(lines[lEnd + 1])) lEnd++;
+      if (lEnd > lStart) return [numMatch[1] + "\\r"];
+    }
+    return null;
+  }
+
+  function flashRow(viewportRow, rowHeight) {
+    flashEl.style.top = Math.max(0, viewportRow * rowHeight) + "px";
+    flashEl.style.height = Math.max(12, rowHeight) + "px";
+    flashEl.style.opacity = "1";
+    setTimeout(function () { flashEl.style.opacity = "0"; }, 180);
+  }
+
+  var touchStartX = 0;
+  var touchStartY = 0;
+  var touchMoved = false;
+
+  container.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+    touchMoved = false;
+  }, { passive: true });
+
+  container.addEventListener("touchmove", function (e) {
+    if (e.touches.length !== 1) return;
+    var dx = e.touches[0].clientX - touchStartX;
+    var dy = e.touches[0].clientY - touchStartY;
+    if (Math.hypot(dx, dy) >= 10) touchMoved = true;
+  }, { passive: true });
+
+  container.addEventListener("touchend", function (e) {
+    if (touchMoved || !e.changedTouches || e.changedTouches.length !== 1) return;
+    var screen = term.element && term.element.querySelector(".xterm-screen");
+    if (!screen) return;
+    var rect = screen.getBoundingClientRect();
+    if (!rect.height || !term.rows) return;
+    var relY = e.changedTouches[0].clientY - rect.top;
+    if (relY < 0 || relY > rect.height) return;
+    var rowHeight = rect.height / term.rows;
+    var viewportRow = Math.floor(relY / rowHeight);
+    var buf = term.buffer && term.buffer.active;
+    if (!buf) return;
+    var clickedRow = buf.viewportY + viewportRow;
+    var lines = [];
+    for (var i = 0; i < buf.length; i++) {
+      var ln = buf.getLine(i);
+      lines.push(ln ? ln.translateToString(true) : "");
+    }
+    var sequences = resolveMenuTap(lines, clickedRow);
+    if (sequences) {
+      flashRow(viewportRow, rowHeight);
+      post({ type: "menu_select", sequences: sequences });
+    } else if (directKeys) {
+      term.focus();
+    }
+  }, { passive: true });
+
+  window.__broTerm = {
+    resetAndWrite: function (data) {
+      term.reset();
+      if (data) term.write(data);
+    },
+    write: function (data) {
+      if (data) term.write(data);
+    },
+    setDirectKeys: function (enabled) {
+      directKeys = !!enabled;
+      if (directKeys) {
+        term.focus();
+      } else {
+        term.blur();
+      }
+    },
+    focus: function () {
+      term.focus();
+    }
+  };
+
+  setTimeout(function () {
+    reportSize();
+    post({ type: "ready" });
+  }, 30);
+})();
+</script>
+</body>
+</html>`;
+}
+
+export interface XtermViewProps {
+  activeTab: TerminalTabInfo | null;
+  buffer: string;
+  onSendInput: (data: string) => void;
+  onResize: (cols: number, rows: number) => void;
+  onRestartTab: (tabId: string) => void;
+  onCreateTab: () => void;
+}
+
+const MENU_SEQUENCE_DELAY_MS = 20;
+
+/** Offline xterm.js terminal surface with menu-tap handling, banners, and quick keys. */
+export function XtermView({
+  activeTab,
+  buffer,
+  onSendInput,
+  onResize,
+  onRestartTab,
+  onCreateTab,
+}: XtermViewProps) {
+  const WebViewComponent = useMemo(() => loadWebViewComponent(), []);
+  const html = useMemo(() => buildXtermHtml(), []);
+  const webViewRef = useRef<WebViewHandle | null>(null);
+  const webReadyRef = useRef(false);
+  const syncedRef = useRef<{ tabId: string | null; text: string }>({
+    tabId: null,
+    text: "",
+  });
+  const pendingTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const [directKeys, setDirectKeys] = useState(false);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+
+  const tabId = activeTab?.tab_id ?? null;
+
+  useEffect(() => {
+    return () => {
+      for (const timer of pendingTimersRef.current) {
+        clearTimeout(timer);
+      }
+      pendingTimersRef.current = [];
+    };
+  }, []);
+
+  const injectSync = useCallback((nextTabId: string | null, nextText: string, forceReset: boolean) => {
+    const webView = webViewRef.current;
+    if (!webView || !webReadyRef.current) {
+      return;
+    }
+    const prev = syncedRef.current;
+    if (
+      forceReset ||
+      prev.tabId !== nextTabId ||
+      nextText.length < prev.text.length ||
+      !nextText.startsWith(prev.text)
+    ) {
+      syncedRef.current = { tabId: nextTabId, text: nextText };
+      webView.injectJavaScript(
+        `window.__broTerm && window.__broTerm.resetAndWrite(${JSON.stringify(nextText)}); true;`,
+      );
+      return;
+    }
+    if (nextText.length > prev.text.length) {
+      const delta = nextText.slice(prev.text.length);
+      syncedRef.current = { tabId: nextTabId, text: nextText };
+      webView.injectJavaScript(
+        `window.__broTerm && window.__broTerm.write(${JSON.stringify(delta)}); true;`,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    injectSync(tabId, buffer, false);
+  }, [tabId, buffer, injectSync]);
+
+  useEffect(() => {
+    if (!webViewRef.current || !webReadyRef.current) {
+      return;
+    }
+    webViewRef.current.injectJavaScript(
+      `window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
+    );
+  }, [directKeys]);
+
+  const sendMenuSequences = useCallback(
+    (sequences: string[]) => {
+      sequences.forEach((seq, index) => {
+        if (index === 0) {
+          onSendInput(seq);
+          return;
+        }
+        const timer = setTimeout(() => {
+          pendingTimersRef.current = pendingTimersRef.current.filter((t) => t !== timer);
+          onSendInput(seq);
+        }, index * MENU_SEQUENCE_DELAY_MS);
+        pendingTimersRef.current.push(timer);
+      });
+    },
+    [onSendInput],
+  );
+
+  const handleWebMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      let parsed: {
+        type?: string;
+        data?: string;
+        cols?: number;
+        rows?: number;
+        sequences?: string[];
+      };
+      try {
+        parsed = JSON.parse(event.nativeEvent.data) as typeof parsed;
+      } catch {
+        return;
+      }
+      if (parsed.type === "ready") {
+        webReadyRef.current = true;
+        injectSync(tabId, buffer, true);
+        webViewRef.current?.injectJavaScript(
+          `window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
+        );
+        return;
+      }
+      if (parsed.type === "input" && typeof parsed.data === "string") {
+        onSendInput(parsed.data);
+        return;
+      }
+      if (
+        parsed.type === "resize" &&
+        typeof parsed.cols === "number" &&
+        typeof parsed.rows === "number"
+      ) {
+        onResize(parsed.cols, parsed.rows);
+        return;
+      }
+      if (parsed.type === "menu_select" && Array.isArray(parsed.sequences)) {
+        const cleanSeqs = parsed.sequences.filter((s): s is string => typeof s === "string");
+        if (cleanSeqs.length > 0) {
+          sendMenuSequences(cleanSeqs);
+        }
+      }
+    },
+    [buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, tabId],
+  );
+
+  if (!activeTab) {
+    return (
+      <View style={styles.emptyContainer}>
+        <Ionicons name="terminal-outline" size={32} color={COLORS.textSubtle} />
+        <Text style={styles.emptyTitle}>No open terminals</Text>
+        <Pressable
+          style={styles.emptyBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Open new shell terminal"
+          onPress={onCreateTab}
+        >
+          <Ionicons name="add" size={16} color={COLORS.textOnAccent} />
+          <Text style={styles.emptyBtnText}>New Shell</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const isExited = activeTab.status === "exited";
+  const exitCodeLabel = activeTab.exit_code ?? 0;
+
+  return (
+    <View style={styles.container}>
+      {!noticeDismissed ? (
+        <View style={styles.noticeBanner}>
+          <Text style={styles.noticeText}>
+            Direct terminal mode sends keystrokes straight to your shell on this host.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss terminal notice"
+            onPress={() => setNoticeDismissed(true)}
+            hitSlop={6}
+          >
+            <Ionicons name="close" size={16} color={COLORS.warningSoft} />
+          </Pressable>
+        </View>
+      ) : null}
+
+      {isExited ? (
+        <View style={styles.exitedBanner}>
+          <Text style={styles.exitedText}>{`Exited (code ${exitCodeLabel})`}</Text>
+          <Pressable
+            style={styles.restartBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Restart terminal"
+            onPress={() => onRestartTab(activeTab.tab_id)}
+          >
+            <Text style={styles.restartBtnText}>Restart</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View style={styles.terminalSurface}>
+        {WebViewComponent ? (
+          <WebViewComponent
+            ref={(instance) => {
+              webViewRef.current = instance;
+            }}
+            source={{ html }}
+            originWhitelist={["*"]}
+            javaScriptEnabled
+            domStorageEnabled={false}
+            scrollEnabled={false}
+            bounces={false}
+            overScrollMode="never"
+            keyboardDisplayRequiresUserAction={false}
+            hideKeyboardAccessoryView
+            style={styles.webView}
+            onMessage={handleWebMessage}
+          />
+        ) : (
+          <ScrollView style={styles.fallbackScroll} contentContainerStyle={styles.fallbackContent}>
+            <Text selectable style={styles.fallbackText}>
+              {buffer || "Terminal WebView unavailable in this runtime."}
+            </Text>
+          </ScrollView>
+        )}
+      </View>
+
+      <View style={styles.quickKeyBar}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.quickKeyContent}
+        >
+          {QUICK_KEYS.map((key) => (
+            <Pressable
+              key={key.id}
+              style={[styles.quickKeyBtn, isExited ? styles.quickKeyDisabled : undefined]}
+              accessibilityRole="button"
+              accessibilityLabel={key.accessibilityLabel}
+              disabled={isExited}
+              onPress={() => onSendInput(key.data)}
+            >
+              <Text style={styles.quickKeyText}>{key.label}</Text>
+            </Pressable>
+          ))}
+          <Pressable
+            style={[
+              styles.quickKeyBtn,
+              directKeys ? styles.quickKeyBtnActive : undefined,
+              isExited ? styles.quickKeyDisabled : undefined,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Toggle direct keyboard input"
+            accessibilityState={{ selected: directKeys }}
+            disabled={isExited}
+            onPress={() => setDirectKeys((prev) => !prev)}
+          >
+            <Ionicons
+              name="keypad-outline"
+              size={14}
+              color={directKeys ? COLORS.textOnAccent : COLORS.textBody}
+            />
+          </Pressable>
+        </ScrollView>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.bgDeep,
+  },
+  emptyContainer: {
+    flex: 1,
+    backgroundColor: COLORS.bgDeep,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    paddingHorizontal: 24,
+  },
+  emptyTitle: {
+    color: COLORS.textMuted,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  emptyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.accent,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  emptyBtnText: {
+    color: COLORS.textOnAccent,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  noticeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: COLORS.warningBgAlt,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.warningStrong,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  noticeText: {
+    flex: 1,
+    color: COLORS.warningSoft,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  exitedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: COLORS.dangerBg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.dangerBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  exitedText: {
+    color: COLORS.dangerTint,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  restartBtn: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  restartBtnText: {
+    color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  terminalSurface: {
+    flex: 1,
+    backgroundColor: COLORS.bgDeep,
+  },
+  webView: {
+    flex: 1,
+    backgroundColor: COLORS.bgDeep,
+  },
+  fallbackScroll: {
+    flex: 1,
+    backgroundColor: COLORS.bgDeep,
+  },
+  fallbackContent: {
+    padding: 12,
+  },
+  fallbackText: {
+    color: COLORS.textBody,
+    fontFamily: TYPOGRAPHY.mono,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  quickKeyBar: {
+    backgroundColor: COLORS.bgDeep,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.borderSubtle,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  quickKeyContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  quickKeyBtn: {
+    height: 30,
+    minWidth: 42,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quickKeyBtnActive: {
+    backgroundColor: COLORS.accent,
+    borderColor: COLORS.accent,
+  },
+  quickKeyDisabled: {
+    opacity: 0.4,
+  },
+  quickKeyText: {
+    color: COLORS.textBody,
+    fontSize: 12,
+    fontWeight: "600",
+    fontFamily: TYPOGRAPHY.mono,
+  },
+});

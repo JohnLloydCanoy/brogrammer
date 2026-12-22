@@ -1,8 +1,12 @@
 import type { CommandMode } from "../types/protocol";
 
-export type ComposerPlusActionId = "files" | "plans";
+export type ComposerPlusActionId = "files" | "plans" | "image" | "file";
 
-export type ComposerActionIconName = "folder-open-outline" | "document-text-outline";
+export type ComposerActionIconName =
+  | "folder-open-outline"
+  | "document-text-outline"
+  | "image-outline"
+  | "document-outline";
 
 export interface ComposerPlusActionOption {
   id: ComposerPlusActionId;
@@ -22,6 +26,18 @@ export const COMPOSER_PLUS_ACTIONS: readonly ComposerPlusActionOption[] = [
     id: "plans",
     label: "Plans",
     icon: "document-text-outline",
+    modes: ["agent"],
+  },
+  {
+    id: "image",
+    label: "Image",
+    icon: "image-outline",
+    modes: ["agent"],
+  },
+  {
+    id: "file",
+    label: "File",
+    icon: "document-outline",
     modes: ["agent"],
   },
 ];

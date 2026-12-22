@@ -1,6 +1,6 @@
 import { StyleSheet, Text } from "react-native";
 import { COLORS } from "../../theme";
-import { Button } from "./Button";
+import { Button } from "./buttons/Button";
 import { ModalSheet } from "./ModalSheet";
 
 export interface FailureModalProps {

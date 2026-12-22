@@ -1,38 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { KeyboardAvoidingView, Platform, TextInput } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import type { VoiceModalTarget } from "../constants/voiceAgentRules";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
-import { mapChatModalToVoiceModal } from "../services/voiceAppActions";
+import { mapChatModalToVoiceModal } from "../services/voice/voiceAppActions";
 import { CommandComposer } from "../components/chat/CommandComposer";
-import { EditSummaryCard } from "../components/chat/EditSummaryCard";
-import { ModeToolbar } from "../components/chat/ModeToolbar";
-import { OutputStreamView } from "../components/chat/OutputStreamView";
 import { SessionHeader } from "../components/chat/SessionHeader";
+import { TerminalTabBar } from "../components/chat/TerminalTabBar";
+import { XtermView } from "../components/chat/XtermView";
 import { ConfirmActionModal } from "../components/modals/ConfirmActionModal";
 import { EndSessionModal } from "../components/modals/EndSessionModal";
 import { FileTreeModal } from "../components/modals/FileTreeModal";
-import { ModelPickerModal } from "../components/modals/ModelPickerModal";
-import { PlanDrawerModal } from "../components/modals/PlanDrawerModal";
-import { SessionPickerModal } from "../components/modals/SessionPickerModal";
-import { SlashCommandsModal, type SlashModalTab } from "../components/modals/SlashCommandsModal";
-import type { PairedState } from "../hooks/useAppBoot";
-import { useBrogrammerSession, type FeedEntry } from "../hooks/useBrogrammerSession";
+import { SideNavDrawer } from "../components/modals/SideNavDrawer";
+import { FailureModal } from "../components/ui";
+import type { ConnectConversationResult, PairedState } from "../hooks/useAppBoot";
+import { useBrogrammerSession } from "../hooks/useBrogrammerSession";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { useVoiceAssistant } from "../hooks/useVoiceAssistant";
-import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/fileTree";
-import { getKeyboardAvoidingConfig } from "../services/layout";
-import { formatModelSelectionLabel, groupModelOptions } from "../services/models";
-import { PLAN_APPROVE_PROMPT, buildPlanRevisionPrompt } from "../services/planDrawerHelpers";
-import { shouldRenderEditSummary } from "../services/reviewHelpers";
-import { formatActiveChatLabel } from "../services/sessions";
-import type { ConversationPlanRecord, PlanStatus } from "../services/sessionState";
-import type { AppSettings } from "../services/settings";
-import {
-  applySlashCommandToDraft,
-  matchLocalSlashAction,
-  mergeSlashCommands,
-} from "../services/slashCommands";
+import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/session/fileTree";
+import type { SavedProjectRecord } from "../services/session/projects";
+import { getKeyboardAvoidingConfig } from "../services/ui/layout";
+import { validateTerminalInput } from "../services/ui/validation";
+import type { AppSettings } from "../services/core/settings";
 import { COLORS, COMMON_UI } from "../theme";
 import type { AgentMode, CommandMode } from "../types/protocol";
 import { SettingsScreen } from "./SettingsScreen";
@@ -41,10 +30,7 @@ type ActiveModal =
   | { type: "none" }
   | { type: "settings" }
   | { type: "sessions" }
-  | { type: "models" }
-  | { type: "plans" }
   | { type: "fileTree" }
-  | { type: "slash"; tab: SlashModalTab }
   | { type: "endSession" };
 
 export interface ChatScreenProps {
@@ -53,16 +39,31 @@ export interface ChatScreenProps {
   settingsLoadError: string | null;
   autoStartListening: boolean;
   localModels: UseLocalModelManagerResult;
+  savedProjects: readonly SavedProjectRecord[];
+  activeProjectId: string;
+  onlineProjectIds: ReadonlySet<string>;
+  connectingProjectId: string | null;
+  onSelectProject: (projectId: string) => Promise<ConnectConversationResult>;
+  onRemoveProject: (projectId: string) => Promise<void>;
+  onClearSavedHistory: () => Promise<void>;
   onUnpair: () => void;
   onSaveSettings: (next: AppSettings) => Promise<void>;
 }
 
+/** Terminal-only multi-tab PTY workspace (defaulting strictly to Shell mode). */
 export function ChatScreen({
   paired,
   settings,
   settingsLoadError,
   autoStartListening,
   localModels,
+  savedProjects,
+  activeProjectId,
+  onlineProjectIds,
+  connectingProjectId,
+  onSelectProject,
+  onRemoveProject,
+  onClearSavedHistory,
   onUnpair,
   onSaveSettings,
 }: ChatScreenProps) {
@@ -71,12 +72,15 @@ export function ChatScreen({
     paired.host,
     onUnpair,
     settings.conversationRetentionHours,
+    paired.initialConversationId,
+    paired.initialEntries,
   );
 
-  const [mode, setMode] = useState<CommandMode>("agent");
-  const [agentMode, setAgentMode] = useState<AgentMode>("safe");
+  const [mode] = useState<CommandMode>("shell");
+  const [agentMode] = useState<AgentMode>("safe");
   const [draft, setDraft] = useState("");
   const [activeModal, setActiveModal] = useState<ActiveModal>({ type: "none" });
+  const [drawerAlertError, setDrawerAlertError] = useState<string | null>(null);
 
   const composerInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -93,16 +97,17 @@ export function ChatScreen({
     };
   }, []);
 
+  const activeProvider = session.activeTab?.provider ?? "shell";
+  const isAiCliTab = activeProvider !== "shell";
+
   function openVoiceModal(modal: VoiceModalTarget) {
     if (modal === "files") {
       openModal({ type: "fileTree" });
       return;
     }
-    if (modal === "slash") {
-      openModal({ type: "slash", tab: "browse" });
-      return;
+    if (modal === "settings" || modal === "sessions") {
+      openModal({ type: modal });
     }
-    openModal({ type: modal });
   }
 
   const voice = useVoiceAssistant({
@@ -113,9 +118,9 @@ export function ChatScreen({
     localModels,
     activeModal: mapChatModalToVoiceModal(activeModal.type),
     mode,
-    setMode,
+    setMode: () => {},
     agentMode,
-    setAgentMode,
+    setAgentMode: () => {},
     draft,
     setDraft,
     onOpenModal: openVoiceModal,
@@ -123,8 +128,6 @@ export function ChatScreen({
     onEndSession: () => leaveSession(true),
   });
 
-  const modelFamilies = useMemo(() => groupModelOptions(session.models), [session.models]);
-  const slashCommands = useMemo(() => mergeSlashCommands(session.commands), [session.commands]);
   const taskRunning = session.activeTaskId !== null;
   const closeModal = () => setActiveModal({ type: "none" });
 
@@ -132,12 +135,8 @@ export function ChatScreen({
     if (next.type === "settings") {
       void session.refreshUsage();
       void session.refreshMetadata();
-    } else if (next.type === "models") {
-      void session.refreshModels(false);
-    } else if (next.type === "fileTree" || next.type === "sessions") {
+    } else if (next.type === "fileTree") {
       void session.refreshMetadata();
-    } else if (next.type === "slash") {
-      void session.refreshCommands();
     }
     setActiveModal(next);
   }
@@ -156,22 +155,6 @@ export function ChatScreen({
     }, 150);
   }
 
-  function submitPlanAction(
-    plan: ConversationPlanRecord,
-    prompt: string | null,
-    status: PlanStatus,
-  ): boolean {
-    if (taskRunning || !prompt) {
-      return false;
-    }
-    if (!session.sendCommand(prompt, "agent", agentMode)) {
-      return false;
-    }
-    session.setPlanStatus(plan.id, status);
-    closeModal();
-    return true;
-  }
-
   function leaveSession(endHost: boolean) {
     closeModal();
     voice.stopVoiceResources();
@@ -182,56 +165,23 @@ export function ChatScreen({
     }
   }
 
-  function handleRetryEntry(entry: FeedEntry) {
-    if (!taskRunning) {
-      session.sendCommand(entry.commandText, entry.mode, agentMode);
-    }
-  }
-
   function handleApplyFileMentions(paths: string[], template: FileMentionTemplate) {
-    const nextDraft = insertFileMentionsIntoDraft(
-      draft,
-      paths,
-      template,
-      mode === "shell" ? "" : "@",
-    );
+    const prefix = isAiCliTab ? "@" : "";
+    const nextDraft = insertFileMentionsIntoDraft(draft, paths, template, prefix);
     applyDraftAndFocus(() => voice.handleManualDraftChange(nextDraft));
   }
 
-  function handleSelectSlashCommand(trigger: string) {
-    applyDraftAndFocus(() => {
-      if (mode !== "agent") {
-        setMode("agent");
-      }
-      voice.handleManualDraftChange(applySlashCommandToDraft(draft, trigger));
-    });
-  }
-
-  function handleSendCommand(text: string): boolean {
-    if (mode === "agent") {
-      const localAction = matchLocalSlashAction(text);
-      if (localAction) {
-        voice.resetAfterCommandSend();
-        if (localAction === "new_chat") {
-          session.startNewChat();
-        } else {
-          openModal({ type: localAction === "open_models" ? "models" : "settings" });
-        }
-        return true;
-      }
+  function handleSendTerminalLine(text: string): boolean {
+    if (!session.activeTabId) {
+      return false;
     }
-    if (!session.sendCommand(text, mode, agentMode)) {
+    if (!session.sendTerminalLine(text)) {
       return false;
     }
     voice.resetAfterCommandSend();
     return true;
   }
 
-  const activeChatLabel = formatActiveChatLabel(session.activeConversationId, session.sessions);
-  const activeModelLabel =
-    session.modelSelection.kind === "default" && session.models.length > 0
-      ? session.models[0].display_name
-      : formatModelSelectionLabel(session.modelSelection);
   const statusColor =
     session.status === "connected"
       ? COLORS.success
@@ -251,44 +201,33 @@ export function ChatScreen({
       <SessionHeader
         topInset={safeArea.paddingTop}
         projectName={paired.host.project_name}
-        mode={mode}
-        activeModelLabel={activeModelLabel}
-        taskRunning={taskRunning}
+        activeProvider={activeProvider}
         connectionStatus={session.status}
-        onOpenMenu={() => openModal({ type: "settings" })}
-        onOpenModelPicker={() => openModal({ type: "models" })}
-        onStartNewChat={session.startNewChat}
+        onOpenMenu={() => openModal({ type: "sessions" })}
         onOpenFileTree={() => openModal({ type: "fileTree" })}
+        onOpenCliModelPicker={session.openActiveTabModelPicker}
         onDisconnectLocally={() => leaveSession(false)}
       />
 
-      <ModeToolbar
-        mode={mode}
-        agentMode={agentMode}
-        disabled={taskRunning}
-        onModeChange={voice.handleModeChange}
-        onAgentModeChange={setAgentMode}
+      <TerminalTabBar
+        tabs={session.terminalTabs}
+        activeTabId={session.activeTabId}
+        onSelectTab={session.selectTerminalTab}
+        onCloseTab={session.closeTerminalTab}
+        onCreateTab={() => session.createTerminalTab()}
       />
 
-      <OutputStreamView
-        entries={session.entries}
-        displayName={settings.displayName}
-        taskRunning={taskRunning}
-        speakingEntryId={voice.speakingEntryId}
-        onReadAloud={voice.handleReadAloudEntry}
-        onStopReadAloud={voice.handleStopReadAloud}
-        onReusePrompt={voice.loadPromptIntoDraft}
-        onRetryEntry={handleRetryEntry}
-        renderEditCard={(entry) =>
-          shouldRenderEditSummary(entry.editSummary) && entry.editSummary ? (
-            <EditSummaryCard
-              summary={entry.editSummary}
-              revertResult={entry.revertResult}
-              reverting={session.revertingTaskIds.has(entry.taskId)}
-              onRevert={session.revertTask}
-            />
-          ) : null
-        }
+      <XtermView
+        activeTab={session.activeTab}
+        buffer={session.activeTabId ? session.terminalBuffers[session.activeTabId] ?? "" : ""}
+        onSendInput={(data) => session.sendTerminalInput(data)}
+        onResize={(cols, rows) => {
+          if (session.activeTabId) {
+            session.resizeTerminal(session.activeTabId, cols, rows);
+          }
+        }}
+        onRestartTab={session.restartTerminalTab}
+        onCreateTab={() => session.createTerminalTab()}
       />
 
       <CommandComposer
@@ -300,12 +239,8 @@ export function ChatScreen({
         voiceFlowState={voice.voiceFlow.flowState}
         speaking={voice.speaking}
         contextFiles={session.contextFiles}
-        slashCommands={slashCommands}
-        slashCommandsError={session.commandsError}
-        onRefreshSlashCommands={
-          session.commands.length === 0 && !session.commandsLoading
-            ? () => void session.refreshCommands()
-            : undefined
+        onRefreshContextFiles={
+          session.contextFiles.length === 0 ? () => void session.refreshMetadata() : undefined
         }
         bottomInset={bottomInset}
         voiceStatus={voice.recorderStatus}
@@ -315,36 +250,55 @@ export function ChatScreen({
         offlinePackMissing={voice.offlinePackMissing}
         offlinePackReason={voice.offlinePackReason}
         offlinePackStatus={voice.offlinePackStatus}
-        planCount={session.activePlans.length}
-        onOpenPlans={() => openModal({ type: "plans" })}
-        onOpenSlashCommands={(tab = "browse") => openModal({ type: "slash", tab })}
         onOpenFileTree={() => openModal({ type: "fileTree" })}
         onInstallOfflineSpeechPack={() => void voice.handleInstallOfflineSpeechPack()}
         onOpenModelSettings={() => openModal({ type: "settings" })}
         onCancelConfirmation={voice.handleCancelConfirmation}
         inputRef={composerInputRef}
         onToggleMic={voice.handleToggleMic}
-        onSend={handleSendCommand}
-        onCancelTask={session.cancelActiveTask}
+        validateDraft={validateTerminalInput}
+        onSend={handleSendTerminalLine}
+        onCancelTask={() => session.sendTerminalInput("\x03")}
       />
 
-      <SessionPickerModal
+      <SideNavDrawer
         visible={activeModal.type === "sessions"}
-        sessions={session.sessions}
-        activeConversationId={session.activeConversationId}
-        onSelect={session.setActiveConversationId}
-        onRefresh={() => void session.refreshMetadata()}
-        onClose={closeModal}
-      />
-
-      <ModelPickerModal
-        visible={activeModal.type === "models"}
-        families={modelFamilies}
-        selection={session.modelSelection}
-        loading={session.modelsLoading}
-        error={session.modelsError}
-        onSelect={session.setModelSelection}
-        onRefresh={() => void session.refreshModels(true)}
+        projects={savedProjects}
+        activeProjectId={activeProjectId}
+        activeProjectName={paired.host.project_name}
+        onlineProjectIds={onlineProjectIds}
+        connectingProjectId={connectingProjectId}
+        activeTabs={session.terminalTabs}
+        activeTabId={session.activeTabId}
+        displayName={settings.displayName}
+        onSelectProject={(projectId) => {
+          if (projectId === activeProjectId) {
+            closeModal();
+            return;
+          }
+          void onSelectProject(projectId).then((result) => {
+            closeModal();
+            if (!result.ok) {
+              setDrawerAlertError(result.error);
+            }
+          });
+        }}
+        onRemoveProject={(projectId) => {
+          void onRemoveProject(projectId).then(() => {
+            if (projectId === activeProjectId) {
+              leaveSession(false);
+            }
+          });
+        }}
+        onSelectTab={(tabId) => {
+          session.selectTerminalTab(tabId);
+          closeModal();
+        }}
+        onCreateTerminal={() => {
+          session.createTerminalTab();
+          closeModal();
+        }}
+        onOpenSettings={() => openModal({ type: "settings" })}
         onClose={closeModal}
       />
 
@@ -353,6 +307,8 @@ export function ChatScreen({
         settings={settings}
         localModels={localModels}
         loadError={settingsLoadError}
+        savedConversationCount={savedProjects.length}
+        onClearSavedHistory={onClearSavedHistory}
         pairedSession={{
           hostAddress: `${paired.qr.ip}:${paired.qr.port}`,
           connectionStatus: session.status,
@@ -363,8 +319,6 @@ export function ChatScreen({
           usageLoading: session.usageLoading,
           usageError: session.usageError,
           onRefreshUsage: () => void session.refreshUsage(),
-          activeChatLabel,
-          onOpenSessions: () => openModal({ type: "sessions" }),
           onRequestEndSession: () => openModal({ type: "endSession" }),
           taskRunning,
         }}
@@ -372,43 +326,23 @@ export function ChatScreen({
         onClose={closeModal}
       />
 
+      <FailureModal
+        message={drawerAlertError}
+        onClose={() => setDrawerAlertError(null)}
+      />
+
       <ConfirmActionModal
         request={session.pendingConfirm}
         onRespond={session.respondConfirm}
-      />
-
-      <PlanDrawerModal
-        visible={activeModal.type === "plans"}
-        plans={session.activePlans}
-        taskRunning={taskRunning}
-        onStartPlan={() => applyDraftAndFocus(voice.prepareStartPlanDraft)}
-        onApprovePlan={(plan) => submitPlanAction(plan, PLAN_APPROVE_PROMPT, "approved")}
-        onRequestPlanChange={(plan, comment) =>
-          submitPlanAction(plan, buildPlanRevisionPrompt(plan.title, comment), "changes_requested")
-        }
-        onDisregardPlan={(plan) => session.setPlanStatus(plan.id, "disregarded")}
-        onClose={closeModal}
       />
 
       <FileTreeModal
         visible={activeModal.type === "fileTree"}
         projectName={paired.host.project_name}
         files={session.contextFiles}
-        mode={mode}
+        mode={isAiCliTab ? "agent" : "shell"}
         onRefresh={() => void session.refreshMetadata()}
         onApplyMentions={handleApplyFileMentions}
-        onClose={closeModal}
-      />
-
-      <SlashCommandsModal
-        visible={activeModal.type === "slash"}
-        commands={slashCommands}
-        loading={session.commandsLoading}
-        loadError={session.commandsError}
-        initialTab={activeModal.type === "slash" ? activeModal.tab : "browse"}
-        onRefresh={() => void session.refreshCommands()}
-        onSelectCommand={handleSelectSlashCommand}
-        onCreateSkill={session.createSkill}
         onClose={closeModal}
       />
 

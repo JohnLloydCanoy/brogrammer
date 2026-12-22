@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import socket
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, cast, Optional
 
@@ -29,16 +31,23 @@ from bro_cli.services.daemon import (
     wait_for_daemon_pid,
     write_pid,
 )
+from bro_cli.services.discovery import DISCOVERY_UDP_PORT, DiscoveryBroadcaster
 from bro_cli.services.pairing import (
+    DEFAULT_FIREWALL_PROFILE,
     PairingInfo,
-    detect_lan_ip,
+    PairingPinManager,
+    apply_windows_firewall_rule,
+    build_windows_firewall_command,
     format_pairing_notice,
-    generate_api_key,
+    is_rfc1918_private_ip,
     pick_available_port,
+    select_best_lan_ips,
 )
+from bro_cli.services.projects import compute_project_id, load_or_create_host_id
 from bro_cli.services.state import (
     init_global_state,
     init_project_state,
+    load_or_create_host_key,
     load_usage_records,
     read_runtime_info,
     remove_runtime_info,
@@ -47,6 +56,7 @@ from bro_cli.services.state import (
 from bro_cli.services.stats import format_usage_stats
 
 _API_KEY_ENV = "BROGRAMMER_API_KEY"
+_PAIRING_PIN_ENV = "BROGRAMMER_PAIRING_PIN"
 _DAEMON_CHILD_ENV = "BROGRAMMER_DAEMON_CHILD"
 
 app = typer.Typer(
@@ -56,7 +66,12 @@ app = typer.Typer(
 )
 
 
-def _daemon_start_cmd(port: int, host: str | None, verbose: bool = False) -> list[str]:
+def _daemon_start_cmd(
+    port: int,
+    host: str | None,
+    verbose: bool = False,
+    no_broadcast: bool = False,
+) -> list[str]:
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "start", "--port", str(port)]
     else:
@@ -65,6 +80,8 @@ def _daemon_start_cmd(port: int, host: str | None, verbose: bool = False) -> lis
         cmd.extend(["--host", host])
     if verbose:
         cmd.append("--verbose")
+    if no_broadcast:
+        cmd.append("--no-broadcast")
     return cmd
 
 
@@ -92,11 +109,35 @@ def _run_server(
     port: int,
     api_key: str,
     *,
+    fallback_ips: tuple[str, ...] = (),
     show_qr: bool,
     verbose: bool = False,
+    enable_broadcast: bool = True,
+    initial_pin: str | None = None,
 ) -> None:
     activity_log = ActivityLog(secrets=(api_key,))
     configure_verbose_logging(verbose, secrets=(api_key,))
+    host_id = load_or_create_host_id()
+    project_id = compute_project_id(project_root)
+    boot_id = str(uuid.uuid4())
+    pin_manager = PairingPinManager(initial_pin=initial_pin) if enable_broadcast else None
+    discovery_broadcaster = (
+        DiscoveryBroadcaster(
+            api_key=api_key,
+            host_id=host_id,
+            host_name=socket.gethostname() or "Brogrammer Host",
+            project_id=project_id,
+            project_name=project_root.name,
+            advertise_host=advertise_host,
+            port=port,
+            session_boot_id=boot_id,
+            fallback_ips=fallback_ips,
+            udp_port=DISCOVERY_UDP_PORT,
+            activity_log=activity_log,
+        )
+        if enable_broadcast
+        else None
+    )
 
     def _on_startup() -> None:
         # Write runtime.json before daemon.pid so --background parent sees resolved host/port.
@@ -107,8 +148,24 @@ def _run_server(
             f"Brogrammer v{__version__} listening on {advertise_host}:{port} "
             f"(project: {project_root.name}, PID: {os.getpid()})",
         )
+        if enable_broadcast and not is_rfc1918_private_ip(advertise_host):
+            typer.echo(
+                f"Warning: {advertise_host} is not a private RFC1918 LAN IP; "
+                "UDP broadcast discovery disabled for safety.",
+                err=True,
+            )
         if show_qr:
-            typer.echo(format_pairing_notice(PairingInfo(ip=advertise_host, port=port, key=api_key)))
+            typer.echo(
+                format_pairing_notice(
+                    PairingInfo(ip=advertise_host, port=port, key=api_key, ips=fallback_ips),
+                    check_firewall=True,
+                )
+            )
+            if pin_manager is not None and pin_manager.active_pin is not None:
+                typer.echo(
+                    f"LAN Pairing PIN (5m, single-use): {pin_manager.active_pin} "
+                    "(restart `brogrammer start` to generate a new PIN)"
+                )
 
     server_ref: list[uvicorn.Server] = []
 
@@ -119,10 +176,15 @@ def _run_server(
     fast_app = create_app(
         project_root=project_root,
         api_key=api_key,
+        session_boot_id=boot_id,
         on_startup=_on_startup,
         on_end_session=_request_shutdown,
         activity_log=activity_log,
         verbose=verbose,
+        host_id=host_id,
+        project_id=project_id,
+        pairing_pin_manager=pin_manager,
+        discovery_broadcaster=discovery_broadcaster,
     )
     config = build_uvicorn_config(fast_app, bind_host, port, verbose=verbose)
     server = uvicorn.Server(config)
@@ -162,6 +224,16 @@ def start(
         "-v",
         help="Show raw Uvicorn access logs and debug output.",
     ),
+    new_key: bool = typer.Option(
+        False,
+        "--new-key",
+        help="Rotate the persistent host pairing key (invalidates previously paired phones).",
+    ),
+    no_broadcast: bool = typer.Option(
+        False,
+        "--no-broadcast",
+        help="Disable private-LAN UDP broadcast discovery and PIN pairing.",
+    ),
 ) -> None:
     """Start the Brogrammer host daemon in the current project directory."""
     report = check_prerequisites()
@@ -188,11 +260,14 @@ def start(
         raise typer.Exit(code=1)
 
     if background:
-        api_key = generate_api_key()
+        api_key = load_or_create_host_key(rotate=new_key)
+        bg_pin = PairingPinManager().active_pin if not no_broadcast else None
         remove_pid(project_root)
         remove_runtime_info(project_root)
-        cmd = _daemon_start_cmd(port, host, verbose=verbose)
+        cmd = _daemon_start_cmd(port, host, verbose=verbose, no_broadcast=no_broadcast)
         child_env = {**os.environ, _API_KEY_ENV: api_key, _DAEMON_CHILD_ENV: "1"}
+        if bg_pin is not None:
+            child_env[_PAIRING_PIN_ENV] = bg_pin
         proc = spawn_background(cmd, cwd=project_root, env=child_env)
         try:
             pid = wait_for_daemon_pid(project_root, proc)
@@ -205,18 +280,29 @@ def start(
             raise typer.Exit(code=1)
         resolved_host = str(runtime["host"])
         resolved_port = int(runtime["port"])
+        _, candidate_fallbacks = select_best_lan_ips(host)
+        fallback_ips = tuple(ip for ip in candidate_fallbacks if ip != resolved_host)
         typer.echo(
             f"Started Brogrammer daemon in background (PID {pid}) "
             f"on {resolved_host}:{resolved_port}."
         )
         typer.echo(
-            format_pairing_notice(PairingInfo(ip=resolved_host, port=resolved_port, key=api_key))
+            format_pairing_notice(
+                PairingInfo(ip=resolved_host, port=resolved_port, key=api_key, ips=fallback_ips),
+                check_firewall=True,
+            )
         )
+        if bg_pin is not None:
+            typer.echo(
+                f"LAN Pairing PIN (5m, single-use): {bg_pin} "
+                "(restart `brogrammer start` to generate a new PIN)"
+            )
         return
 
     is_daemon_child = os.environ.pop(_DAEMON_CHILD_ENV, None) == "1"
-    api_key = os.environ.pop(_API_KEY_ENV, None) or generate_api_key()
-    resolved_host = detect_lan_ip(host)
+    api_key = os.environ.pop(_API_KEY_ENV, None) or load_or_create_host_key(rotate=new_key)
+    initial_pin = os.environ.pop(_PAIRING_PIN_ENV, None)
+    resolved_host, fallback_ips = select_best_lan_ips(host)
     bind_host = resolved_host if host and host.strip() else "0.0.0.0"
     try:
         resolved_port = pick_available_port(port, bind_host=bind_host)
@@ -230,8 +316,11 @@ def start(
         bind_host=bind_host,
         port=resolved_port,
         api_key=api_key,
+        fallback_ips=fallback_ips,
         show_qr=not is_daemon_child,
         verbose=verbose,
+        enable_broadcast=not no_broadcast,
+        initial_pin=initial_pin,
     )
 
 
@@ -305,3 +394,55 @@ def mobile_logs(
         level=cast(MobileLogFilterLevel, normalized),
     )
     typer.echo(format_mobile_log_entries(entries, log_path))
+
+
+@app.command("allow-firewall")
+def allow_firewall(
+    port: int = typer.Option(
+        DEFAULT_PORT,
+        "--port",
+        "-p",
+        min=1,
+        max=65535,
+        help=f"TCP port to allow (default: {DEFAULT_PORT}).",
+    ),
+    profile: str = typer.Option(
+        DEFAULT_FIREWALL_PROFILE,
+        "--profile",
+        help="Windows Firewall profile: Private, Public, or Private,Public.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Print the PowerShell firewall command without requesting UAC elevation.",
+    ),
+) -> None:
+    """Allow Brogrammer inbound LAN traffic through Windows Defender Firewall via UAC."""
+    program = sys.executable
+    if dry_run:
+        try:
+            cmd = build_windows_firewall_command(
+                port,
+                program=program,
+                profile=profile,
+                discovery_udp_port=DISCOVERY_UDP_PORT,
+            )
+        except ValueError as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
+        typer.echo(cmd)
+        return
+
+    try:
+        ok, message = apply_windows_firewall_rule(
+            port,
+            program=program,
+            profile=profile,
+            discovery_udp_port=DISCOVERY_UDP_PORT,
+        )
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(message, err=not ok)
+    if not ok:
+        raise typer.Exit(code=1)

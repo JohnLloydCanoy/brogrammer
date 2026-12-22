@@ -7,33 +7,33 @@ import {
   type VoiceConfirmationDecision,
   type VoiceModalTarget,
 } from "../constants/voiceAgentRules";
-import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/localLlm";
+import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/speech/localLlm";
 import {
   buildDirectReadAloudText,
   speakCompletedEntry,
-} from "../services/replyReadback";
-import type { AppSettings } from "../services/settings";
-import { EchoGuardedSpeaker } from "../services/speechCue";
+} from "../services/voice/replyReadback";
+import type { AppSettings } from "../services/core/settings";
+import { EchoGuardedSpeaker } from "../services/voice/speechCue";
 import {
   OFFLINE_STT_UNAVAILABLE_MESSAGE,
   isNativeSttAvailable,
   type OfflinePackInstallResult,
   type SttTranscriptionResult,
-} from "../services/stt";
-import { validateCommand } from "../services/validation";
-import { executeVoiceActions } from "../services/voiceAgentExecutor";
-import { createVoiceAppActions } from "../services/voiceAppActions";
+} from "../services/speech/stt";
+import { validateCommand } from "../services/ui/validation";
+import { executeVoiceActions } from "../services/voice/voiceAgentExecutor";
+import { createVoiceAppActions } from "../services/voice/voiceAppActions";
 import {
   ACTION_BANNER_AUTO_CLEAR_MS,
   resolveMicTapDecision,
-} from "../services/voiceMicGate";
-import { reportClientError, reportClientLog } from "../services/clientLogger";
+} from "../services/voice/voiceMicGate";
+import { reportClientError, reportClientLog } from "../services/core/clientLogger";
 import {
   formatActionLogSummary,
   sanitizeLlmVoiceActions,
   tryFastRouteConfirmation,
   tryFastRouteVoiceActions,
-} from "../services/voiceFastRouter";
+} from "../services/voice/voiceFastRouter";
 import {
   VOICE_CUES,
   applyConfirmationDecision,
@@ -46,7 +46,7 @@ import {
   type VoiceConfirmEffect,
   type VoiceFlowState,
   type VoiceStateSnapshot,
-} from "../services/voiceSignals";
+} from "../services/voice/voiceSignals";
 import type { AgentMode, CommandMode } from "../types/protocol";
 import type { FeedEntry, UseBrogrammerSessionResult } from "./useBrogrammerSession";
 import type { UseLocalModelManagerResult } from "./useLocalModelManager";
@@ -117,7 +117,7 @@ export function useVoiceAssistant({
   onCloseModal,
   onEndSession,
 }: UseVoiceAssistantOptions): UseVoiceAssistantResult {
-  const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("agent"));
+  const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("shell"));
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [speakingEntryId, setSpeakingEntryId] = useState<string | null>(null);
@@ -383,6 +383,16 @@ export function useVoiceAssistant({
             "info",
             "llm",
             `Fast-route [${fastMatch.reason}] (${Date.now() - startedAt}ms): ${formatActionLogSummary(actions)}`,
+          );
+        } else if (current.mode === "shell") {
+          // Literal dictation in terminal/PTY mode: skip local-LLM shell translation
+          // and keep the existing confirmation flow before sending.
+          const literal = result.text.trim();
+          actions = literal ? [{ type: "set_draft", text: literal }] : [];
+          reportClientLog(
+            "info",
+            "voice",
+            `Literal terminal dictation (${Date.now() - startedAt}ms)`,
           );
         } else {
           await localModelsRef.current.ensureRuntimeLoaded();

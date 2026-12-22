@@ -1,0 +1,561 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+import subprocess
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+import psutil
+
+from bro_cli.api.schemas import TerminalProvider
+from bro_cli.common import utc_now_iso
+from bro_cli.services.daemon import terminate_process_tree
+
+logger = logging.getLogger(__name__)
+
+MAX_TABS = 6
+TAB_BUFFER_BYTES = 262_144
+PROVIDER_POLL_SEC = 0.75
+DEFAULT_COLS = 80
+DEFAULT_ROWS = 24
+
+EmitFn = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+ProviderDetector = Callable[[int | None], TerminalProvider]
+ShellResolver = Callable[[], list[str]]
+
+_CLAUDE_NAMES = frozenset({"claude", "claude.exe", "claude.cmd", "claude.ps1"})
+_CODEX_NAMES = frozenset({"codex", "codex.exe", "codex.cmd", "codex.ps1"})
+_AGY_NAMES = frozenset({"agy", "agy.exe", "agy.cmd", "agy.ps1"})
+
+
+def resolve_default_shell() -> list[str]:
+    """Return the user's default interactive shell argv without stripping profile/PATH."""
+    if os.name == "nt":
+        shell = (
+            shutil.which("pwsh.exe")
+            or shutil.which("pwsh")
+            or shutil.which("powershell.exe")
+            or "powershell.exe"
+        )
+        return [shell]
+    shell = os.environ.get("SHELL") or (
+        "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
+    )
+    return [shell]
+
+
+def _normalize_token(token: str) -> str:
+    return token.strip().replace("\\", "/").lower()
+
+
+def classify_provider_from_process(
+    name: str,
+    cmdline: Sequence[str] = (),
+) -> TerminalProvider | None:
+    """Classify a running process into a known CLI provider, or None."""
+    tokens = [name, *cmdline]
+    for raw in tokens:
+        if not raw:
+            continue
+        normalized = _normalize_token(raw)
+        base = normalized.rsplit("/", 1)[-1]
+        if base in _CLAUDE_NAMES or "@anthropic-ai/claude-code" in normalized:
+            return "claude"
+        if base in _CODEX_NAMES or "@openai/codex" in normalized:
+            return "codex"
+        if base in _AGY_NAMES or "antigravity-cli" in normalized:
+            return "agy"
+    return None
+
+
+def detect_terminal_provider(pid: int | None) -> TerminalProvider:
+    """Inspect descendant processes of a PTY shell PID to detect active CLI tools."""
+    if pid is None:
+        return "shell"
+    try:
+        root = psutil.Process(pid)
+        children = root.children(recursive=True)
+    except psutil.Error:
+        return "shell"
+
+    # Check deepest/newest descendants first so nested CLI tools override parent shells.
+    for child in reversed(children):
+        try:
+            proc_name = child.name()
+            proc_cmdline = child.cmdline()
+        except psutil.Error:
+            continue
+        provider = classify_provider_from_process(proc_name, proc_cmdline)
+        if provider is not None:
+            return provider
+    return "shell"
+
+
+class TerminalBuffer:
+    """Bounded UTF-8 ring buffer that trims cleanly on character boundaries."""
+
+    def __init__(self, max_bytes: int = TAB_BUFFER_BYTES) -> None:
+        if max_bytes <= 0:
+            raise ValueError("max_bytes must be positive")
+        self.max_bytes = max_bytes
+        self._data = bytearray()
+
+    def append(self, text: str) -> None:
+        if not text:
+            return
+        encoded = text.encode("utf-8", errors="replace")
+        if len(encoded) >= self.max_bytes:
+            trimmed = encoded[-self.max_bytes :]
+            self._data = bytearray(_strip_leading_continuations(trimmed))
+            return
+        self._data.extend(encoded)
+        overflow = len(self._data) - self.max_bytes
+        if overflow > 0:
+            del self._data[:overflow]
+            leading = _strip_leading_continuations(self._data)
+            if len(leading) != len(self._data):
+                self._data = bytearray(leading)
+
+    def get_text(self) -> str:
+        return self._data.decode("utf-8", errors="replace")
+
+    def clear(self) -> None:
+        self._data.clear()
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+
+def _strip_leading_continuations(data: bytes | bytearray) -> bytes | bytearray:
+    idx = 0
+    limit = min(len(data), 3)
+    while idx < limit and (data[idx] & 0xC0) == 0x80:
+        idx += 1
+    return data[idx:] if idx else data
+
+
+class TerminalBackend(Protocol):
+    @property
+    def pid(self) -> int | None: ...
+
+    def is_alive(self) -> bool: ...
+
+    def read(self, size: int = 4096) -> str: ...
+
+    def write(self, data: str) -> None: ...
+
+    def resize(self, cols: int, rows: int) -> None: ...
+
+    def exit_status(self) -> int | None: ...
+
+    def close(self) -> None: ...
+
+
+BackendFactory = Callable[[list[str], Path, int, int], TerminalBackend]
+
+
+class WinPtyBackend:
+    """Windows ConPTY backend powered by pywinpty."""
+
+    def __init__(self, argv: list[str], cwd: Path, cols: int, rows: int) -> None:
+        import winpty
+
+        self._proc = winpty.PtyProcess.spawn(
+            argv,
+            cwd=str(cwd),
+            dimensions=(rows, cols),
+        )
+
+    @property
+    def pid(self) -> int | None:
+        raw_pid = getattr(self._proc, "pid", None)
+        return int(raw_pid) if isinstance(raw_pid, int) else None
+
+    def is_alive(self) -> bool:
+        return bool(self._proc.isalive())
+
+    def read(self, size: int = 4096) -> str:
+        try:
+            chunk = self._proc.read(size)
+        except EOFError:
+            return ""
+        except OSError as exc:
+            logger.debug("WinPTY read closed for pid=%s: %s", self.pid, exc)
+            return ""
+        if isinstance(chunk, bytes):
+            return chunk.decode("utf-8", errors="replace")
+        return chunk
+
+    def write(self, data: str) -> None:
+        self._proc.write(data)
+
+    def resize(self, cols: int, rows: int) -> None:
+        self._proc.setwinsize(rows, cols)
+
+    def exit_status(self) -> int | None:
+        status = getattr(self._proc, "exitstatus", None)
+        return int(status) if isinstance(status, int) else None
+
+    def close(self) -> None:
+        proc_pid = self.pid
+        if proc_pid is not None:
+            terminate_process_tree(proc_pid, timeout=1.0)
+        try:
+            self._proc.close(force=True)
+        except (OSError, ValueError) as exc:
+            logger.debug("WinPTY close cleanup for pid=%s: %s", proc_pid, exc)
+
+
+class PosixPtyBackend:
+    """POSIX PTY backend using stdlib pty/fcntl/select."""
+
+    def __init__(self, argv: list[str], cwd: Path, cols: int, rows: int) -> None:
+        import pty
+
+        master_fd, slave_fd = pty.openpty()
+        self._master_fd: int | None = master_fd
+        self._set_fd_winsize(master_fd, cols, rows)
+        try:
+            self._proc = subprocess.Popen(
+                argv,
+                cwd=str(cwd),
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                preexec_fn=os.setsid,
+                close_fds=True,
+            )
+        except BaseException:
+            os.close(master_fd)
+            self._master_fd = None
+            raise
+        finally:
+            os.close(slave_fd)
+
+    @staticmethod
+    def _set_fd_winsize(fd: int, cols: int, rows: int) -> None:
+        import fcntl
+        import struct
+        import termios
+
+        winsize = struct.pack("HHHH", rows, cols, 0, 0)
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
+
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid
+
+    def is_alive(self) -> bool:
+        return self._proc.poll() is None
+
+    def read(self, size: int = 4096) -> str:
+        import select
+
+        fd = self._master_fd
+        if fd is None:
+            return ""
+        ready, _, _ = select.select([fd], [], [], 0.25)
+        if not ready:
+            return ""
+        try:
+            chunk = os.read(fd, size)
+        except OSError as exc:
+            logger.debug("POSIX PTY read closed for pid=%s: %s", self.pid, exc)
+            return ""
+        return chunk.decode("utf-8", errors="replace") if chunk else ""
+
+    def write(self, data: str) -> None:
+        fd = self._master_fd
+        if fd is None:
+            raise RuntimeError("terminal PTY is closed")
+        os.write(fd, data.encode("utf-8"))
+
+    def resize(self, cols: int, rows: int) -> None:
+        fd = self._master_fd
+        if fd is not None:
+            self._set_fd_winsize(fd, cols, rows)
+
+    def exit_status(self) -> int | None:
+        return self._proc.poll()
+
+    def close(self) -> None:
+        terminate_process_tree(self._proc.pid, timeout=1.0)
+        fd = self._master_fd
+        self._master_fd = None
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError as exc:
+                logger.debug("POSIX PTY fd close for pid=%s: %s", self.pid, exc)
+
+
+def default_backend_factory(
+    argv: list[str],
+    cwd: Path,
+    cols: int,
+    rows: int,
+) -> TerminalBackend:
+    if os.name == "nt":
+        return WinPtyBackend(argv, cwd, cols, rows)
+    return PosixPtyBackend(argv, cwd, cols, rows)
+
+
+@dataclass
+class _TerminalTab:
+    tab_id: str
+    title: str
+    shell: str
+    cols: int
+    rows: int
+    created_at: str
+    buffer: TerminalBuffer
+    backend: TerminalBackend
+    provider: TerminalProvider = "shell"
+    status: str = "running"
+    exit_code: int | None = None
+    reader_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    monitor_task: asyncio.Task[None] | None = field(default=None, repr=False)
+
+    def to_info(self) -> dict[str, Any]:
+        return {
+            "tab_id": self.tab_id,
+            "title": self.title,
+            "shell": self.shell,
+            "provider": self.provider,
+            "status": self.status,
+            "exit_code": self.exit_code,
+            "cols": self.cols,
+            "rows": self.rows,
+            "created_at": self.created_at,
+        }
+
+
+class TerminalManager:
+    """Manage up to MAX_TABS persistent interactive PTY tabs bound to a project root."""
+
+    def __init__(
+        self,
+        project_root: Path,
+        *,
+        emit: EmitFn | None = None,
+        backend_factory: BackendFactory | None = None,
+        max_tabs: int = MAX_TABS,
+        buffer_bytes: int = TAB_BUFFER_BYTES,
+        provider_detector: ProviderDetector | None = None,
+        shell_resolver: ShellResolver | None = None,
+        provider_poll_sec: float = PROVIDER_POLL_SEC,
+    ) -> None:
+        self.project_root = project_root.resolve()
+        self._emit = emit
+        self._backend_factory = backend_factory or default_backend_factory
+        self.max_tabs = max_tabs
+        self.buffer_bytes = buffer_bytes
+        self._provider_detector = provider_detector or detect_terminal_provider
+        self._shell_resolver = shell_resolver or resolve_default_shell
+        self._provider_poll_sec = provider_poll_sec
+        self._tabs: dict[str, _TerminalTab] = {}
+
+    def set_emit(self, emit: EmitFn | None) -> None:
+        self._emit = emit
+
+    async def _safe_emit(self, frame: dict[str, Any]) -> None:
+        if self._emit is not None:
+            await self._emit(frame)
+
+    def list_tabs(self) -> list[dict[str, Any]]:
+        return [tab.to_info() for tab in self._tabs.values()]
+
+    def get_replay_data(self, tab_id: str) -> str:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        return tab.buffer.get_text()
+
+    def _spawn_backend(self, cols: int, rows: int) -> tuple[list[str], TerminalBackend]:
+        argv = self._shell_resolver()
+        backend = self._backend_factory(argv, self.project_root, cols, rows)
+        return argv, backend
+
+    def _start_tasks(self, tab: _TerminalTab) -> None:
+        backend = tab.backend
+        tab.reader_task = asyncio.create_task(self._read_loop(tab, backend))
+        tab.monitor_task = asyncio.create_task(self._monitor_loop(tab, backend))
+
+    async def _stop_tasks(self, tab: _TerminalTab) -> None:
+        tasks = [t for t in (tab.reader_task, tab.monitor_task) if t is not None and not t.done()]
+        tab.reader_task = None
+        tab.monitor_task = None
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def create_tab(
+        self,
+        title: str | None = None,
+        cols: int = DEFAULT_COLS,
+        rows: int = DEFAULT_ROWS,
+    ) -> dict[str, Any]:
+        if len(self._tabs) >= self.max_tabs:
+            raise RuntimeError(f"maximum of {self.max_tabs} terminal tabs reached")
+
+        argv, backend = await asyncio.to_thread(self._spawn_backend, cols, rows)
+        shell_path = argv[0]
+        resolved_title = (title.strip() if title else "") or Path(shell_path).stem or "shell"
+        tab_id = f"tab-{uuid.uuid4().hex[:8]}"
+        tab = _TerminalTab(
+            tab_id=tab_id,
+            title=resolved_title[:64],
+            shell=shell_path[:256],
+            cols=cols,
+            rows=rows,
+            created_at=utc_now_iso(),
+            buffer=TerminalBuffer(self.buffer_bytes),
+            backend=backend,
+        )
+        self._tabs[tab_id] = tab
+        self._start_tasks(tab)
+        return tab.to_info()
+
+    async def restart_tab(
+        self,
+        tab_id: str,
+        cols: int | None = None,
+        rows: int | None = None,
+    ) -> dict[str, Any]:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+
+        await self._stop_tasks(tab)
+        old_backend = tab.backend
+        await asyncio.to_thread(old_backend.close)
+
+        next_cols = cols if cols is not None else tab.cols
+        next_rows = rows if rows is not None else tab.rows
+        argv, new_backend = await asyncio.to_thread(self._spawn_backend, next_cols, next_rows)
+
+        tab.shell = argv[0][:256]
+        tab.cols = next_cols
+        tab.rows = next_rows
+        tab.buffer.clear()
+        tab.backend = new_backend
+        tab.provider = "shell"
+        tab.status = "running"
+        tab.exit_code = None
+        self._start_tasks(tab)
+        return tab.to_info()
+
+    async def close_tab(self, tab_id: str) -> bool:
+        tab = self._tabs.pop(tab_id, None)
+        if tab is None:
+            return False
+        await self._stop_tasks(tab)
+        await asyncio.to_thread(tab.backend.close)
+        return True
+
+    def send_input(self, tab_id: str, data: str) -> None:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        if tab.status != "running":
+            raise RuntimeError("terminal has exited; restart tab to continue")
+        tab.backend.write(data)
+
+    def resize(self, tab_id: str, cols: int, rows: int) -> None:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        tab.cols = cols
+        tab.rows = rows
+        if tab.status == "running":
+            tab.backend.resize(cols, rows)
+
+    async def kill_all(self) -> None:
+        tabs = list(self._tabs.values())
+        self._tabs.clear()
+        for tab in tabs:
+            await self._stop_tasks(tab)
+        for tab in tabs:
+            await asyncio.to_thread(tab.backend.close)
+
+    async def _read_loop(self, tab: _TerminalTab, backend: TerminalBackend) -> None:
+        try:
+            while True:
+                chunk = await asyncio.to_thread(backend.read, 4096)
+                if tab.backend is not backend:
+                    return
+                if chunk:
+                    tab.buffer.append(chunk)
+                    await self._safe_emit(
+                        {"type": "terminal_output", "tab_id": tab.tab_id, "data": chunk}
+                    )
+                    continue
+                if not backend.is_alive():
+                    break
+                await asyncio.sleep(0.05)
+
+            if tab.backend is not backend:
+                return
+            exit_code = backend.exit_status()
+            resolved_code = exit_code if exit_code is not None else 0
+            tab.status = "exited"
+            tab.exit_code = resolved_code
+            if tab.provider != "shell":
+                tab.provider = "shell"
+                await self._safe_emit(
+                    {
+                        "type": "terminal_provider_changed",
+                        "tab_id": tab.tab_id,
+                        "provider": "shell",
+                    }
+                )
+            monitor = tab.monitor_task
+            if monitor is not None and not monitor.done() and monitor is not asyncio.current_task():
+                monitor.cancel()
+            await self._safe_emit(
+                {
+                    "type": "terminal_exited",
+                    "tab_id": tab.tab_id,
+                    "exit_code": resolved_code,
+                }
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Terminal reader failed for tab %s", tab.tab_id)
+            if tab.backend is backend:
+                tab.status = "exited"
+                tab.exit_code = -1
+                await self._safe_emit(
+                    {"type": "terminal_exited", "tab_id": tab.tab_id, "exit_code": -1}
+                )
+
+    async def _monitor_loop(self, tab: _TerminalTab, backend: TerminalBackend) -> None:
+        try:
+            while tab.backend is backend and tab.status == "running":
+                await asyncio.sleep(self._provider_poll_sec)
+                if tab.backend is not backend or tab.status != "running":
+                    return
+                detected = await asyncio.to_thread(self._provider_detector, backend.pid)
+                if tab.backend is not backend or tab.status != "running":
+                    return
+                if detected != tab.provider:
+                    tab.provider = detected
+                    await self._safe_emit(
+                        {
+                            "type": "terminal_provider_changed",
+                            "tab_id": tab.tab_id,
+                            "provider": detected,
+                        }
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Terminal provider monitor failed for tab %s", tab.tab_id)

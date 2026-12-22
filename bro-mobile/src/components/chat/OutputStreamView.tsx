@@ -9,7 +9,20 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import {
+  DEFAULT_THINKING_SHAPE,
+  THINKING_BOUNCE_DURATION_MS,
+  THINKING_BOUNCE_OFFSET_PX,
+  THINKING_BOUNCE_STAGGER_MS,
+  THINKING_PULSE_DURATION_MS,
+  THINKING_PULSE_MAX_OPACITY,
+  THINKING_PULSE_MIN_OPACITY,
+  THINKING_TICK_INTERVAL_MS,
+  getThinkingShape,
+  type ThinkingShapeConfig,
+  type ThinkingShapeId,
+} from "../../constants/thinking";
 import type { FeedEntry, OutputSegment } from "../../hooks/useBrogrammerSession";
 import {
   canRetryEntry,
@@ -17,12 +30,13 @@ import {
   formatThinkingElapsed,
   isNearBottom,
   shouldShowExitCode,
-} from "../../services/feedHelpers";
-import { extractAgentToolActivity, parsePlanMarkdown } from "../../services/planMarkdown";
+} from "../../services/ui/feedHelpers";
+import { extractAgentToolActivity, parsePlanMarkdown } from "../../services/session/planMarkdown";
 import type { CommandMode } from "../../types/protocol";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { PlanCard } from "./PlanCard";
-import { COLORS } from "../../theme";
+import { CopyButton } from "../ui";
+import { CHAT_COLORS, COLORS } from "../../theme";
 
 interface OutputStreamViewProps {
   entries: readonly FeedEntry[];
@@ -33,20 +47,78 @@ interface OutputStreamViewProps {
   onStopReadAloud?: () => void;
   onReusePrompt?: (text: string, mode: CommandMode) => void;
   onRetryEntry?: (entry: FeedEntry) => void;
+  onMentionFile?: (filePath: string) => void;
+  projectFiles?: readonly string[];
+  onOpenPlan?: (taskId: string) => void;
   renderEditCard?: (entry: FeedEntry) => React.ReactNode;
 }
 
-function ThinkingIndicator() {
+function renderThinkingIcon(shape: ThinkingShapeConfig) {
+  return shape.iconFamily === "material-community" ? (
+    <MaterialCommunityIcons name={shape.iconName} size={shape.size} color={shape.color} />
+  ) : (
+    <Ionicons name={shape.iconName} size={shape.size} color={shape.color} />
+  );
+}
+
+function ThinkingIndicator({
+  shapeId = DEFAULT_THINKING_SHAPE,
+  activeTool = null,
+}: {
+  shapeId?: ThinkingShapeId;
+  activeTool?: string | null;
+}) {
+  const shape = getThinkingShape(shapeId);
   const startedAtRef = useRef(Date.now());
   const [nowMs, setNowMs] = useState(startedAtRef.current);
-  const pulseAnim = useRef(new Animated.Value(0.4)).current;
+  const pulseAnim = useRef(new Animated.Value(THINKING_PULSE_MIN_OPACITY)).current;
+  const bounceAnims = useRef([
+    new Animated.Value(0),
+    new Animated.Value(0),
+    new Animated.Value(0),
+  ]).current;
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    const timer = setInterval(() => setNowMs(Date.now()), THINKING_TICK_INTERVAL_MS);
+
+    if (shape.id === "gemini") {
+      const loops = bounceAnims.map((anim, idx) =>
+        Animated.loop(
+          Animated.sequence([
+            Animated.delay(idx * THINKING_BOUNCE_STAGGER_MS),
+            Animated.timing(anim, {
+              toValue: -THINKING_BOUNCE_OFFSET_PX,
+              duration: THINKING_BOUNCE_DURATION_MS,
+              useNativeDriver: true,
+            }),
+            Animated.timing(anim, {
+              toValue: 0,
+              duration: THINKING_BOUNCE_DURATION_MS,
+              useNativeDriver: true,
+            }),
+            Animated.delay((bounceAnims.length - 1 - idx) * THINKING_BOUNCE_STAGGER_MS),
+          ]),
+        ),
+      );
+      loops.forEach((loop) => loop.start());
+      return () => {
+        clearInterval(timer);
+        loops.forEach((loop) => loop.stop());
+      };
+    }
+
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 0.35, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulseAnim, {
+          toValue: THINKING_PULSE_MAX_OPACITY,
+          duration: THINKING_PULSE_DURATION_MS,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: THINKING_PULSE_MIN_OPACITY,
+          duration: THINKING_PULSE_DURATION_MS,
+          useNativeDriver: true,
+        }),
       ]),
     );
     loop.start();
@@ -54,48 +126,24 @@ function ThinkingIndicator() {
       clearInterval(timer);
       loop.stop();
     };
-  }, [pulseAnim]);
+  }, [shape.id, pulseAnim, bounceAnims]);
 
   return (
     <View style={styles.thinkingRow}>
-      <Animated.View style={[styles.thinkingDot, { opacity: pulseAnim }]} />
-      <Text style={styles.thinkingText}>{formatThinkingElapsed(startedAtRef.current, nowMs)}</Text>
-    </View>
-  );
-}
-
-function ToolActivityPill({
-  summaryLine,
-  tools,
-}: {
-  summaryLine: string;
-  tools: readonly string[];
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <View style={styles.toolWrapper}>
-      <Pressable
-        style={styles.toolPill}
-        onPress={() => setExpanded((prev) => !prev)}
-        accessibilityRole="button"
-      >
-        <Ionicons name="construct-outline" size={13} color={COLORS.infoSoft} />
-        <Text style={styles.toolPillText} numberOfLines={1} ellipsizeMode="tail">
-          {summaryLine}
-        </Text>
-        <Ionicons
-          name={expanded ? "chevron-up" : "chevron-down"}
-          size={13}
-          color={COLORS.textSubtle}
-        />
-      </Pressable>
-      {expanded ? (
-        <View style={styles.toolListBox}>
-          <Text selectable style={styles.toolListText}>
-            {tools.join(" · ")}
-          </Text>
+      {shape.id === "gemini" ? (
+        <View style={styles.thinkingIconsRow}>
+          {bounceAnims.map((anim, idx) => (
+            <Animated.View key={idx} style={{ transform: [{ translateY: anim }] }}>
+              {renderThinkingIcon(shape)}
+            </Animated.View>
+          ))}
         </View>
-      ) : null}
+      ) : (
+        <Animated.View style={{ opacity: pulseAnim }}>{renderThinkingIcon(shape)}</Animated.View>
+      )}
+      <Text style={styles.thinkingText} numberOfLines={1}>
+        {formatThinkingElapsed(startedAtRef.current, nowMs, activeTool)}
+      </Text>
     </View>
   );
 }
@@ -125,7 +173,7 @@ function SystemMenuCard({
         accessibilityRole="button"
       >
         <View style={styles.systemHeaderRow}>
-          <Ionicons name="options-outline" size={14} color={COLORS.info} />
+          <Ionicons name="options-outline" size={14} color={CHAT_COLORS.toolIcon} />
           <Text style={styles.systemTitle} numberOfLines={1}>
             {entry.commandText}
           </Text>
@@ -141,7 +189,15 @@ function SystemMenuCard({
   );
 }
 
-function AgentReplyBody({ segments }: { segments: readonly OutputSegment[] }) {
+function AgentReplyBody({
+  segments,
+  projectFiles,
+  onMentionFile,
+}: {
+  segments: readonly OutputSegment[];
+  projectFiles?: readonly string[];
+  onMentionFile?: (filePath: string) => void;
+}) {
   const agentText = useMemo(
     () =>
       segments
@@ -167,13 +223,13 @@ function AgentReplyBody({ segments }: { segments: readonly OutputSegment[] }) {
 
   return (
     <View style={styles.replyArea}>
-      {toolActivity.summaryLine ? (
-        <ToolActivityPill
-          summaryLine={toolActivity.summaryLine}
-          tools={toolActivity.tools}
+      {blocks.length > 0 ? (
+        <MarkdownBlocks
+          blocks={blocks}
+          projectFiles={projectFiles}
+          onMentionFile={onMentionFile}
         />
       ) : null}
-      {blocks.length > 0 ? <MarkdownBlocks blocks={blocks} /> : null}
       {stderrText ? (
         <Text selectable style={styles.stderrText}>
           {stderrText}
@@ -213,6 +269,9 @@ function FeedTurnItem({
   onStopReadAloud,
   onReusePrompt,
   onRetryEntry,
+  onMentionFile,
+  projectFiles,
+  onOpenPlan,
   renderEditCard,
 }: {
   entry: FeedEntry;
@@ -222,9 +281,32 @@ function FeedTurnItem({
   onStopReadAloud?: () => void;
   onReusePrompt?: (text: string, mode: CommandMode) => void;
   onRetryEntry?: (entry: FeedEntry) => void;
+  onMentionFile?: (filePath: string) => void;
+  projectFiles?: readonly string[];
+  onOpenPlan?: (taskId: string) => void;
   renderEditCard?: (entry: FeedEntry) => React.ReactNode;
 }) {
   const showRetry = canRetryEntry(entry, taskRunning);
+
+  const activeTool = useMemo(() => {
+    if (!entry.running || entry.mode !== "agent") {
+      return null;
+    }
+    const raw = entry.segments
+      .filter((seg) => seg.stream !== "stderr")
+      .map((seg) => seg.data)
+      .join("");
+    const tools = extractAgentToolActivity(raw).tools;
+    return tools.length > 0 ? tools[tools.length - 1] : null;
+  }, [entry.running, entry.mode, entry.segments]);
+
+  const copyText = useMemo(() => {
+    const raw = entry.segments.map((seg) => seg.data).join("");
+    if (entry.mode === "agent") {
+      return extractAgentToolActivity(raw).cleanMarkdown.trim();
+    }
+    return raw.trim();
+  }, [entry.mode, entry.segments]);
 
   return (
     <View style={styles.turnGroup}>
@@ -248,7 +330,7 @@ function FeedTurnItem({
             ) : null}
             {showRetry && onRetryEntry ? (
               <Pressable style={styles.microBtn} onPress={() => onRetryEntry(entry)}>
-                <Ionicons name="refresh-outline" size={12} color={COLORS.info} />
+                <Ionicons name="refresh-outline" size={12} color={CHAT_COLORS.link} />
                 <Text style={styles.retryBtnText}>Retry</Text>
               </Pressable>
             ) : null}
@@ -258,13 +340,22 @@ function FeedTurnItem({
 
       <View style={styles.assistantSection}>
         {entry.mode === "agent" ? (
-          <AgentReplyBody segments={entry.segments} />
+          <AgentReplyBody
+            segments={entry.segments}
+            projectFiles={projectFiles}
+            onMentionFile={onMentionFile}
+          />
         ) : (
           <ShellReplyBody segments={entry.segments} />
         )}
 
-        {entry.running ? <ThinkingIndicator /> : null}
-        {entry.planDocument ? <PlanCard markdown={entry.planDocument} /> : null}
+        {entry.running ? <ThinkingIndicator activeTool={activeTool} /> : null}
+        {entry.planDocument ? (
+          <PlanCard
+            markdown={entry.planDocument}
+            onPress={onOpenPlan ? () => onOpenPlan(entry.taskId) : undefined}
+          />
+        ) : null}
         {entry.editSummary && renderEditCard ? renderEditCard(entry) : null}
 
         {entry.error ? (
@@ -282,21 +373,30 @@ function FeedTurnItem({
           </Text>
         ) : null}
 
-        {!entry.running && onReadAloud ? (
+        {!entry.running && (onReadAloud || copyText.length > 0) ? (
           <View style={styles.replyActions}>
-            <Pressable
-              style={styles.microBtn}
-              onPress={() => (isSpeakingThis ? onStopReadAloud?.() : onReadAloud(entry))}
-            >
-              <Ionicons
-                name={isSpeakingThis ? "stop-circle-outline" : "volume-high-outline"}
-                size={14}
-                color={isSpeakingThis ? COLORS.info : COLORS.textMuted}
+            {onReadAloud ? (
+              <Pressable
+                style={styles.microBtn}
+                onPress={() => (isSpeakingThis ? onStopReadAloud?.() : onReadAloud(entry))}
+              >
+                <Ionicons
+                  name={isSpeakingThis ? "stop-circle-outline" : "volume-high-outline"}
+                  size={14}
+                  color={isSpeakingThis ? CHAT_COLORS.link : COLORS.textMuted}
+                />
+                <Text style={isSpeakingThis ? styles.retryBtnText : styles.microBtnText}>
+                  {isSpeakingThis ? "Stop" : "Read Aloud"}
+                </Text>
+              </Pressable>
+            ) : null}
+            {copyText.length > 0 ? (
+              <CopyButton
+                text={copyText}
+                accessibilityLabel="Copy reply"
+                style={styles.microBtn}
               />
-              <Text style={isSpeakingThis ? styles.retryBtnText : styles.microBtnText}>
-                {isSpeakingThis ? "Stop" : "Read Aloud"}
-              </Text>
-            </Pressable>
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -313,6 +413,9 @@ export function OutputStreamView({
   onStopReadAloud,
   onReusePrompt,
   onRetryEntry,
+  onMentionFile,
+  projectFiles,
+  onOpenPlan,
   renderEditCard,
 }: OutputStreamViewProps) {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -386,6 +489,9 @@ export function OutputStreamView({
               onStopReadAloud={onStopReadAloud}
               onReusePrompt={onReusePrompt}
               onRetryEntry={onRetryEntry}
+              onMentionFile={onMentionFile}
+              projectFiles={projectFiles}
+              onOpenPlan={onOpenPlan}
               renderEditCard={renderEditCard}
             />
           ),
@@ -455,7 +561,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   shellTag: {
-    color: COLORS.infoText,
+    color: CHAT_COLORS.shellTag,
     fontSize: 10,
     fontWeight: "700",
     letterSpacing: 0.5,
@@ -477,37 +583,6 @@ const styles = StyleSheet.create({
   },
   replyArea: {
     gap: 8,
-  },
-  toolWrapper: {
-    gap: 6,
-  },
-  toolPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    backgroundColor: COLORS.surfaceDark,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    gap: 6,
-    maxWidth: "100%",
-  },
-  toolPillText: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    flexShrink: 1,
-  },
-  toolListBox: {
-    backgroundColor: COLORS.surfaceDark,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  toolListText: {
-    color: COLORS.infoSoft,
-    fontFamily: "monospace",
-    fontSize: 11,
-    lineHeight: 16,
   },
   shellBox: {
     backgroundColor: COLORS.bgCode,
@@ -535,11 +610,11 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 2,
   },
-  thinkingDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.info,
+  thinkingIconsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    paddingTop: 2,
   },
   thinkingText: {
     color: COLORS.textMuted,
@@ -580,7 +655,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   retryBtnText: {
-    color: COLORS.info,
+    color: CHAT_COLORS.link,
     fontSize: 12,
     fontWeight: "600",
   },

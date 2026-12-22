@@ -9,7 +9,12 @@
     { "$ref": "#/$defs/CancelMessage" },
     { "$ref": "#/$defs/EndSessionMessage" },
     { "$ref": "#/$defs/ResumeStreamMessage" },
-    { "$ref": "#/$defs/ClientLogMessage" }
+    { "$ref": "#/$defs/ClientLogMessage" },
+    { "$ref": "#/$defs/CreateTerminalMessage" },
+    { "$ref": "#/$defs/RestartTerminalMessage" },
+    { "$ref": "#/$defs/CloseTerminalMessage" },
+    { "$ref": "#/$defs/TerminalInputMessage" },
+    { "$ref": "#/$defs/TerminalResizeMessage" }
   ],
   "$defs": {
     "CommandMessage": {
@@ -23,6 +28,7 @@
         "agent_mode": { "type": "string", "enum": ["safe", "auto"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
         "conversation_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "model": { "type": "string", "minLength": 1, "maxLength": 128 },
         "effort": {
           "type": "string",
@@ -65,7 +71,8 @@
       "required": ["type", "task_id"],
       "properties": {
         "type": { "const": "cancel" },
-        "task_id": { "type": "string", "minLength": 1 }
+        "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
       }
     },
     "EndSessionMessage": {
@@ -82,7 +89,8 @@
       "required": ["type", "last_seq"],
       "properties": {
         "type": { "const": "resume_stream" },
-        "last_seq": { "type": "integer", "minimum": 0 }
+        "last_seq": { "type": "integer", "minimum": 0 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
       }
     },
     "ClientLogMessage": {
@@ -98,6 +106,58 @@
         },
         "message": { "type": "string", "minLength": 1, "maxLength": 500 },
         "timestamp": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "CreateTerminalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "create_terminal" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 }
+      }
+    },
+    "RestartTerminalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id"],
+      "properties": {
+        "type": { "const": "restart_terminal" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 }
+      }
+    },
+    "CloseTerminalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id"],
+      "properties": {
+        "type": { "const": "close_terminal" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "TerminalInputMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id", "data"],
+      "properties": {
+        "type": { "const": "terminal_input" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "data": { "type": "string", "minLength": 1, "maxLength": 4000 }
+      }
+    },
+    "TerminalResizeMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id", "cols", "rows"],
+      "properties": {
+        "type": { "const": "terminal_resize" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 }
       }
     }
   }

@@ -5,7 +5,7 @@ import inspect
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -17,15 +17,23 @@ from bro_cli.api.schemas import (
     CancelMessage,
     ClientLogMessage,
     ClientMessage,
+    CloseTerminalMessage,
     CommandMessage,
     ConfirmResponseMessage,
+    CreateTerminalMessage,
     EffortLevel,
     EndSessionMessage,
     OrchestratorConfig,
+    RestartTerminalMessage,
     ResumeStreamMessage,
     RevertChangesMessage,
+    TerminalInputMessage,
+    TerminalResizeMessage,
 )
 from bro_cli.services.activity_log import ActivityLog, preview_text
+
+if TYPE_CHECKING:
+    from bro_cli.runners.terminal_manager import TerminalManager
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +69,7 @@ class WsSessionManager:
         client_log_handler: ClientLogHandler | None = None,
         on_end_session: EndSessionCallback | None = None,
         activity_log: ActivityLog | None = None,
+        terminal_manager: TerminalManager | None = None,
     ) -> None:
         self.session_boot_id = session_boot_id
         self._seq = 0
@@ -75,6 +84,9 @@ class WsSessionManager:
         self._client_log_handler = client_log_handler
         self._on_end_session = on_end_session
         self._activity_log = activity_log if activity_log is not None else ActivityLog(enabled=False)
+        self._terminal_manager = terminal_manager
+        if self._terminal_manager is not None:
+            self._terminal_manager.set_emit(self.emit)
 
     @property
     def current_seq(self) -> int:
@@ -86,6 +98,32 @@ class WsSessionManager:
 
     def attach(self, websocket: WebSocket) -> None:
         self._socket = websocket
+
+    async def attach_exclusive(self, websocket: WebSocket) -> None:
+        """Replace any stale active socket before attaching the new connection."""
+        async with self._send_lock:
+            previous = self._socket
+            self._socket = websocket
+        if previous is not None and previous is not websocket:
+            try:
+                await previous.close(code=1001, reason="Replaced by new connection")
+            except (WebSocketDisconnect, RuntimeError) as exc:
+                logger.debug("Closing superseded WS failed: %s", exc)
+        await self.emit_terminal_state()
+
+    async def emit_terminal_state(self) -> None:
+        """Push existing terminal tabs and buffered output to the attached client."""
+        if self._terminal_manager is None:
+            return
+        tabs = self._terminal_manager.list_tabs()
+        if not tabs:
+            return
+        await self.emit({"type": "terminal_list", "terminals": tabs})
+        for tab in tabs:
+            tab_id = tab["tab_id"]
+            replay = self._terminal_manager.get_replay_data(tab_id)
+            if replay:
+                await self.emit({"type": "terminal_output", "tab_id": tab_id, "data": replay})
 
     def detach(self, websocket: WebSocket) -> None:
         if self._socket is websocket:
@@ -180,6 +218,21 @@ class WsSessionManager:
             return True
         if isinstance(msg, RevertChangesMessage):
             await self._handle_revert(msg)
+            return True
+        if isinstance(msg, CreateTerminalMessage):
+            await self._handle_create_terminal(msg)
+            return True
+        if isinstance(msg, RestartTerminalMessage):
+            await self._handle_restart_terminal(msg)
+            return True
+        if isinstance(msg, CloseTerminalMessage):
+            await self._handle_close_terminal(msg)
+            return True
+        if isinstance(msg, TerminalInputMessage):
+            await self._handle_terminal_input(msg)
+            return True
+        if isinstance(msg, TerminalResizeMessage):
+            await self._handle_terminal_resize(msg)
             return True
         await self._handle_end_session()
         return False
@@ -279,6 +332,77 @@ class WsSessionManager:
             }
         )
 
+    async def _handle_create_terminal(self, msg: CreateTerminalMessage) -> None:
+        if self._terminal_manager is None:
+            await self.emit({"type": "error", "message": "terminal manager not configured"})
+            return
+        try:
+            await self._terminal_manager.create_tab(
+                title=msg.title,
+                cols=msg.cols if msg.cols is not None else 80,
+                rows=msg.rows if msg.rows is not None else 24,
+            )
+        except (RuntimeError, OSError) as exc:
+            await self.emit({"type": "error", "message": str(exc)})
+            return
+        await self.emit({"type": "terminal_list", "terminals": self._terminal_manager.list_tabs()})
+
+    async def _handle_restart_terminal(self, msg: RestartTerminalMessage) -> None:
+        if self._terminal_manager is None:
+            await self.emit(
+                {"type": "error", "tab_id": msg.tab_id, "message": "terminal manager not configured"}
+            )
+            return
+        try:
+            await self._terminal_manager.restart_tab(msg.tab_id, cols=msg.cols, rows=msg.rows)
+        except (KeyError, RuntimeError, OSError) as exc:
+            await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
+            return
+        await self.emit({"type": "terminal_list", "terminals": self._terminal_manager.list_tabs()})
+
+    async def _handle_close_terminal(self, msg: CloseTerminalMessage) -> None:
+        if self._terminal_manager is None:
+            await self.emit(
+                {"type": "error", "tab_id": msg.tab_id, "message": "terminal manager not configured"}
+            )
+            return
+        closed = await self._terminal_manager.close_tab(msg.tab_id)
+        if not closed:
+            await self.emit(
+                {
+                    "type": "error",
+                    "tab_id": msg.tab_id,
+                    "message": f"terminal tab not found: {msg.tab_id}",
+                }
+            )
+            return
+        await self.emit({"type": "terminal_closed", "tab_id": msg.tab_id})
+        await self.emit({"type": "terminal_list", "terminals": self._terminal_manager.list_tabs()})
+
+    async def _handle_terminal_input(self, msg: TerminalInputMessage) -> None:
+        if self._terminal_manager is None:
+            await self.emit(
+                {"type": "error", "tab_id": msg.tab_id, "message": "terminal manager not configured"}
+            )
+            return
+        try:
+            await asyncio.to_thread(self._terminal_manager.send_input, msg.tab_id, msg.data)
+        except (KeyError, RuntimeError, OSError) as exc:
+            await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
+
+    async def _handle_terminal_resize(self, msg: TerminalResizeMessage) -> None:
+        if self._terminal_manager is None:
+            await self.emit(
+                {"type": "error", "tab_id": msg.tab_id, "message": "terminal manager not configured"}
+            )
+            return
+        try:
+            await asyncio.to_thread(
+                self._terminal_manager.resize, msg.tab_id, msg.cols, msg.rows
+            )
+        except (KeyError, RuntimeError, OSError) as exc:
+            await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
+
     async def _handle_end_session(self) -> None:
         self._activity_log.log("SESS", "Session ended by mobile client")
         if self._active_task is not None and not self._active_task.done():
@@ -287,6 +411,8 @@ class WsSessionManager:
                 await asyncio.wait_for(asyncio.shield(self._active_task), timeout=2.0)
             except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
                 logger.debug("Active task ended during session shutdown: %s", exc)
+        if self._terminal_manager is not None:
+            await self._terminal_manager.kill_all()
         await self.emit({"type": "session_ended"})
         if self._on_end_session is not None:
             outcome = self._on_end_session()

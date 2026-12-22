@@ -9,12 +9,12 @@ import {
 import {
   reportClientError,
   reportClientLog,
-} from "../services/clientLogger";
+} from "../services/core/clientLogger";
 import {
   LocalLlmEngine,
   isNativeLlmAvailable,
   type LocalLlmStatus,
-} from "../services/localLlm";
+} from "../services/speech/localLlm";
 import {
   createExpoLocalModelFsAdapter,
   createExpoNetworkAdapter,
@@ -24,12 +24,12 @@ import {
   type LocalModelDownloadProgress,
   type LocalModelFsAdapter,
   type LocalModelNetworkAdapter,
-} from "../services/localModelStorage";
+} from "../services/speech/localModelStorage";
 
 import {
   prepareOfflineEnglishSpeechPack,
   type SpeechPackPrepareResult,
-} from "../services/stt";
+} from "../services/speech/stt";
 
 export type LocalModelDownloadState =
   | "idle"

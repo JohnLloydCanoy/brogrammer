@@ -22,7 +22,7 @@ import {
   getScanFrameVisualState,
   type CameraViewportSize,
   type QrScanAlignment,
-} from "../services/qrScanner";
+} from "../services/network/qrScanner";
 import { COLORS, COMMON_UI } from "../theme";
 import type { PairVerifyResponse, PairingQR } from "../types/protocol";
 

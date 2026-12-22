@@ -2,13 +2,17 @@ param(
     [string]$Version = $(if ($env:BROGRAMMER_VERSION) { $env:BROGRAMMER_VERSION } else { "latest" }),
     [string]$InstallDir = $(if ($env:BROGRAMMER_INSTALL_DIR) { $env:BROGRAMMER_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "brogrammer\bin" }),
     [string]$BaseUrl = $env:BROGRAMMER_BASE_URL,
-    [switch]$SkipPathUpdate
+    [switch]$SkipPathUpdate,
+    [switch]$SkipFirewall
 )
 
 $ErrorActionPreference = "Stop"
 
 if (-not $SkipPathUpdate -and $env:BROGRAMMER_SKIP_PATH_UPDATE -eq "1") {
     $SkipPathUpdate = $true
+}
+if (-not $SkipFirewall -and $env:BROGRAMMER_SKIP_FIREWALL -eq "1") {
+    $SkipFirewall = $true
 }
 
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
@@ -112,6 +116,39 @@ try {
         }
         if (-not $alreadyInSession) {
             $env:Path = "$normalizedTarget;$env:Path"
+        }
+    }
+
+    if (-not $SkipFirewall -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+        $hasRule = $false
+        try {
+            $null = netsh advfirewall firewall show rule name="Brogrammer LAN" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $hasRule = $true
+            }
+        } catch {
+            $hasRule = $false
+        }
+
+        if (-not $hasRule) {
+            $reply = Read-Host "Allow Brogrammer through Windows Firewall for LAN pairing? [Y/n]"
+            if ([string]::IsNullOrWhiteSpace($reply) -or $reply.Trim() -match '^(y|yes)$') {
+                $escapedTarget = $targetPath.Replace("'", "''")
+                $fwCmd = "Remove-NetFirewallRule -DisplayName 'Brogrammer LAN' -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName 'Brogrammer LAN' -Direction Inbound -Protocol TCP -LocalPort 8765 -Program '$escapedTarget' -Profile Private,Public -Action Allow"
+                $encodedFw = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($fwCmd))
+                try {
+                    $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -PassThru -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $encodedFw)
+                    if ($proc.ExitCode -eq 0) {
+                        Write-Host "Added Windows Firewall rule 'Brogrammer LAN' (TCP 8765)."
+                    } else {
+                        Write-Warning "Windows Firewall setup returned exit code $($proc.ExitCode). Run 'brogrammer allow-firewall' later if needed."
+                    }
+                } catch {
+                    Write-Warning "Skipped Windows Firewall rule ($($_.Exception.Message)). Run 'brogrammer allow-firewall' later if needed."
+                }
+            } else {
+                Write-Host "Skipped Windows Firewall setup. Run 'brogrammer allow-firewall' later if your phone cannot connect."
+            }
         }
     }
 

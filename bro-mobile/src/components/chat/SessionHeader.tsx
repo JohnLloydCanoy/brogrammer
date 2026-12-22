@@ -1,22 +1,33 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { DrawerMenuButton } from "../ui";
 import type { WsConnectionStatus } from "../../hooks/useBrogrammerSession";
-import { shouldShowReconnectBanner } from "../../services/pairingFlow";
-import type { CommandMode } from "../../types/protocol";
+import { shouldShowReconnectBanner } from "../../services/network/pairingFlow";
+import type { AgentMode, CommandMode, TerminalProvider } from "../../types/protocol";
 import { COLORS } from "../../theme";
 
 export interface SessionHeaderProps {
   topInset: number;
   projectName: string;
-  mode: CommandMode;
-  activeModelLabel: string;
-  taskRunning: boolean;
   connectionStatus: WsConnectionStatus;
   onOpenMenu: () => void;
-  onOpenModelPicker: () => void;
-  onStartNewChat: () => void;
   onOpenFileTree: () => void;
   onDisconnectLocally: () => void;
+  activeProvider?: TerminalProvider;
+  onOpenCliModelPicker?: () => void;
+  // Legacy optional props kept until ChatScreen switches fully to terminal-only props.
+  mode?: CommandMode;
+  agentMode?: AgentMode;
+  activeModelLabel?: string;
+  taskRunning?: boolean;
+  onOpenModelPicker?: () => void;
+  onModeChange?: (mode: CommandMode) => void;
+  onAgentModeChange?: (agentMode: AgentMode) => void;
+  onStartNewChat?: () => void;
+}
+
+function stripVendorPrefix(text: string): string {
+  return text.replace(/\b(?:Gemini|Claude)(?:\s+\d+(?:\.\d+)*)?\s+/gi, "").trim();
 }
 
 export function splitModelAndEffortLabel(label: string): {
@@ -28,10 +39,10 @@ export function splitModelAndEffortLabel(label: string): {
   }
   const match = label.match(/^(.*\S)\s+\(([^()]+)\)$/);
   if (!match || label.startsWith("Orchestrator:")) {
-    return { model: label.replace(/^Gemini\s+\d+\s+/i, ""), effort: null };
+    return { model: stripVendorPrefix(label), effort: null };
   }
   return {
-    model: match[1].replace(/^Gemini\s+\d+\s+/i, ""),
+    model: stripVendorPrefix(match[1]),
     effort: match[2],
   };
 }
@@ -39,73 +50,48 @@ export function splitModelAndEffortLabel(label: string): {
 export function SessionHeader({
   topInset,
   projectName,
-  mode,
-  activeModelLabel,
-  taskRunning,
+  activeProvider = "shell",
   connectionStatus,
   onOpenMenu,
-  onOpenModelPicker,
-  onStartNewChat,
   onOpenFileTree,
   onDisconnectLocally,
+  onOpenCliModelPicker,
 }: SessionHeaderProps) {
-  const modelLabel = splitModelAndEffortLabel(activeModelLabel);
+  const showModelEffort = activeProvider !== "shell" && Boolean(onOpenCliModelPicker);
 
   return (
     <>
       <View style={[styles.topBar, { paddingTop: topInset }]}>
-        <Pressable
-          style={styles.topIconBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Open menu and settings"
-          onPress={onOpenMenu}
-        >
-          <Ionicons name="menu" size={22} color={COLORS.textBody} />
-        </Pressable>
+        <DrawerMenuButton onPress={onOpenMenu} accessibilityLabel="Open navigation menu" />
 
-        {mode === "agent" ? (
+        <View style={styles.centerCluster}>
           <Pressable
-            style={[styles.modelPill, taskRunning ? styles.topBtnDisabled : undefined]}
+            style={styles.projectBtn}
             accessibilityRole="button"
-            accessibilityLabel={`Model: ${activeModelLabel}`}
-            onPress={onOpenModelPicker}
-            disabled={taskRunning}
+            accessibilityLabel={`Browse files in ${projectName}`}
+            onPress={onOpenFileTree}
           >
-            <Text style={styles.modelPillText} numberOfLines={1}>
-              {modelLabel.model}
-              {modelLabel.effort ? (
-                <Text style={styles.modelEffortText}> {modelLabel.effort}</Text>
-              ) : null}
+            <Text style={styles.projectTitle} numberOfLines={1} ellipsizeMode="tail">
+              {projectName} ▾
             </Text>
-            <Ionicons name="chevron-down" size={14} color={COLORS.textMuted} />
           </Pressable>
-        ) : (
-          <View style={styles.shellModePill}>
-            <Text style={styles.shellModePillText}>Shell Mode</Text>
-          </View>
-        )}
 
-        <Pressable
-          style={[styles.topIconBtn, taskRunning ? styles.topBtnDisabled : undefined]}
-          accessibilityRole="button"
-          accessibilityLabel="Start new chat"
-          onPress={onStartNewChat}
-          disabled={taskRunning}
-        >
-          <Ionicons name="add" size={22} color={COLORS.textBody} />
-        </Pressable>
-      </View>
+          {showModelEffort ? (
+            <Pressable
+              style={styles.modelEffortBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open model and effort picker"
+              onPress={onOpenCliModelPicker}
+            >
+              <Text style={styles.modelEffortLabel} numberOfLines={1}>
+                Model &amp; Effort
+              </Text>
+              <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
 
-      <View style={styles.floatingProjectRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Browse files in ${projectName}`}
-          onPress={onOpenFileTree}
-        >
-          <Text style={styles.floatingProjectTitle} numberOfLines={1} ellipsizeMode="tail">
-            {projectName} ▾
-          </Text>
-        </Pressable>
+        <View style={styles.rightSpacer} />
       </View>
 
       {shouldShowReconnectBanner(connectionStatus) ? (
@@ -126,7 +112,7 @@ export function SessionHeader({
 
 const styles = StyleSheet.create({
   topBar: {
-    paddingBottom: 6,
+    paddingBottom: 8,
     paddingHorizontal: 14,
     backgroundColor: COLORS.bgDeep,
     flexDirection: "row",
@@ -134,55 +120,46 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
   },
-  topIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topBtnDisabled: {
-    opacity: 0.45,
-  },
-  modelPill: {
+  centerCluster: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    justifyContent: "center",
+    gap: 8,
+    minWidth: 0,
+  },
+  projectBtn: {
     paddingHorizontal: 6,
     paddingVertical: 4,
-    maxWidth: "62%",
+    flexShrink: 1,
+    minWidth: 0,
   },
-  modelPillText: {
+  projectTitle: {
     color: COLORS.textBody,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "600",
     flexShrink: 1,
   },
-  modelEffortText: {
-    color: COLORS.textMuted,
-    fontWeight: "500",
+  modelEffortBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    flexShrink: 0,
   },
-  shellModePill: {
-    backgroundColor: COLORS.surfaceCard,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  shellModePillText: {
-    color: COLORS.textMuted,
+  modelEffortLabel: {
+    color: COLORS.textBody,
     fontSize: 12,
     fontWeight: "600",
   },
-  floatingProjectRow: {
-    alignItems: "center",
-    paddingHorizontal: 24,
-    paddingBottom: 6,
-    backgroundColor: COLORS.bgDeep,
-  },
-  floatingProjectTitle: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    fontWeight: "600",
+  rightSpacer: {
+    width: 38,
+    flexShrink: 0,
   },
   reconnectBanner: {
     backgroundColor: COLORS.warningBgAlt,

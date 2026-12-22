@@ -4,7 +4,7 @@ import {
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
   type SafeAreaPadding,
-} from "../services/layout";
+} from "../services/ui/layout";
 
 export function useKeyboardVisible(): boolean {
   const [visible, setVisible] = useState(false);

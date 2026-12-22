@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
 import {
   createSkill as apiCreateSkill,
   fetchCommands,
@@ -6,75 +7,74 @@ import {
   fetchModels,
   fetchSessions,
   fetchUsage,
-} from "../services/api";
+} from "../services/network/api";
 import { useAsyncResource } from "./useAsyncResource";
 import {
   DEFAULT_MODEL_SELECTION,
   toCommandModelFields,
   type ModelSelection,
-} from "../services/models";
-import { applyDoneToFeedEntries } from "../services/planMarkdown";
+} from "../services/session/models";
+import { applyDoneToFeedEntries } from "../services/session/planMarkdown";
 import {
   DEFAULT_CONVERSATION_RETENTION_HOURS,
   filterActiveSessions,
-} from "../services/sessions";
+} from "../services/session/sessions";
+import {
+  loadConversationEntries,
+  saveConversationEntries,
+} from "../services/session/chatCache";
 import {
   appendOutputChunkToEntries,
   getPlansForConversation,
+  planStorageKey,
+  rebuildPlansFromEntries,
   recordPlanFromDone,
   rekeyDraftPlans,
   updatePlanStatus,
   type ConversationPlanRecord,
+  type FeedEntry,
+  type OutputSegment,
   type PlanStatus,
   type PlansByConversation,
-} from "../services/sessionState";
+} from "../services/session/sessionState";
+import { saveActiveConversationId } from "../services/core/storage";
+export type { FeedEntry, OutputSegment };
 import {
   attachClientLogSender,
   detachClientLogSender,
   reportClientError,
   reportClientLog,
-} from "../services/clientLogger";
-import { BrogrammerWsClient, type WsConnectionStatus } from "../services/wsClient";
+} from "../services/core/clientLogger";
+import { BrogrammerWsClient, type WsConnectionStatus } from "../services/network/wsClient";
 export type { WsConnectionStatus };
+import {
+  appendTerminalOutput,
+  applyTerminalClosed,
+  applyTerminalExited,
+  applyTerminalList,
+  applyTerminalProviderChanged,
+  clearTerminalBuffer,
+  createInitialTerminalTabsState,
+  type TerminalTabsState,
+} from "../services/session/terminalTabs";
 import type {
   AgentMode,
   CommandMode,
   ConfirmRequestMessage,
   CreateSkillRequest,
   CreateSkillResponse,
-  EditSummaryMessage,
   ModelOption,
-  OutputStream,
   PairVerifyResponse,
   PairingQR,
-  RevertResultMessage,
   SessionRecord,
   SlashCommandItem,
+  TerminalTabInfo,
   UsageResponse,
   WsServerMessage,
 } from "../types/protocol";
 
 const EMPTY_MODELS: ModelOption[] = [];
 const EMPTY_COMMANDS: SlashCommandItem[] = [];
-
-export interface OutputSegment {
-  stream: OutputStream;
-  data: string;
-}
-
-export interface FeedEntry {
-  taskId: string;
-  mode: CommandMode;
-  commandText: string;
-  segments: OutputSegment[];
-  editSummary?: EditSummaryMessage;
-  revertResult?: RevertResultMessage;
-  planDocument?: string;
-  exitCode?: number;
-  error?: string;
-  running: boolean;
-  localSystem?: boolean;
-}
 
 export interface UseBrogrammerSessionResult {
   status: WsConnectionStatus;
@@ -112,6 +112,18 @@ export interface UseBrogrammerSessionResult {
   createSkill: (payload: CreateSkillRequest) => Promise<CreateSkillResponse>;
   refreshModels: (refresh?: boolean) => Promise<ModelOption[]>;
   refreshUsage: () => Promise<UsageResponse | null>;
+  terminalTabs: TerminalTabInfo[];
+  activeTabId: string | null;
+  activeTab: TerminalTabInfo | null;
+  terminalBuffers: Record<string, string>;
+  selectTerminalTab: (tabId: string) => void;
+  createTerminalTab: (cols?: number, rows?: number) => boolean;
+  restartTerminalTab: (tabId: string, cols?: number, rows?: number) => boolean;
+  closeTerminalTab: (tabId: string) => boolean;
+  sendTerminalInput: (data: string, tabId?: string) => boolean;
+  sendTerminalLine: (text: string, tabId?: string) => boolean;
+  resizeTerminal: (tabId: string, cols: number, rows: number) => boolean;
+  openActiveTabModelPicker: () => boolean;
 }
 
 export function useBrogrammerSession(
@@ -119,6 +131,9 @@ export function useBrogrammerSession(
   initialHost: PairVerifyResponse,
   onSessionEnded?: () => void,
   retentionHours: number = DEFAULT_CONVERSATION_RETENTION_HOURS,
+  initialConversationId: string | null = null,
+  initialEntries: readonly FeedEntry[] = [],
+  onSessionsSynced?: (projectName: string, sessions: readonly SessionRecord[]) => void,
 ): UseBrogrammerSessionResult {
   const clientRef = useRef<BrogrammerWsClient | null>(null);
   const taskCounterRef = useRef(0);
@@ -126,9 +141,19 @@ export function useBrogrammerSession(
   onEndedRef.current = onSessionEnded;
   const retentionHoursRef = useRef(retentionHours);
   retentionHoursRef.current = retentionHours;
+  const onSessionsSyncedRef = useRef(onSessionsSynced);
+  onSessionsSyncedRef.current = onSessionsSynced;
 
   const [status, setStatus] = useState<WsConnectionStatus>("connecting");
-  const [entries, setEntries] = useState<FeedEntry[]>([]);
+  const [terminalState, setTerminalState] = useState<TerminalTabsState>(() =>
+    createInitialTerminalTabsState(),
+  );
+  const terminalStateRef = useRef<TerminalTabsState>(terminalState);
+  terminalStateRef.current = terminalState;
+  const autoCreatedTerminalRef = useRef(false);
+  const [entries, setEntries] = useState<FeedEntry[]>(() => [...initialEntries]);
+  const entriesRef = useRef<FeedEntry[]>(entries);
+  entriesRef.current = entries;
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [revertingTaskIds, setRevertingTaskIds] = useState<Set<string>>(() => new Set());
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmRequestMessage | null>(null);
@@ -136,9 +161,33 @@ export function useBrogrammerSession(
     filterActiveSessions(initialHost.sessions, retentionHours),
   );
   const [contextFiles, setContextFiles] = useState<string[]>([]);
-  const [activeConversationId, setActiveConversationIdState] = useState<string | null>(null);
-  const activeConversationIdRef = useRef<string | null>(null);
-  const [plansByConversation, setPlansByConversation] = useState<PlansByConversation>({});
+  const [activeConversationId, setActiveConversationIdState] = useState<string | null>(
+    initialConversationId,
+  );
+  const activeConversationIdRef = useRef<string | null>(initialConversationId);
+  const [plansByConversation, setPlansByConversation] = useState<PlansByConversation>(() =>
+    rebuildPlansFromEntries(initialEntries, initialConversationId),
+  );
+
+  const persistEntriesFor = useCallback(
+    (conversationId: string | null, nextEntries: readonly FeedEntry[]) => {
+      if (!conversationId) {
+        return;
+      }
+      try {
+        saveConversationEntries(conversationId, nextEntries);
+      } catch (err) {
+        reportClientError("storage", "saveConversationEntries", err, "warn");
+      }
+    },
+    [],
+  );
+
+  const persistActiveConversation = useCallback((nextId: string | null) => {
+    void saveActiveConversationId(nextId).catch((err) =>
+      reportClientError("storage", "saveActiveConversationId", err, "warn"),
+    );
+  }, []);
   const modelsResource = useAsyncResource<ModelOption[], [refresh?: boolean]>({
     initialValue: EMPTY_MODELS,
     fetcher: async (refresh = false) => {
@@ -193,7 +242,9 @@ export function useBrogrammerSession(
       fetchCommands(qr),
     ]);
     if (sessResult.status === "fulfilled") {
-      setSessions(filterActiveSessions(sessResult.value.sessions, retentionHoursRef.current));
+      const filtered = filterActiveSessions(sessResult.value.sessions, retentionHoursRef.current);
+      setSessions(filtered);
+      onSessionsSyncedRef.current?.(initialHost.project_name, filtered);
     } else {
       reportClientError("network", "fetchSessions", sessResult.reason, "warn");
     }
@@ -227,12 +278,71 @@ export function useBrogrammerSession(
 
   const handleServerMessage = useCallback(
     (msg: WsServerMessage) => {
+      if (msg.type === "terminal_list") {
+        setTerminalState((prev) => {
+          const next = applyTerminalList(prev, msg.terminals);
+          terminalStateRef.current = next;
+          return next;
+        });
+        if (msg.terminals.length > 0) {
+          autoCreatedTerminalRef.current = true;
+        } else if (!autoCreatedTerminalRef.current) {
+          autoCreatedTerminalRef.current = true;
+          clientRef.current?.sendCreateTerminal();
+        }
+        return;
+      }
+      if (msg.type === "terminal_output") {
+        setTerminalState((prev) => {
+          const next = {
+            ...prev,
+            buffers: appendTerminalOutput(prev.buffers, msg.tab_id, msg.data),
+          };
+          terminalStateRef.current = next;
+          return next;
+        });
+        return;
+      }
+      if (msg.type === "terminal_provider_changed") {
+        setTerminalState((prev) => {
+          const next = {
+            ...prev,
+            tabs: applyTerminalProviderChanged(prev.tabs, msg.tab_id, msg.provider),
+          };
+          terminalStateRef.current = next;
+          return next;
+        });
+        return;
+      }
+      if (msg.type === "terminal_exited") {
+        setTerminalState((prev) => {
+          const next = {
+            ...prev,
+            tabs: applyTerminalExited(prev.tabs, msg.tab_id, msg.exit_code),
+          };
+          terminalStateRef.current = next;
+          return next;
+        });
+        return;
+      }
+      if (msg.type === "terminal_closed") {
+        setTerminalState((prev) => {
+          const next = applyTerminalClosed(prev, msg.tab_id);
+          terminalStateRef.current = next;
+          return next;
+        });
+        return;
+      }
       if (msg.type === "ack") {
         setActiveTaskId(msg.task_id);
         return;
       }
       if (msg.type === "output_chunk") {
-        setEntries((prev) => appendOutputChunkToEntries(prev, msg));
+        setEntries((prev) => {
+          const next = appendOutputChunkToEntries(prev, msg);
+          entriesRef.current = next;
+          return next;
+        });
         return;
       }
       if (msg.type === "confirm_request") {
@@ -242,12 +352,14 @@ export function useBrogrammerSession(
       if (msg.type === "edit_summary") {
         activeConversationIdRef.current = msg.conversation_id;
         setActiveConversationIdState(msg.conversation_id);
+        persistActiveConversation(msg.conversation_id);
         setPlansByConversation((prev) => rekeyDraftPlans(prev, msg.conversation_id));
-        setEntries((prev) =>
-          prev.map((entry) =>
-            entry.taskId === msg.task_id ? { ...entry, editSummary: msg } : entry,
-          ),
+        const nextEntries = entriesRef.current.map((entry) =>
+          entry.taskId === msg.task_id ? { ...entry, editSummary: msg } : entry,
         );
+        entriesRef.current = nextEntries;
+        setEntries(nextEntries);
+        persistEntriesFor(msg.conversation_id, nextEntries);
         void refreshMetadata();
         return;
       }
@@ -257,17 +369,21 @@ export function useBrogrammerSession(
           next.delete(msg.task_id);
           return next;
         });
-        setEntries((prev) =>
-          prev.map((entry) =>
-            entry.taskId === msg.task_id ? { ...entry, revertResult: msg } : entry,
-          ),
+        const nextEntries = entriesRef.current.map((entry) =>
+          entry.taskId === msg.task_id ? { ...entry, revertResult: msg } : entry,
         );
+        entriesRef.current = nextEntries;
+        setEntries(nextEntries);
+        persistEntriesFor(activeConversationIdRef.current, nextEntries);
         return;
       }
       if (msg.type === "done") {
         setActiveTaskId((cur) => (cur === msg.task_id ? null : cur));
         setPendingConfirm((cur) => (cur?.task_id === msg.task_id ? null : cur));
-        setEntries((prev) => applyDoneToFeedEntries(prev, msg));
+        const nextEntries = applyDoneToFeedEntries(entriesRef.current, msg);
+        entriesRef.current = nextEntries;
+        setEntries(nextEntries);
+        persistEntriesFor(activeConversationIdRef.current, nextEntries);
         if (typeof msg.plan_document === "string" && msg.plan_document.trim()) {
           setPlansByConversation((prev) =>
             recordPlanFromDone(prev, activeConversationIdRef.current, msg),
@@ -281,27 +397,33 @@ export function useBrogrammerSession(
         if (targetId) {
           setActiveTaskId((cur) => (cur === targetId ? null : cur));
           setPendingConfirm((cur) => (cur?.task_id === targetId ? null : cur));
-          setEntries((prev) =>
-            prev.map((entry) =>
-              entry.taskId === targetId
-                ? { ...entry, error: msg.message, running: false }
-                : entry,
-            ),
+          const nextEntries = entriesRef.current.map((entry) =>
+            entry.taskId === targetId
+              ? { ...entry, error: msg.message, running: false }
+              : entry,
           );
+          entriesRef.current = nextEntries;
+          setEntries(nextEntries);
+          persistEntriesFor(activeConversationIdRef.current, nextEntries);
         }
         return;
       }
       if (msg.type === "session_ended") {
         setActiveTaskId(null);
         setPendingConfirm(null);
+        const resetTabs = createInitialTerminalTabsState();
+        terminalStateRef.current = resetTabs;
+        setTerminalState(resetTabs);
+        entriesRef.current = [];
         setEntries([]);
         setPlansByConversation({});
         activeConversationIdRef.current = null;
         setActiveConversationIdState(null);
+        persistActiveConversation(null);
         onEndedRef.current?.();
       }
     },
-    [refreshMetadata, refreshUsage],
+    [refreshMetadata, refreshUsage, persistActiveConversation, persistEntriesFor],
   );
 
   useEffect(() => {
@@ -323,6 +445,9 @@ export function useBrogrammerSession(
       onProtocolError: (err) => {
         reportClientError("network", "wsProtocol", err);
       },
+      onUnauthorized: (err) => {
+        reportClientError("network", "wsReconnectUnauthorized", err, "warn");
+      },
       onDaemonRestarted: () => {
         setActiveTaskId(null);
         setPendingConfirm(null);
@@ -337,7 +462,14 @@ export function useBrogrammerSession(
     void refreshModels(false);
     void refreshUsage();
 
+    const appStateSub = AppState.addEventListener("change", (next) => {
+      if (next === "active") {
+        client.reconnectNow();
+      }
+    });
+
     return () => {
+      appStateSub.remove();
       detachClientLogSender(sendLog);
       client.disconnect();
       clientRef.current = null;
@@ -365,8 +497,8 @@ export function useBrogrammerSession(
         return false;
       }
       setActiveTaskId(taskId);
-      setEntries((prev) => [
-        ...prev,
+      const nextEntries: FeedEntry[] = [
+        ...entriesRef.current,
         {
           taskId,
           mode,
@@ -374,10 +506,13 @@ export function useBrogrammerSession(
           segments: [],
           running: true,
         },
-      ]);
+      ];
+      entriesRef.current = nextEntries;
+      setEntries(nextEntries);
+      persistEntriesFor(activeConversationIdRef.current, nextEntries);
       return true;
     },
-    [activeTaskId, activeConversationId],
+    [activeTaskId, activeConversationId, persistEntriesFor],
   );
 
   const appendLocalInfo = useCallback((title: string, body: string) => {
@@ -414,13 +549,40 @@ export function useBrogrammerSession(
     }
   }, []);
 
-  const selectConversation = useCallback((nextId: string | null) => {
-    if (nextId !== activeConversationIdRef.current || nextId === null) {
-      activeConversationIdRef.current = nextId;
-      setActiveConversationIdState(nextId);
-      setEntries([]);
-    }
-  }, []);
+  const selectConversation = useCallback(
+    (nextId: string | null) => {
+      const prevId = activeConversationIdRef.current;
+      if (nextId !== prevId || nextId === null) {
+        if (prevId) {
+          persistEntriesFor(prevId, entriesRef.current);
+        }
+        activeConversationIdRef.current = nextId;
+        setActiveConversationIdState(nextId);
+        persistActiveConversation(nextId);
+        if (nextId === null) {
+          entriesRef.current = [];
+          setEntries([]);
+        } else {
+          let loaded: FeedEntry[] = [];
+          try {
+            loaded = loadConversationEntries(nextId);
+          } catch (err) {
+            reportClientError("storage", "loadConversationEntries", err, "warn");
+          }
+          entriesRef.current = loaded;
+          setEntries(loaded);
+          const rebuilt = rebuildPlansFromEntries(loaded, nextId);
+          const key = planStorageKey(nextId);
+          if (rebuilt[key]) {
+            setPlansByConversation((prev) =>
+              prev[key] && prev[key].length > 0 ? prev : { ...prev, [key]: rebuilt[key] },
+            );
+          }
+        }
+      }
+    },
+    [persistActiveConversation, persistEntriesFor],
+  );
 
   const startNewChat = useCallback(() => {
     selectConversation(null);
@@ -442,14 +604,95 @@ export function useBrogrammerSession(
     setActiveTaskId(null);
     setPendingConfirm(null);
     setRevertingTaskIds(new Set());
+    autoCreatedTerminalRef.current = false;
+    const resetTabs = createInitialTerminalTabsState();
+    terminalStateRef.current = resetTabs;
+    setTerminalState(resetTabs);
+    entriesRef.current = [];
     setEntries([]);
     setPlansByConversation({});
     activeConversationIdRef.current = null;
     setActiveConversationIdState(null);
+    persistActiveConversation(null);
     onEndedRef.current?.();
+  }, [persistActiveConversation]);
+
+  useEffect(() => {
+    if (status !== "connected" || autoCreatedTerminalRef.current) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!autoCreatedTerminalRef.current && terminalStateRef.current.tabs.length === 0) {
+        autoCreatedTerminalRef.current = true;
+        clientRef.current?.sendCreateTerminal();
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [status]);
+
+  const selectTerminalTab = useCallback((tabId: string) => {
+    setTerminalState((prev) => {
+      if (!prev.tabs.some((tab) => tab.tab_id === tabId)) {
+        return prev;
+      }
+      const next = { ...prev, activeTabId: tabId };
+      terminalStateRef.current = next;
+      return next;
+    });
   }, []);
 
+  const createTerminalTab = useCallback((cols?: number, rows?: number): boolean => {
+    autoCreatedTerminalRef.current = true;
+    return clientRef.current?.sendCreateTerminal({ cols, rows }) ?? false;
+  }, []);
+
+  const restartTerminalTab = useCallback(
+    (tabId: string, cols?: number, rows?: number): boolean => {
+      const sent = clientRef.current?.sendRestartTerminal(tabId, cols, rows) ?? false;
+      if (sent) {
+        setTerminalState((prev) => {
+          const next = {
+            ...prev,
+            buffers: clearTerminalBuffer(prev.buffers, tabId),
+          };
+          terminalStateRef.current = next;
+          return next;
+        });
+      }
+      return sent;
+    },
+    [],
+  );
+
+  const closeTerminalTab = useCallback((tabId: string): boolean => {
+    return clientRef.current?.sendCloseTerminal(tabId) ?? false;
+  }, []);
+
+  const sendTerminalInput = useCallback((data: string, tabId?: string): boolean => {
+    const targetId = tabId ?? terminalStateRef.current.activeTabId;
+    if (!targetId) {
+      return false;
+    }
+    return clientRef.current?.sendTerminalInput(targetId, data) ?? false;
+  }, []);
+
+  const sendTerminalLine = useCallback(
+    (text: string, tabId?: string): boolean => sendTerminalInput(`${text}\r`, tabId),
+    [sendTerminalInput],
+  );
+
+  const resizeTerminal = useCallback((tabId: string, cols: number, rows: number): boolean => {
+    return clientRef.current?.sendTerminalResize(tabId, cols, rows) ?? false;
+  }, []);
+
+  const openActiveTabModelPicker = useCallback(
+    (): boolean => sendTerminalLine("/model"),
+    [sendTerminalLine],
+  );
+
   const activePlans = getPlansForConversation(plansByConversation, activeConversationId);
+  const activeTab =
+    terminalState.tabs.find((tab) => tab.tab_id === terminalState.activeTabId) ?? null;
 
   return {
     status,
@@ -487,5 +730,17 @@ export function useBrogrammerSession(
     createSkill,
     refreshModels,
     refreshUsage,
+    terminalTabs: terminalState.tabs,
+    activeTabId: terminalState.activeTabId,
+    activeTab,
+    terminalBuffers: terminalState.buffers,
+    selectTerminalTab,
+    createTerminalTab,
+    restartTerminalTab,
+    closeTerminalTab,
+    sendTerminalInput,
+    sendTerminalLine,
+    resizeTerminal,
+    openActiveTabModelPicker,
   };
 }

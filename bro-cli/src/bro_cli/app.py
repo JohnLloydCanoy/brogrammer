@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from bro_cli import __version__
-from bro_cli.api.routes import build_rest_router, register_ws_route
+from bro_cli.api.routes import build_pairing_router, build_rest_router, register_ws_route
 from bro_cli.api.ws import (
     CommandHandler,
     ConfirmHandler,
@@ -23,9 +23,13 @@ from bro_cli.runners.agent_runner import AgentRunner
 from bro_cli.runners.dispatcher import TurnDispatcher
 from bro_cli.runners.guardrails import DEFAULT_CONFIRM_TIMEOUT_SEC, ConfirmationManager
 from bro_cli.runners.shell_runner import ShellRunner
+from bro_cli.runners.terminal_manager import TerminalManager
 from bro_cli.services.activity_log import ActivityLog
 from bro_cli.services.agy_info import AgyInfoService
+from bro_cli.services.discovery import DiscoveryBroadcaster
 from bro_cli.services.git_revert import TurnChangeTracker
+from bro_cli.services.pairing import PairingPinManager
+from bro_cli.services.projects import compute_project_id, load_or_create_host_id
 
 
 @dataclass
@@ -41,6 +45,11 @@ class ServerState:
     activity_log: ActivityLog
     agy_info: AgyInfoService
     mobile_monitor: MobileLogMonitor
+    terminal_manager: TerminalManager
+    host_id: str
+    project_id: str
+    pairing_pin_manager: PairingPinManager | None = None
+    discovery_broadcaster: DiscoveryBroadcaster | None = None
     user_config_dir: Path | None = None
 
 
@@ -63,9 +72,16 @@ def create_app(
     mobile_monitor: MobileLogMonitor | None = None,
     verbose: bool = False,
     user_config_dir: Path | None = None,
+    host_id: str | None = None,
+    project_id: str | None = None,
+    pairing_pin_manager: PairingPinManager | None = None,
+    discovery_broadcaster: DiscoveryBroadcaster | None = None,
+    terminal_manager: TerminalManager | None = None,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
     boot_id = session_boot_id or str(uuid.uuid4())
+    resolved_host_id = host_id or load_or_create_host_id()
+    resolved_project_id = project_id or compute_project_id(resolved_root)
     log = activity_log if activity_log is not None else ActivityLog(enabled=False, secrets=(api_key,))
     has_custom_agy_info = agy_info is not None
     active_agy_info = agy_info or AgyInfoService()
@@ -73,6 +89,7 @@ def create_app(
     change_tracker = TurnChangeTracker(project_root=resolved_root)
     confirm_manager = ConfirmationManager(timeout_sec=confirm_timeout_sec)
     active_agent_runner = agent_runner or AgentRunner(project_root=resolved_root)
+    active_terminal_manager = terminal_manager or TerminalManager(project_root=resolved_root)
 
     dispatcher = TurnDispatcher(
         project_root=resolved_root,
@@ -116,6 +133,7 @@ def create_app(
         client_log_handler=active_mobile_monitor.record,
         on_end_session=_handle_session_end,
         activity_log=log,
+        terminal_manager=active_terminal_manager,
     )
     state = ServerState(
         project_root=resolved_root,
@@ -129,24 +147,35 @@ def create_app(
         activity_log=log,
         agy_info=active_agy_info,
         mobile_monitor=active_mobile_monitor,
+        terminal_manager=active_terminal_manager,
+        host_id=resolved_host_id,
+        project_id=resolved_project_id,
+        pairing_pin_manager=pairing_pin_manager,
+        discovery_broadcaster=discovery_broadcaster,
         user_config_dir=user_config_dir,
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if discovery_broadcaster is not None:
+            discovery_broadcaster.start()
         if on_startup is not None:
             on_startup()
         try:
             yield
         finally:
+            if discovery_broadcaster is not None:
+                discovery_broadcaster.stop()
             confirm_manager.cancel_all()
             shell_runner.kill_active()
             active_agent_runner.kill_active()
+            await active_terminal_manager.kill_all()
             if on_shutdown is not None:
                 on_shutdown()
 
     app = FastAPI(title="Brogrammer Host Daemon", version=__version__, lifespan=lifespan)
     app.state.bro = state
+    app.include_router(build_pairing_router(state))
     app.include_router(build_rest_router(state))
     register_ws_route(app, state)
     return app

@@ -67,8 +67,56 @@ export interface CreateSkillResponse {
   path: string;
 }
 
+export type TerminalProvider = "shell" | "agy" | "claude" | "codex";
+
+export interface DiscoveryBeacon {
+  v: 1;
+  app: "brogrammer";
+  host_id: string;
+  host_name: string;
+  project_id: string;
+  project_name: string;
+  ip: string;
+  ips?: string[];
+  port: number;
+  session_boot_id: string;
+  ts: number;
+  auth_tag: string;
+}
+
+export interface PairExchangeRequest {
+  pin: string;
+  device_name?: string;
+}
+
+export interface PairExchangeResponse {
+  key: string;
+  host_id: string;
+  project_id: string;
+  project_name: string;
+  session_boot_id: string;
+  sessions: SessionRecord[];
+}
+
+export interface TerminalTabInfo {
+  tab_id: string;
+  title: string;
+  shell: string;
+  provider: TerminalProvider;
+  status: "running" | "exited";
+  exit_code?: number | null;
+  cols: number;
+  rows: number;
+  created_at: string;
+}
+
+export interface TerminalsResponse {
+  terminals: TerminalTabInfo[];
+}
+
 export interface PairingQR {
   ip: string;
+  ips?: string[];
   port: number;
   key: string;
 }
@@ -86,6 +134,8 @@ export interface HealthResponse {
 }
 
 export interface PairVerifyResponse {
+  host_id?: string;
+  project_id?: string;
   project_name: string;
   session_boot_id: string;
   sessions: SessionRecord[];
@@ -108,6 +158,7 @@ export interface CommandMessage {
   agent_mode: AgentMode;
   text: string;
   conversation_id?: string;
+  tab_id?: string;
   model?: string;
   effort?: EffortLevel;
   orchestrator?: OrchestratorConfig;
@@ -127,6 +178,7 @@ export interface RevertChangesMessage {
 export interface CancelMessage {
   type: "cancel";
   task_id: string;
+  tab_id?: string;
 }
 
 export interface EndSessionMessage {
@@ -154,6 +206,39 @@ export interface ClientLogMessage {
 export interface ResumeStreamMessage {
   type: "resume_stream";
   last_seq: number;
+  tab_id?: string;
+}
+
+export interface CreateTerminalMessage {
+  type: "create_terminal";
+  title?: string;
+  cols?: number;
+  rows?: number;
+}
+
+export interface RestartTerminalMessage {
+  type: "restart_terminal";
+  tab_id: string;
+  cols?: number;
+  rows?: number;
+}
+
+export interface CloseTerminalMessage {
+  type: "close_terminal";
+  tab_id: string;
+}
+
+export interface TerminalInputMessage {
+  type: "terminal_input";
+  tab_id: string;
+  data: string;
+}
+
+export interface TerminalResizeMessage {
+  type: "terminal_resize";
+  tab_id: string;
+  cols: number;
+  rows: number;
 }
 
 export type WsClientMessage =
@@ -163,7 +248,12 @@ export type WsClientMessage =
   | CancelMessage
   | EndSessionMessage
   | ResumeStreamMessage
-  | ClientLogMessage;
+  | ClientLogMessage
+  | CreateTerminalMessage
+  | RestartTerminalMessage
+  | CloseTerminalMessage
+  | TerminalInputMessage
+  | TerminalResizeMessage;
 
 export interface EditedFile {
   path: string;
@@ -174,6 +264,7 @@ export interface AckMessage {
   type: "ack";
   seq: number;
   task_id: string;
+  tab_id?: string;
   session_boot_id: string;
 }
 
@@ -181,6 +272,7 @@ export interface OutputChunkMessage {
   type: "output_chunk";
   seq: number;
   task_id: string;
+  tab_id?: string;
   stream: OutputStream;
   data: string;
 }
@@ -189,6 +281,7 @@ export interface ConfirmRequestMessage {
   type: "confirm_request";
   seq: number;
   task_id: string;
+  tab_id?: string;
   action_id: string;
   reason: string;
   expires_in_sec: number;
@@ -216,6 +309,7 @@ export interface DoneMessage {
   type: "done";
   seq: number;
   task_id: string;
+  tab_id?: string;
   exit_code: number;
   plan_document?: string;
 }
@@ -224,12 +318,46 @@ export interface ErrorMessage {
   type: "error";
   seq: number;
   task_id?: string;
+  tab_id?: string;
   message: string;
 }
 
 export interface SessionEndedMessage {
   type: "session_ended";
   seq: number;
+}
+
+export interface TerminalListMessage {
+  type: "terminal_list";
+  seq: number;
+  terminals: TerminalTabInfo[];
+}
+
+export interface TerminalOutputMessage {
+  type: "terminal_output";
+  seq: number;
+  tab_id: string;
+  data: string;
+}
+
+export interface TerminalProviderChangedMessage {
+  type: "terminal_provider_changed";
+  seq: number;
+  tab_id: string;
+  provider: TerminalProvider;
+}
+
+export interface TerminalExitedMessage {
+  type: "terminal_exited";
+  seq: number;
+  tab_id: string;
+  exit_code: number;
+}
+
+export interface TerminalClosedMessage {
+  type: "terminal_closed";
+  seq: number;
+  tab_id: string;
 }
 
 export type WsServerMessage =
@@ -240,4 +368,9 @@ export type WsServerMessage =
   | RevertResultMessage
   | DoneMessage
   | ErrorMessage
-  | SessionEndedMessage;
+  | SessionEndedMessage
+  | TerminalListMessage
+  | TerminalOutputMessage
+  | TerminalProviderChangedMessage
+  | TerminalExitedMessage
+  | TerminalClosedMessage;

@@ -107,6 +107,28 @@ def test_install_ps1_downloads_verifies_and_installs(tmp_path: Path) -> None:
     assert installed.exists()
     assert installed.read_bytes() == payload
 
+    skip_fw = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(INSTALL_PS1),
+            "-BaseUrl",
+            "http://127.0.0.1:1",
+            "-InstallDir",
+            str(install_dir),
+            "-SkipPathUpdate",
+            "-SkipFirewall",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # Parameter binding succeeds (fails only because port 1 has no server).
+    assert "SkipFirewall" not in (skip_fw.stdout + skip_fw.stderr)
+
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell installer test")
 def test_install_ps1_rejects_bad_and_missing_checksum(tmp_path: Path) -> None:

@@ -1,0 +1,421 @@
+import type {
+  CommandsResponse,
+  ContextMapResponse,
+  CreateSkillRequest,
+  CreateSkillResponse,
+  DiscoveryBeacon,
+  HealthResponse,
+  ModelsResponse,
+  PairExchangeRequest,
+  PairExchangeResponse,
+  PairVerifyResponse,
+  PairingQR,
+  SessionsResponse,
+  TerminalsResponse,
+  UsageResponse,
+} from "../../types/protocol";
+import { fetchJsonWithTimeout } from "./http";
+import { savePairing, type PairingStoreAdapter } from "../core/storage";
+
+const ALLOWED_QR_KEYS = new Set(["ip", "ips", "port", "key"]);
+const PAIRING_TIMEOUT_MS = 5000;
+const PAIRING_RETRY_DELAY_MS = 400;
+
+export class PairingError extends Error {
+  readonly code: "invalid_qr" | "unreachable" | "unauthorized" | "http_error";
+
+  constructor(
+    code: "invalid_qr" | "unreachable" | "unauthorized" | "http_error",
+    message: string,
+  ) {
+    super(message);
+    this.name = "PairingError";
+    this.code = code;
+  }
+}
+
+export function parsePairingQR(raw: string): PairingQR {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new PairingError("invalid_qr", "QR code is not valid JSON.");
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new PairingError("invalid_qr", "QR payload must be a JSON object.");
+  }
+
+  const record = parsed as Record<string, unknown>;
+  for (const field of Object.keys(record)) {
+    if (!ALLOWED_QR_KEYS.has(field)) {
+      throw new PairingError("invalid_qr", `Unexpected QR field: ${field}`);
+    }
+  }
+
+  const ip = typeof record.ip === "string" ? record.ip.trim() : "";
+  const port = record.port;
+  const key = typeof record.key === "string" ? record.key.trim() : "";
+
+  if (!ip) {
+    throw new PairingError("invalid_qr", "QR payload is missing host IP.");
+  }
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new PairingError("invalid_qr", "QR payload has an invalid port.");
+  }
+  if (key.length < 32) {
+    throw new PairingError("invalid_qr", "QR payload has an invalid API key.");
+  }
+
+  let ips: string[] | undefined;
+  if ("ips" in record && record.ips !== undefined) {
+    if (!Array.isArray(record.ips) || record.ips.length > 4) {
+      throw new PairingError("invalid_qr", "QR payload has invalid fallback IPs.");
+    }
+    const deduped: string[] = [];
+    for (const entry of record.ips) {
+      if (typeof entry !== "string" || !entry.trim()) {
+        throw new PairingError("invalid_qr", "QR payload has invalid fallback IPs.");
+      }
+      const trimmed = entry.trim();
+      if (trimmed !== ip && !deduped.includes(trimmed)) {
+        deduped.push(trimmed);
+      }
+    }
+    if (deduped.length > 0) {
+      ips = deduped;
+    }
+  }
+
+  return ips ? { ip, ips, port, key } : { ip, port, key };
+}
+
+export function buildHostBaseUrl(qr: Pick<PairingQR, "ip" | "port">): string {
+  return `http://${qr.ip}:${qr.port}`;
+}
+
+function appendMaxAgeQuery(path: string, maxAgeHours?: number): string {
+  if (maxAgeHours === undefined) {
+    return path;
+  }
+  if (!Number.isFinite(maxAgeHours) || maxAgeHours < 0) {
+    throw new RangeError("maxAgeHours must be a finite non-negative number.");
+  }
+  return `${path}?max_age_hours=${encodeURIComponent(String(maxAgeHours))}`;
+}
+
+function extractHttpErrorDetail(bodyJson: unknown, status: number, path: string): string {
+  if (typeof bodyJson === "object" && bodyJson !== null && "detail" in bodyJson) {
+    const detail = (bodyJson as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return detail.trim();
+    }
+  }
+  return `Host returned HTTP ${status} for ${path}.`;
+}
+
+async function requestJson<T>(
+  qr: PairingQR,
+  path: string,
+  method: "GET" | "POST",
+  timeoutMs: number,
+  fetchFn: typeof fetch = fetch,
+  body?: unknown,
+): Promise<T> {
+  const url = `${buildHostBaseUrl(qr)}${path}`;
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${qr.key}`,
+    Accept: "application/json",
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  const res = await fetchJsonWithTimeout<T>(url, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    timeoutMs,
+    fetchFn,
+  });
+
+  if (res.ok) {
+    return res.data;
+  }
+  if (res.kind === "http") {
+    if (res.status === 401) {
+      throw new PairingError(
+        "unauthorized",
+        "API key rejected by host. Re-scan the latest QR code.",
+      );
+    }
+    throw new PairingError("http_error", extractHttpErrorDetail(res.bodyJson, res.status, path));
+  }
+  throw new PairingError(
+    "unreachable",
+    "Could not reach laptop host. Check same Wi-Fi / Firewall.",
+  );
+}
+
+export function fetchHealth(
+  qr: PairingQR,
+  timeoutMs = PAIRING_TIMEOUT_MS,
+  fetchFn: typeof fetch = fetch,
+): Promise<HealthResponse> {
+  return requestJson<HealthResponse>(qr, "/health", "GET", timeoutMs, fetchFn);
+}
+
+export function verifyPairing(
+  qr: PairingQR,
+  timeoutMs = PAIRING_TIMEOUT_MS,
+  fetchFn: typeof fetch = fetch,
+  maxAgeHours?: number,
+): Promise<PairVerifyResponse> {
+  return requestJson<PairVerifyResponse>(
+    qr,
+    appendMaxAgeQuery("/pair/verify", maxAgeHours),
+    "POST",
+    timeoutMs,
+    fetchFn,
+  );
+}
+
+export function fetchSessions(
+  qr: PairingQR,
+  timeoutMs = 3000,
+  fetchFn: typeof fetch = fetch,
+  maxAgeHours?: number,
+): Promise<SessionsResponse> {
+  return requestJson<SessionsResponse>(
+    qr,
+    appendMaxAgeQuery("/sessions", maxAgeHours),
+    "GET",
+    timeoutMs,
+    fetchFn,
+  );
+}
+
+export function fetchContextMap(
+  qr: PairingQR,
+  timeoutMs = 3000,
+  fetchFn: typeof fetch = fetch,
+): Promise<ContextMapResponse> {
+  return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
+}
+
+export function fetchModels(
+  qr: PairingQR,
+  options?: { refresh?: boolean; timeoutMs?: number; fetchFn?: typeof fetch },
+): Promise<ModelsResponse> {
+  const path = options?.refresh ? "/models?refresh=true" : "/models";
+  return requestJson<ModelsResponse>(
+    qr,
+    path,
+    "GET",
+    options?.timeoutMs ?? 10_000,
+    options?.fetchFn ?? fetch,
+  );
+}
+
+export function fetchUsage(
+  qr: PairingQR,
+  timeoutMs = 10_000,
+  fetchFn: typeof fetch = fetch,
+): Promise<UsageResponse> {
+  return requestJson<UsageResponse>(qr, "/usage", "GET", timeoutMs, fetchFn);
+}
+
+export function fetchCommands(
+  qr: PairingQR,
+  timeoutMs = 4000,
+  fetchFn: typeof fetch = fetch,
+): Promise<CommandsResponse> {
+  return requestJson<CommandsResponse>(qr, "/commands", "GET", timeoutMs, fetchFn);
+}
+
+export function createSkill(
+  qr: PairingQR,
+  payload: CreateSkillRequest,
+  timeoutMs = 5000,
+  fetchFn: typeof fetch = fetch,
+): Promise<CreateSkillResponse> {
+  return requestJson<CreateSkillResponse>(qr, "/skills", "POST", timeoutMs, fetchFn, payload);
+}
+
+export function fetchTerminals(
+  qr: PairingQR,
+  timeoutMs = 4000,
+  fetchFn: typeof fetch = fetch,
+): Promise<TerminalsResponse> {
+  return requestJson<TerminalsResponse>(qr, "/terminals", "GET", timeoutMs, fetchFn);
+}
+
+export async function exchangePairingPin(
+  host: Pick<DiscoveryBeacon, "ip" | "ips" | "port">,
+  pin: string,
+  options?: { deviceName?: string; timeoutMs?: number; fetchFn?: typeof fetch },
+): Promise<{ qr: PairingQR; host: PairVerifyResponse }> {
+  const trimmedPin = pin.trim();
+  if (!/^[0-9]{6}$/.test(trimmedPin)) {
+    throw new PairingError("invalid_qr", "Enter a valid 6-digit pairing PIN.");
+  }
+
+  const fetchFn = options?.fetchFn ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? PAIRING_TIMEOUT_MS;
+  const candidates = [host.ip, ...(host.ips ?? []).filter((ip) => ip !== host.ip)];
+  const body: PairExchangeRequest = { pin: trimmedPin };
+  const deviceName = options?.deviceName?.trim();
+  if (deviceName) {
+    body.device_name = deviceName.slice(0, 128);
+  }
+
+  let lastUnreachable = false;
+  for (const candidateIp of candidates) {
+    const url = `http://${candidateIp}:${host.port}/pair/exchange`;
+    const res = await fetchJsonWithTimeout<PairExchangeResponse>(url, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      timeoutMs,
+      fetchFn,
+    });
+
+    if (res.ok) {
+      if (!res.data || typeof res.data.key !== "string" || res.data.key.length < 32) {
+        throw new PairingError("http_error", "Host returned an invalid pairing key.");
+      }
+      const fallbackIps = candidates.filter((ip) => ip !== candidateIp).slice(0, 4);
+      const qr: PairingQR =
+        fallbackIps.length > 0
+          ? { ip: candidateIp, ips: fallbackIps, port: host.port, key: res.data.key }
+          : { ip: candidateIp, port: host.port, key: res.data.key };
+      const verified: PairVerifyResponse = {
+        host_id: res.data.host_id,
+        project_id: res.data.project_id,
+        project_name: res.data.project_name,
+        session_boot_id: res.data.session_boot_id,
+        sessions: res.data.sessions,
+      };
+      return { qr, host: verified };
+    }
+
+    if (res.kind === "http") {
+      if (res.status === 403) {
+        throw new PairingError(
+          "unauthorized",
+          extractHttpErrorDetail(res.bodyJson, 403, "/pair/exchange"),
+        );
+      }
+      if (res.status === 410) {
+        throw new PairingError(
+          "http_error",
+          "PIN expired or locked — restart `brogrammer start` on your laptop to generate a new PIN.",
+        );
+      }
+      if (res.status === 429) {
+        throw new PairingError(
+          "http_error",
+          "Too many PIN attempts from this device. Wait or restart `brogrammer start`.",
+        );
+      }
+      throw new PairingError(
+        "http_error",
+        extractHttpErrorDetail(res.bodyJson, res.status, "/pair/exchange"),
+      );
+    }
+    lastUnreachable = true;
+  }
+
+  if (lastUnreachable) {
+    throw new PairingError(
+      "unreachable",
+      "Could not reach laptop host. Check same Wi-Fi / Firewall.",
+    );
+  }
+  throw new PairingError("unreachable", "No host IP candidates available.");
+}
+
+async function retryOnUnreachable<T>(
+  fn: () => Promise<T>,
+  attempts = 2,
+  delayMs = PAIRING_RETRY_DELAY_MS,
+): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!(err instanceof PairingError) || err.code !== "unreachable" || i === attempts - 1) {
+        throw err;
+      }
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+export async function probePairingHostWithFallback(
+  qr: PairingQR,
+  deps?: { fetchFn?: typeof fetch; maxAgeHours?: number; retryDelayMs?: number },
+): Promise<{ qr: PairingQR; host: PairVerifyResponse }> {
+  const fetchFn = deps?.fetchFn ?? fetch;
+  const retryDelayMs = deps?.retryDelayMs ?? PAIRING_RETRY_DELAY_MS;
+  const candidates = [qr.ip, ...(qr.ips ?? []).filter((candidate) => candidate !== qr.ip)];
+
+  let lastUnreachable: unknown;
+  for (const candidateIp of candidates) {
+    const candidateQr: PairingQR = candidateIp === qr.ip ? qr : { ...qr, ip: candidateIp };
+    try {
+      await retryOnUnreachable(
+        () => fetchHealth(candidateQr, PAIRING_TIMEOUT_MS, fetchFn),
+        2,
+        retryDelayMs,
+      );
+      const host = await retryOnUnreachable(
+        () => verifyPairing(candidateQr, PAIRING_TIMEOUT_MS, fetchFn, deps?.maxAgeHours),
+        2,
+        retryDelayMs,
+      );
+      return { qr: candidateQr, host };
+    } catch (err) {
+      if (err instanceof PairingError && err.code === "unreachable") {
+        lastUnreachable = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastUnreachable;
+}
+
+export async function probePairingHost(
+  qr: PairingQR,
+  deps?: { fetchFn?: typeof fetch; maxAgeHours?: number; retryDelayMs?: number },
+): Promise<PairVerifyResponse> {
+  const resolved = await probePairingHostWithFallback(qr, deps);
+  return resolved.host;
+}
+
+export async function pairWithHost(
+  qr: PairingQR,
+  deps?: {
+    fetchFn?: typeof fetch;
+    storage?: PairingStoreAdapter;
+    maxAgeHours?: number;
+    retryDelayMs?: number;
+  },
+): Promise<PairVerifyResponse> {
+  const resolved = await probePairingHostWithFallback(qr, {
+    fetchFn: deps?.fetchFn,
+    maxAgeHours: deps?.maxAgeHours,
+    retryDelayMs: deps?.retryDelayMs,
+  });
+  await savePairing(resolved.qr, deps?.storage);
+  return resolved.host;
+}

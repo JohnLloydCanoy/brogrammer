@@ -1,6 +1,8 @@
-import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { COLORS } from "../../theme";
-import type { CalloutVariant, InlineSpan, PlanBlock } from "../../services/planMarkdown";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { CHAT_COLORS, COLORS } from "../../theme";
+import { isNativeSelectionEnabledForToken } from "../../types/fileSelection";
+import type { CalloutVariant, InlineSpan, PlanBlock } from "../../services/session/planMarkdown";
+import { CopyButton } from "../ui/buttons/CopyButton";
 
 const CALLOUT_ACCENTS: Record<CalloutVariant, { border: string; bg: string; label: string }> = {
   quote: { border: COLORS.borderMuted, bg: COLORS.surfaceDark, label: "" },
@@ -11,7 +13,12 @@ const CALLOUT_ACCENTS: Record<CalloutVariant, { border: string; bg: string; labe
   caution: { border: COLORS.dangerBright, bg: COLORS.dangerBg, label: "CAUTION" },
 };
 
-function renderInlineSpans(spans: readonly InlineSpan[], keyPrefix: string) {
+function renderInlineSpans(
+  spans: readonly InlineSpan[],
+  keyPrefix: string,
+  onFileChipPress?: (key: string, filePath: string) => void,
+  projectFiles?: readonly string[],
+) {
   return spans.map((span, idx) => {
     const key = `${keyPrefix}-${idx}`;
     if (span.type === "bold") {
@@ -29,10 +36,35 @@ function renderInlineSpans(spans: readonly InlineSpan[], keyPrefix: string) {
       );
     }
     if (span.type === "code") {
+      const canTap = Boolean(span.isFilePath && onFileChipPress);
+      const allowNativeSelect =
+        span.isFilePath && projectFiles && projectFiles.length > 0
+          ? isNativeSelectionEnabledForToken(span.text, projectFiles)
+          : undefined;
+      const chipStyle = span.isFilePath ? styles.fileInlineChip : styles.codeInline;
+      const textStyle = span.isFilePath ? styles.fileInlineChipText : styles.codeInlineText;
+      if (canTap) {
+        return (
+          <Pressable
+            key={key}
+            style={chipStyle}
+            accessibilityRole="button"
+            accessibilityLabel={span.text}
+            accessibilityHint="Tap to mention file"
+            onPress={() => onFileChipPress?.(key, span.text)}
+          >
+            <Text style={textStyle} selectable={allowNativeSelect}>
+              {span.text}
+            </Text>
+          </Pressable>
+        );
+      }
       return (
-        <Text key={key} style={span.isFilePath ? styles.fileInlineChip : styles.codeInline}>
-          {` ${span.text} `}
-        </Text>
+        <View key={key} style={chipStyle}>
+          <Text style={textStyle} selectable={allowNativeSelect}>
+            {span.text}
+          </Text>
+        </View>
       );
     }
     if (span.type === "link") {
@@ -49,6 +81,8 @@ function renderInlineSpans(spans: readonly InlineSpan[], keyPrefix: string) {
 function renderTableBlock(
   block: Extract<PlanBlock, { type: "table" }>,
   key: string,
+  onFileChipPress?: (key: string, filePath: string) => void,
+  projectFiles?: readonly string[],
 ) {
   return (
     <ScrollView key={key} horizontal showsHorizontalScrollIndicator={false} style={styles.tableScroll}>
@@ -56,7 +90,7 @@ function renderTableBlock(
         <View style={styles.tableHeaderRow}>
           {block.headers.map((cell, colIdx) => (
             <Text key={`${key}-h-${colIdx}`} selectable style={styles.tableHeaderCell}>
-              {renderInlineSpans(cell, `${key}-h-${colIdx}`)}
+              {renderInlineSpans(cell, `${key}-h-${colIdx}`, onFileChipPress, projectFiles)}
             </Text>
           ))}
         </View>
@@ -64,7 +98,12 @@ function renderTableBlock(
           <View key={`${key}-r-${rowIdx}`} style={styles.tableRow}>
             {row.map((cell, colIdx) => (
               <Text key={`${key}-r-${rowIdx}-${colIdx}`} selectable style={styles.tableCell}>
-                {renderInlineSpans(cell, `${key}-r-${rowIdx}-${colIdx}`)}
+                {renderInlineSpans(
+                  cell,
+                  `${key}-r-${rowIdx}-${colIdx}`,
+                  onFileChipPress,
+                  projectFiles,
+                )}
               </Text>
             ))}
           </View>
@@ -74,7 +113,12 @@ function renderTableBlock(
   );
 }
 
-function renderMarkdownBlock(block: PlanBlock, index: number) {
+function renderMarkdownBlock(
+  block: PlanBlock,
+  index: number,
+  onFileChipPress?: (key: string, filePath: string) => void,
+  projectFiles?: readonly string[],
+) {
   const key = `block-${index}`;
   if (block.type === "heading") {
     const headingStyle =
@@ -87,7 +131,7 @@ function renderMarkdownBlock(block: PlanBlock, index: number) {
             : styles.h4;
     return (
       <Text key={key} selectable style={headingStyle}>
-        {renderInlineSpans(block.spans, key)}
+        {renderInlineSpans(block.spans, key, onFileChipPress, projectFiles)}
       </Text>
     );
   }
@@ -95,9 +139,20 @@ function renderMarkdownBlock(block: PlanBlock, index: number) {
     return <View key={key} style={styles.divider} />;
   }
   if (block.type === "code_block") {
+    if (!block.code.trim()) {
+      return null;
+    }
     return (
       <View key={key} style={styles.codeBlock}>
-        {block.language ? <Text style={styles.codeLang}>{block.language}</Text> : null}
+        <View style={styles.codeHeader}>
+          <Text style={styles.codeLang}>{block.language ?? ""}</Text>
+          <CopyButton
+            text={block.code}
+            showLabel={false}
+            iconSize={14}
+            accessibilityLabel="Copy code snippet"
+          />
+        </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           <Text selectable style={styles.codeBlockText}>
             {block.code}
@@ -120,7 +175,7 @@ function renderMarkdownBlock(block: PlanBlock, index: number) {
           <Text style={[styles.calloutLabel, { color: accent.border }]}>{accent.label}</Text>
         ) : null}
         <Text selectable style={styles.calloutText}>
-          {renderInlineSpans(block.spans, key)}
+          {renderInlineSpans(block.spans, key, onFileChipPress, projectFiles)}
         </Text>
       </View>
     );
@@ -130,11 +185,20 @@ function renderMarkdownBlock(block: PlanBlock, index: number) {
       <View key={key} style={styles.listGroup}>
         {block.items.map((item, itemIdx) => (
           <View key={`${key}-b-${itemIdx}`} style={styles.listRow}>
-            <Text style={styles.listMarker}>
-              {item.checked === undefined ? "•" : item.checked ? "[x]" : "[ ]"}
-            </Text>
+            {item.checked === undefined ? (
+              <View style={styles.bulletCircleWrap}>
+                <View style={styles.bulletCircle} />
+              </View>
+            ) : (
+              <Text style={styles.listMarker}>{item.checked ? "[x]" : "[ ]"}</Text>
+            )}
             <Text selectable style={styles.listItemText}>
-              {renderInlineSpans(item.spans, `${key}-b-${itemIdx}`)}
+              {renderInlineSpans(
+                item.spans,
+                `${key}-b-${itemIdx}`,
+                onFileChipPress,
+                projectFiles,
+              )}
             </Text>
           </View>
         ))}
@@ -146,9 +210,14 @@ function renderMarkdownBlock(block: PlanBlock, index: number) {
       <View key={key} style={styles.listGroup}>
         {block.items.map((item, itemIdx) => (
           <View key={`${key}-n-${itemIdx}`} style={styles.listRow}>
-            <Text style={styles.listMarker}>{item.number}.</Text>
+            <Text style={styles.numberMarker}>{item.number}.</Text>
             <Text selectable style={styles.listItemText}>
-              {renderInlineSpans(item.spans, `${key}-n-${itemIdx}`)}
+              {renderInlineSpans(
+                item.spans,
+                `${key}-n-${itemIdx}`,
+                onFileChipPress,
+                projectFiles,
+              )}
             </Text>
           </View>
         ))}
@@ -156,20 +225,44 @@ function renderMarkdownBlock(block: PlanBlock, index: number) {
     );
   }
   if (block.type === "table") {
-    return renderTableBlock(block, key);
+    return renderTableBlock(block, key, onFileChipPress, projectFiles);
   }
   return (
     <Text key={key} selectable style={styles.paragraph}>
-      {renderInlineSpans(block.spans, key)}
+      {renderInlineSpans(block.spans, key, onFileChipPress, projectFiles)}
     </Text>
   );
 }
 
-export function MarkdownBlocks({ blocks }: { blocks: readonly PlanBlock[] }) {
+export function MarkdownBlocks({
+  blocks,
+  projectFiles,
+  onMentionFile,
+}: {
+  blocks: readonly PlanBlock[];
+  projectFiles?: readonly string[];
+  onMentionFile?: (filePath: string) => void;
+}) {
   if (blocks.length === 0) {
     return null;
   }
-  return <View style={styles.container}>{blocks.map((block, idx) => renderMarkdownBlock(block, idx))}</View>;
+
+  function handleFileChipPress(_key: string, filePath: string) {
+    onMentionFile?.(filePath);
+  }
+
+  return (
+    <View style={styles.container}>
+      {blocks.map((block, idx) =>
+        renderMarkdownBlock(
+          block,
+          idx,
+          onMentionFile ? handleFileChipPress : undefined,
+          projectFiles,
+        ),
+      )}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -213,42 +306,60 @@ const styles = StyleSheet.create({
     fontStyle: "italic",
   },
   codeInline: {
-    backgroundColor: COLORS.surfaceElevated,
-    color: COLORS.textBody,
+    backgroundColor: CHAT_COLORS.inlineCodeBg,
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    transform: [{ translateY: 2 }],
+  },
+  codeInlineText: {
+    color: CHAT_COLORS.inlineCodeText,
     fontFamily: "monospace",
     fontSize: 13,
+    lineHeight: 16,
   },
   fileInlineChip: {
-    backgroundColor: COLORS.surfaceDark,
-    color: COLORS.infoSoft,
+    backgroundColor: CHAT_COLORS.fileChipBg,
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    transform: [{ translateY: 2 }],
+  },
+  fileInlineChipText: {
+    color: CHAT_COLORS.fileChipText,
     fontFamily: "monospace",
     fontSize: 13,
+    lineHeight: 16,
   },
   linkText: {
-    color: COLORS.info,
+    color: CHAT_COLORS.link,
     textDecorationLine: "underline",
   },
   divider: {
     height: 1,
-    backgroundColor: COLORS.borderSubtle,
+    backgroundColor: CHAT_COLORS.divider,
     marginVertical: 4,
   },
   codeBlock: {
-    backgroundColor: COLORS.bgCode,
-    borderColor: COLORS.borderSubtle,
-    borderWidth: 1,
+    backgroundColor: CHAT_COLORS.codeBg,
     borderRadius: 8,
     padding: 10,
     gap: 6,
   },
+  codeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
   codeLang: {
-    color: COLORS.textSubtle,
+    color: CHAT_COLORS.subtle,
     fontFamily: "monospace",
     fontSize: 11,
     textTransform: "uppercase",
   },
   codeBlockText: {
-    color: COLORS.textBody,
+    color: CHAT_COLORS.body,
     fontFamily: "monospace",
     fontSize: 12,
     lineHeight: 18,
@@ -276,8 +387,28 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 8,
   },
+  bulletCircleWrap: {
+    width: 16,
+    height: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bulletCircle: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    borderWidth: 1.5,
+    borderColor: CHAT_COLORS.bullet,
+  },
   listMarker: {
-    color: COLORS.info,
+    color: CHAT_COLORS.bullet,
+    fontSize: 14,
+    fontWeight: "700",
+    minWidth: 20,
+    lineHeight: 22,
+  },
+  numberMarker: {
+    color: CHAT_COLORS.numberMarker,
     fontSize: 14,
     fontWeight: "700",
     minWidth: 20,

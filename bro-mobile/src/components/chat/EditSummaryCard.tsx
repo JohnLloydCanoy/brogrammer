@@ -4,7 +4,7 @@ import {
   canRevertEditSummary,
   fileStatusBadge,
   shouldRenderEditSummary,
-} from "../../services/reviewHelpers";
+} from "../../services/ui/reviewHelpers";
 import type { EditSummaryMessage, RevertResultMessage } from "../../types/protocol";
 
 interface EditSummaryCardProps {

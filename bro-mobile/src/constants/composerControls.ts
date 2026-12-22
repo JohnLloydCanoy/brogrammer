@@ -1,6 +1,6 @@
 import { COLORS } from "../theme";
-import type { RecorderStatus } from "../services/voiceLifecycle";
-import type { VoiceFlowState } from "../services/voiceSignals";
+import type { RecorderStatus } from "../services/voice/voiceLifecycle";
+import type { VoiceFlowState } from "../services/voice/voiceSignals";
 
 export type ComposerRightActionId = "clear" | "send" | "stop";
 

@@ -1,18 +1,18 @@
 import type { TextStyle, ViewStyle } from "react-native";
 
 export const COLORS = {
-  bg: "#0B132B",
-  bgDeep: "#0B0F17",
-  bgCode: "#060911",
-  surface: "#1C2541",
+  bg: "#0A0C09",
+  bgDeep: "#0A0C09",
+  bgCode: "#131612",
+  surface: "#1B1F1A",
   surfaceAlt: "#3A506B",
-  surfaceDark: "#0F172A",
-  surfaceCard: "#111827",
-  surfaceElevated: "#1E293B",
+  surfaceDark: "#1B1F1A",
+  surfaceCard: "#1B1F1A",
+  surfaceElevated: "#1B1F1A",
   border: "#334155",
   borderSubtle: "#1E293B",
   borderMuted: "#475569",
-  accent: "#5BC0BE",
+  accent: "#8CB31D",
   textPrimary: "#F8FAFC",
   textBright: "#F1F5F9",
   textSecondary: "#CBD5E1",
@@ -68,6 +68,29 @@ export const COLORS = {
   warningBg: "#451A03",
   warningBgAlt: "#422006",
   warningSoft: "#FDE68A",
+} as const;
+
+export const CHAT_COLORS = {
+  body: COLORS.textBody,
+  heading: COLORS.textPrimary,
+  bold: COLORS.textPrimary,
+  muted: COLORS.textMuted,
+  subtle: COLORS.textSubtle,
+  link: COLORS.textPrimary,
+  bullet: COLORS.textSecondary,
+  numberMarker: COLORS.textPrimary,
+  fileChipText: COLORS.textPrimary,
+  fileChipBg: COLORS.surface,
+  inlineCodeText: COLORS.textPrimary,
+  inlineCodeBg: COLORS.surface,
+  toolText: COLORS.accent,
+  toolIcon: COLORS.accent,
+  toolBg: COLORS.surface,
+  codeBg: COLORS.bgCode,
+  divider: COLORS.borderSubtle,
+  shellTag: COLORS.accent,
+  badgeBg: COLORS.surface,
+  badgeText: COLORS.accent,
 } as const;
 
 export const RADII = {
@@ -162,9 +185,6 @@ export const COMMON_UI: {
   errorText: TextStyle;
   countPill: ViewStyle;
   countPillText: TextStyle;
-  viewCapsule: ViewStyle;
-  capsuleSegment: TextStyle;
-  capsuleSegmentActive: TextStyle;
   sectionTitle: TextStyle;
   fieldLabel: TextStyle;
   helperText: TextStyle;
@@ -229,25 +249,6 @@ export const COMMON_UI: {
     color: COLORS.accent,
     fontSize: TYPOGRAPHY.sizeXs,
     fontWeight: "700",
-  },
-  viewCapsule: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.bg,
-    borderRadius: RADII.pill,
-    padding: 2,
-  },
-  capsuleSegment: {
-    color: COLORS.textMuted,
-    fontSize: TYPOGRAPHY.sizeXs,
-    fontWeight: "600",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: RADII.pill,
-  },
-  capsuleSegmentActive: {
-    backgroundColor: COLORS.accent,
-    color: COLORS.textOnAccent,
   },
   sectionTitle: {
     color: COLORS.textMuted,

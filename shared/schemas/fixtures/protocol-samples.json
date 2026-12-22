@@ -11,6 +11,8 @@
         "session_boot_id": "boot-001"
       },
       "PairVerifyResponse": {
+        "host_id": "0123456789abcdef0123456789abcdef",
+        "project_id": "abcdef0123456789",
         "project_name": "brogrammer",
         "session_boot_id": "boot-001",
         "sessions": [
@@ -19,6 +21,58 @@
             "created_at": "2026-12-03T12:00:00Z",
             "updated_at": "2026-12-03T12:05:00Z",
             "last_prompt": "git status"
+          }
+        ]
+      },
+      "DiscoveryBeacon": {
+        "v": 1,
+        "app": "brogrammer",
+        "host_id": "0123456789abcdef0123456789abcdef",
+        "host_name": "DESKTOP-DEV",
+        "project_id": "abcdef0123456789",
+        "project_name": "brogrammer",
+        "ip": "192.168.1.42",
+        "ips": ["192.168.1.43"],
+        "port": 8765,
+        "session_boot_id": "boot-001",
+        "ts": 1797932400,
+        "auth_tag": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "PairExchangeRequest": {
+        "pin": "482917",
+        "device_name": "Pixel 9"
+      },
+      "PairExchangeResponse": {
+        "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "host_id": "0123456789abcdef0123456789abcdef",
+        "project_id": "abcdef0123456789",
+        "project_name": "brogrammer",
+        "session_boot_id": "boot-001",
+        "sessions": []
+      },
+      "TerminalTabInfo": {
+        "tab_id": "tab-1",
+        "title": "Shell 1",
+        "shell": "powershell.exe",
+        "provider": "shell",
+        "status": "running",
+        "exit_code": null,
+        "cols": 80,
+        "rows": 24,
+        "created_at": "2026-12-22T09:00:00Z"
+      },
+      "TerminalsResponse": {
+        "terminals": [
+          {
+            "tab_id": "tab-1",
+            "title": "Shell 1",
+            "shell": "powershell.exe",
+            "provider": "claude",
+            "status": "running",
+            "exit_code": null,
+            "cols": 80,
+            "rows": 24,
+            "created_at": "2026-12-22T09:00:00Z"
           }
         ]
       },
@@ -159,6 +213,33 @@
         "description": "Invalid slug.",
         "instructions": "Do something",
         "scope": "workspace"
+      },
+      "DiscoveryBeacon": {
+        "v": 1,
+        "app": "brogrammer",
+        "host_id": "h1",
+        "host_name": "PC",
+        "project_id": "p1",
+        "project_name": "proj",
+        "ip": "192.168.1.42",
+        "port": 8765,
+        "session_boot_id": "boot-001",
+        "ts": 1797932400,
+        "auth_tag": "0123456789abcdef0123456789abcdef",
+        "key": "must-not-be-here"
+      },
+      "PairExchangeRequest": {
+        "pin": "12345"
+      },
+      "TerminalTabInfo": {
+        "tab_id": "tab-1",
+        "title": "Shell 1",
+        "shell": "powershell.exe",
+        "provider": "unknown",
+        "status": "running",
+        "cols": 80,
+        "rows": 24,
+        "created_at": "2026-12-22T09:00:00Z"
       }
     }
   },
@@ -233,6 +314,33 @@
         "level": "warn",
         "source": "stt",
         "message": "Offline English speech pack unavailable — using standard Android speech recognition."
+      },
+      {
+        "type": "create_terminal",
+        "title": "Shell 1",
+        "cols": 80,
+        "rows": 24
+      },
+      {
+        "type": "restart_terminal",
+        "tab_id": "tab-1",
+        "cols": 80,
+        "rows": 24
+      },
+      {
+        "type": "close_terminal",
+        "tab_id": "tab-1"
+      },
+      {
+        "type": "terminal_input",
+        "tab_id": "tab-1",
+        "data": "claude\r"
+      },
+      {
+        "type": "terminal_resize",
+        "tab_id": "tab-1",
+        "cols": 100,
+        "rows": 32
       }
     ],
     "invalid": [
@@ -294,6 +402,21 @@
         "source": "ui",
         "message": "Unhandled error",
         "extra": true
+      },
+      {
+        "type": "create_terminal",
+        "startup_command": "claude"
+      },
+      {
+        "type": "terminal_input",
+        "tab_id": "tab-1",
+        "data": ""
+      },
+      {
+        "type": "terminal_resize",
+        "tab_id": "tab-1",
+        "cols": 5,
+        "rows": 1
       }
     ]
   },
@@ -361,6 +484,46 @@
       {
         "type": "session_ended",
         "seq": 8
+      },
+      {
+        "type": "terminal_list",
+        "seq": 9,
+        "terminals": [
+          {
+            "tab_id": "tab-1",
+            "title": "Shell 1",
+            "shell": "powershell.exe",
+            "provider": "shell",
+            "status": "running",
+            "exit_code": null,
+            "cols": 80,
+            "rows": 24,
+            "created_at": "2026-12-22T09:00:00Z"
+          }
+        ]
+      },
+      {
+        "type": "terminal_output",
+        "seq": 10,
+        "tab_id": "tab-1",
+        "data": "PS C:\\> "
+      },
+      {
+        "type": "terminal_provider_changed",
+        "seq": 11,
+        "tab_id": "tab-1",
+        "provider": "codex"
+      },
+      {
+        "type": "terminal_exited",
+        "seq": 12,
+        "tab_id": "tab-1",
+        "exit_code": 0
+      },
+      {
+        "type": "terminal_closed",
+        "seq": 13,
+        "tab_id": "tab-1"
       }
     ],
     "invalid": [
@@ -395,6 +558,18 @@
         "task_id": "task-3",
         "exit_code": 0,
         "plan_document": 42
+      },
+      {
+        "type": "terminal_provider_changed",
+        "seq": 10,
+        "tab_id": "tab-1",
+        "provider": "gemini"
+      },
+      {
+        "type": "terminal_exited",
+        "seq": 0,
+        "tab_id": "tab-1",
+        "exit_code": 0
       }
     ]
   }

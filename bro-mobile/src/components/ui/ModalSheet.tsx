@@ -11,9 +11,9 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { getKeyboardAvoidingConfig, getSafeAreaPadding } from "../../services/layout";
+import { getKeyboardAvoidingConfig, getSafeAreaPadding } from "../../services/ui/layout";
 import { COLORS, RADII, SPACING } from "../../theme";
-import { Button } from "./Button";
+import { CloseButton } from "./buttons/CloseButton";
 
 export type ModalSheetVariant = "dialog" | "sheet" | "fullscreen";
 
@@ -81,11 +81,9 @@ export function ModalSheet({
         <View style={styles.headerActions}>
           {headerActions}
           {showCloseButton && onClose ? (
-            <Button
-              label={closeLabel}
-              variant="ghost"
-              size="sm"
+            <CloseButton
               disabled={closeDisabled}
+              accessibilityLabel={closeLabel}
               onPress={onClose}
             />
           ) : null}

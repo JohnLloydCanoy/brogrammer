@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import {
   ActionMenu,
   Button,
+  DrawerMenuButton,
   FailureModal,
   type ActionMenuAnchor,
   type ActionMenuItem,
@@ -15,6 +16,8 @@ import { COLORS, COMMON_UI, RADII } from "../theme";
 export interface HomeProps {
   localModels: UseLocalModelManagerResult;
   onStartScan: () => void;
+  onFindOnWifi?: () => void;
+  onOpenDrawer?: () => void;
   onOpenSettings?: () => void;
   error?: string | null;
   onClearError?: () => void;
@@ -23,6 +26,8 @@ export interface HomeProps {
 export function Home({
   localModels,
   onStartScan,
+  onFindOnWifi,
+  onOpenDrawer,
   onOpenSettings,
   error = null,
   onClearError,
@@ -73,42 +78,48 @@ export function Home({
       ]}
     >
       <View style={styles.topBar}>
-        <Pressable
-          ref={downloadBtnRef}
-          onPress={handleOpenModelMenu}
-          accessibilityRole="button"
-          accessibilityLabel="Resources Download"
-          hitSlop={8}
-          style={({ pressed }) => [
-            styles.settingsButton,
-            pressed ? styles.pressed : undefined,
-          ]}
-        >
-          <Ionicons
-            name={
-              localModels.activeModelId
-                ? "checkmark-circle-outline"
-                : "cloud-download-outline"
-            }
-            size={22}
-            color={localModels.activeModelId ? COLORS.success : COLORS.textPrimary}
-          />
-        </Pressable>
+        <View style={styles.topLeftActions}>
+          {onOpenDrawer ? <DrawerMenuButton onPress={onOpenDrawer} /> : null}
+        </View>
 
-        {onOpenSettings ? (
+        <View style={styles.topRightActions}>
           <Pressable
-            onPress={onOpenSettings}
+            ref={downloadBtnRef}
+            onPress={handleOpenModelMenu}
             accessibilityRole="button"
-            accessibilityLabel="Settings"
+            accessibilityLabel="Resources Download"
             hitSlop={8}
             style={({ pressed }) => [
               styles.settingsButton,
               pressed ? styles.pressed : undefined,
             ]}
           >
-            <Ionicons name="settings-outline" size={22} color={COLORS.textPrimary} />
+            <Ionicons
+              name={
+                localModels.activeModelId
+                  ? "checkmark-circle-outline"
+                  : "cloud-download-outline"
+              }
+              size={22}
+              color={localModels.activeModelId ? COLORS.success : COLORS.textPrimary}
+            />
           </Pressable>
-        ) : null}
+
+          {onOpenSettings ? (
+            <Pressable
+              onPress={onOpenSettings}
+              accessibilityRole="button"
+              accessibilityLabel="Settings"
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.settingsButton,
+                pressed ? styles.pressed : undefined,
+              ]}
+            >
+              <Ionicons name="settings-outline" size={22} color={COLORS.textPrimary} />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
 
       {localModels.downloadState === "confirming_cellular" ? (
@@ -194,6 +205,14 @@ export function Home({
         >
           <Text style={styles.scanButtonText}>SCAN</Text>
         </Pressable>
+        {onFindOnWifi ? (
+          <Button
+            label="Find on Wi-Fi"
+            variant="secondary"
+            onPress={onFindOnWifi}
+            style={styles.wifiButton}
+          />
+        ) : null}
       </View>
 
       <ActionMenu
@@ -216,9 +235,18 @@ const styles = StyleSheet.create({
   },
   topBar: {
     flexDirection: "row",
-    justifyContent: "flex-end",
+    justifyContent: "space-between",
     alignItems: "center",
     minHeight: 42,
+    gap: 10,
+  },
+  topLeftActions: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  topRightActions: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
   settingsButton: {
@@ -260,6 +288,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    gap: 16,
+  },
+  wifiButton: {
+    paddingHorizontal: 24,
   },
   scanButton: {
     width: 144,

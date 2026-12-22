@@ -19,7 +19,7 @@ import {
   slugifySkillName,
   validateCreateSkillInput,
   type SlashSourceFilter,
-} from "../../services/slashCommands";
+} from "../../services/session/slashCommands";
 import type {
   CreateSkillRequest,
   CreateSkillResponse,
@@ -132,27 +132,19 @@ export function SlashCommandsModal({
       maxHeight="86%"
       contentStyle={[styles.sheetOverride, { paddingBottom: Math.max(16, bottomInset) }]}
       headerActions={
-        <>
-          {tab === "browse" ? (
-            <Pressable
-              style={styles.iconBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Refresh slash commands"
-              onPress={onRefresh}
-            >
-              <Ionicons name="refresh" size={18} color={COLORS.accent} />
-            </Pressable>
-          ) : null}
+        tab === "browse" ? (
           <Pressable
             style={styles.iconBtn}
             accessibilityRole="button"
-            accessibilityLabel="Close slash commands"
-            onPress={onClose}
+            accessibilityLabel="Refresh slash commands"
+            onPress={onRefresh}
           >
-            <Ionicons name="close" size={20} color={COLORS.textMuted} />
+            <Ionicons name="refresh" size={18} color={COLORS.accent} />
           </Pressable>
-        </>
+        ) : undefined
       }
+      showCloseButton
+      closeLabel="Close slash commands"
       onClose={onClose}
     >
 

@@ -3,12 +3,129 @@
   "$id": "https://brogrammer.local/schemas/rest.schema.json",
   "title": "Brogrammer REST & Pairing Schemas",
   "$defs": {
+    "TerminalProvider": {
+      "type": "string",
+      "enum": ["shell", "agy", "claude", "codex"]
+    },
+    "DiscoveryBeacon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "app",
+        "host_id",
+        "host_name",
+        "project_id",
+        "project_name",
+        "ip",
+        "port",
+        "session_boot_id",
+        "ts",
+        "auth_tag"
+      ],
+      "properties": {
+        "v": { "const": 1 },
+        "app": { "const": "brogrammer" },
+        "host_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "host_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ip": { "type": "string", "minLength": 1 },
+        "ips": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "maxItems": 4
+        },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "session_boot_id": { "type": "string", "minLength": 1 },
+        "ts": { "type": "integer", "minimum": 0 },
+        "auth_tag": { "type": "string", "minLength": 32, "maxLength": 64 }
+      }
+    },
+    "PairExchangeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pin"],
+      "properties": {
+        "pin": { "type": "string", "pattern": "^[0-9]{6}$" },
+        "device_name": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "PairExchangeResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "host_id",
+        "project_id",
+        "project_name",
+        "session_boot_id",
+        "sessions"
+      ],
+      "properties": {
+        "key": { "type": "string", "minLength": 32 },
+        "host_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_name": { "type": "string", "minLength": 1 },
+        "session_boot_id": { "type": "string", "minLength": 1 },
+        "sessions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SessionRecord" }
+        }
+      }
+    },
+    "TerminalTabInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tab_id",
+        "title",
+        "shell",
+        "provider",
+        "status",
+        "cols",
+        "rows",
+        "created_at"
+      ],
+      "properties": {
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "shell": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "provider": { "$ref": "#/$defs/TerminalProvider" },
+        "status": { "type": "string", "enum": ["running", "exited"] },
+        "exit_code": {
+          "anyOf": [
+            { "type": "integer" },
+            { "type": "null" }
+          ]
+        },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "TerminalsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["terminals"],
+      "properties": {
+        "terminals": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TerminalTabInfo" }
+        }
+      }
+    },
     "PairingQR": {
       "type": "object",
       "additionalProperties": false,
       "required": ["ip", "port", "key"],
       "properties": {
         "ip": { "type": "string", "minLength": 1 },
+        "ips": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "maxItems": 4
+        },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "key": { "type": "string", "minLength": 32 }
       }
@@ -38,6 +155,8 @@
       "additionalProperties": false,
       "required": ["project_name", "session_boot_id", "sessions"],
       "properties": {
+        "host_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "project_name": { "type": "string", "minLength": 1 },
         "session_boot_id": { "type": "string", "minLength": 1 },
         "sessions": {

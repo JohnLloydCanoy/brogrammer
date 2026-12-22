@@ -1,8 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { reportClientError } from "../../services/clientLogger";
+import { reportClientError } from "../../services/core/clientLogger";
 import { COLORS, COMMON_UI } from "../../theme";
-import { Button } from "./Button";
+import { Button } from "./buttons/Button";
 
 export interface AppErrorBoundaryProps {
   children: ReactNode;

@@ -25,6 +25,11 @@ MAX_CONTEXT_FILES = 100
 STREAM_LINE_LIMIT = 1024 * 1024
 PLAN_COMMAND = "/plan"
 _PLAN_COMMANDS = frozenset({"/plan", "/planning", "/gardener-plan"})
+_PLAN_REVISION_RE = re.compile(
+    r"\b(?:revise|update|edit|modify|change|refine|adjust|rewrite)\b[\s\S]{0,60}\bplan\b"
+    r"|\bplan\b[\s\S]{0,40}\b(?:revise|revised|update|updated|edit|modify|change|refine|rewrite)\b",
+    re.IGNORECASE,
+)
 _SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][A-Za-z0-9._:-]*(?:\s|$)")
 PLAN_ARTIFACT_NAME = "implementation_plan.md"
 _IGNORED_PLAN_ARTIFACTS = frozenset({"walkthrough.md"})
@@ -112,7 +117,38 @@ def is_slash_command(text: str) -> bool:
 def is_plan_command(text: str) -> bool:
     """Return True when the prompt begins with a planning slash command."""
     parts = text.strip().split(None, 1)
-    return bool(parts) and parts[0].lower() in _PLAN_COMMANDS
+    if not parts:
+        return False
+    cmd = parts[0].lower()
+    return cmd in _PLAN_COMMANDS or (
+        cmd.startswith("/") and (cmd.endswith(":gardener-plan") or cmd.endswith(":plan"))
+    )
+
+
+def is_plan_revision_prompt(text: str) -> bool:
+    """Return True when the prompt asks to revise or update an existing plan."""
+    return bool(_PLAN_REVISION_RE.search(text.strip()))
+
+
+def compute_missing_response_tail(
+    streamed_last: str, full_response: str, streamed_all: str = ""
+) -> str | None:
+    """Return the unstreamed suffix of full_response, or None to avoid duplication."""
+    if not full_response.strip():
+        return None
+    if not streamed_last:
+        if streamed_all and full_response.strip() in streamed_all:
+            return None
+        return full_response
+    if full_response.startswith(streamed_last):
+        tail = full_response[len(streamed_last) :]
+        return tail if tail else None
+    if len(streamed_last) >= 4:
+        idx = full_response.find(streamed_last)
+        if idx != -1:
+            tail = full_response[idx + len(streamed_last) :]
+            return tail if tail else None
+    return None
 
 
 def format_user_turn_ndjson(prompt: str, context_files: list[str] | None = None) -> bytes:
@@ -359,8 +395,10 @@ class AgentRunner:
     def _resolve_plan_document(
         self, msg: CommandMessage, turn_result: AgentTurnResult, since: float
     ) -> str | None:
-        """Return the generated plan artifact or inline reply for /plan turns."""
-        if not is_plan_command(msg.text):
+        """Return the generated plan artifact (or inline reply for explicit /plan turns)."""
+        explicit_plan = is_plan_command(msg.text)
+        plan_revision = not explicit_plan and is_plan_revision_prompt(msg.text)
+        if not explicit_plan and not plan_revision:
             return None
         artifact = self._find_plan_artifact(turn_result.conversation_id, since)
         if artifact is not None:
@@ -370,7 +408,7 @@ class AgentRunner:
                     return content
             except OSError as exc:
                 logger.warning("Failed to read plan artifact %s: %s", artifact, exc)
-        if turn_result.response.strip():
+        if explicit_plan and turn_result.response.strip():
             return turn_result.response
         return None
 
@@ -396,7 +434,9 @@ class AgentRunner:
             await proc.stdin.drain()
 
             turn_result: AgentTurnResult | None = None
-            streamed_text = False
+            streamed_parts: list[str] = []
+            current_step_parts: list[str] = []
+            last_response_step_index: Any = None
             while True:
                 raw_line = await proc.stdout.readline()
                 if not raw_line:
@@ -412,8 +452,23 @@ class AgentRunner:
                 if isinstance(event_obj, dict):
                     if event_obj.get("event") == "step_update":
                         upd = event_obj.get("step_update") or {}
-                        if upd.get("step_type") == "agent_response" and upd.get("text_delta"):
-                            streamed_text = True
+                        step_type = upd.get("step_type")
+                        if step_type == "agent_response":
+                            step_index = upd.get("step_index")
+                            if (
+                                step_index is not None
+                                and last_response_step_index is not None
+                                and step_index != last_response_step_index
+                            ):
+                                current_step_parts.clear()
+                            if step_index is not None:
+                                last_response_step_index = step_index
+                            delta = upd.get("text_delta")
+                            if isinstance(delta, str) and delta:
+                                streamed_parts.append(delta)
+                                current_step_parts.append(delta)
+                        elif step_type == "tool":
+                            current_step_parts.clear()
                     turn_result = await self._handle_event(event_obj, msg, emit)
                     if turn_result is not None:
                         break
@@ -443,15 +498,21 @@ class AgentRunner:
                         ),
                     }
                 )
-            elif turn_result.response.strip() and not streamed_text:
-                await emit(
-                    {
-                        "type": "output_chunk",
-                        "task_id": msg.task_id,
-                        "stream": "agent",
-                        "data": turn_result.response,
-                    }
+            else:
+                missing_tail = compute_missing_response_tail(
+                    "".join(current_step_parts),
+                    turn_result.response,
+                    "".join(streamed_parts),
                 )
+                if missing_tail:
+                    await emit(
+                        {
+                            "type": "output_chunk",
+                            "task_id": msg.task_id,
+                            "stream": "agent",
+                            "data": missing_tail,
+                        }
+                    )
             if self.on_turn_success is not None and turn_result.conversation_id:
                 await self.on_turn_success(
                     msg.task_id, turn_result.conversation_id, turn_result.response, emit

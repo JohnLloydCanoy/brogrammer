@@ -33,7 +33,7 @@ export interface ActionMenuProps {
   onClose: () => void;
 }
 
-const MENU_GAP = 8;
+const MENU_GAP = 0;
 const EDGE_MARGIN = 12;
 
 function clamp(value: number, min: number, max: number): number {
@@ -152,8 +152,6 @@ const styles = StyleSheet.create({
   menuCard: {
     position: "absolute",
     backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
     borderRadius: RADII.md,
     paddingVertical: 4,
     elevation: 8,

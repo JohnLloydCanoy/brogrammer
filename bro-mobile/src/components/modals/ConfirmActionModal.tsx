@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Button, ModalSheet } from "../ui";
 import { COLORS, COMMON_UI } from "../../theme";
-import { computeRemainingSeconds } from "../../services/reviewHelpers";
+import { computeRemainingSeconds } from "../../services/ui/reviewHelpers";
 import type { ConfirmRequestMessage } from "../../types/protocol";
 
 interface ConfirmActionModalProps {

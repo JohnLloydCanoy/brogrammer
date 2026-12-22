@@ -46,6 +46,7 @@ irm https://raw.githubusercontent.com/JohnLloydCanoy/brogrammer/main/scripts/ins
 curl -fsSL https://raw.githubusercontent.com/JohnLloydCanoy/brogrammer/main/scripts/install.sh | sh
 ```
 
+- **Windows Firewall (automatic in `install.ps1`):** `install.ps1` asks once via Windows UAC to add the `Brogrammer LAN` inbound rule (TCP `8765` on `Private,Public`; pass `-SkipFirewall` to skip), so afterwards you only need `brogrammer start`.
 - **Pin a version:** Include the `v` prefix (`$env:BROGRAMMER_VERSION="v0.1.0"` or `BROGRAMMER_VERSION=v0.1.0`).
 - **Upgrade:** Run `brogrammer stop` first so the running executable isn't locked, then re-run the installer.
 - **CLI name:** Standalone installs provide `brogrammer` only; PyPI installs provide both `brogrammer` and `brocli`.
@@ -56,9 +57,10 @@ pipx install brogrammer          # Upgrade: pipx upgrade brogrammer
 uv tool install brogrammer       # Upgrade: uv tool upgrade brogrammer
 pip install brogrammer           # Upgrade: pip install --upgrade brogrammer
 ```
+- **Windows Firewall note:** `pip` / `pipx` cannot request UAC during install—click **Allow access** on Windows' first-run prompt or run `brogrammer allow-firewall` once if your phone cannot connect.
 
 #### Option C — Manual Download & Checksum Verification
-Download your OS binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/JohnLloydCanoy/brogrammer/releases):
+Download your OS binary and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/JohnLloydCanoy/brogrammer/releases) *(Windows may show a one-time SmartScreen prompt for unsigned binaries — click **More info → Run anyway**; run `brogrammer allow-firewall` once if Windows Firewall blocks LAN pairing)*:
 ```powershell
 # Windows (PowerShell)
 Get-FileHash .\brogrammer-windows-amd64.exe -Algorithm SHA256
@@ -95,15 +97,16 @@ cd /path/to/your-project
 brogrammer start            # Foreground with Live Activity Log (Ctrl+C to stop)
 brogrammer start --verbose  # Show raw Uvicorn access logs and debug output
 brogrammer start -b         # Background (detached; use `brogrammer stop`)
+brogrammer start --new-key  # Rotate persistent pairing key (revokes old phones)
 ```
 - **Live Activity Log:** In the foreground, `brogrammer start` prints a clean, color-coded, timestamped event stream (`[HH:MM:SS] [TAG] message` for `HOST`, `PAIR`, `WS`, `SESS`, `IN`, `RUN`, `GUARD`, `OUT`, `QUOTA`, `MOBILE`, `ERR`) with noisy default Uvicorn access logs hidden unless `--verbose` (`-v`) is passed. Phone `warn`/`error` diagnostics stream live under `[MOBILE]` (`--verbose` also prints mobile `info` logs), Agent turns show active `model/effort`, duration, files changed, and post-turn `[QUOTA]` snapshots, and pairing keys, auth headers, and API keys are automatically `[REDACTED]` across logs, `~/.brogrammer/usage-log.jsonl`, and `<project>/.brogrammer/mobile-logs.jsonl`.
-- **Windows Firewall:** On first launch, allow `brogrammer` / Python on **Private** networks for TCP port `8765`.
-- **Wrong IP detected (VPN / Docker / WSL):** Pass your laptop's Wi-Fi IP explicitly with `brogrammer start --host <WIFI-IP>`.
+- **Windows Firewall:** `brogrammer start` checks Windows Firewall automatically. If no allow rule is found (and you didn't install via `install.ps1`), run `brogrammer allow-firewall` once.
+- **LAN IP & multi-IP fallback:** Physical Wi-Fi/Ethernet IPs are prioritized automatically ahead of virtual adapters (`WSL`, `Docker`, `vEthernet`), with fallback IPs embedded in the QR. You can still override explicitly with `brogrammer start --host <WIFI-IP>`.
 
 ### 3.2 Pair Your Phone
 1. Open **Brogrammer** on Android (same Wi-Fi). You can tap the **Download** icon (next to **Settings** on the Home screen) to pre-download a local AI model, or tap **SCAN** right away for instant typing-first pairing.
 2. After scanning, review the **"Pair with this Device and Project"** confirmation modal showing the target project name, host `ip:port`, and saved session count, then tap **Pair**.
-3. Once confirmed, Brogrammer saves pairing credentials in encrypted Android storage and opens **Agent Mode** (`~0 MB` LLM RAM until your first Mic tap, or auto-listening if you enable **Auto-Listen after Pairing** in **Settings**). *(Restarting the host generates a new API key, so re-scan the new QR code.)*
+3. Once confirmed, Brogrammer saves pairing credentials in encrypted Android storage and opens **Agent Mode** (`~0 MB` LLM RAM until your first Mic tap, or auto-listening if you enable **Auto-Listen after Pairing** in **Settings**). Because `~/.brogrammer/host-key` persists across restarts, your phone reconnects automatically on future `brogrammer start` runs without re-scanning; pass `--new-key` anytime to revoke previously paired phones.
 
 ---
 
@@ -194,17 +197,19 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 
 | Command | Flags / Defaults | Purpose |
 |---|---|---|
-| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`) | Start the host daemon, display the scrolling Live Activity Log (including `[MOBILE]` phone errors/warnings; `--verbose` also shows mobile `info` logs and Uvicorn debug output), and print the pairing QR code. |
+| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`)<br>`--new-key` (`false`) | Start the host daemon (reusing `~/.brogrammer/host-key` unless `--new-key` is passed), rank physical LAN IPs + fallback IPs, check Windows Firewall rules, display the scrolling Live Activity Log, and print the pairing QR code. |
 | `brogrammer stop` | *(none)* | Stop the running daemon for the current directory and clean up runtime files. |
 | `brogrammer context-map` | *(none)* | Regenerate `<project>/.brogrammer/context-map.json`. |
 | `brogrammer stats` | `-d` / `--days` (`7`)<br>`-n` / `--recent` (`10`) | Show today & multi-day prompt rollups, success rate, average duration, top models/projects, and recent turns with redacted previews. |
 | `brogrammer mobile-logs` | `-n` / `--tail` (`50`)<br>`-l` / `--level` (`all` \| `info` \| `warn` \| `error`) | Inspect recent redacted mobile app errors and diagnostics saved in `<project>/.brogrammer/mobile-logs.jsonl`. |
+| `brogrammer allow-firewall` | `-p` / `--port` (`8765`)<br>`--profile` (`Private,Public`)<br>`--dry-run` (`false`) | *(Windows)* Request UAC elevation once to add an inbound `Brogrammer LAN` Windows Defender Firewall allow rule for the active Python/Brogrammer executable and TCP port. |
 
 ### Local Files Created
 
 | Location | File | Purpose |
 |---|---|---|
-| `~/.brogrammer/` *(or `$BROGRAMMER_HOME`)* | `sessions.json` | Saved Agent chat IDs grouped by project path. |
+| `~/.brogrammer/` *(or `$BROGRAMMER_HOME`)* | `host-key` | Persistent 256-bit Bearer key reused across restarts (rotated with `--new-key`). |
+| | `sessions.json` | Saved Agent chat IDs grouped by project path. |
 | | `usage-log.jsonl` | Per-turn accounting records (model, effort, duration, files, `<= 100`-char redacted preview) read by `brogrammer stats`. |
 | | `config.json` | Default host config (`default_port: 8765`). |
 | `<project>/.brogrammer/` | `daemon.pid`, `runtime.json` | Active daemon PID and host/port metadata (removed on clean stop). |
@@ -231,8 +236,8 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
-| *"Could not reach laptop host"* on QR scan | Firewall blocked port `8765`, Wi-Fi AP isolation is on, or a VPN/Docker/offline `127.0.0.1` IP was selected. | Allow `brogrammer` on **Private** networks; disable AP isolation; restart with `brogrammer start --host <WIFI-IP>`. |
-| *"Unauthorized"* or saved session fails on reopen | Host restarted and rotated its API key. | Scan the new QR code from `brogrammer start`. |
+| *"Could not reach laptop host"* on QR scan | Firewall blocked port `8765`, Wi-Fi AP isolation is on, or a VPN/Docker/offline `127.0.0.1` IP was selected. | Run `brogrammer allow-firewall` once on Windows; disable AP isolation; restart with `brogrammer start --host <WIFI-IP>`. |
+| *"Unauthorized"* or saved session fails on reopen | Host key was rotated with `brogrammer start --new-key` (or `~/.brogrammer/host-key` was deleted). | Scan the new QR code from `brogrammer start`. |
 | Stuck on `RECONNECTING` because laptop slept or crashed | Host daemon stopped or changed network without sending `session_ended`. | Tap **Disconnect Locally** on the reconnect banner (or **Disconnect / Unpair Locally** inside **End Session**) to return to the QR scanner without losing **Settings**. |
 | Offline English speech pack missing banner | **Require Offline Speech** is enabled in Settings, and Android lacks an offline English pack or on-device STT support. | Tap **Install Offline Speech Pack** (or **Open Settings** to turn off **Require Offline Speech** and use standard Android speech recognition). |
 | Tapping Mic in Expo Go shows a Development Build notice | `llama.rn` and `expo-speech-recognition` require native modules not bundled in Expo Go. | Use `brogrammer-mobile.apk` / EAS dev build for voice, or keep using Expo Go in typing-first mode. |

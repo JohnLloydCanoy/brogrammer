@@ -11,15 +11,24 @@ from typer.testing import CliRunner
 from bro_cli.cli import app
 from bro_cli.services.daemon import log_file_path
 from bro_cli.services.pairing import (
+    DISCOVERY_FIREWALL_RULE_NAME,
     FALLBACK_IP,
+    FIREWALL_RULE_NAME,
     PairingInfo,
+    PairingPinManager,
+    apply_windows_firewall_rule,
+    build_windows_firewall_command,
+    check_windows_firewall_hint,
     detect_lan_ip,
     format_pairing_notice,
     generate_api_key,
+    is_rfc1918_private_ip,
     pick_available_port,
     render_qr_text,
+    select_best_lan_ips,
+    subnet_broadcast_address,
 )
-from bro_cli.services.state import read_runtime_info
+from bro_cli.services.state import load_or_create_host_key, read_runtime_info
 
 runner = CliRunner()
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"
@@ -177,3 +186,257 @@ def test_background_start_renders_qr_without_key_leakage(
     finally:
         stop_res = runner.invoke(app, ["stop"])
         assert stop_res.exit_code == 0, stop_res.output
+
+
+def test_pairing_info_ips_schema_and_omits_empty() -> None:
+    key = generate_api_key()
+    single = PairingInfo(ip="192.168.1.42", port=8765, key=key)
+    assert "ips" not in single.to_dict()
+
+    multi = PairingInfo(ip="192.168.1.42", port=8765, key=key, ips=("10.0.0.5",))
+    rest_schema = json.loads(REST_SCHEMA_PATH.read_text(encoding="utf-8"))
+    sub = {
+        "$schema": rest_schema["$schema"],
+        "$defs": rest_schema["$defs"],
+        "$ref": "#/$defs/PairingQR",
+    }
+    Draft202012Validator(sub).validate(multi.to_dict())
+
+    with pytest.raises(ValueError):
+        PairingInfo(
+            ip="192.168.1.42",
+            port=8765,
+            key=key,
+            ips=("10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"),
+        )
+
+
+def test_select_best_lan_ips_prefers_physical_rfc1918_over_virtual(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "bro_cli.services.pairing.detect_lan_ip",
+        lambda *_a, **_kw: "172.20.10.1",
+    )
+    if_addrs = {
+        "vEthernet (WSL)": [SimpleNamespace(family=socket.AF_INET, address="172.20.10.1")],
+        "Wi-Fi": [SimpleNamespace(family=socket.AF_INET, address="192.168.1.53")],
+        "Ethernet": [SimpleNamespace(family=socket.AF_INET, address="10.0.0.8")],
+        "DownAdapter": [SimpleNamespace(family=socket.AF_INET, address="192.168.50.10")],
+    }
+    if_stats = {
+        "vEthernet (WSL)": SimpleNamespace(isup=True),
+        "Wi-Fi": SimpleNamespace(isup=True),
+        "Ethernet": SimpleNamespace(isup=True),
+        "DownAdapter": SimpleNamespace(isup=False),
+    }
+
+    primary, fallbacks = select_best_lan_ips(if_addrs=if_addrs, if_stats=if_stats)
+    assert primary == "192.168.1.53"
+    assert fallbacks == ("10.0.0.8", "172.20.10.1")
+
+
+def test_load_or_create_host_key_persists_and_rotates(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    first = load_or_create_host_key()
+    second = load_or_create_host_key()
+    assert len(first) == 64
+    assert first == second
+
+    rotated = load_or_create_host_key(rotate=True)
+    assert len(rotated) == 64
+    assert rotated != first
+    assert load_or_create_host_key() == rotated
+
+
+def test_check_windows_firewall_hint_handles_allow_missing_and_error() -> None:
+    from types import SimpleNamespace
+
+    allow_hint = check_windows_firewall_hint(
+        8765,
+        run_cmd=lambda *_a, **_kw: SimpleNamespace(
+            returncode=0,
+            stdout="Rule Name: Brogrammer\nEnabled: Yes\nDirection: In\nAction: Allow\nLocalPort: 8765\n",
+        ),
+    )
+    assert "inbound allow rule detected" in allow_hint
+
+    missing_hint = check_windows_firewall_hint(
+        8765,
+        run_cmd=lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout=""),
+    )
+    assert "New-NetFirewallRule" in missing_hint
+
+    def _boom(*_a: object, **_kw: object) -> None:
+        raise OSError("netsh missing")
+
+    err_hint = check_windows_firewall_hint(8765, run_cmd=_boom)
+    assert "Windows Firewall" in err_hint
+
+
+def test_build_and_apply_windows_firewall_rule() -> None:
+    from types import SimpleNamespace
+
+    cmd = build_windows_firewall_command(
+        8765,
+        program=r"C:\Program Files\O'Brien\brogrammer.exe",
+        profile="Private,Public",
+    )
+    assert f"DisplayName '{FIREWALL_RULE_NAME}'" in cmd
+    assert "-LocalPort 8765" in cmd
+    assert "-Profile Private,Public" in cmd
+    assert r"-Program 'C:\Program Files\O''Brien\brogrammer.exe'" in cmd
+
+    with pytest.raises(ValueError):
+        build_windows_firewall_command(0)
+    with pytest.raises(ValueError):
+        build_windows_firewall_command(8765, profile="Domain")
+
+    ok_posix, msg_posix = apply_windows_firewall_rule(8765, is_windows=False)
+    assert ok_posix is True
+    assert "only needed on Windows" in msg_posix
+
+    ok_win, msg_win = apply_windows_firewall_rule(
+        8765,
+        program="python.exe",
+        is_windows=True,
+        run_cmd=lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    assert ok_win is True
+    assert FIREWALL_RULE_NAME in msg_win
+
+    ok_cancel, msg_cancel = apply_windows_firewall_rule(
+        8765,
+        is_windows=True,
+        run_cmd=lambda *_a, **_kw: SimpleNamespace(returncode=1, stdout="", stderr="UAC cancelled"),
+    )
+    assert ok_cancel is False
+    assert "UAC cancelled" in msg_cancel
+
+    def _boom(*_a: object, **_kw: object) -> None:
+        raise OSError("powershell missing")
+
+    ok_err, msg_err = apply_windows_firewall_rule(8765, is_windows=True, run_cmd=_boom)
+    assert ok_err is False
+    assert "powershell missing" in msg_err
+
+
+def test_allow_firewall_cli_dry_run_and_validation() -> None:
+    ok_res = runner.invoke(
+        app,
+        ["allow-firewall", "--dry-run", "--port", "8765", "--profile", "Private"],
+    )
+    assert ok_res.exit_code == 0, ok_res.output
+    assert "New-NetFirewallRule" in ok_res.output
+    assert FIREWALL_RULE_NAME in ok_res.output
+    assert "-Profile Private" in ok_res.output
+
+    bad_res = runner.invoke(
+        app,
+        ["allow-firewall", "--dry-run", "--profile", "Invalid"],
+    )
+    assert bad_res.exit_code == 2
+
+
+def test_is_rfc1918_private_ip_and_subnet_broadcast() -> None:
+    from types import SimpleNamespace
+
+    assert is_rfc1918_private_ip("10.0.0.1") is True
+    assert is_rfc1918_private_ip("172.16.0.5") is True
+    assert is_rfc1918_private_ip("172.31.255.254") is True
+    assert is_rfc1918_private_ip("192.168.1.42") is True
+    assert is_rfc1918_private_ip("172.15.0.1") is False
+    assert is_rfc1918_private_ip("172.32.0.1") is False
+    assert is_rfc1918_private_ip("100.64.0.1") is False
+    assert is_rfc1918_private_ip("8.8.8.8") is False
+    assert is_rfc1918_private_ip("127.0.0.1") is False
+    assert is_rfc1918_private_ip("not-an-ip") is False
+
+    addrs = {
+        "Wi-Fi": [
+            SimpleNamespace(
+                family=socket.AF_INET,
+                address="192.168.1.42",
+                netmask="255.255.255.0",
+            )
+        ]
+    }
+    assert subnet_broadcast_address("192.168.1.42", if_addrs=addrs) == "192.168.1.255"
+    assert subnet_broadcast_address("10.9.8.7", if_addrs=addrs) == "255.255.255.255"
+
+
+def test_pairing_pin_manager_single_use_ttl_and_lockouts() -> None:
+    now = [100.0]
+    mgr = PairingPinManager(
+        ttl_sec=60.0,
+        max_attempts_per_ip=2,
+        max_global_attempts=3,
+        clock=lambda: now[0],
+    )
+    pin = mgr.active_pin
+    assert pin is not None and len(pin) == 6 and pin.isdigit()
+    assert mgr.is_active is True
+    assert mgr.expires_at == 160.0
+
+    wrong = "000000" if pin != "000000" else "999999"
+    assert mgr.verify_and_consume(wrong, "192.168.1.10") == "invalid"
+    assert mgr.verify_and_consume(wrong, "192.168.1.10") == "ip_locked"
+    # Even the correct PIN is rejected for a locked IP.
+    assert mgr.verify_and_consume(pin, "192.168.1.10") == "ip_locked"
+    # Another IP can still consume the single-use PIN.
+    assert mgr.verify_and_consume(pin, "192.168.1.20") == "ok"
+    assert mgr.active_pin is None
+    assert mgr.is_active is False
+    assert mgr.verify_and_consume(pin, "192.168.1.20") == "locked"
+
+    # Global lockout cap
+    global_mgr = PairingPinManager(max_attempts_per_ip=5, max_global_attempts=2)
+    gpin = global_mgr.active_pin
+    assert gpin is not None
+    gwrong = "111111" if gpin != "111111" else "222222"
+    assert global_mgr.verify_and_consume(gwrong, "192.168.1.1") == "invalid"
+    assert global_mgr.verify_and_consume(gwrong, "192.168.1.2") == "locked"
+    assert global_mgr.active_pin is None
+
+    # TTL expiry
+    ttl_mgr = PairingPinManager(ttl_sec=10.0, clock=lambda: now[0])
+    tpin = ttl_mgr.active_pin
+    assert tpin is not None
+    now[0] += 10.0
+    assert ttl_mgr.active_pin is None
+    assert ttl_mgr.verify_and_consume(tpin, "192.168.1.30") == "expired"
+
+
+def test_windows_firewall_helpers_include_optional_discovery_udp_rule() -> None:
+    from types import SimpleNamespace
+
+    cmd = build_windows_firewall_command(8765, discovery_udp_port=48765)
+    assert f"DisplayName '{FIREWALL_RULE_NAME}'" in cmd
+    assert f"DisplayName '{DISCOVERY_FIREWALL_RULE_NAME}'" in cmd
+    assert "-Protocol UDP -LocalPort 48765" in cmd
+
+    with pytest.raises(ValueError):
+        build_windows_firewall_command(8765, discovery_udp_port=0)
+
+    tcp_only_hint = check_windows_firewall_hint(
+        8765,
+        discovery_udp_port=48765,
+        run_cmd=lambda *_a, **_kw: SimpleNamespace(
+            returncode=0,
+            stdout="Rule Name: Brogrammer LAN\nEnabled: Yes\nDirection: In\nAction: Allow\nProtocol: TCP\nLocalPort: 8765\n",
+        ),
+    )
+    assert "no UDP discovery rule found" in tcp_only_hint
+
+    both_hint = check_windows_firewall_hint(
+        8765,
+        discovery_udp_port=48765,
+        run_cmd=lambda *_a, **_kw: SimpleNamespace(
+            returncode=0,
+            stdout=(
+                "Rule Name: Brogrammer LAN\nEnabled: Yes\nDirection: In\nAction: Allow\nProtocol: TCP\nLocalPort: 8765\n\n"
+                "Rule Name: Brogrammer LAN Discovery\nEnabled: Yes\nDirection: In\nAction: Allow\nProtocol: UDP\nLocalPort: 48765\n"
+            ),
+        ),
+    )
+    assert "TCP port 8765 and UDP port 48765" in both_hint

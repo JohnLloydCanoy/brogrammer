@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -19,10 +18,9 @@ import {
   type ModelSelection,
   type OrchestratorModelFamily,
   type StandardModelFamily,
-} from "../../services/models";
+} from "../../services/session/models";
 import { COLORS, RADII } from "../../theme";
 import type { EffortLevel } from "../../types/protocol";
-import { Button } from "../ui";
 
 const EFFORT_DESCRIPTIONS: Record<EffortLevel, string> = {
   none: "No extra thinking",
@@ -67,7 +65,7 @@ export function ModelPickerModal({
     (f): f is OrchestratorModelFamily => f.kind === "orchestrator",
   );
 
-  const [thinkingOpen, setThinkingOpen] = useState(true);
+  const [thinkingOpen, setThinkingOpen] = useState(false);
   const [orchestratorOpen, setOrchestratorOpen] = useState(false);
   const [plannerKey, setPlannerKey] = useState<string>("");
   const [plannerEffort, setPlannerEffort] = useState<string>("medium");
@@ -78,7 +76,7 @@ export function ModelPickerModal({
     if (!visible) {
       return;
     }
-    setThinkingOpen(true);
+    setThinkingOpen(false);
     setOrchestratorOpen(selection.kind === "orchestrator");
 
     const defaultPlanner =
@@ -114,26 +112,30 @@ export function ModelPickerModal({
       ? standardFamilies.find((f) => f.familyKey === selection.familyKey)
       : undefined) ?? standardFamilies[0];
 
-  function handleApplyOrchestrator() {
-    if (!orchestratorFamily || !activePlanner || !activeExecutor) {
+  function applyOrchestrator(
+    planner: StandardModelFamily,
+    pEffort: string,
+    executor: StandardModelFamily,
+    eEffort: string,
+  ) {
+    if (!orchestratorFamily) {
       return;
     }
     const pOpt =
-      activePlanner.options.find((o) => o.effort === plannerEffort) ??
-      pickDefaultEffortOption(activePlanner, "medium");
+      planner.options.find((o) => o.effort === pEffort) ??
+      pickDefaultEffortOption(planner, "medium");
     const eOpt =
-      activeExecutor.options.find((o) => o.effort === executorEffort) ??
-      pickDefaultEffortOption(activeExecutor, "medium");
+      executor.options.find((o) => o.effort === eEffort) ??
+      pickDefaultEffortOption(executor, "medium");
     onSelect(
       buildOrchestratorSelection(
         orchestratorFamily.defaultModelId,
-        activePlanner,
+        planner,
         pOpt,
-        activeExecutor,
+        executor,
         eOpt,
       ),
     );
-    onClose();
   }
 
   return (
@@ -143,9 +145,141 @@ export function ModelPickerModal({
           style={[styles.dropdownCard, { marginTop: safeArea.paddingTop + 48 }]}
           onPress={() => {}}
         >
-          <ScrollView showsVerticalScrollIndicator={false}>
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
+            {orchestratorOpen && orchestratorFamily && activePlanner && activeExecutor ? (
+              <>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.sectionHeader,
+                    pressed ? styles.menuRowPressed : undefined,
+                  ]}
+                  onPress={() => setOrchestratorOpen(false)}
+                >
+                  <Ionicons name="chevron-back" size={16} color={COLORS.textSecondary} />
+                  <Text style={[styles.sectionHeaderText, styles.rowTextWrap]}>
+                    Orchestrator
+                  </Text>
+                </Pressable>
+                <View style={styles.divider} />
+                <View style={styles.orchestratorBody}>
+                  <Text style={styles.subHeading}>Planner</Text>
+                  <View style={styles.pillRow}>
+                    {planners.map((p) => (
+                      <Pressable
+                        key={`planner-${p.familyKey}`}
+                        style={[
+                          styles.pill,
+                          activePlanner.familyKey === p.familyKey
+                            ? styles.pillSelected
+                            : undefined,
+                        ]}
+                        onPress={() => {
+                          const nextEffort = pickDefaultEffortOption(p, "medium").effort;
+                          setPlannerKey(p.familyKey);
+                          setPlannerEffort(nextEffort);
+                          applyOrchestrator(p, nextEffort, activeExecutor, executorEffort);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.pillText,
+                            activePlanner.familyKey === p.familyKey
+                              ? styles.pillTextSelected
+                              : undefined,
+                          ]}
+                        >
+                          {p.familyLabel}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <View style={styles.pillRow}>
+                    {activePlanner.options.map((opt) => (
+                      <Pressable
+                        key={`pe-${opt.id}`}
+                        style={[
+                          styles.pill,
+                          plannerEffort === opt.effort ? styles.pillSelected : undefined,
+                        ]}
+                        onPress={() => {
+                          setPlannerEffort(opt.effort);
+                          applyOrchestrator(activePlanner, opt.effort, activeExecutor, executorEffort);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.pillText,
+                            plannerEffort === opt.effort ? styles.pillTextSelected : undefined,
+                          ]}
+                        >
+                          {opt.effortLabel}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <Text style={styles.subHeading}>Executor</Text>
+                  <View style={styles.pillRow}>
+                    {executors.map((e) => (
+                      <Pressable
+                        key={`executor-${e.familyKey}`}
+                        style={[
+                          styles.pill,
+                          activeExecutor.familyKey === e.familyKey
+                            ? styles.pillSelected
+                            : undefined,
+                        ]}
+                        onPress={() => {
+                          const nextEffort = pickDefaultEffortOption(e, "medium").effort;
+                          setExecutorKey(e.familyKey);
+                          setExecutorEffort(nextEffort);
+                          applyOrchestrator(activePlanner, plannerEffort, e, nextEffort);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.pillText,
+                            activeExecutor.familyKey === e.familyKey
+                              ? styles.pillTextSelected
+                              : undefined,
+                          ]}
+                        >
+                          {e.familyLabel}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <View style={styles.pillRow}>
+                    {activeExecutor.options.map((opt) => (
+                      <Pressable
+                        key={`ee-${opt.id}`}
+                        style={[
+                          styles.pill,
+                          executorEffort === opt.effort ? styles.pillSelected : undefined,
+                        ]}
+                        onPress={() => {
+                          setExecutorEffort(opt.effort);
+                          applyOrchestrator(activePlanner, plannerEffort, activeExecutor, opt.effort);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.pillText,
+                            executorEffort === opt.effort ? styles.pillTextSelected : undefined,
+                          ]}
+                        >
+                          {opt.effortLabel}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              </>
+            ) : (
+              <>
             <Pressable
               style={({ pressed }) => [styles.menuRow, pressed ? styles.menuRowPressed : undefined]}
               onPress={() => {
@@ -206,148 +340,24 @@ export function ModelPickerModal({
             })}
 
             {orchestratorFamily && activePlanner && activeExecutor ? (
-              <>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    pressed ? styles.menuRowPressed : undefined,
-                  ]}
-                  onPress={() => setOrchestratorOpen((prev) => !prev)}
-                >
-                  <View style={styles.checkSlot}>
-                    {selection.kind === "orchestrator" ? (
-                      <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
-                    ) : null}
-                  </View>
-                  <View style={styles.rowTextWrap}>
-                    <Text style={styles.rowTitle}>Orchestrator</Text>
-                    <Text style={styles.rowSubtitle}>Planner → Executor</Text>
-                  </View>
-                  <Ionicons
-                    name={orchestratorOpen ? "chevron-up" : "chevron-down"}
-                    size={16}
-                    color={COLORS.textSecondary}
-                  />
-                </Pressable>
-
-                {orchestratorOpen ? (
-                  <View style={styles.orchestratorBody}>
-                    <Text style={styles.subHeading}>Planner Model</Text>
-                    <View style={styles.pillRow}>
-                      {planners.map((p) => (
-                        <Pressable
-                          key={`planner-${p.familyKey}`}
-                          style={[
-                            styles.pill,
-                            activePlanner.familyKey === p.familyKey
-                              ? styles.pillSelected
-                              : undefined,
-                          ]}
-                          onPress={() => {
-                            setPlannerKey(p.familyKey);
-                            setPlannerEffort(pickDefaultEffortOption(p, "medium").effort);
-                          }}
-                        >
-                          <Text
-                            style={[
-                              styles.pillText,
-                              activePlanner.familyKey === p.familyKey
-                                ? styles.pillTextSelected
-                                : undefined,
-                            ]}
-                          >
-                            {p.familyLabel}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    <Text style={styles.subHeading}>Planner Effort</Text>
-                    <View style={styles.pillRow}>
-                      {activePlanner.options.map((opt) => (
-                        <Pressable
-                          key={`pe-${opt.id}`}
-                          style={[
-                            styles.pill,
-                            plannerEffort === opt.effort ? styles.pillSelected : undefined,
-                          ]}
-                          onPress={() => setPlannerEffort(opt.effort)}
-                        >
-                          <Text
-                            style={[
-                              styles.pillText,
-                              plannerEffort === opt.effort ? styles.pillTextSelected : undefined,
-                            ]}
-                          >
-                            {opt.effortLabel}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    <Text style={styles.subHeading}>Executor Model</Text>
-                    <View style={styles.pillRow}>
-                      {executors.map((e) => (
-                        <Pressable
-                          key={`executor-${e.familyKey}`}
-                          style={[
-                            styles.pill,
-                            activeExecutor.familyKey === e.familyKey
-                              ? styles.pillSelected
-                              : undefined,
-                          ]}
-                          onPress={() => {
-                            setExecutorKey(e.familyKey);
-                            setExecutorEffort(pickDefaultEffortOption(e, "medium").effort);
-                          }}
-                        >
-                          <Text
-                            style={[
-                              styles.pillText,
-                              activeExecutor.familyKey === e.familyKey
-                                ? styles.pillTextSelected
-                                : undefined,
-                            ]}
-                          >
-                            {e.familyLabel}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    <Text style={styles.subHeading}>Executor Effort</Text>
-                    <View style={styles.pillRow}>
-                      {activeExecutor.options.map((opt) => (
-                        <Pressable
-                          key={`ee-${opt.id}`}
-                          style={[
-                            styles.pill,
-                            executorEffort === opt.effort ? styles.pillSelected : undefined,
-                          ]}
-                          onPress={() => setExecutorEffort(opt.effort)}
-                        >
-                          <Text
-                            style={[
-                              styles.pillText,
-                              executorEffort === opt.effort ? styles.pillTextSelected : undefined,
-                            ]}
-                          >
-                            {opt.effortLabel}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    <Button
-                      label="Use Orchestrator"
-                      variant="primary"
-                      fullWidth
-                      onPress={handleApplyOrchestrator}
-                      style={styles.applySpacing}
-                    />
-                  </View>
-                ) : null}
-              </>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.menuRow,
+                  pressed ? styles.menuRowPressed : undefined,
+                ]}
+                onPress={() => setOrchestratorOpen(true)}
+              >
+                <View style={styles.checkSlot}>
+                  {selection.kind === "orchestrator" ? (
+                    <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
+                  ) : null}
+                </View>
+                <View style={styles.rowTextWrap}>
+                  <Text style={styles.rowTitle}>Orchestrator</Text>
+                  <Text style={styles.rowSubtitle}>Planner → Executor</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={COLORS.textSecondary} />
+              </Pressable>
             ) : null}
 
             {activeStandardFamily ? (
@@ -360,10 +370,10 @@ export function ModelPickerModal({
                   ]}
                   onPress={() => setThinkingOpen((prev) => !prev)}
                 >
-                  <Text style={styles.sectionHeaderText}>Thinking level</Text>
+                  <Text style={styles.sectionHeaderText}>Thinking</Text>
                   <Ionicons
                     name={thinkingOpen ? "chevron-up" : "chevron-down"}
-                    size={17}
+                    size={16}
                     color={COLORS.textSecondary}
                   />
                 </Pressable>
@@ -401,7 +411,8 @@ export function ModelPickerModal({
                   : null}
               </>
             ) : null}
-          </ScrollView>
+              </>
+            )}
         </Pressable>
       </Pressable>
     </Modal>
@@ -411,72 +422,74 @@ export function ModelPickerModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: COLORS.backdrop,
     paddingHorizontal: 16,
   },
   dropdownCard: {
     backgroundColor: COLORS.surfaceCard,
-    borderRadius: RADII.lg,
-    paddingVertical: 10,
-    maxHeight: "76%",
+    borderRadius: RADII.md,
+    paddingVertical: 6,
+    width: "80%",
+    maxWidth: 320,
+    alignSelf: "center",
   },
   errorText: {
     color: COLORS.dangerSoft,
     fontSize: 12,
-    paddingHorizontal: 18,
-    paddingBottom: 6,
+    paddingHorizontal: 14,
+    paddingBottom: 4,
   },
   loadingRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   menuRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    gap: 8,
   },
   menuRowPressed: {
     backgroundColor: COLORS.surfaceElevated,
   },
   checkSlot: {
-    width: 24,
+    width: 20,
     alignItems: "center",
     justifyContent: "center",
   },
   rowTextWrap: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   rowTitle: {
     color: COLORS.textPrimary,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: "500",
   },
   rowSubtitle: {
     color: COLORS.textMuted,
-    fontSize: 13,
+    fontSize: 11,
   },
   divider: {
     height: 1,
     backgroundColor: COLORS.borderSubtle,
-    marginVertical: 6,
-    marginHorizontal: 16,
+    marginVertical: 4,
+    marginHorizontal: 12,
   },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingVertical: 10,
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
   sectionHeaderText: {
     color: COLORS.textSecondary,
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "500",
   },
   orchestratorBody: {
@@ -511,8 +524,5 @@ const styles = StyleSheet.create({
   },
   pillTextSelected: {
     color: COLORS.accent,
-  },
-  applySpacing: {
-    marginTop: 4,
   },
 });

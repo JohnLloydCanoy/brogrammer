@@ -10,7 +10,12 @@
     { "$ref": "#/$defs/RevertResultMessage" },
     { "$ref": "#/$defs/DoneMessage" },
     { "$ref": "#/$defs/ErrorMessage" },
-    { "$ref": "#/$defs/SessionEndedMessage" }
+    { "$ref": "#/$defs/SessionEndedMessage" },
+    { "$ref": "#/$defs/TerminalListMessage" },
+    { "$ref": "#/$defs/TerminalOutputMessage" },
+    { "$ref": "#/$defs/TerminalProviderChangedMessage" },
+    { "$ref": "#/$defs/TerminalExitedMessage" },
+    { "$ref": "#/$defs/TerminalClosedMessage" }
   ],
   "$defs": {
     "EditedFile": {
@@ -30,6 +35,7 @@
         "type": { "const": "ack" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "session_boot_id": { "type": "string", "minLength": 1 }
       }
     },
@@ -41,6 +47,7 @@
         "type": { "const": "output_chunk" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "stream": { "type": "string", "enum": ["stdout", "stderr", "agent"] },
         "data": { "type": "string" }
       }
@@ -53,6 +60,7 @@
         "type": { "const": "confirm_request" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "action_id": { "type": "string", "minLength": 1 },
         "reason": { "type": "string", "minLength": 1 },
         "expires_in_sec": { "type": "integer", "minimum": 1 }
@@ -95,6 +103,7 @@
         "type": { "const": "done" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "exit_code": { "type": "integer" },
         "plan_document": { "type": "string", "minLength": 1 }
       }
@@ -107,6 +116,7 @@
         "type": { "const": "error" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "message": { "type": "string", "minLength": 1 }
       }
     },
@@ -117,6 +127,96 @@
       "properties": {
         "type": { "const": "session_ended" },
         "seq": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "TerminalProvider": {
+      "type": "string",
+      "enum": ["shell", "agy", "claude", "codex"]
+    },
+    "TerminalTabInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tab_id",
+        "title",
+        "shell",
+        "provider",
+        "status",
+        "cols",
+        "rows",
+        "created_at"
+      ],
+      "properties": {
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "shell": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "provider": { "$ref": "#/$defs/TerminalProvider" },
+        "status": { "type": "string", "enum": ["running", "exited"] },
+        "exit_code": {
+          "anyOf": [
+            { "type": "integer" },
+            { "type": "null" }
+          ]
+        },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "TerminalListMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "terminals"],
+      "properties": {
+        "type": { "const": "terminal_list" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "terminals": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TerminalTabInfo" }
+        }
+      }
+    },
+    "TerminalOutputMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "data"],
+      "properties": {
+        "type": { "const": "terminal_output" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "data": { "type": "string" }
+      }
+    },
+    "TerminalProviderChangedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "provider"],
+      "properties": {
+        "type": { "const": "terminal_provider_changed" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "provider": { "$ref": "#/$defs/TerminalProvider" }
+      }
+    },
+    "TerminalExitedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "exit_code"],
+      "properties": {
+        "type": { "const": "terminal_exited" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "exit_code": { "type": "integer" }
+      }
+    },
+    "TerminalClosedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id"],
+      "properties": {
+        "type": { "const": "terminal_closed" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
       }
     }
   }

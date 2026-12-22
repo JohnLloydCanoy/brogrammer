@@ -12,7 +12,12 @@ import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.runners.agent_runner import AgentMode, AgentRunner, build_agy_argv
+from bro_cli.runners.agent_runner import (
+    AgentMode,
+    AgentRunner,
+    build_agy_argv,
+    compute_missing_response_tail,
+)
 from bro_cli.services.context_map import generate_context_map
 from bro_cli.services.pairing import generate_api_key
 from bro_cli.app import create_app
@@ -714,6 +719,7 @@ def test_turn1_preserves_any_leading_slash_command_and_captures_gardener_plan(
     assert not is_slash_command("please run /my-skill")
     assert is_plan_command("/gardener-plan add slash commands")
     assert is_plan_command("/planning add slash commands")
+    assert is_plan_command("/the-gardener:gardener-plan add slash commands")
 
     payload = json.loads(
         format_user_turn_ndjson("/gardener-plan add slash commands", ["src/app.py"]).decode("utf-8")
@@ -785,3 +791,113 @@ def test_turn1_preserves_any_leading_slash_command_and_captures_gardener_plan(
     assert done_frames[0]["plan_document"] == "# Gardener Plan\n\n1. Step one\n"
     assert len(spawns) == 2
     assert spawns[1] == ("safe", "0dd98e4d-9140-4106-9a63-a2106abc5b1f")
+
+
+def test_agent_runner_captures_plan_revision_artifact(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fixture = _write_plan_fixture(tmp_path / "plan.ndjson")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    brain_dir = tmp_path / "brain"
+    conv_dir = brain_dir / "conv-plan"
+    conv_dir.mkdir(parents=True)
+    plan_file = conv_dir / "delete_unrelated_files_plan.md"
+    plan_file.write_text("# Revised Plan\n\n- tree/\n", encoding="utf-8")
+    future_ts = time.time() + 10
+    os.utime(plan_file, (future_ts, future_ts))
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+        agy_brain_dir=brain_dir,
+    )
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="p-revise",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="revise the plan with a file tree",
+                ),
+                emit,
+            )
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+    assert frames[-1]["type"] == "done"
+    assert frames[-1]["plan_document"] == "# Revised Plan\n\n- tree/\n"
+
+
+def test_compute_missing_response_tail_cases() -> None:
+    full_code = "```javascript\nfor (let i = 0; i < 5; i++) {\n  console.log(i);\n}\n```"
+    assert compute_missing_response_tail("", full_code) == full_code
+    assert compute_missing_response_tail(full_code, full_code) is None
+    assert (
+        compute_missing_response_tail("```javascrip", full_code)
+        == "t\nfor (let i = 0; i < 5; i++) {\n  console.log(i);\n}\n```"
+    )
+    assert compute_missing_response_tail("", "final answer", streamed_all="pre-tool text") == "final answer"
+    assert compute_missing_response_tail("", "pre-tool text", streamed_all="pre-tool text\nmore") is None
+    assert compute_missing_response_tail("completely different", full_code) is None
+
+
+def test_agent_runner_recovers_truncated_stream_tail(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    full_code = "```javascript\nfor (let i = 0; i < 5; i++) {\n  console.log(i);\n}\n```"
+    fixture = tmp_path / "truncated.ndjson"
+    lines = [
+        {"event": "init", "conversation_id": "conv-trunc", "init": {}},
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-trunc",
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "agent_response",
+                "text_delta": "```javascrip",
+            },
+        },
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-trunc",
+                "status": "SUCCESS",
+                "response": full_code,
+            },
+        },
+    ]
+    fixture.write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+
+    runner = AgentRunner(
+        tmp_path,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "nolog", str(fixture)],
+    )
+    frames, emit = _collect_frames()
+
+    async def scenario() -> None:
+        try:
+            res = await runner.run(
+                CommandMessage(
+                    type="command",
+                    task_id="trunc-1",
+                    mode="agent",
+                    agent_mode="safe",
+                    text="make me a simple for loop",
+                ),
+                emit,
+            )
+            assert res.status == "SUCCESS"
+        finally:
+            runner.kill_active()
+
+    asyncio.run(scenario())
+
+    out = "".join(f["data"] for f in frames if f["type"] == "output_chunk" and f["stream"] == "agent")
+    assert out == full_code
+    assert frames[-1]["type"] == "done"

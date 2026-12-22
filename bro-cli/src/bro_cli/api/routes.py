@@ -5,10 +5,10 @@ import json
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 
 from bro_cli.api.auth import verify_bearer_token
-from bro_cli.api.schemas import CreateSkillBody
+from bro_cli.api.schemas import CreateSkillBody, PairExchangeBody
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
 from bro_cli.services.context_map import generate_context_map
@@ -37,6 +37,56 @@ async def _query_agy_info(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+
+
+def build_pairing_router(state: ServerState) -> APIRouter:
+    """Build unauthenticated LAN PIN-exchange route (the sole unauthenticated mutation route)."""
+    router = APIRouter()
+
+    @router.post("/pair/exchange")
+    async def pair_exchange(body: PairExchangeBody, request: Request) -> dict[str, Any]:
+        pin_manager = state.pairing_pin_manager
+        if pin_manager is None:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="PIN pairing is not enabled on this host. Use QR pairing instead.",
+            )
+        client_ip = request.client.host if request.client else "unknown"
+        outcome = pin_manager.verify_and_consume(body.pin, client_ip)
+        if outcome == "invalid":
+            state.activity_log.log("ERR", f"Rejected invalid pairing PIN from {client_ip}")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid pairing PIN.",
+            )
+        if outcome == "ip_locked":
+            state.activity_log.log("ERR", f"Blocked pairing PIN attempts from {client_ip}")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed PIN attempts from this device.",
+            )
+        if outcome in ("expired", "locked"):
+            state.activity_log.log("ERR", f"Pairing PIN unavailable ({outcome}) for {client_ip}")
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Pairing PIN expired or locked. Restart `brogrammer start` for a new PIN.",
+            )
+
+        saved_sessions = await asyncio.to_thread(
+            prune_expired_sessions, state.project_root, DEFAULT_SESSION_RETENTION_HOURS
+        )
+        device_label = f" ({body.device_name})" if body.device_name else ""
+        state.activity_log.log("PAIR", f"Paired mobile client via PIN from {client_ip}{device_label}")
+        return {
+            "key": state.api_key,
+            "host_id": state.host_id,
+            "project_id": state.project_id,
+            "project_name": state.project_root.name,
+            "session_boot_id": state.session_boot_id,
+            "sessions": saved_sessions,
+        }
+
+    return router
 
 
 def build_rest_router(state: ServerState) -> APIRouter:
@@ -72,10 +122,16 @@ def build_rest_router(state: ServerState) -> APIRouter:
             "PAIR", f"Mobile client verified pairing ({len(saved_sessions)} saved session(s))"
         )
         return {
+            "host_id": state.host_id,
+            "project_id": state.project_id,
             "project_name": state.project_root.name,
             "session_boot_id": state.session_boot_id,
             "sessions": saved_sessions,
         }
+
+    @router.get("/terminals")
+    async def terminals() -> dict[str, Any]:
+        return {"terminals": state.terminal_manager.list_tabs()}
 
     @router.get("/sessions")
     async def sessions(
@@ -160,7 +216,7 @@ def register_ws_route(app: FastAPI, state: ServerState) -> None:
         await websocket.accept()
         client_host = websocket.client.host if websocket.client else "unknown"
         state.activity_log.log("WS", f"Mobile connected ({client_host})")
-        state.ws_manager.attach(websocket)
+        await state.ws_manager.attach_exclusive(websocket)
         try:
             while True:
                 try:
