@@ -2,7 +2,7 @@ import {
   getKeyboardAvoidingConfig,
   getKeyboardAwareBottomPadding,
   getSafeAreaPadding,
-} from "../services/layout";
+} from "../services/ui/layout";
 
 describe("keyboard-aware and safe-area layout helpers", () => {
   it("returns padding behavior for Android and iOS KeyboardAvoidingView", () => {

@@ -8,7 +8,7 @@ import {
   expireVoiceConfirmation,
   formatPairingGreeting,
   getMicStatusPill,
-} from "../services/voiceSignals";
+} from "../services/voice/voiceSignals";
 
 describe("voiceConfirmation & UI glue", () => {
   it("arms and expires confirmations after 12 seconds", () => {
@@ -91,6 +91,11 @@ describe("voiceConfirmation & UI glue", () => {
 
     expect(formatPairingGreeting("Alex")).toBe("Paired and listening, Alex.");
     expect(formatPairingGreeting("")).toBe("Paired and listening.");
+    expect(createVoiceState("shell")).toMatchObject({
+      flowState: "normal",
+      mode: "shell",
+      draft: "",
+    });
 
     const endPill = getMicStatusPill({
       recorderStatus: "listening",

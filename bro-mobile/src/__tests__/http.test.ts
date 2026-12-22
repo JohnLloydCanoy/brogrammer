@@ -1,4 +1,4 @@
-import { fetchJsonWithTimeout } from "../services/http";
+import { fetchJsonWithTimeout } from "../services/network/http";
 
 describe("services/http", () => {
   it("returns parsed JSON on 200 OK", async () => {

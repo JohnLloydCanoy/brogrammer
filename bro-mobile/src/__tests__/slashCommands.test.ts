@@ -8,7 +8,7 @@ import {
   searchSlashCommandsModal,
   slugifySkillName,
   validateCreateSkillInput,
-} from "../services/slashCommands";
+} from "../services/session/slashCommands";
 import type { SlashCommandItem } from "../types/protocol";
 
 const SAMPLE_COMMANDS: SlashCommandItem[] = [

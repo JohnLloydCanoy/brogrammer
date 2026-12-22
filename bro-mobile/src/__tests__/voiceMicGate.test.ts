@@ -8,7 +8,7 @@ import {
   resolveComposerBanner,
   resolveMicTapDecision,
   type MicTapInput,
-} from "../services/voiceMicGate";
+} from "../services/voice/voiceMicGate";
 
 function makeTapInput(overrides: Partial<MicTapInput> = {}): MicTapInput {
   return {

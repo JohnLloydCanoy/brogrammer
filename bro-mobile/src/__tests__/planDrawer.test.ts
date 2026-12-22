@@ -6,8 +6,8 @@ import {
   getPlanViewToggleLabel,
   selectDefaultPlanId,
   togglePlanViewMode,
-} from "../services/planDrawerHelpers";
-import type { ConversationPlanRecord } from "../services/sessionState";
+} from "../services/ui/planDrawerHelpers";
+import type { ConversationPlanRecord } from "../services/session/sessionState";
 
 const SAMPLE_PLANS: ConversationPlanRecord[] = [
   {

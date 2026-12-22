@@ -5,8 +5,8 @@ import {
   shouldShowDraftActions,
   shouldShowVoiceStatusRow,
   trySubmitComposerDraft,
-} from "../services/composerHelpers";
-import { getMicStatusPill } from "../services/voiceSignals";
+} from "../services/ui/composerHelpers";
+import { getMicStatusPill } from "../services/voice/voiceSignals";
 
 describe("composerHelpers", () => {
   it("shows Clear (X) and Send whenever draft has non-whitespace text and no task is running", () => {

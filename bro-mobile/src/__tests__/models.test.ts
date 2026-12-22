@@ -8,7 +8,7 @@ import {
   pickDefaultEffortOption,
   selectQuotaBucketForSelection,
   toCommandModelFields,
-} from "../services/models";
+} from "../services/session/models";
 import type { ModelOption, UsageResponse } from "../types/protocol";
 
 const SAMPLE_MODELS: ModelOption[] = [

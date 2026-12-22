@@ -3,7 +3,7 @@ import {
   sanitizeLlmVoiceActions,
   tryFastRouteConfirmation,
   tryFastRouteVoiceActions,
-} from "../services/voiceFastRouter";
+} from "../services/voice/voiceFastRouter";
 
 describe("voiceFastRouter", () => {
   describe("tryFastRouteConfirmation", () => {

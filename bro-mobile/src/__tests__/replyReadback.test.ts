@@ -9,8 +9,8 @@ import {
   summarizeCliReplyLocally,
   type LocalSummaryLlm,
   type ReplySummaryInput,
-} from "../services/replyReadback";
-import type { EchoGuardedSpeaker } from "../services/speechCue";
+} from "../services/voice/replyReadback";
+import type { EchoGuardedSpeaker } from "../services/voice/speechCue";
 
 function makeEntry(overrides: Partial<ReplySummaryInput> = {}): ReplySummaryInput {
   return {

@@ -1,7 +1,7 @@
 import {
   createVoiceAppActions,
   mapChatModalToVoiceModal,
-} from "../services/voiceAppActions";
+} from "../services/voice/voiceAppActions";
 
 describe("voiceAppActions", () => {
   it("maps ChatScreen modal names into VoiceActiveModal values", () => {

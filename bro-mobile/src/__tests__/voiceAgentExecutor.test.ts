@@ -1,5 +1,5 @@
-import { executeVoiceActions } from "../services/voiceAgentExecutor";
-import { createVoiceAppActions } from "../services/voiceAppActions";
+import { executeVoiceActions } from "../services/voice/voiceAgentExecutor";
+import { createVoiceAppActions } from "../services/voice/voiceAppActions";
 
 function createTestRegistry() {
   const handlers = {

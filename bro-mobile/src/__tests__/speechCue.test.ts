@@ -6,7 +6,7 @@ import {
   ECHO_RESUME_BUFFER_MS,
   EchoGuardedSpeaker,
   type SpeechEngineAdapter,
-} from "../services/speechCue";
+} from "../services/voice/speechCue";
 
 describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
   beforeEach(() => {

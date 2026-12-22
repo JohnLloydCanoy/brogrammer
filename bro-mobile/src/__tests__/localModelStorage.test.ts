@@ -22,7 +22,7 @@ import {
   type LocalModelDownloadProgress,
   type LocalModelFsAdapter,
   type LocalModelNetworkAdapter,
-} from "../services/localModelStorage";
+} from "../services/speech/localModelStorage";
 
 interface MemoryFile {
   size: number;

@@ -9,7 +9,7 @@ import {
   parseInlineSpans,
   parsePlanMarkdown,
   stripInlineMarkdown,
-} from "../services/planMarkdown";
+} from "../services/session/planMarkdown";
 import type { DoneMessage } from "../types/protocol";
 
 const SAMPLE_PLAN = [

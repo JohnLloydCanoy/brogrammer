@@ -30,7 +30,7 @@ import {
   triggerOfflineSpeechPackInstall,
   type SpeechListenerEventName,
   type SpeechRecognitionAdapter,
-} from "../services/stt";
+} from "../services/speech/stt";
 
 function createFakeSpeechAdapter(overrides: Partial<SpeechRecognitionAdapter> = {}) {
   const listeners = new Map<

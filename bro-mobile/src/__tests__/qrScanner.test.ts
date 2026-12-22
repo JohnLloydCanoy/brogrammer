@@ -13,7 +13,7 @@ import {
   extractBarcodeRect,
   getScanFrameVisualState,
   isBarcodeAlignedInFrame,
-} from "../services/qrScanner";
+} from "../services/network/qrScanner";
 import type { PairingQR } from "../types/protocol";
 
 const VALID_QR: PairingQR = {

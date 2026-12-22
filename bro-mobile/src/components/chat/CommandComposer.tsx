@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, COMMON_UI, RADII } from "../../theme";
-import { ActionMenu, type ActionMenuAnchor, type ActionMenuItem } from "../ui";
+import {
+  ActionMenu,
+  InputPill,
+  SuggestionTray,
+  type ActionMenuAnchor,
+  type ActionMenuItem,
+} from "../ui";
 import { getVisibleComposerPlusActions } from "../../constants/composerActions";
 import {
   COMPOSER_MIC_CONTROL,
@@ -16,24 +22,26 @@ import {
   shouldShowCharCounter,
   shouldShowVoiceStatusRow,
   trySubmitComposerDraft,
-} from "../../services/composerHelpers";
+} from "../../services/ui/composerHelpers";
 import {
+  applyFileMentionToDraft,
+  extractTrailingMentionQuery,
+  filterMentionFiles,
   getMaxCommandChars,
-  replaceTrailingToken,
-  suggestContextFiles,
-} from "../../services/validation";
+  stripTrailingMentionToken,
+  type ValidationResult,
+} from "../../services/ui/validation";
 import {
   applySlashCommandToDraft,
   extractLeadingSlashQuery,
   filterSlashCommands,
-  formatSlashSourceLabel,
-} from "../../services/slashCommands";
-import type { RecorderStatus } from "../../services/voiceLifecycle";
+} from "../../services/session/slashCommands";
+import type { RecorderStatus } from "../../services/voice/voiceLifecycle";
 import {
   resolveComposerBanner,
   type ComposerBannerActionKind,
-} from "../../services/voiceMicGate";
-import type { MicStatusPill, VoiceFlowState } from "../../services/voiceSignals";
+} from "../../services/voice/voiceMicGate";
+import type { MicStatusPill, VoiceFlowState } from "../../services/voice/voiceSignals";
 import type { CommandMode, SlashCommandItem } from "../../types/protocol";
 
 interface CommandComposerProps {
@@ -48,6 +56,7 @@ interface CommandComposerProps {
   slashCommands?: readonly SlashCommandItem[];
   slashCommandsError?: string | null;
   onRefreshSlashCommands?: () => void;
+  onRefreshContextFiles?: () => void;
   bottomInset?: number;
   voiceStatus?: RecorderStatus;
   voiceError?: string | null;
@@ -65,6 +74,7 @@ interface CommandComposerProps {
   onCancelConfirmation?: () => void;
   inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
   onToggleMic?: () => void;
+  validateDraft?: (raw: string) => ValidationResult;
   onSend: (cleanedText: string) => boolean;
   onCancelTask: () => void;
 }
@@ -81,6 +91,7 @@ export function CommandComposer({
   slashCommands = [],
   slashCommandsError = null,
   onRefreshSlashCommands,
+  onRefreshContextFiles,
   bottomInset = 0,
   voiceStatus = "idle",
   voiceError = null,
@@ -98,6 +109,7 @@ export function CommandComposer({
   onCancelConfirmation,
   inputRef,
   onToggleMic,
+  validateDraft,
   onSend,
   onCancelTask,
 }: CommandComposerProps) {
@@ -117,6 +129,8 @@ export function CommandComposer({
       getVisibleComposerPlusActions(mode, {
         files: Boolean(onOpenFileTree),
         plans: Boolean(onOpenPlans),
+        image: true,
+        file: true,
       }),
     [mode, onOpenFileTree, onOpenPlans],
   );
@@ -134,12 +148,21 @@ export function CommandComposer({
             onPress: () => onOpenPlans?.(),
           };
         }
+        if (option.id === "files") {
+          return {
+            id: option.id,
+            label: option.label,
+            icon: option.icon,
+            accessibilityLabel: "Browse project files",
+            onPress: () => onOpenFileTree?.(),
+          };
+        }
         return {
           id: option.id,
           label: option.label,
           icon: option.icon,
-          accessibilityLabel: "Browse project files",
-          onPress: () => onOpenFileTree?.(),
+          accessibilityLabel: option.label,
+          onPress: () => {},
         };
       }),
     [visiblePlusOptions, planCount, onOpenPlans, onOpenFileTree],
@@ -178,9 +201,21 @@ export function CommandComposer({
     () => (slashQuery !== null ? filterSlashCommands(draft, slashCommands, 30) : []),
     [slashQuery, draft, slashCommands],
   );
-  const suggestions = useMemo(
-    () => (slashQuery !== null ? [] : suggestContextFiles(draft, contextFiles, 5)),
-    [slashQuery, draft, contextFiles],
+  const mentionQuery = useMemo(
+    () => (mode === "agent" && slashQuery === null ? extractTrailingMentionQuery(draft) : null),
+    [mode, slashQuery, draft],
+  );
+  const mentionOpenRef = useRef(false);
+  useEffect(() => {
+    const isOpen = mentionQuery !== null;
+    if (isOpen && !mentionOpenRef.current && contextFiles.length === 0) {
+      onRefreshContextFiles?.();
+    }
+    mentionOpenRef.current = isOpen;
+  }, [mentionQuery, contextFiles.length, onRefreshContextFiles]);
+  const mentionSuggestions = useMemo(
+    () => (mentionQuery !== null ? filterMentionFiles(mentionQuery, contextFiles) : []),
+    [mentionQuery, contextFiles],
   );
 
   const banner = resolveComposerBanner({
@@ -237,7 +272,7 @@ export function CommandComposer({
   });
 
   function handleSend() {
-    const outcome = trySubmitComposerDraft({ draft, mode, taskRunning, onSend });
+    const outcome = trySubmitComposerDraft({ draft, mode, taskRunning, onSend, validateDraft });
     setValidationError(outcome.error);
     if (outcome.shouldClearDraft) {
       onDraftChange("");
@@ -287,65 +322,69 @@ export function CommandComposer({
       ) : null}
 
       {slashQuery !== null ? (
-        <View style={styles.slashTray}>
-          <ScrollView
-            style={styles.slashList}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {slashSuggestions.map((item) => (
-              <Pressable
-                key={`${item.source}:${item.name}`}
-                style={styles.slashRow}
-                accessibilityRole="button"
-                accessibilityLabel={`Insert ${item.trigger}`}
-                onPress={() => {
-                  setValidationError(null);
-                  onDraftChange(applySlashCommandToDraft(draft, item.trigger));
-                }}
-              >
-                <Text style={styles.slashTrigger}>{item.trigger}</Text>
-                <Text style={styles.slashDesc} numberOfLines={1}>
-                  {item.description || item.kind}
-                </Text>
-                <Text style={styles.slashSource}>{formatSlashSourceLabel(item)}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          {slashCommandsError ? (
-            <Text style={styles.slashErrorHint} numberOfLines={2}>
-              Host commands unavailable ({slashCommandsError})
-            </Text>
-          ) : null}
-          {onOpenSlashCommands ? (
-            <Pressable
-              style={styles.slashCreateRow}
-              accessibilityRole="button"
-              accessibilityLabel="Create new skill"
-              onPress={() => onOpenSlashCommands("create")}
-            >
-              <Ionicons name="add-circle-outline" size={15} color={COLORS.accent} />
-              <Text style={styles.slashCreateText}>New skill or browse all...</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : suggestions.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.chipRow}
-        >
-          {suggestions.map((file) => (
-            <Pressable
-              key={file}
-              style={styles.chip}
-              onPress={() => onDraftChange(replaceTrailingToken(draft, file))}
-            >
-              <Text style={styles.chipText}>{file}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        <SuggestionTray
+          items={slashSuggestions.map((item) => ({
+            key: `${item.source}:${item.name}`,
+            label: item.trigger,
+            description: item.description || item.kind,
+            accessibilityLabel: `Insert ${item.trigger}`,
+            onPress: () => {
+              setValidationError(null);
+              onDraftChange(applySlashCommandToDraft(draft, item.trigger));
+            },
+          }))}
+          highlightQuery={slashQuery}
+          highlightPrefix="/"
+          errorText={
+            slashCommandsError ? `Host commands unavailable (${slashCommandsError})` : null
+          }
+          footerAction={
+            onOpenSlashCommands
+              ? {
+                  label: "New skill or browse all...",
+                  icon: "add-circle-outline",
+                  accessibilityLabel: "Create new skill",
+                  onPress: () => onOpenSlashCommands("create"),
+                }
+              : undefined
+          }
+        />
+      ) : mentionQuery !== null && (mentionSuggestions.length > 0 || Boolean(onOpenFileTree)) ? (
+        <SuggestionTray
+          items={mentionSuggestions.map((file) => {
+            const slashIdx = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
+            const basename = slashIdx >= 0 ? file.slice(slashIdx + 1) : file;
+            const parentDir = slashIdx >= 0 ? file.slice(0, slashIdx) : undefined;
+            return {
+              key: file,
+              label: `@${basename}`,
+              description: parentDir,
+              accessibilityLabel: `Mention ${file}`,
+              onPress: () => {
+                setValidationError(null);
+                onDraftChange(applyFileMentionToDraft(draft, file, "@"));
+              },
+            };
+          })}
+          highlightQuery={mentionQuery}
+          highlightPrefix="@"
+          emptyText={
+            mentionSuggestions.length === 0 ? "No matching project files." : null
+          }
+          footerAction={
+            onOpenFileTree
+              ? {
+                  label: "Browse all project files...",
+                  icon: "folder-open-outline",
+                  accessibilityLabel: "Browse all project files",
+                  onPress: () => {
+                    onDraftChange(stripTrailingMentionToken(draft));
+                    onOpenFileTree();
+                  },
+                }
+              : undefined
+          }
+        />
       ) : null}
 
       {showVoiceStatus || showCharCounter ? (
@@ -368,9 +407,22 @@ export function CommandComposer({
         </View>
       ) : null}
 
-      <View style={styles.pillBar}>
-        {visiblePlusOptions.length > 0 ? (
-          <View ref={plusBtnRef} collapsable={false}>
+      <InputPill
+        containerRef={plusBtnRef}
+        inputRef={inputRef}
+        value={draft}
+        maxLength={maxChars}
+        placeholder={mode === "shell" ? "Run shell command..." : "Ask Brogrammer..."}
+        autoCapitalize="none"
+        autoCorrect={mode === "agent"}
+        onChangeText={(value) => {
+          setValidationError(null);
+          onDraftChange(value);
+        }}
+        showClear={showClear}
+        onClear={handleClearDraft}
+        leftSlot={
+          visiblePlusOptions.length > 0 ? (
             <Pressable
               style={styles.plusPlansBtn}
               accessibilityRole="button"
@@ -381,42 +433,10 @@ export function CommandComposer({
               <Ionicons name="add" size={24} color={COLORS.textPrimary} />
               {mode === "agent" && planCount > 0 ? <View style={styles.plansDot} /> : null}
             </Pressable>
-          </View>
-        ) : null}
-
-        <TextInput
-          ref={inputRef}
-          style={styles.input}
-          multiline
-          maxLength={maxChars}
-          placeholder={mode === "shell" ? "Run shell command..." : "Ask Brogrammer..."}
-          placeholderTextColor={COLORS.textMuted}
-          autoCapitalize="none"
-          autoCorrect={mode === "agent"}
-          value={draft}
-          onChangeText={(value) => {
-            setValidationError(null);
-            onDraftChange(value);
-          }}
-        />
-
-        <View style={styles.rightControls}>
-          {showClear ? (
-            <Pressable
-              style={styles.iconActionBtn}
-              accessibilityRole="button"
-              accessibilityLabel={COMPOSER_RIGHT_ACTION_BY_ID.clear.accessibilityLabel}
-              onPress={handleClearDraft}
-            >
-              <Ionicons
-                name={COMPOSER_RIGHT_ACTION_BY_ID.clear.icon}
-                size={COMPOSER_RIGHT_ACTION_BY_ID.clear.iconSize}
-                color={COMPOSER_RIGHT_ACTION_BY_ID.clear.iconColor}
-              />
-            </Pressable>
-          ) : null}
-
-          {primaryControl === "stop" ? (
+          ) : null
+        }
+        rightSlot={
+          primaryControl === "stop" ? (
             <Pressable
               style={styles.cancelCircleBtn}
               accessibilityRole="button"
@@ -446,7 +466,6 @@ export function CommandComposer({
             <Pressable
               style={[
                 styles.micCircleBtn,
-                { backgroundColor: micView.bgColor, borderColor: micView.ringColor },
                 micView.disabled ? styles.disabledBtn : undefined,
               ]}
               accessibilityRole="button"
@@ -457,12 +476,12 @@ export function CommandComposer({
               <Ionicons
                 name={micView.iconName}
                 size={COMPOSER_MIC_CONTROL.iconSize}
-                color={micView.accentColor}
+                color={COLORS.textOnAccent}
               />
             </Pressable>
-          )}
-        </View>
-      </View>
+          )
+        }
+      />
 
       <ActionMenu
         visible={plusMenuOpen}
@@ -523,19 +542,6 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 12,
   },
-  chipRow: {
-    gap: 6,
-  },
-  chip: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  chipText: {
-    color: COLORS.accent,
-    fontSize: 12,
-  },
   statusRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -565,15 +571,6 @@ const styles = StyleSheet.create({
     color: COLORS.dangerSoft,
     fontWeight: "600",
   },
-  pillBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.surface,
-    borderRadius: 28,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    gap: 6,
-  },
   plusPlansBtn: {
     width: 38,
     height: 38,
@@ -589,28 +586,6 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
     backgroundColor: COLORS.accent,
-  },
-  input: {
-    flex: 1,
-    color: COLORS.textPrimary,
-    fontSize: 15,
-    minHeight: 38,
-    maxHeight: 110,
-    paddingHorizontal: 4,
-    paddingVertical: 6,
-    textAlignVertical: "center",
-  },
-  rightControls: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  iconActionBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
   },
   sendCircleBtn: {
     width: 36,
@@ -632,62 +607,11 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    borderWidth: 1.5,
+    backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
   },
   disabledBtn: {
     opacity: 0.45,
-  },
-  slashTray: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.md,
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-    gap: 2,
-  },
-  slashList: {
-    maxHeight: 210,
-  },
-  slashErrorHint: {
-    color: COLORS.dangerSoft,
-    fontSize: 11,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  slashRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    gap: 8,
-  },
-  slashTrigger: {
-    color: COLORS.accent,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  slashDesc: {
-    flex: 1,
-    color: COLORS.textSecondary,
-    fontSize: 12,
-  },
-  slashSource: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-  },
-  slashCreateRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderTopColor: COLORS.surfaceAlt,
-    borderTopWidth: 1,
-    gap: 6,
-  },
-  slashCreateText: {
-    color: COLORS.accent,
-    fontSize: 12,
-    fontWeight: "600",
   },
 });

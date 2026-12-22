@@ -11,7 +11,7 @@ import type {
   ExpoSpeechRecognitionNativeEventMap,
   ExpoSpeechRecognitionResultEvent,
 } from "expo-speech-recognition";
-import { EchoGuardedSpeaker, type SpeechEngineAdapter } from "../services/speechCue";
+import { EchoGuardedSpeaker, type SpeechEngineAdapter } from "../services/voice/speechCue";
 import {
   NORMAL_RESTART_DELAY_MS,
   OfflineSttEngine,
@@ -19,13 +19,13 @@ import {
   type SpeechListenerEventName,
   type SpeechRecognitionAdapter,
   type SttTranscriptionResult,
-} from "../services/stt";
+} from "../services/speech/stt";
 import {
   VOICE_KEEP_AWAKE_TAG,
   VoiceSessionController,
   type KeepAwakeAdapter,
   type RecorderStatus,
-} from "../services/voiceLifecycle";
+} from "../services/voice/voiceLifecycle";
 
 function createPipelineAdapter() {
   const listeners = new Map<SpeechListenerEventName, Set<(event: unknown) => void>>();

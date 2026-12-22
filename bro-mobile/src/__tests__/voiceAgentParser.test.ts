@@ -6,7 +6,7 @@ import {
 import {
   parseVoiceActionResponse,
   parseVoiceConfirmationResponse,
-} from "../services/voiceAgentParser";
+} from "../services/voice/voiceAgentParser";
 
 describe("voiceAgentParser", () => {
   it("parses every valid single action variant", () => {
@@ -81,7 +81,7 @@ describe("voiceAgentParser", () => {
   });
 
   it("enforces mode-aware length caps, including after switch_mode in the same chain", () => {
-    const overShell = "x".repeat(501);
+    const overShell = "x".repeat(4001);
     const chained = JSON.stringify({
       actions: [
         { type: "switch_mode", mode: "shell" },
@@ -91,7 +91,7 @@ describe("voiceAgentParser", () => {
     const res = parseVoiceActionResponse(chained, { mode: "agent" });
     expect(res.ok).toBe(false);
     if (!res.ok) {
-      expect(res.error).toContain("500-character shell limit");
+      expect(res.error).toContain("4000-character shell limit");
     }
   });
 

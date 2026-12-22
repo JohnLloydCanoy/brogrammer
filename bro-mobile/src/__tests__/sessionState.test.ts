@@ -2,11 +2,13 @@ import {
   NEW_CHAT_PLAN_KEY,
   appendOutputChunkToEntries,
   getPlansForConversation,
+  rebuildPlansFromEntries,
   recordPlanFromDone,
   rekeyDraftPlans,
   updatePlanStatus,
+  type FeedEntry,
   type PlansByConversation,
-} from "../services/sessionState";
+} from "../services/session/sessionState";
 import type { DoneMessage, OutputChunkMessage, OutputStream } from "../types/protocol";
 
 interface TestEntry {
@@ -98,5 +100,51 @@ describe("sessionState pure reducers", () => {
 
     store = updatePlanStatus(store, "conv-a", "missing-id", "changes_requested");
     expect(getPlansForConversation(store, "conv-a")[0].status).toBe("approved");
+  });
+
+  it("rebuilds deduplicated plans from cached feed entries", () => {
+    const entries: FeedEntry[] = [
+      {
+        taskId: "t-1",
+        mode: "agent",
+        commandText: "hi",
+        segments: [],
+        running: false,
+      },
+      {
+        taskId: "t-2",
+        mode: "agent",
+        commandText: "/plan test",
+        segments: [],
+        planDocument: "# Plan A\n\n- Step 1",
+        running: false,
+      },
+      {
+        taskId: "t-2",
+        mode: "agent",
+        commandText: "/plan dup",
+        segments: [],
+        planDocument: "# Duplicate\n",
+        running: false,
+      },
+      {
+        taskId: "t-3",
+        mode: "agent",
+        commandText: "/plan blank",
+        segments: [],
+        planDocument: "   ",
+        running: false,
+      },
+    ];
+    const rebuilt = rebuildPlansFromEntries(entries, "conv-x");
+    const plans = getPlansForConversation(rebuilt, "conv-x");
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({
+      id: "plan-t-2",
+      taskId: "t-2",
+      conversationId: "conv-x",
+      title: "Plan A",
+      status: "pending",
+    });
   });
 });

@@ -4,7 +4,7 @@ import {
   formatThinkingElapsed,
   isNearBottom,
   shouldShowExitCode,
-} from "../services/feedHelpers";
+} from "../services/ui/feedHelpers";
 
 describe("feedHelpers", () => {
   it("formats Gemini-style empty feed greeting with or without displayName", () => {
@@ -18,7 +18,7 @@ describe("feedHelpers", () => {
     expect(shouldShowExitCode({ mode: "agent", exitCode: 0 })).toBe(false);
     expect(shouldShowExitCode({ mode: "agent", exitCode: 1 })).toBe(true);
     expect(shouldShowExitCode({ mode: "agent" })).toBe(false);
-    expect(shouldShowExitCode({ mode: "shell", exitCode: 0 })).toBe(true);
+    expect(shouldShowExitCode({ mode: "shell", exitCode: 0 })).toBe(false);
     expect(shouldShowExitCode({ mode: "shell", exitCode: 127 })).toBe(true);
     expect(shouldShowExitCode({ mode: "agent", exitCode: 1, localSystem: true })).toBe(false);
   });
@@ -42,5 +42,7 @@ describe("feedHelpers", () => {
     expect(formatThinkingElapsed(1000, 1400)).toBe("Thinking...");
     expect(formatThinkingElapsed(1000, 2000)).toBe("Thinking... 1s");
     expect(formatThinkingElapsed(1000, 13_500)).toBe("Thinking... 12s");
+    expect(formatThinkingElapsed(1000, 1400, "read_file")).toBe("Thinking... · read_file");
+    expect(formatThinkingElapsed(1000, 6000, "read_file")).toBe("Thinking... 5s · read_file");
   });
 });

@@ -3,7 +3,7 @@ import {
   formatActiveChatLabel,
   formatSessionLabel,
   sortSessionsNewestFirst,
-} from "../services/sessions";
+} from "../services/session/sessions";
 import type { SessionRecord } from "../types/protocol";
 
 const SESSIONS: SessionRecord[] = [

@@ -5,7 +5,7 @@ import {
   getInitialExpandedPaths,
   insertFileMentionsIntoDraft,
   toggleTreePath,
-} from "../services/fileTree";
+} from "../services/session/fileTree";
 
 const SAMPLE_FILES = [
   "bro-mobile\\src\\App.tsx",

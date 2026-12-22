@@ -14,7 +14,7 @@ import {
   isNativeLlmAvailable,
   type LlamaInitParams,
   type LlamaLikeContext,
-} from "../services/localLlm";
+} from "../services/speech/localLlm";
 
 describe("localLlm", () => {
   const defaultModel = getLocalModelById("lfm2.5-1.2b");

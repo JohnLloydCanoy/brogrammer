@@ -32,10 +32,10 @@ function contrastRatio(hexA: string, hexB: string): number {
 
 describe("theme", () => {
   it("exports the exact official Brogrammer brand palette hexes", () => {
-    expect(COLORS.bg).toBe("#0B132B");
-    expect(COLORS.surface).toBe("#1C2541");
+    expect(COLORS.bg).toBe("#0A0C09");
+    expect(COLORS.surface).toBe("#1B1F1A");
     expect(COLORS.surfaceAlt).toBe("#3A506B");
-    expect(COLORS.accent).toBe("#5BC0BE");
+    expect(COLORS.accent).toBe("#8CB31D");
     expect(COLORS.textOnAccent).toBe("#0B132B");
   });
 
@@ -49,14 +49,14 @@ describe("theme", () => {
     }
 
     expect(getButtonVariantStyle("primary")).toEqual({
-      bg: "#5BC0BE",
-      border: "#5BC0BE",
+      bg: "#8CB31D",
+      border: "#8CB31D",
       text: "#0B132B",
     });
     expect(getButtonVariantStyle("ghost")).toEqual({
       bg: "transparent",
       border: "transparent",
-      text: "#5BC0BE",
+      text: "#8CB31D",
     });
   });
 

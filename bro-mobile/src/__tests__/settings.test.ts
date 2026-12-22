@@ -13,8 +13,8 @@ import {
   normalizeRetentionHours,
   parseRetentionHoursInput,
   saveSettings,
-} from "../services/settings";
-import { clearPairing, loadPairing, savePairing, type PairingStoreAdapter } from "../services/storage";
+} from "../services/core/settings";
+import { clearPairing, loadPairing, savePairing, type PairingStoreAdapter } from "../services/core/storage";
 import type { PairingQR } from "../types/protocol";
 
 function createMemoryStore(): { store: PairingStoreAdapter; data: Map<string, string> } {

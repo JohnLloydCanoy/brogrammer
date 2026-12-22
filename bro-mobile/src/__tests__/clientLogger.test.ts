@@ -4,7 +4,7 @@ import {
   MAX_BUFFERED_CLIENT_LOGS,
   formatClientError,
   installGlobalErrorReporter,
-} from "../services/clientLogger";
+} from "../services/core/clientLogger";
 import type { ClientLogMessage } from "../types/protocol";
 
 describe("clientLogger", () => {
