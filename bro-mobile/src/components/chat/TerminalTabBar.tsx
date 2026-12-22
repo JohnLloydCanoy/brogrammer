@@ -40,6 +40,8 @@ function ProviderIcon({
   );
 }
 
+const SCOOP_SIZE = 14;
+
 /** Folder-style icon tab bar for concurrent PTY terminals. */
 export function TerminalTabBar({
   tabs,
@@ -58,7 +60,7 @@ export function TerminalTabBar({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
         >
-          {tabs.map((tab) => {
+          {tabs.map((tab, index) => {
             const isActive = tab.tab_id === activeTabId;
             const spec = TERMINAL_PROVIDER_ICONS[tab.provider];
             const isExited = tab.status === "exited";
@@ -72,6 +74,14 @@ export function TerminalTabBar({
                 key={tab.tab_id}
                 style={[styles.tabFolder, isActive ? styles.tabFolderActive : undefined]}
               >
+                {isActive ? (
+                  <View style={styles.activeTabSurface} pointerEvents="none" />
+                ) : null}
+                {isActive && index > 0 ? (
+                  <View style={styles.scoopLeft} pointerEvents="none">
+                    <View style={styles.scoopLeftCutout} />
+                  </View>
+                ) : null}
                 <View style={styles.tabRow}>
                   <Pressable
                     style={styles.tabIconBtn}
@@ -97,7 +107,11 @@ export function TerminalTabBar({
                     </Pressable>
                   ) : null}
                 </View>
-                {isActive ? <View style={styles.activeIndicator} /> : null}
+                {isActive ? (
+                  <View style={styles.scoopRight} pointerEvents="none">
+                    <View style={styles.scoopRightCutout} />
+                  </View>
+                ) : null}
               </View>
             );
           })}
@@ -125,46 +139,75 @@ export function TerminalTabBar({
 const styles = StyleSheet.create({
   bar: {
     backgroundColor: "transparent",
-    paddingHorizontal: 10,
+    paddingHorizontal: 0,
     paddingTop: 6,
   },
   folderShelf: {
     flexDirection: "row",
     alignItems: "flex-end",
     backgroundColor: "transparent",
-    borderTopLeftRadius: 14,
-    borderTopRightRadius: 14,
-    paddingRight: 4,
-    overflow: "hidden",
   },
   scrollContent: {
     flexDirection: "row",
     alignItems: "flex-end",
     flexGrow: 1,
+    paddingRight: SCOOP_SIZE,
   },
   tabFolder: {
     alignItems: "center",
-    justifyContent: "flex-end",
+    justifyContent: "center",
     height: 38,
-    paddingHorizontal: 6,
-    borderTopLeftRadius: 14,
-    borderTopRightRadius: 14,
+    paddingHorizontal: 10,
     backgroundColor: "transparent",
+    position: "relative",
   },
   tabFolderActive: {
+    zIndex: 2,
+  },
+  activeTabSurface: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: COLORS.bgCode,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    overflow: "hidden",
+  },
+  scoopLeft: {
+    position: "absolute",
+    bottom: 0,
+    left: -SCOOP_SIZE,
+    width: SCOOP_SIZE,
+    height: SCOOP_SIZE,
+    backgroundColor: COLORS.bgCode,
+  },
+  scoopLeftCutout: {
+    width: SCOOP_SIZE,
+    height: SCOOP_SIZE,
     backgroundColor: COLORS.bgDeep,
+    borderBottomRightRadius: SCOOP_SIZE,
+  },
+  scoopRight: {
+    position: "absolute",
+    bottom: 0,
+    right: -SCOOP_SIZE,
+    width: SCOOP_SIZE,
+    height: SCOOP_SIZE,
+    backgroundColor: COLORS.bgCode,
+  },
+  scoopRightCutout: {
+    width: SCOOP_SIZE,
+    height: SCOOP_SIZE,
+    backgroundColor: COLORS.bgDeep,
+    borderBottomLeftRadius: SCOOP_SIZE,
   },
   tabRow: {
     flexDirection: "row",
     alignItems: "center",
-    flex: 1,
-  },
-  activeIndicator: {
-    width: 24,
-    height: 2.5,
-    borderRadius: 2,
-    backgroundColor: COLORS.textPrimary,
-    marginBottom: 4,
   },
   tabIconBtn: {
     width: 34,

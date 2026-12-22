@@ -64,7 +64,7 @@ html, body, #terminal {
   padding: 0;
   width: 100%;
   height: 100%;
-  background: ${COLORS.bgDeep};
+  background: ${COLORS.bgCode};
   overflow: hidden;
   -webkit-touch-callout: none;
 }
@@ -111,7 +111,7 @@ html, body, #terminal {
     cursorBlink: true,
     convertEol: false,
     theme: {
-      background: "${COLORS.bgDeep}",
+      background: "${COLORS.bgCode}",
       foreground: "${COLORS.textBody}",
       cursor: "${COLORS.accent}",
       selectionBackground: "rgba(140, 179, 29, 0.35)"
@@ -599,11 +599,11 @@ export function XtermView({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.bgDeep,
+    backgroundColor: COLORS.bgCode,
   },
   emptyContainer: {
     flex: 1,
-    backgroundColor: COLORS.bgDeep,
+    backgroundColor: COLORS.bgCode,
     alignItems: "center",
     justifyContent: "center",
     gap: 12,
@@ -674,17 +674,19 @@ const styles = StyleSheet.create({
   },
   terminalSurface: {
     flex: 1,
-    // 0.5% per side = 1% total horizontal margin.
+    // 0.5% per side = 1% horizontal; 2% top + 1% bottom.
     marginHorizontal: "0.5%",
-    backgroundColor: COLORS.bgDeep,
+    marginTop: "2%",
+    marginBottom: "1%",
+    backgroundColor: COLORS.bgCode,
   },
   webView: {
     flex: 1,
-    backgroundColor: COLORS.bgDeep,
+    backgroundColor: COLORS.bgCode,
   },
   fallbackScroll: {
     flex: 1,
-    backgroundColor: COLORS.bgDeep,
+    backgroundColor: COLORS.bgCode,
   },
   fallbackContent: {
     padding: 12,
