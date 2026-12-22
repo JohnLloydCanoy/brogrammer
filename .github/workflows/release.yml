@@ -174,7 +174,6 @@ jobs:
             /opt/hostedtoolcache/CodeQL \
             /opt/az \
             /usr/local/lib/android/sdk/ndk-bundle \
-            /usr/local/lib/android/sdk/ndk \
             /usr/local/lib/android/sdk/system-images
           docker image prune --all --force || true
           sudo apt-get clean || true
