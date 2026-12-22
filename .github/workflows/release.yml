@@ -162,7 +162,22 @@ jobs:
 
       - name: Free disk space for Android build
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk-bundle
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/julia* \
+            /usr/local/share/powershell \
+            /usr/share/miniconda \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/az \
+            /usr/local/lib/android/sdk/ndk-bundle \
+            /usr/local/lib/android/sdk/ndk \
+            /usr/local/lib/android/sdk/system-images
+          docker image prune --all --force || true
+          sudo apt-get clean || true
           df -h
 
       - uses: actions/setup-node@v4
