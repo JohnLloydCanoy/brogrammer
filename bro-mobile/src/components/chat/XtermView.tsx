@@ -128,6 +128,30 @@ html, body, #terminal {
   var lastRows = 0;
   var resizeTimer = null;
 
+  function syncTextareaMode() {
+    var ta = term.textarea || container.querySelector(".xterm-helper-textarea");
+    if (!ta) return;
+    if (directKeys) {
+      ta.removeAttribute("readonly");
+      ta.removeAttribute("inputmode");
+    } else {
+      // Prevent Android WebView from opening its own keyboard when direct key mode is off.
+      ta.setAttribute("readonly", "readonly");
+      ta.setAttribute("inputmode", "none");
+      if (document.activeElement === ta) {
+        ta.blur();
+      }
+    }
+  }
+  syncTextareaMode();
+  if (term.textarea) {
+    term.textarea.addEventListener("focus", function () {
+      if (!directKeys) {
+        term.textarea.blur();
+      }
+    });
+  }
+
   function reportSize() {
     if (!fitAddon) return;
     try {
@@ -277,6 +301,9 @@ html, body, #terminal {
       post({ type: "menu_select", sequences: sequences });
     } else if (directKeys) {
       term.focus();
+    } else {
+      term.blur();
+      post({ type: "viewport_tap" });
     }
   }, { passive: true });
 
@@ -290,6 +317,7 @@ html, body, #terminal {
     },
     setDirectKeys: function (enabled) {
       directKeys = !!enabled;
+      syncTextareaMode();
       if (directKeys) {
         term.focus();
       } else {
@@ -318,6 +346,7 @@ export interface XtermViewProps {
   onResize: (cols: number, rows: number) => void;
   onRestartTab: (tabId: string) => void;
   onCreateTab: () => void;
+  onTapViewport?: () => void;
 }
 
 const MENU_SEQUENCE_DELAY_MS = 20;
@@ -330,6 +359,7 @@ export function XtermView({
   onResize,
   onRestartTab,
   onCreateTab,
+  onTapViewport,
 }: XtermViewProps) {
   const WebViewComponent = useMemo(() => loadWebViewComponent(), []);
   const html = useMemo(() => buildXtermHtml(), []);
@@ -469,9 +499,13 @@ export function XtermView({
         if (cleanSeqs.length > 0) {
           sendMenuSequences(cleanSeqs);
         }
+        return;
+      }
+      if (parsed.type === "viewport_tap") {
+        onTapViewport?.();
       }
     },
-    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, tabId],
+    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, onTapViewport, sendMenuSequences, tabId],
   );
 
   if (!activeTab) {
@@ -674,9 +708,9 @@ const styles = StyleSheet.create({
   },
   terminalSurface: {
     flex: 1,
-    // 0.5% per side = 1% horizontal; 2% top + 1% bottom.
+    // 0.5% per side = 1% horizontal; 5% top + 1% bottom.
     marginHorizontal: "0.5%",
-    marginTop: "2%",
+    marginTop: "5%",
     marginBottom: "1%",
     backgroundColor: COLORS.bgCode,
   },

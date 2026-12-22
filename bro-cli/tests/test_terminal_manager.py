@@ -14,6 +14,7 @@ from bro_cli.runners.terminal_manager import (
     TAB_BUFFER_BYTES,
     TerminalBuffer,
     TerminalManager,
+    _with_compact_prompt_args,
     classify_provider_from_process,
     resolve_default_shell,
 )
@@ -101,6 +102,22 @@ def test_resolve_default_shell_keeps_user_profile() -> None:
     assert len(argv) == 1
     assert argv[0]
     assert "-NoProfile" not in argv
+
+
+def test_with_compact_prompt_args_handles_powershell_and_other_shells() -> None:
+    ps_argv = _with_compact_prompt_args(["powershell.exe"], Path(r"C:\dev\O'Brien\proj"))
+    assert ps_argv[:3] == ["powershell.exe", "-NoExit", "-Command"]
+    assert "-NoProfile" not in ps_argv
+    assert "C:\\dev\\O''Brien\\proj" in ps_argv[3]
+    assert "global:prompt" in ps_argv[3]
+
+    # Non-PowerShell shells and pre-parameterized commands pass through unchanged.
+    assert _with_compact_prompt_args(["/bin/bash"], Path("/tmp/proj")) == ["/bin/bash"]
+    assert _with_compact_prompt_args(["pwsh.exe", "-File", "a.ps1"], Path("/tmp/proj")) == [
+        "pwsh.exe",
+        "-File",
+        "a.ps1",
+    ]
 
 
 def test_classify_provider_handles_native_and_npm_wrappers() -> None:

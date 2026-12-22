@@ -77,6 +77,8 @@ interface CommandComposerProps {
   validateDraft?: (raw: string) => ValidationResult;
   onSend: (cleanedText: string) => boolean;
   onCancelTask: () => void;
+  onEmptyBackspace?: () => void;
+  onEmptyEnter?: () => void;
 }
 
 export function CommandComposer({
@@ -112,6 +114,8 @@ export function CommandComposer({
   validateDraft,
   onSend,
   onCancelTask,
+  onEmptyBackspace,
+  onEmptyEnter,
 }: CommandComposerProps) {
   const [validationError, setValidationError] = useState<string | null>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
@@ -415,9 +419,28 @@ export function CommandComposer({
         placeholder={mode === "shell" ? "Run shell command..." : "Ask Brogrammer..."}
         autoCapitalize="none"
         autoCorrect={mode === "agent"}
+        multiline={!onEmptyEnter}
+        returnKeyType={onEmptyEnter ? "send" : undefined}
+        submitBehavior={onEmptyEnter ? "submit" : undefined}
+        onSubmitEditing={
+          onEmptyEnter
+            ? () => {
+                if (draft.trim().length > 0) {
+                  handleSend();
+                } else {
+                  onEmptyEnter();
+                }
+              }
+            : undefined
+        }
         onChangeText={(value) => {
           setValidationError(null);
           onDraftChange(value);
+        }}
+        onKeyPress={(event) => {
+          if (event.nativeEvent.key === "Backspace" && draft.length === 0) {
+            onEmptyBackspace?.();
+          }
         }}
         showClear={showClear}
         onClear={handleClearDraft}

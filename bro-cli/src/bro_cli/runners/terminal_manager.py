@@ -336,6 +336,24 @@ class _TerminalTab:
         }
 
 
+_POWERSHELL_NAMES = frozenset({"powershell", "powershell.exe", "pwsh", "pwsh.exe"})
+
+
+def _with_compact_prompt_args(argv: list[str], cwd: Path) -> list[str]:
+    """Append a session-only PowerShell prompt that shows '> ' at project root and '<folder>> ' elsewhere."""
+    if len(argv) != 1 or Path(argv[0]).name.lower() not in _POWERSHELL_NAMES:
+        return argv
+    escaped_root = str(cwd).rstrip("\\").replace("'", "''")
+    script = (
+        f"$global:BroRoot = '{escaped_root}'; "
+        "function global:prompt { "
+        "if ($PWD.Path.TrimEnd('\\') -ieq $global:BroRoot) { '> ' } "
+        'else { "$(Split-Path -Leaf $PWD.Path)> " } '
+        "}"
+    )
+    return [argv[0], "-NoExit", "-Command", script]
+
+
 class TerminalManager:
     """Manage up to MAX_TABS persistent interactive PTY tabs bound to a project root."""
 
@@ -378,7 +396,7 @@ class TerminalManager:
         return tab.buffer.get_text()
 
     def _spawn_backend(self, cols: int, rows: int) -> tuple[list[str], TerminalBackend]:
-        argv = self._shell_resolver()
+        argv = _with_compact_prompt_args(self._shell_resolver(), self.project_root)
         backend = self._backend_factory(argv, self.project_root, cols, rows)
         return argv, backend
 

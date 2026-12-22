@@ -18,6 +18,10 @@ import { useBrogrammerSession } from "../hooks/useBrogrammerSession";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import { useVoiceAssistant } from "../hooks/useVoiceAssistant";
 import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/session/fileTree";
+import {
+  computeTerminalDraftDelta,
+  sanitizeLiveTerminalDraft,
+} from "../services/session/terminalTabs";
 import type { SavedProjectRecord } from "../services/session/projects";
 import { getKeyboardAvoidingConfig } from "../services/ui/layout";
 import { validateTerminalInput } from "../services/ui/validation";
@@ -84,6 +88,8 @@ export function ChatScreen({
 
   const composerInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mirroredDraftByTabRef = useRef<Record<string, string>>({});
+  const lastActiveTabIdRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -97,8 +103,28 @@ export function ChatScreen({
     };
   }, []);
 
+  const activeTabId = session.activeTabId;
+  const activeTabStatus = session.activeTab?.status ?? null;
   const activeProvider = session.activeTab?.provider ?? "shell";
   const isAiCliTab = activeProvider !== "shell";
+
+  // Keep per-tab mirrored drafts isolated across tab switches, exits, and closes.
+  useEffect(() => {
+    const validIds = new Set(session.terminalTabs.map((tab) => tab.tab_id));
+    for (const id of Object.keys(mirroredDraftByTabRef.current)) {
+      if (!validIds.has(id)) {
+        delete mirroredDraftByTabRef.current[id];
+      }
+    }
+    if (activeTabId && activeTabStatus === "exited") {
+      delete mirroredDraftByTabRef.current[activeTabId];
+    }
+    if (lastActiveTabIdRef.current !== activeTabId) {
+      lastActiveTabIdRef.current = activeTabId;
+      const saved = activeTabId ? mirroredDraftByTabRef.current[activeTabId] ?? "" : "";
+      setDraft(saved);
+    }
+  }, [activeTabId, activeTabStatus, session.terminalTabs]);
 
   function openVoiceModal(modal: VoiceModalTarget) {
     if (modal === "files") {
@@ -165,19 +191,69 @@ export function ChatScreen({
     }
   }
 
+  function syncDraftToTerminal(nextDraft: string, tabId: string | null) {
+    if (!tabId || session.activeTab?.status !== "running") {
+      return;
+    }
+    const prevMirrored = mirroredDraftByTabRef.current[tabId] ?? "";
+    const delta = computeTerminalDraftDelta(prevMirrored, nextDraft);
+    if (!delta) {
+      return;
+    }
+    if (session.sendTerminalInput(delta, tabId)) {
+      mirroredDraftByTabRef.current[tabId] = sanitizeLiveTerminalDraft(nextDraft);
+    }
+  }
+
+  function clearMirroredDraft(tabId: string | null) {
+    if (tabId) {
+      delete mirroredDraftByTabRef.current[tabId];
+    }
+    setDraft("");
+  }
+
+  function handleComposerDraftChange(nextDraft: string) {
+    voice.handleManualDraftChange(nextDraft);
+    syncDraftToTerminal(nextDraft, session.activeTabId);
+  }
+
+  function handleTerminalSurfaceInput(data: string) {
+    const sent = session.sendTerminalInput(data);
+    if (sent && session.activeTabId && (data === "\x03" || data === "\r")) {
+      clearMirroredDraft(session.activeTabId);
+    }
+  }
+
+  function handleRestartTab(tabId: string) {
+    if (session.restartTerminalTab(tabId)) {
+      delete mirroredDraftByTabRef.current[tabId];
+      if (tabId === session.activeTabId) {
+        setDraft("");
+      }
+    }
+  }
+
   function handleApplyFileMentions(paths: string[], template: FileMentionTemplate) {
     const prefix = isAiCliTab ? "@" : "";
     const nextDraft = insertFileMentionsIntoDraft(draft, paths, template, prefix);
-    applyDraftAndFocus(() => voice.handleManualDraftChange(nextDraft));
+    applyDraftAndFocus(() => handleComposerDraftChange(nextDraft));
   }
 
   function handleSendTerminalLine(text: string): boolean {
-    if (!session.activeTabId) {
+    const tabId = session.activeTabId;
+    if (!tabId || session.activeTab?.status !== "running") {
       return false;
     }
-    if (!session.sendTerminalLine(text)) {
+    const prevMirrored = mirroredDraftByTabRef.current[tabId] ?? "";
+    const safePrev = sanitizeLiveTerminalDraft(prevMirrored);
+    const safeDraft = sanitizeLiveTerminalDraft(draft);
+    // Avoid re-sending already mirrored text or trimming a trailing space the user just typed.
+    const payload =
+      safePrev === safeDraft ? "\r" : `${computeTerminalDraftDelta(safePrev, text)}\r`;
+    if (!session.sendTerminalInput(payload, tabId)) {
       return false;
     }
+    mirroredDraftByTabRef.current[tabId] = "";
     voice.resetAfterCommandSend();
     return true;
   }
@@ -220,21 +296,22 @@ export function ChatScreen({
       <XtermView
         activeTab={session.activeTab}
         buffer={session.activeTabId ? session.terminalBuffers[session.activeTabId] ?? "" : ""}
-        onSendInput={(data) => session.sendTerminalInput(data)}
+        onSendInput={handleTerminalSurfaceInput}
         onResize={(cols, rows) => {
           if (session.activeTabId) {
             session.resizeTerminal(session.activeTabId, cols, rows);
           }
         }}
-        onRestartTab={session.restartTerminalTab}
+        onRestartTab={handleRestartTab}
         onCreateTab={() => session.createTerminalTab()}
+        onTapViewport={() => composerInputRef.current?.focus()}
       />
 
       <CommandComposer
         mode={mode}
         taskRunning={taskRunning}
         draft={draft}
-        onDraftChange={voice.handleManualDraftChange}
+        onDraftChange={handleComposerDraftChange}
         micPill={voice.micPill}
         voiceFlowState={voice.voiceFlow.flowState}
         speaking={voice.speaking}
@@ -258,7 +335,9 @@ export function ChatScreen({
         onToggleMic={voice.handleToggleMic}
         validateDraft={validateTerminalInput}
         onSend={handleSendTerminalLine}
-        onCancelTask={() => session.sendTerminalInput("\x03")}
+        onCancelTask={() => handleTerminalSurfaceInput("\x03")}
+        onEmptyBackspace={() => handleTerminalSurfaceInput("\x7f")}
+        onEmptyEnter={() => handleTerminalSurfaceInput("\r")}
       />
 
       <SideNavDrawer
