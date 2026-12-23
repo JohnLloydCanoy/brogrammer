@@ -116,6 +116,13 @@ class TerminalResizeMessage(_StrictModel):
     rows: int = Field(ge=2, le=200)
 
 
+class TerminalChatSubmitMessage(_StrictModel):
+    type: Literal["terminal_chat_submit"]
+    tab_id: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=TERMINAL_INPUT_MAX_CHARS)
+    sensitive: bool = False
+
+
 ClientMessage = Annotated[
     Union[
         CommandMessage,
@@ -130,6 +137,7 @@ ClientMessage = Annotated[
         CloseTerminalMessage,
         TerminalInputMessage,
         TerminalResizeMessage,
+        TerminalChatSubmitMessage,
     ],
     Field(discriminator="type"),
 ]

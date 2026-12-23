@@ -13,15 +13,9 @@ import {
 } from "../services/voice/voiceMicGate";
 import { getMicButtonPresentation } from "../services/ui/composerHelpers";
 import {
-  resolveNextTurnStartLine,
   shouldAutoSwitchToTerminalOnAlternate,
-  sliceTurnOutput,
   type TabViewMode,
-  type TerminalChatTurn,
-  type TerminalScreenSnapshot,
 } from "../services/session/terminalChatView";
-import { extractAiCliTranscript } from "../services/session/aiTranscriptParser";
-import { cleanTuiOutput, parseActiveTuiDialog } from "../services/session/tuiDialogParser";
 import { SessionHeader } from "../components/chat/SessionHeader";
 import { TerminalChatOverlay } from "../components/chat/TerminalChatOverlay";
 import { TerminalTabBar } from "../components/chat/TerminalTabBar";
@@ -102,13 +96,9 @@ export function ChatScreen({
   const [activeModal, setActiveModal] = useState<ActiveModal>({ type: "none" });
   const [drawerAlertError, setDrawerAlertError] = useState<string | null>(null);
   const [tabViewModes, setTabViewModes] = useState<Record<string, TabViewMode>>({});
-  const [turnsByTab, setTurnsByTab] = useState<Record<string, TerminalChatTurn[]>>({});
-  const [frozenLeadingByTab, setFrozenLeadingByTab] = useState<Record<string, string>>({});
-  const [snapshotsByTab, setSnapshotsByTab] = useState<Record<string, TerminalScreenSnapshot>>({});
   const autoSwitchedTabsRef = useRef<Set<string>>(new Set());
   const altSwitchTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const tabProvidersRef = useRef<Record<string, TerminalProvider>>({});
-  const turnCounterRef = useRef(0);
   const menuTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
 
   useEffect(() => {
@@ -147,155 +137,41 @@ export function ChatScreen({
     return session.sendTerminalInput(clean, session.activeTabId);
   }
 
-  function computeTurnFreeze(
-    tabId: string,
-    provider: TerminalProvider,
-    existingTurns: readonly TerminalChatTurn[],
-  ): { leadingText: string; lastTurnText: string | null } | null {
-    const snap = snapshotsByTab[tabId];
-    if (!snap) {
-      return null;
-    }
-    const dialog = parseActiveTuiDialog(snap.lines, provider);
-    const contentEndLine = dialog ? snap.baseLine + dialog.rawStartIndex : snap.totalLines;
-    const leadingEndLine =
-      existingTurns.length > 0
-        ? Math.min(existingTurns[0].startLine, contentEndLine)
-        : contentEndLine;
-    const rawLeading = sliceTurnOutput(snap, 0, leadingEndLine);
-    const leadingText = provider !== "shell" ? cleanTuiOutput(rawLeading, provider) : rawLeading;
-
-    let lastTurnText: string | null = null;
-    if (existingTurns.length > 0) {
-      const lastTurn = existingTurns[existingTurns.length - 1];
-      const rawLast = sliceTurnOutput(snap, lastTurn.startLine, contentEndLine, lastTurn.prompt);
-      lastTurnText = provider !== "shell" ? cleanTuiOutput(rawLast, provider) : rawLast;
-    }
-    return { leadingText, lastTurnText };
-  }
-
-  function applyFreezeToTabState(tabId: string, provider: TerminalProvider) {
-    const existingTurns = turnsByTab[tabId] ?? [];
-    const freeze = computeTurnFreeze(tabId, provider, existingTurns);
-    if (!freeze) {
-      return null;
-    }
-    if (!(tabId in frozenLeadingByTab)) {
-      setFrozenLeadingByTab((prev) => (tabId in prev ? prev : { ...prev, [tabId]: freeze.leadingText }));
-    }
-    return freeze;
-  }
-
-  function submitPromptToActiveTab(raw: string): boolean {
-    const clean = raw.replace(/[\x00-\x1f\x7f]/g, "").trim();
-    if (!clean || !session.activeTabId || session.activeTab?.status !== "running") {
+  function submitPromptToActiveTab(raw: string, sensitive = false): boolean {
+    const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
+    const payload = sensitive ? clean : clean.trim();
+    if (!payload || !session.activeTabId || session.activeTab?.status !== "running") {
       return false;
     }
-    const targetTabId = session.activeTabId;
-    const sent = session.sendTerminalInput(`${clean}\r`, targetTabId);
+    const sent = session.submitTerminalChatPrompt(payload, session.activeTabId, sensitive);
     if (!sent) {
       return false;
     }
-    const provider = session.activeTab?.provider ?? "shell";
-    const freeze = provider === "shell" ? applyFreezeToTabState(targetTabId, provider) : null;
-    turnCounterRef.current += 1;
-    const startLine = resolveNextTurnStartLine(snapshotsByTab[targetTabId]);
-    const nextTurn: TerminalChatTurn = {
-      id: `turn-${Date.now()}-${turnCounterRef.current}`,
-      prompt: clean,
-      startLine,
-      sentAt: Date.now(),
-    };
-    setTurnsByTab((prev) => {
-      const list = prev[targetTabId] ?? [];
-      if (list.length === 0 || !freeze || freeze.lastTurnText === null) {
-        return { ...prev, [targetTabId]: [...list, nextTurn] };
-      }
-      const lastIdx = list.length - 1;
-      const lastTurn = list[lastIdx];
-      const updatedLast =
-        lastTurn.frozenOutput !== undefined
-          ? lastTurn
-          : { ...lastTurn, frozenOutput: freeze.lastTurnText };
-      return { ...prev, [targetTabId]: [...list.slice(0, lastIdx), updatedLast, nextTurn] };
-    });
-    setDraft("");
+    if (!sensitive) {
+      setDraft("");
+    }
     return true;
   }
 
   function handleOpenCliModelPicker() {
-    if (session.activeTabId && session.activeTab && session.activeTab.provider === "shell") {
-      const targetTabId = session.activeTabId;
-      const freeze = applyFreezeToTabState(targetTabId, session.activeTab.provider);
-      if (freeze && freeze.lastTurnText !== null) {
-        const frozenText = freeze.lastTurnText;
-        setTurnsByTab((prev) => {
-          const list = prev[targetTabId] ?? [];
-          if (list.length === 0) {
-            return prev;
-          }
-          const lastIdx = list.length - 1;
-          if (list[lastIdx].frozenOutput !== undefined) {
-            return prev;
-          }
-          return {
-            ...prev,
-            [targetTabId]: [
-              ...list.slice(0, lastIdx),
-              { ...list[lastIdx], frozenOutput: frozenText },
-            ],
-          };
-        });
-      }
-    }
     session.openActiveTabModelPicker();
   }
 
-  // Keep latest non-empty AI replies cached per turn so history survives screen clears and scrollback eviction.
-  useEffect(() => {
-    if (!activeTabId || activeProvider === "shell") {
-      return;
-    }
-    const snap = snapshotsByTab[activeTabId];
-    if (!snap) {
-      return;
-    }
-    const dialog = parseActiveTuiDialog(snap.lines, activeProvider);
-    setTurnsByTab((prev) => {
-      const list = prev[activeTabId];
-      if (!list || list.length === 0) {
-        return prev;
+  const handleTerminalInput = useCallback(
+    (data: string) => {
+      session.sendTerminalInput(data);
+    },
+    [session.sendTerminalInput],
+  );
+
+  const handleTerminalResize = useCallback(
+    (cols: number, rows: number) => {
+      if (activeTabId) {
+        session.resizeTerminal(activeTabId, cols, rows);
       }
-      const extracted = extractAiCliTranscript(snap, list, activeProvider, dialog?.rawStartIndex);
-      let changed = false;
-      const nextList = list.map((turn, idx) => {
-        const item = extracted.turns[idx];
-        if (!item || !item.matchedInSnapshot) {
-          return turn;
-        }
-        const hasBody = item.markdown.length > 0 || item.thoughtMeta !== null;
-        if (!hasBody) {
-          return turn;
-        }
-        const nextFrozenOutput = item.markdown.length > 0 ? item.markdown : turn.frozenOutput;
-        const nextThoughtMeta =
-          item.thoughtMeta !== null ? item.thoughtMeta : turn.frozenThoughtMeta;
-        if (
-          nextFrozenOutput === turn.frozenOutput &&
-          nextThoughtMeta === turn.frozenThoughtMeta
-        ) {
-          return turn;
-        }
-        changed = true;
-        return {
-          ...turn,
-          frozenOutput: nextFrozenOutput,
-          frozenThoughtMeta: nextThoughtMeta,
-        };
-      });
-      return changed ? { ...prev, [activeTabId]: nextList } : prev;
-    });
-  }, [activeProvider, activeTabId, snapshotsByTab]);
+    },
+    [activeTabId, session.resizeTerminal],
+  );
 
   const sendMenuSequences = useCallback(
     (sequences: string[]) => {
@@ -322,44 +198,46 @@ export function ChatScreen({
     }
   }, []);
 
-  const handleScreenSnapshot = useCallback(
-    (tabId: string, snapshot: TerminalScreenSnapshot) => {
-      setSnapshotsByTab((prev) => ({ ...prev, [tabId]: snapshot }));
-      const provider = tabProvidersRef.current[tabId] ?? "shell";
-      if (!shouldAutoSwitchToTerminalOnAlternate(provider)) {
-        cancelPendingAltSwitch(tabId);
-        autoSwitchedTabsRef.current.delete(tabId);
+  // Drive shell-only alternate-buffer auto-switch (300ms debounce) from host chatState.
+  const activeChatState = activeTabId ? (session.terminalChatStates[activeTabId] ?? null) : null;
+  const activeAltBuffer = activeChatState?.is_alternate_buffer ?? false;
+  useEffect(() => {
+    if (!activeTabId) {
+      return;
+    }
+    const provider = tabProvidersRef.current[activeTabId] ?? activeProvider;
+    if (!shouldAutoSwitchToTerminalOnAlternate(provider)) {
+      cancelPendingAltSwitch(activeTabId);
+      autoSwitchedTabsRef.current.delete(activeTabId);
+      return;
+    }
+    if (activeAltBuffer) {
+      if (altSwitchTimersRef.current[activeTabId] !== undefined) {
         return;
       }
-      if (snapshot.bufferType === "alternate") {
-        if (altSwitchTimersRef.current[tabId] !== undefined) {
+      altSwitchTimersRef.current[activeTabId] = setTimeout(() => {
+        delete altSwitchTimersRef.current[activeTabId];
+        const latestProvider = tabProvidersRef.current[activeTabId] ?? "shell";
+        if (!shouldAutoSwitchToTerminalOnAlternate(latestProvider)) {
           return;
         }
-        altSwitchTimersRef.current[tabId] = setTimeout(() => {
-          delete altSwitchTimersRef.current[tabId];
-          const latestProvider = tabProvidersRef.current[tabId] ?? "shell";
-          if (!shouldAutoSwitchToTerminalOnAlternate(latestProvider)) {
-            return;
+        setTabViewModes((prev) => {
+          const current = prev[activeTabId] ?? "chat";
+          if (current === "terminal") {
+            return prev;
           }
-          setTabViewModes((prev) => {
-            const current = prev[tabId] ?? "chat";
-            if (current === "terminal") {
-              return prev;
-            }
-            autoSwitchedTabsRef.current.add(tabId);
-            return { ...prev, [tabId]: "terminal" };
-          });
-        }, 300);
-      } else {
-        cancelPendingAltSwitch(tabId);
-        if (autoSwitchedTabsRef.current.has(tabId)) {
-          autoSwitchedTabsRef.current.delete(tabId);
-          setTabViewModes((prev) => ({ ...prev, [tabId]: "chat" }));
-        }
+          autoSwitchedTabsRef.current.add(activeTabId);
+          return { ...prev, [activeTabId]: "terminal" };
+        });
+      }, 300);
+    } else {
+      cancelPendingAltSwitch(activeTabId);
+      if (autoSwitchedTabsRef.current.has(activeTabId)) {
+        autoSwitchedTabsRef.current.delete(activeTabId);
+        setTabViewModes((prev) => ({ ...prev, [activeTabId]: "chat" }));
       }
-    },
-    [cancelPendingAltSwitch],
-  );
+    }
+  }, [activeAltBuffer, activeProvider, activeTabId, cancelPendingAltSwitch]);
 
   function handleChangeViewMode(nextMode: TabViewMode) {
     if (!activeTabId) {
@@ -373,30 +251,6 @@ export function ChatScreen({
   function clearTabViewState(tabId: string) {
     cancelPendingAltSwitch(tabId);
     autoSwitchedTabsRef.current.delete(tabId);
-    setTurnsByTab((prev) => {
-      if (!(tabId in prev)) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[tabId];
-      return next;
-    });
-    setFrozenLeadingByTab((prev) => {
-      if (!(tabId in prev)) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[tabId];
-      return next;
-    });
-    setSnapshotsByTab((prev) => {
-      if (!(tabId in prev)) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[tabId];
-      return next;
-    });
   }
 
   function handleCloseTab(tabId: string) {
@@ -619,13 +473,8 @@ export function ChatScreen({
           hostIp={paired.qr.ip}
           hidden={showChatOverlay}
           backgroundColor={surfaceBg}
-          onScreenSnapshot={handleScreenSnapshot}
-          onSendInput={(data) => session.sendTerminalInput(data)}
-          onResize={(cols, rows) => {
-            if (session.activeTabId) {
-              session.resizeTerminal(session.activeTabId, cols, rows);
-            }
-          }}
+          onSendInput={handleTerminalInput}
+          onResize={handleTerminalResize}
           onRestartTab={handleRestartTab}
           onCreateTab={() => session.createTerminalTab()}
           bottomInset={bottomInset}
@@ -638,9 +487,7 @@ export function ChatScreen({
           <TerminalChatOverlay
             activeTab={session.activeTab}
             projectName={paired.host.project_name}
-            turns={turnsByTab[session.activeTab.tab_id] ?? []}
-            frozenLeadingOutput={frozenLeadingByTab[session.activeTab.tab_id]}
-            snapshot={snapshotsByTab[session.activeTab.tab_id] ?? null}
+            chatState={activeChatState}
             backgroundColor={surfaceBg}
             hostIp={paired.qr.ip}
             draft={draft}
@@ -648,10 +495,12 @@ export function ChatScreen({
             onSubmitPrompt={(text) => {
               submitPromptToActiveTab(text);
             }}
-            onSendRawInput={(data) => {
-              session.sendTerminalInput(data);
+            onSubmitWriteIn={(text, masked) => {
+              submitPromptToActiveTab(text, masked);
             }}
+            onSendRawInput={handleTerminalInput}
             onSendMenuSequences={sendMenuSequences}
+            onOpenInTerminal={() => handleChangeViewMode("terminal")}
             onRestartTab={handleRestartTab}
             micSlot={micSlot}
             noticeSlot={noticeSlot}

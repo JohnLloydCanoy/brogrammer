@@ -241,6 +241,13 @@ export interface TerminalResizeMessage {
   rows: number;
 }
 
+export interface TerminalChatSubmitMessage {
+  type: "terminal_chat_submit";
+  tab_id: string;
+  text: string;
+  sensitive?: boolean;
+}
+
 export type WsClientMessage =
   | CommandMessage
   | ConfirmResponseMessage
@@ -253,7 +260,8 @@ export type WsClientMessage =
   | RestartTerminalMessage
   | CloseTerminalMessage
   | TerminalInputMessage
-  | TerminalResizeMessage;
+  | TerminalResizeMessage
+  | TerminalChatSubmitMessage;
 
 export interface EditedFile {
   path: string;
@@ -360,6 +368,126 @@ export interface TerminalClosedMessage {
   tab_id: string;
 }
 
+export interface ChatOutputBlock {
+  kind: "output";
+  format: "markdown" | "plain";
+  text: string;
+  thought_meta?: string | null;
+}
+
+export interface ChatLoadingBlock {
+  kind: "loading";
+  activity?: string | null;
+}
+
+export interface ChatStartupBlock {
+  kind: "startup";
+  text: string;
+}
+
+export interface ChatRawFallbackBlock {
+  kind: "raw_fallback";
+  text: string;
+  reason?: string | null;
+}
+
+export type ChatTurnBlock =
+  | ChatOutputBlock
+  | ChatLoadingBlock
+  | ChatStartupBlock
+  | ChatRawFallbackBlock;
+
+export interface ChatTurnEntry {
+  id: string;
+  prompt: string;
+  block: ChatTurnBlock | null;
+}
+
+export interface ChatChoiceOption {
+  label: string;
+  selected?: boolean;
+  current?: boolean;
+  sequences: string[];
+}
+
+export interface ChatChoiceInteraction {
+  kind: "choice";
+  title: string;
+  options: ChatChoiceOption[];
+  dismiss_sequence?: string | null;
+}
+
+export interface ChatMultiChoiceOption {
+  label: string;
+  checked: boolean;
+  highlighted?: boolean;
+  toggle_sequences: string[];
+}
+
+export interface ChatMultiChoiceInteraction {
+  kind: "multi_choice";
+  title: string;
+  options: ChatMultiChoiceOption[];
+  confirm_sequence: string;
+  dismiss_sequence?: string | null;
+}
+
+export interface ChatRecurringOption {
+  label: string;
+  current?: boolean;
+  highlighted?: boolean;
+  sequences: string[];
+}
+
+export interface ChatRecurringControl {
+  id: string;
+  label: string;
+  value: string;
+  focused?: boolean;
+  prev_sequences: string[];
+  next_sequences: string[];
+}
+
+export interface ChatRecurringChoiceInteraction {
+  kind: "recurring_choice";
+  title: string;
+  step_label?: string | null;
+  options: ChatRecurringOption[];
+  controls: ChatRecurringControl[];
+  confirm_sequence: string;
+  dismiss_sequence?: string | null;
+}
+
+export interface ChatWriteInInteraction {
+  kind: "write_in";
+  title: string;
+  prompt_text?: string | null;
+  placeholder?: string | null;
+  masked: boolean;
+  dismiss_sequence?: string | null;
+}
+
+export type ChatInteraction =
+  | ChatChoiceInteraction
+  | ChatMultiChoiceInteraction
+  | ChatRecurringChoiceInteraction
+  | ChatWriteInInteraction
+  | ChatRawFallbackBlock;
+
+export interface TerminalChatState {
+  tab_id: string;
+  provider: TerminalProvider;
+  is_alternate_buffer: boolean;
+  leading_block?: ChatTurnBlock | null;
+  turns: ChatTurnEntry[];
+  active_interaction?: ChatInteraction | null;
+}
+
+export interface TerminalChatStateMessage extends TerminalChatState {
+  type: "terminal_chat_state";
+  seq: number;
+}
+
 export type WsServerMessage =
   | AckMessage
   | OutputChunkMessage
@@ -373,4 +501,5 @@ export type WsServerMessage =
   | TerminalOutputMessage
   | TerminalProviderChangedMessage
   | TerminalExitedMessage
-  | TerminalClosedMessage;
+  | TerminalClosedMessage
+  | TerminalChatStateMessage;

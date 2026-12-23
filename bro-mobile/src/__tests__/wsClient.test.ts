@@ -348,6 +348,8 @@ describe("BrogrammerWsClient", () => {
     expect(client.sendRestartTerminal("tab-1", 90, 28)).toBe(true);
     expect(client.sendTerminalInput("tab-1", "claude\r")).toBe(true);
     expect(client.sendTerminalResize("tab-1", 120, 40)).toBe(true);
+    expect(client.sendTerminalChatSubmit("tab-1", "how are you")).toBe(true);
+    expect(client.sendTerminalChatSubmit("tab-1", "secret", true)).toBe(true);
     expect(client.sendCloseTerminal("tab-1")).toBe(true);
 
     expect(sockets[0].sent.map((raw) => JSON.parse(raw))).toEqual([
@@ -355,6 +357,8 @@ describe("BrogrammerWsClient", () => {
       { type: "restart_terminal", tab_id: "tab-1", cols: 90, rows: 28 },
       { type: "terminal_input", tab_id: "tab-1", data: "claude\r" },
       { type: "terminal_resize", tab_id: "tab-1", cols: 120, rows: 40 },
+      { type: "terminal_chat_submit", tab_id: "tab-1", text: "how are you" },
+      { type: "terminal_chat_submit", tab_id: "tab-1", text: "secret", sensitive: true },
       { type: "close_terminal", tab_id: "tab-1" },
     ]);
 
@@ -363,6 +367,14 @@ describe("BrogrammerWsClient", () => {
       { type: "terminal_output", seq: 2, tab_id: "tab-1", data: "ok" },
       { type: "terminal_provider_changed", seq: 3, tab_id: "tab-1", provider: "claude" },
       { type: "terminal_exited", seq: 4, tab_id: "tab-1", exit_code: 0 },
+      {
+        type: "terminal_chat_state",
+        seq: 5,
+        tab_id: "tab-1",
+        provider: "agy",
+        is_alternate_buffer: false,
+        turns: [],
+      },
       { type: "terminal_closed", seq: 5, tab_id: "tab-1" },
     ];
     for (const frame of frames) {

@@ -27,6 +27,7 @@ from bro_cli.api.schemas import (
     RestartTerminalMessage,
     ResumeStreamMessage,
     RevertChangesMessage,
+    TerminalChatSubmitMessage,
     TerminalInputMessage,
     TerminalResizeMessage,
 )
@@ -124,6 +125,8 @@ class WsSessionManager:
             replay = self._terminal_manager.get_replay_data(tab_id)
             if replay:
                 await self.emit({"type": "terminal_output", "tab_id": tab_id, "data": replay})
+            chat_state = self._terminal_manager.get_chat_state(tab_id)
+            await self.emit(chat_state)
 
     def detach(self, websocket: WebSocket) -> None:
         if self._socket is websocket:
@@ -233,6 +236,9 @@ class WsSessionManager:
             return True
         if isinstance(msg, TerminalResizeMessage):
             await self._handle_terminal_resize(msg)
+            return True
+        if isinstance(msg, TerminalChatSubmitMessage):
+            await self._handle_terminal_chat_submit(msg)
             return True
         await self._handle_end_session()
         return False
@@ -399,6 +405,24 @@ class WsSessionManager:
         try:
             await asyncio.to_thread(
                 self._terminal_manager.resize, msg.tab_id, msg.cols, msg.rows
+            )
+        except (KeyError, RuntimeError, OSError) as exc:
+            await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
+
+    async def _handle_terminal_chat_submit(self, msg: TerminalChatSubmitMessage) -> None:
+        if self._terminal_manager is None:
+            await self.emit(
+                {"type": "error", "tab_id": msg.tab_id, "message": "terminal manager not configured"}
+            )
+            return
+        if not msg.sensitive:
+            self._activity_log.log("IN", f"[chat] ({msg.tab_id}) {preview_text(msg.text)}")
+        try:
+            await asyncio.to_thread(
+                self._terminal_manager.submit_chat_prompt,
+                msg.tab_id,
+                msg.text,
+                sensitive=msg.sensitive,
             )
         except (KeyError, RuntimeError, OSError) as exc:
             await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})

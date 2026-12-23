@@ -14,7 +14,8 @@
     { "$ref": "#/$defs/RestartTerminalMessage" },
     { "$ref": "#/$defs/CloseTerminalMessage" },
     { "$ref": "#/$defs/TerminalInputMessage" },
-    { "$ref": "#/$defs/TerminalResizeMessage" }
+    { "$ref": "#/$defs/TerminalResizeMessage" },
+    { "$ref": "#/$defs/TerminalChatSubmitMessage" }
   ],
   "$defs": {
     "CommandMessage": {
@@ -158,6 +159,17 @@
         "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
         "rows": { "type": "integer", "minimum": 2, "maximum": 200 }
+      }
+    },
+    "TerminalChatSubmitMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id", "text"],
+      "properties": {
+        "type": { "const": "terminal_chat_submit" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "sensitive": { "type": "boolean" }
       }
     }
   }

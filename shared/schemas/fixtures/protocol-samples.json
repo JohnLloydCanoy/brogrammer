@@ -341,6 +341,17 @@
         "tab_id": "tab-1",
         "cols": 100,
         "rows": 32
+      },
+      {
+        "type": "terminal_chat_submit",
+        "tab_id": "tab-1",
+        "text": "how are you"
+      },
+      {
+        "type": "terminal_chat_submit",
+        "tab_id": "tab-1",
+        "text": "s3cr3t",
+        "sensitive": true
       }
     ],
     "invalid": [
@@ -417,6 +428,11 @@
         "tab_id": "tab-1",
         "cols": 5,
         "rows": 1
+      },
+      {
+        "type": "terminal_chat_submit",
+        "tab_id": "tab-1",
+        "text": ""
       }
     ]
   },
@@ -524,6 +540,112 @@
         "type": "terminal_closed",
         "seq": 13,
         "tab_id": "tab-1"
+      },
+      {
+        "type": "terminal_chat_state",
+        "seq": 14,
+        "tab_id": "tab-1",
+        "provider": "agy",
+        "is_alternate_buffer": false,
+        "leading_block": {
+          "kind": "startup",
+          "text": "Antigravity CLI 1.6.3"
+        },
+        "turns": [
+          {
+            "id": "turn-1",
+            "prompt": "how are you",
+            "block": {
+              "kind": "output",
+              "format": "markdown",
+              "text": "Doing **great**!",
+              "thought_meta": "Thought for 2s"
+            }
+          },
+          {
+            "id": "turn-2",
+            "prompt": "check repo",
+            "block": {
+              "kind": "loading",
+              "activity": "Reading files..."
+            }
+          }
+        ],
+        "active_interaction": null
+      },
+      {
+        "type": "terminal_chat_state",
+        "seq": 15,
+        "tab_id": "tab-1",
+        "provider": "agy",
+        "is_alternate_buffer": false,
+        "turns": [],
+        "active_interaction": {
+          "kind": "recurring_choice",
+          "title": "Switch Model",
+          "options": [
+            { "label": "Gemini Neon", "current": true, "highlighted": true, "sequences": ["\r"] },
+            { "label": "Orchestrator", "current": false, "highlighted": false, "sequences": ["\u001b[B", "\r"] }
+          ],
+          "controls": [
+            {
+              "id": "planner-model",
+              "label": "Planner",
+              "value": "Gemini Neon",
+              "focused": true,
+              "prev_sequences": ["\u001b[D"],
+              "next_sequences": ["\u001b[C"]
+            }
+          ],
+          "confirm_sequence": "\r",
+          "dismiss_sequence": "\u001b"
+        }
+      },
+      {
+        "type": "terminal_chat_state",
+        "seq": 16,
+        "tab_id": "tab-1",
+        "provider": "claude",
+        "is_alternate_buffer": false,
+        "turns": [],
+        "active_interaction": {
+          "kind": "multi_choice",
+          "title": "Select tools",
+          "options": [
+            { "label": "Read", "checked": true, "highlighted": true, "toggle_sequences": [" "] },
+            { "label": "Write", "checked": false, "highlighted": false, "toggle_sequences": ["\u001b[B", " "] }
+          ],
+          "confirm_sequence": "\r",
+          "dismiss_sequence": "\u001b"
+        }
+      },
+      {
+        "type": "terminal_chat_state",
+        "seq": 17,
+        "tab_id": "tab-1",
+        "provider": "shell",
+        "is_alternate_buffer": false,
+        "turns": [],
+        "active_interaction": {
+          "kind": "write_in",
+          "title": "Password required",
+          "prompt_text": "sudo password:",
+          "masked": true,
+          "dismiss_sequence": "\u0003"
+        }
+      },
+      {
+        "type": "terminal_chat_state",
+        "seq": 18,
+        "tab_id": "tab-1",
+        "provider": "codex",
+        "is_alternate_buffer": false,
+        "turns": [],
+        "active_interaction": {
+          "kind": "raw_fallback",
+          "text": "Custom TUI screen",
+          "reason": "unrecognized_screen"
+        }
       }
     ],
     "invalid": [
@@ -570,6 +692,20 @@
         "seq": 0,
         "tab_id": "tab-1",
         "exit_code": 0
+      },
+      {
+        "type": "terminal_chat_state",
+        "seq": 19,
+        "tab_id": "tab-1",
+        "provider": "agy",
+        "is_alternate_buffer": false,
+        "turns": [
+          {
+            "id": "t1",
+            "prompt": "hi",
+            "block": { "kind": "unknown_kind", "text": "bad" }
+          }
+        ]
       }
     ]
   }

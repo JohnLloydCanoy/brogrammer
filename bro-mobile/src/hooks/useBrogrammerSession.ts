@@ -69,6 +69,7 @@ import type {
   PairingQR,
   SessionRecord,
   SlashCommandItem,
+  TerminalChatState,
   TerminalTabInfo,
   UsageResponse,
   WsServerMessage,
@@ -117,12 +118,14 @@ export interface UseBrogrammerSessionResult {
   activeTabId: string | null;
   activeTab: TerminalTabInfo | null;
   terminalBuffers: Record<string, string>;
+  terminalChatStates: Record<string, TerminalChatState>;
   selectTerminalTab: (tabId: string) => void;
   createTerminalTab: (cols?: number, rows?: number) => boolean;
   restartTerminalTab: (tabId: string, cols?: number, rows?: number) => boolean;
   closeTerminalTab: (tabId: string) => boolean;
   sendTerminalInput: (data: string, tabId?: string) => boolean;
   sendTerminalLine: (text: string, tabId?: string) => boolean;
+  submitTerminalChatPrompt: (text: string, tabId?: string, sensitive?: boolean) => boolean;
   resizeTerminal: (tabId: string, cols: number, rows: number) => boolean;
   openActiveTabModelPicker: () => boolean;
 }
@@ -149,6 +152,7 @@ export function useBrogrammerSession(
   const [terminalState, setTerminalState] = useState<TerminalTabsState>(() =>
     createInitialTerminalTabsState(),
   );
+  const [terminalChatStates, setTerminalChatStates] = useState<Record<string, TerminalChatState>>({});
   const terminalStateRef = useRef<TerminalTabsState>(terminalState);
   terminalStateRef.current = terminalState;
   const autoCreatedTerminalRef = useRef(false);
@@ -335,6 +339,19 @@ export function useBrogrammerSession(
           terminalStateRef.current = next;
           return next;
         });
+        setTerminalChatStates((prev) => {
+          if (!(msg.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[msg.tab_id];
+          return next;
+        });
+        return;
+      }
+      if (msg.type === "terminal_chat_state") {
+        const { type: _type, seq: _seq, ...state } = msg;
+        setTerminalChatStates((prev) => ({ ...prev, [state.tab_id]: state }));
         return;
       }
       if (msg.type === "ack") {
@@ -683,6 +700,14 @@ export function useBrogrammerSession(
           terminalStateRef.current = next;
           return next;
         });
+        setTerminalChatStates((prev) => {
+          if (!(tabId in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[tabId];
+          return next;
+        });
       }
       return sent;
     },
@@ -704,6 +729,17 @@ export function useBrogrammerSession(
   const sendTerminalLine = useCallback(
     (text: string, tabId?: string): boolean => sendTerminalInput(`${text}\r`, tabId),
     [sendTerminalInput],
+  );
+
+  const submitTerminalChatPrompt = useCallback(
+    (text: string, tabId?: string, sensitive?: boolean): boolean => {
+      const targetId = tabId ?? terminalStateRef.current.activeTabId;
+      if (!targetId) {
+        return false;
+      }
+      return clientRef.current?.sendTerminalChatSubmit(targetId, text, sensitive) ?? false;
+    },
+    [],
   );
 
   const resizeTerminal = useCallback((tabId: string, cols: number, rows: number): boolean => {
@@ -772,12 +808,14 @@ export function useBrogrammerSession(
     activeTabId: terminalState.activeTabId,
     activeTab,
     terminalBuffers: terminalState.buffers,
+    terminalChatStates,
     selectTerminalTab,
     createTerminalTab,
     restartTerminalTab,
     closeTerminalTab,
     sendTerminalInput,
     sendTerminalLine,
+    submitTerminalChatPrompt,
     resizeTerminal,
     openActiveTabModelPicker,
   };

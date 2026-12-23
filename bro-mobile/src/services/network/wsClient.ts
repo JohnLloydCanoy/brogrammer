@@ -48,7 +48,8 @@ export function isTerminalServerMessage(msg: WsServerMessage): boolean {
     msg.type === "terminal_output" ||
     msg.type === "terminal_provider_changed" ||
     msg.type === "terminal_exited" ||
-    msg.type === "terminal_closed"
+    msg.type === "terminal_closed" ||
+    msg.type === "terminal_chat_state"
   );
 }
 
@@ -215,6 +216,15 @@ export class BrogrammerWsClient {
 
   sendTerminalResize(tabId: string, cols: number, rows: number): boolean {
     return this.send({ type: "terminal_resize", tab_id: tabId, cols, rows });
+  }
+
+  sendTerminalChatSubmit(tabId: string, text: string, sensitive?: boolean): boolean {
+    return this.send({
+      type: "terminal_chat_submit",
+      tab_id: tabId,
+      text,
+      ...(sensitive ? { sensitive: true } : {}),
+    });
   }
 
   sendClientLog(msg: ClientLogMessage): boolean {

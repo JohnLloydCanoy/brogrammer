@@ -21,11 +21,7 @@ import {
   URL_TAP_COL_MARGIN,
   normalizeTerminalUrl,
 } from "../../services/session/terminalUrls";
-import {
-  MAX_SNAPSHOT_LOGICAL_LINES,
-  shouldForwardTerminalResize,
-  type TerminalScreenSnapshot,
-} from "../../services/session/terminalChatView";
+import { shouldForwardTerminalResize } from "../../services/session/terminalChatView";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
@@ -383,112 +379,6 @@ html, body, #terminal {
     }
   }
 
-  var MAX_SNAPSHOT_LINES = ${MAX_SNAPSHOT_LOGICAL_LINES};
-  var snapshotTimer = null;
-
-  function emitSnapshot() {
-    var buf = term && term.buffer && term.buffer.active;
-    if (!buf) return;
-    var logical = [];
-    var logicalRows = [];
-    for (var i = 0; i < buf.length; i++) {
-      var ln = buf.getLine(i);
-      if (!ln) {
-        logical.push("");
-        logicalRows.push([]);
-        continue;
-      }
-      if (ln.isWrapped && logical.length > 0) {
-        logical[logical.length - 1] += ln.translateToString(false);
-        logicalRows[logicalRows.length - 1].push(i);
-      } else {
-        logical.push(ln.translateToString(false));
-        logicalRows.push([i]);
-      }
-    }
-    var trimmed = [];
-    for (var j = 0; j < logical.length; j++) {
-      trimmed.push(logical[j].replace(/[ \\t]+$/, ""));
-    }
-    while (trimmed.length > 0 && trimmed[trimmed.length - 1] === "") {
-      trimmed.pop();
-      logicalRows.pop();
-    }
-    var totalLines = trimmed.length;
-    var baseLine = Math.max(0, totalLines - MAX_SNAPSHOT_LINES);
-    var slice = baseLine > 0 ? trimmed.slice(baseLine) : trimmed;
-    var rowSlice = baseLine > 0 ? logicalRows.slice(baseLine) : logicalRows;
-    var styledSlice = [];
-    var cell = buf.getNullCell ? buf.getNullCell() : null;
-
-    function flushRun(runStyle, runText) {
-      if (!runText) return "";
-      if (runStyle === 0) return runText;
-      var m = runText.match(/^(\\s*)([\\s\\S]*?)(\\s*)$/);
-      if (!m) return runText;
-      var core = m[2];
-      if (!/[A-Za-z0-9]/.test(core) || core.indexOf("*") !== -1) return runText;
-      if (runStyle & 1) return m[1] + "**" + core + "**" + m[3];
-      if (runStyle === 2) return m[1] + "*" + core + "*" + m[3];
-      return runText;
-    }
-
-    for (var s = 0; s < rowSlice.length; s++) {
-      var rows = rowSlice[s];
-      if (!cell || rows.length === 0) {
-        styledSlice.push(slice[s]);
-        continue;
-      }
-      var out = "";
-      var runStyle = 0;
-      var runText = "";
-      for (var r = 0; r < rows.length; r++) {
-        var rowLine = buf.getLine(rows[r]);
-        if (!rowLine) continue;
-        for (var c = 0; c < rowLine.length; c++) {
-          var got = rowLine.getCell(c, cell);
-          if (!got || got.getWidth() === 0) continue;
-          var isDim = got.isDim && got.isDim();
-          var st = isDim ? 0 : (got.isBold && got.isBold() ? 1 : 0) | (got.isItalic && got.isItalic() ? 2 : 0);
-          var ch = got.getChars() || " ";
-          if (st !== runStyle) {
-            out += flushRun(runStyle, runText);
-            runStyle = st;
-            runText = ch;
-          } else {
-            runText += ch;
-          }
-        }
-      }
-      out += flushRun(runStyle, runText);
-      styledSlice.push(out.replace(/[ \\t]+$/, ""));
-    }
-
-    post({
-      type: "screen_snapshot",
-      bufferType: buf.type === "alternate" ? "alternate" : "normal",
-      baseLine: baseLine,
-      lines: slice,
-      styledLines: styledSlice,
-      totalLines: totalLines
-    });
-  }
-
-  function scheduleSnapshot() {
-    if (snapshotTimer) clearTimeout(snapshotTimer);
-    snapshotTimer = setTimeout(function () {
-      snapshotTimer = null;
-      emitSnapshot();
-    }, 100);
-  }
-
-  if (term.onWriteParsed) {
-    term.onWriteParsed(scheduleSnapshot);
-  }
-  if (term.buffer && term.buffer.onBufferChange) {
-    term.buffer.onBufferChange(scheduleSnapshot);
-  }
-
   function scheduleResize() {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(reportSize, 60);
@@ -698,13 +588,11 @@ html, body, #terminal {
         term.write(data, function () {
           if (token === replayToken) {
             isReplaying = false;
-            emitSnapshot();
           }
         });
       } else {
         replayToken++;
         isReplaying = false;
-        emitSnapshot();
       }
     },
     write: function (data) {
@@ -749,7 +637,6 @@ export interface XtermViewProps {
   hostIp?: string;
   hidden?: boolean;
   backgroundColor?: string;
-  onScreenSnapshot?: (tabId: string, snapshot: TerminalScreenSnapshot) => void;
   onSendInput: (data: string) => void;
   onResize: (cols: number, rows: number) => void;
   onRestartTab: (tabId: string) => void;
@@ -769,7 +656,6 @@ export function XtermView({
   hostIp,
   hidden = false,
   backgroundColor,
-  onScreenSnapshot,
   onSendInput,
   onResize,
   onRestartTab,
@@ -797,8 +683,6 @@ export function XtermView({
   const activeRows = activeTab?.rows ?? null;
   const directKeys = activeTab?.status === "running" && !hidden;
   const surfaceBg = backgroundColor ?? COLORS.bgCode;
-  const onScreenSnapshotRef = useRef(onScreenSnapshot);
-  onScreenSnapshotRef.current = onScreenSnapshot;
 
   useEffect(() => {
     setTappedUrl(null);
@@ -908,11 +792,6 @@ export function XtermView({
         cols?: number;
         rows?: number;
         sequences?: string[];
-        bufferType?: string;
-        baseLine?: number;
-        lines?: unknown;
-        styledLines?: unknown;
-        totalLines?: number;
       };
       try {
         parsed = JSON.parse(event.nativeEvent.data) as typeof parsed;
@@ -932,26 +811,6 @@ export function XtermView({
           shouldForwardTerminalResize(hidden, measured, activeCols, activeRows)
         ) {
           onResize(measured.cols, measured.rows);
-        }
-        return;
-      }
-      if (
-        parsed.type === "screen_snapshot" &&
-        Array.isArray(parsed.lines) &&
-        typeof parsed.baseLine === "number" &&
-        typeof parsed.totalLines === "number"
-      ) {
-        const ownerTabId = syncedRef.current.tabId;
-        if (ownerTabId && onScreenSnapshotRef.current) {
-          onScreenSnapshotRef.current(ownerTabId, {
-            bufferType: parsed.bufferType === "alternate" ? "alternate" : "normal",
-            baseLine: parsed.baseLine,
-            lines: parsed.lines.filter((ln): ln is string => typeof ln === "string"),
-            styledLines: Array.isArray(parsed.styledLines)
-              ? parsed.styledLines.filter((ln): ln is string => typeof ln === "string")
-              : undefined,
-            totalLines: parsed.totalLines,
-          });
         }
         return;
       }

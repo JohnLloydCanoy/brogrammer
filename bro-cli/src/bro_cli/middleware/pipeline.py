@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+from bro_cli.api.schemas import TerminalProvider
+from bro_cli.middleware.adapters.agy import is_cli_launch_prompt, parse_agy_state
+from bro_cli.middleware.adapters.common import TrackedTurn
+from bro_cli.middleware.adapters.generic_cli import parse_generic_cli_state
+from bro_cli.middleware.adapters.shell import parse_shell_state, resolve_shell_next_start_line
+from bro_cli.middleware.screen import VirtualTerminalScreen
+from bro_cli.middleware.types import (
+    ChatRawFallbackBlock,
+    TerminalChatStatePayload,
+)
+
+
+class TabChatMiddleware:
+    """Per-tab host middleware turning live PTY output into typed Chat state frames."""
+
+    def __init__(
+        self,
+        tab_id: str,
+        cols: int = 80,
+        rows: int = 24,
+        provider: TerminalProvider = "shell",
+    ) -> None:
+        self.tab_id = tab_id
+        self.provider: TerminalProvider = provider
+        self.screen = VirtualTerminalScreen(cols=cols, rows=rows)
+        self._turns: list[TrackedTurn] = []
+        self._turn_seq = 0
+        self._last_state_json: str | None = None
+
+    def feed_output(self, chunk: str) -> None:
+        self.screen.feed(chunk)
+
+    def resize(self, cols: int, rows: int) -> None:
+        self.screen.resize(cols, rows)
+
+    def set_provider(self, provider: TerminalProvider) -> None:
+        if provider != self.provider:
+            self.provider = provider
+
+    def reset(self, cols: int | None = None, rows: int | None = None) -> None:
+        self.screen.reset(cols=cols, rows=rows)
+        self._turns.clear()
+        self._turn_seq = 0
+        self._last_state_json = None
+
+    def record_chat_submit(self, text: str, *, sensitive: bool = False) -> None:
+        if sensitive:
+            return
+        clean = text.strip()
+        if not clean:
+            return
+        base_line, plain_lines, _total = self.screen.snapshot_lines()
+        start_line = resolve_shell_next_start_line(base_line, plain_lines)
+        self._turn_seq += 1
+        turn = TrackedTurn(
+            id=f"turn-{self._turn_seq}-{uuid.uuid4().hex[:6]}",
+            prompt=clean,
+            start_line=start_line,
+            origin="chat",
+            is_startup=is_cli_launch_prompt(clean, self.provider),
+        )
+        self._turns.append(turn)
+
+    def build_state(self) -> TerminalChatStatePayload:
+        base_line, plain_lines, styled_lines, total_lines = self.screen.snapshot_styled_lines()
+        try:
+            if self.provider == "shell":
+                leading, entries, interaction = parse_shell_state(
+                    base_line, plain_lines, total_lines, self._turns
+                )
+            elif self.provider == "agy":
+                leading, entries, interaction = parse_agy_state(
+                    plain_lines, styled_lines, self._turns
+                )
+            else:
+                leading, entries, interaction = parse_generic_cli_state(
+                    plain_lines, styled_lines, self._turns, provider=self.provider
+                )
+        except Exception as exc:
+            fallback_text = "\n".join(plain_lines[-40:]).strip()
+            leading = None
+            entries = []
+            interaction = ChatRawFallbackBlock(text=fallback_text, reason=f"adapter_error: {exc}")
+
+        return TerminalChatStatePayload(
+            tab_id=self.tab_id,
+            provider=self.provider,
+            is_alternate_buffer=self.screen.is_alternate_buffer,
+            leading_block=leading,
+            turns=entries,
+            active_interaction=interaction,
+        )
+
+    def build_state_frame(self) -> dict[str, Any]:
+        return self.build_state().to_frame()
+
+    def build_state_if_changed(self) -> dict[str, Any] | None:
+        frame = self.build_state_frame()
+        serialized = json.dumps(frame, sort_keys=True, ensure_ascii=False)
+        if serialized == self._last_state_json:
+            return None
+        self._last_state_json = serialized
+        return frame

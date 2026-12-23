@@ -15,6 +15,7 @@ import psutil
 
 from bro_cli.api.schemas import TerminalProvider
 from bro_cli.common import utc_now_iso
+from bro_cli.middleware import TabChatMiddleware
 from bro_cli.services.daemon import terminate_process_tree
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 MAX_TABS = 6
 TAB_BUFFER_BYTES = 262_144
 PROVIDER_POLL_SEC = 0.75
+CHAT_STATE_DEBOUNCE_SEC = 0.08
 DEFAULT_COLS = 80
 DEFAULT_ROWS = 24
 
@@ -316,11 +318,13 @@ class _TerminalTab:
     created_at: str
     buffer: TerminalBuffer
     backend: TerminalBackend
+    chat_middleware: TabChatMiddleware
     provider: TerminalProvider = "shell"
     status: str = "running"
     exit_code: int | None = None
     reader_task: asyncio.Task[None] | None = field(default=None, repr=False)
     monitor_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    chat_emit_task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def to_info(self) -> dict[str, Any]:
         return {
@@ -378,6 +382,7 @@ class TerminalManager:
         self._shell_resolver = shell_resolver or resolve_default_shell
         self._provider_poll_sec = provider_poll_sec
         self._tabs: dict[str, _TerminalTab] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def set_emit(self, emit: EmitFn | None) -> None:
         self._emit = emit
@@ -385,6 +390,42 @@ class TerminalManager:
     async def _safe_emit(self, frame: dict[str, Any]) -> None:
         if self._emit is not None:
             await self._emit(frame)
+
+    def _schedule_chat_emit(self, tab: _TerminalTab) -> None:
+        if self._emit is None:
+            return
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+
+        def _ensure_task() -> None:
+            if tab.tab_id not in self._tabs:
+                return
+            if tab.chat_emit_task is not None and not tab.chat_emit_task.done():
+                return
+            tab.chat_emit_task = loop.create_task(self._emit_chat_state_debounced(tab))
+
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            _ensure_task()
+        else:
+            loop.call_soon_threadsafe(_ensure_task)
+
+    async def _emit_chat_state_debounced(self, tab: _TerminalTab) -> None:
+        try:
+            await asyncio.sleep(CHAT_STATE_DEBOUNCE_SEC)
+            if tab.tab_id not in self._tabs:
+                return
+            frame = tab.chat_middleware.build_state_if_changed()
+            if frame is not None:
+                await self._safe_emit(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Chat middleware emit failed for tab %s", tab.tab_id)
 
     def list_tabs(self) -> list[dict[str, Any]]:
         return [tab.to_info() for tab in self._tabs.values()]
@@ -394,6 +435,12 @@ class TerminalManager:
         if tab is None:
             raise KeyError(f"terminal tab not found: {tab_id}")
         return tab.buffer.get_text()
+
+    def get_chat_state(self, tab_id: str) -> dict[str, Any]:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        return tab.chat_middleware.build_state_frame()
 
     def _spawn_backend(self, cols: int, rows: int) -> tuple[list[str], TerminalBackend]:
         argv = _with_compact_prompt_args(self._shell_resolver(), self.project_root)
@@ -406,9 +453,14 @@ class TerminalManager:
         tab.monitor_task = asyncio.create_task(self._monitor_loop(tab, backend))
 
     async def _stop_tasks(self, tab: _TerminalTab) -> None:
-        tasks = [t for t in (tab.reader_task, tab.monitor_task) if t is not None and not t.done()]
+        tasks = [
+            t
+            for t in (tab.reader_task, tab.monitor_task, tab.chat_emit_task)
+            if t is not None and not t.done()
+        ]
         tab.reader_task = None
         tab.monitor_task = None
+        tab.chat_emit_task = None
         for task in tasks:
             task.cancel()
         if tasks:
@@ -423,6 +475,7 @@ class TerminalManager:
         if len(self._tabs) >= self.max_tabs:
             raise RuntimeError(f"maximum of {self.max_tabs} terminal tabs reached")
 
+        self._loop = asyncio.get_running_loop()
         argv, backend = await asyncio.to_thread(self._spawn_backend, cols, rows)
         shell_path = argv[0]
         resolved_title = (title.strip() if title else "") or Path(shell_path).stem or "shell"
@@ -436,6 +489,7 @@ class TerminalManager:
             created_at=utc_now_iso(),
             buffer=TerminalBuffer(self.buffer_bytes),
             backend=backend,
+            chat_middleware=TabChatMiddleware(tab_id=tab_id, cols=cols, rows=rows),
         )
         self._tabs[tab_id] = tab
         self._start_tasks(tab)
@@ -451,6 +505,7 @@ class TerminalManager:
         if tab is None:
             raise KeyError(f"terminal tab not found: {tab_id}")
 
+        self._loop = asyncio.get_running_loop()
         await self._stop_tasks(tab)
         old_backend = tab.backend
         await asyncio.to_thread(old_backend.close)
@@ -463,11 +518,14 @@ class TerminalManager:
         tab.cols = next_cols
         tab.rows = next_rows
         tab.buffer.clear()
+        tab.chat_middleware.set_provider("shell")
+        tab.chat_middleware.reset(cols=next_cols, rows=next_rows)
         tab.backend = new_backend
         tab.provider = "shell"
         tab.status = "running"
         tab.exit_code = None
         self._start_tasks(tab)
+        self._schedule_chat_emit(tab)
         return tab.to_info()
 
     async def close_tab(self, tab_id: str) -> bool:
@@ -486,6 +544,17 @@ class TerminalManager:
             raise RuntimeError("terminal has exited; restart tab to continue")
         tab.backend.write(data)
 
+    def submit_chat_prompt(self, tab_id: str, text: str, *, sensitive: bool = False) -> None:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        if tab.status != "running":
+            raise RuntimeError("terminal has exited; restart tab to continue")
+        tab.chat_middleware.record_chat_submit(text, sensitive=sensitive)
+        tab.backend.write(f"{text}\r")
+        if not sensitive:
+            self._schedule_chat_emit(tab)
+
     def resize(self, tab_id: str, cols: int, rows: int) -> None:
         tab = self._tabs.get(tab_id)
         if tab is None:
@@ -494,8 +563,10 @@ class TerminalManager:
             return
         tab.cols = cols
         tab.rows = rows
+        tab.chat_middleware.resize(cols, rows)
         if tab.status == "running":
             tab.backend.resize(cols, rows)
+        self._schedule_chat_emit(tab)
 
     async def kill_all(self) -> None:
         tabs = list(self._tabs.values())
@@ -513,9 +584,11 @@ class TerminalManager:
                     return
                 if chunk:
                     tab.buffer.append(chunk)
+                    tab.chat_middleware.feed_output(chunk)
                     await self._safe_emit(
                         {"type": "terminal_output", "tab_id": tab.tab_id, "data": chunk}
                     )
+                    self._schedule_chat_emit(tab)
                     continue
                 if not backend.is_alive():
                     break
@@ -529,6 +602,7 @@ class TerminalManager:
             tab.exit_code = resolved_code
             if tab.provider != "shell":
                 tab.provider = "shell"
+                tab.chat_middleware.set_provider("shell")
                 await self._safe_emit(
                     {
                         "type": "terminal_provider_changed",
@@ -536,6 +610,7 @@ class TerminalManager:
                         "provider": "shell",
                     }
                 )
+                self._schedule_chat_emit(tab)
             monitor = tab.monitor_task
             if monitor is not None and not monitor.done() and monitor is not asyncio.current_task():
                 monitor.cancel()
@@ -568,6 +643,7 @@ class TerminalManager:
                     return
                 if detected != tab.provider:
                     tab.provider = detected
+                    tab.chat_middleware.set_provider(detected)
                     await self._safe_emit(
                         {
                             "type": "terminal_provider_changed",
@@ -575,6 +651,7 @@ class TerminalManager:
                             "provider": detected,
                         }
                     )
+                    self._schedule_chat_emit(tab)
         except asyncio.CancelledError:
             raise
         except Exception:

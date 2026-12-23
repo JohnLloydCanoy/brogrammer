@@ -69,11 +69,13 @@ export function planStorageKey(conversationId: string | null): string {
   return conversationId ?? NEW_CHAT_PLAN_KEY;
 }
 
+const EMPTY_PLANS: ConversationPlanRecord[] = [];
+
 export function getPlansForConversation(
   store: PlansByConversation,
   conversationId: string | null,
 ): ConversationPlanRecord[] {
-  return store[planStorageKey(conversationId)] ?? [];
+  return store[planStorageKey(conversationId)] ?? EMPTY_PLANS;
 }
 
 export function recordPlanFromDone(
