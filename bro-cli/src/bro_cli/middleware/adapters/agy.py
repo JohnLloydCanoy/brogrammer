@@ -3,17 +3,23 @@ from __future__ import annotations
 import re
 
 from bro_cli.middleware.adapters.common import (
+    CURSOR_NUMBERED_OPTION_RE,
+    FOOTER_HINT_RE,
+    GENERIC_DIALOG_FOOTER_RE,
     TrackedTurn,
     arrow_sequences,
     collapse_blank_lines,
     detect_multi_choice_interaction,
     detect_single_choice_interaction,
     detect_write_in_prompt,
+    extract_wrapped_numbered_options,
     is_bare_prompt_line,
     is_divider_line,
     strip_inline_emphasis,
 )
 from bro_cli.middleware.types import (
+    ChatChoiceInteraction,
+    ChatChoiceOption,
     ChatInteraction,
     ChatLoadingBlock,
     ChatOutputBlock,
@@ -66,6 +72,9 @@ _BLOCKQUOTE_RE = re.compile(r"^>\s?")
 _LIST_ITEM_START_RE = re.compile(r"^(?:[-*+]\s+|\d+[.)]\s+)")
 
 _SWITCH_MODEL_HEADING_RE = re.compile(r"^Switch Model$", re.IGNORECASE)
+_QUESTION_HEADER_RE = re.compile(r"^Question(?:\s+(\d+/\d+))?:\s*(.+)$", re.IGNORECASE)
+_QUESTION_LABEL_ONLY_RE = re.compile(r"^Question$", re.IGNORECASE)
+_QUESTION_BULLET_RE = re.compile(r"^(\s*)\?\s+(.+)$")
 _SEARCH_LINE_RE = re.compile(r"^Search:", re.IGNORECASE)
 _OPTION_CURSOR_RE = re.compile(r"^\s*([❯▸›●>])\s+(.+?)\s*$")
 _CURRENT_TAG_RE = re.compile(r"\s*\(current\)\s*$", re.IGNORECASE)
@@ -358,6 +367,7 @@ def clean_ai_reply_lines(raw_lines: list[str]) -> tuple[str, str | None, str | N
         cleaned = _SLASH_REPLY_PREFIX_RE.sub(r"\1", cleaned)
         cleaned = _UNICODE_BULLET_RE.sub(r"\1- ", cleaned)
         cleaned = _SOLID_BULLET_RE.sub(r"\1", cleaned)
+        cleaned = _QUESTION_BULLET_RE.sub(r"\1- \2", cleaned)
         kept.append(cleaned)
 
     dedented = _dedent(kept)
@@ -531,6 +541,149 @@ def parse_agy_switch_model_dialog(
     )
 
 
+def _consume_wrapped_prompt_end(
+    lines: list[str],
+    match_idx: int,
+    expected_prompt: str,
+    limit: int,
+) -> int:
+    """Advance past soft-wrapped continuation rows belonging to a matched user prompt."""
+    cand_raw = _extract_prompt_candidate(lines[match_idx])
+    if not cand_raw:
+        return match_idx + 1
+    accum = _normalize_prompt(cand_raw)
+    exp = _normalize_prompt(expected_prompt)
+    reply_start = match_idx + 1
+    while accum != exp and reply_start < limit:
+        cont = lines[reply_start].strip()
+        if not cont or is_divider_line(cont) or _is_noise_line(cont):
+            break
+        cont_norm = _normalize_prompt(cont)
+        with_space = f"{accum} {cont_norm}"
+        without_space = f"{accum}{cont_norm}"
+        if exp.startswith(with_space):
+            accum = with_space
+            reply_start += 1
+            continue
+        if exp.startswith(without_space):
+            accum = without_space
+            reply_start += 1
+            continue
+        break
+    return reply_start
+
+
+def parse_agy_question_dialog(
+    lines: list[str],
+) -> tuple[ChatRecurringChoiceInteraction | ChatChoiceInteraction, int] | None:
+    """Parse agy's Question X/Y interactive prompts with wrapped titles and wrapped options."""
+    plain = [strip_inline_emphasis(line) for line in lines]
+    scan_start = max(0, len(plain) - _AGY_SCAN_WINDOW)
+    header_idx = -1
+    step: str | None = None
+    title_parts: list[str] = []
+
+    for i in range(len(plain) - 1, scan_start - 1, -1):
+        match = _QUESTION_HEADER_RE.match(plain[i].strip())
+        if match:
+            header_idx = i
+            step = match.group(1)
+            title_parts = [match.group(2).strip()]
+            break
+    if header_idx < 0:
+        return None
+
+    opt_search_start = header_idx + 1
+    while opt_search_start < len(plain):
+        trimmed = plain[opt_search_start].strip()
+        if not trimmed:
+            opt_search_start += 1
+            break
+        if CURSOR_NUMBERED_OPTION_RE.match(plain[opt_search_start]):
+            break
+        title_parts.append(trimmed)
+        opt_search_start += 1
+
+    opt_end = len(plain) - 1
+    while opt_end >= opt_search_start:
+        trimmed = plain[opt_end].strip()
+        if (
+            not trimmed
+            or is_divider_line(trimmed)
+            or _SHORTCUT_FOOTER_RE.match(trimmed)
+            or _STATUS_FOOTER_RE.match(trimmed)
+            or _KEYBOARD_HINT_RE.match(trimmed)
+            or _AGY_DIALOG_FOOTER_RE.search(trimmed)
+            or _AUTO_MODE_LINE_RE.match(trimmed)
+            or FOOTER_HINT_RE.match(trimmed)
+            or GENERIC_DIALOG_FOOTER_RE.search(trimmed)
+            or is_bare_prompt_line(trimmed)
+        ):
+            opt_end -= 1
+            continue
+        break
+
+    wrapped = extract_wrapped_numbered_options(plain, opt_search_start, opt_end)
+    if wrapped is None:
+        return None
+    items, _first_opt = wrapped
+    title = " ".join(title_parts).strip()
+
+    raw_start = header_idx
+    while raw_start > 0:
+        prev = plain[raw_start - 1].strip()
+        if (
+            not prev
+            or is_divider_line(prev)
+            or is_bare_prompt_line(prev)
+            or _QUESTION_LABEL_ONLY_RE.match(prev)
+        ):
+            raw_start -= 1
+            continue
+        break
+
+    any_hl = any(hl for _num, _label, hl in items)
+    hl_idx = next((idx for idx, (_num, _label, hl) in enumerate(items) if hl), 0)
+
+    if step:
+        options = [
+            ChatRecurringOption(
+                label=f"{num}. {label}",
+                highlighted=(idx == hl_idx if any_hl else False),
+                sequences=arrow_sequences(idx - hl_idx) if any_hl else [f"{num}\r"],
+            )
+            for idx, (num, label, _hl) in enumerate(items)
+        ]
+        return (
+            ChatRecurringChoiceInteraction(
+                title=title,
+                step_label=f"Question {step}",
+                options=options,
+                controls=[],
+                confirm_sequence="\r",
+                dismiss_sequence="\x1b",
+            ),
+            raw_start,
+        )
+
+    choice_options = [
+        ChatChoiceOption(
+            label=f"{num}. {label}",
+            selected=(idx == hl_idx if any_hl else False),
+            sequences=arrow_sequences(idx - hl_idx) if any_hl else [f"{num}\r"],
+        )
+        for idx, (num, label, _hl) in enumerate(items)
+    ]
+    return (
+        ChatChoiceInteraction(
+            title=title,
+            options=choice_options,
+            dismiss_sequence="\x1b",
+        ),
+        raw_start,
+    )
+
+
 def _merge_terminal_typed_ai_turns(
     lines: list[str],
     transcript_end: int,
@@ -580,6 +733,10 @@ def parse_ai_cli_state(
         switch_model = parse_agy_switch_model_dialog(plain_lines)
         if switch_model is not None:
             interaction, dialog_start = switch_model
+        else:
+            question_dialog = parse_agy_question_dialog(plain_lines)
+            if question_dialog is not None:
+                interaction, dialog_start = question_dialog
 
     if interaction is None:
         write_in = detect_write_in_prompt(plain_lines)
@@ -666,8 +823,11 @@ def parse_ai_cli_state(
                 next_boundary = later_match
                 break
 
+        reply_start = _consume_wrapped_prompt_end(
+            plain_lines, match_idx, turn.prompt, next_boundary
+        )
         md, thought_meta, activity, is_working = clean_ai_reply_lines(
-            styled_lines[match_idx + 1 : next_boundary]
+            styled_lines[reply_start:next_boundary]
         )
         if md or thought_meta is not None:
             if md:

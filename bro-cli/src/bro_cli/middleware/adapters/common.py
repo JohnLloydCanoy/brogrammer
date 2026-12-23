@@ -23,6 +23,9 @@ PROMPT_PREFIX_LINE_RE = re.compile(
 )
 CURSOR_OPTION_RE = re.compile(r"^(\s*)([❯▸›●>])\s+(.+?)\s*$")
 NUMBERED_OPTION_RE = re.compile(r"^\s*(\d+)[.)]\s+(.+?)\s*$")
+CURSOR_NUMBERED_OPTION_RE = re.compile(
+    r"^\s*(?:([❯▸›●>│┃|])\s+)?(\d+)[.)]\s+(.+?)\s*$"
+)
 ALPHA_OPTION_RE = re.compile(r"^\s*[a-zA-Z][.)]\s+\S")
 BULLET_OPTION_RE = re.compile(r"^\s*[○◯◻☐☑✓·•\-*]\s+\S")
 CHECKBOX_OPTION_RE = re.compile(
@@ -239,6 +242,58 @@ def _is_sibling_option(line: str, text_indent: int) -> bool:
     return lead >= max(2, text_indent)
 
 
+def extract_wrapped_numbered_options(
+    plain_lines: list[str],
+    start_idx: int,
+    end_idx: int,
+) -> tuple[list[tuple[int, str, bool]], int] | None:
+    """Parse sequential numbered options (1..N) while joining soft-wrapped continuation lines."""
+    items: list[tuple[int, str, bool]] = []
+    first_opt_idx = -1
+    i = start_idx
+    while i <= end_idx:
+        raw = plain_lines[i].strip()
+        if not raw:
+            if items:
+                # Allow blank separator lines between numbered options if another sequential item follows.
+                peek = i + 1
+                while peek <= end_idx and not plain_lines[peek].strip():
+                    peek += 1
+                if peek <= end_idx:
+                    next_match = CURSOR_NUMBERED_OPTION_RE.match(plain_lines[peek])
+                    if next_match and int(next_match.group(2)) == items[-1][0] + 1:
+                        i = peek
+                        continue
+            i += 1
+            continue
+        match = CURSOR_NUMBERED_OPTION_RE.match(plain_lines[i])
+        if match:
+            marker = match.group(1)
+            num = int(match.group(2))
+            label = match.group(3).strip()
+            if not items:
+                first_opt_idx = i
+                items.append((num, label, bool(marker)))
+            elif num == items[-1][0] + 1:
+                items.append((num, label, bool(marker)))
+            else:
+                break
+            i += 1
+            continue
+        if items:
+            # Join wrapped continuation lines onto the previous option label.
+            cont = re.sub(r"^[│┃|]\s*", "", raw).strip()
+            if cont:
+                prev_num, prev_label, prev_hl = items[-1]
+                sep = "" if cont[0] in ".,;:!?)]}" else " "
+                items[-1] = (prev_num, f"{prev_label}{sep}{cont}", prev_hl)
+        i += 1
+
+    if not (2 <= len(items) <= 12) or first_opt_idx < 0:
+        return None
+    return items, first_opt_idx
+
+
 def detect_single_choice_interaction(
     lines: list[str],
     last_submitted_prompt: str | None = None,
@@ -334,43 +389,38 @@ def detect_single_choice_interaction(
                     raw_start,
                 )
 
-        list_end = len(block) - 1
-        if NUMBERED_OPTION_RE.match(block[list_end]):
-            list_start = list_end
-            while list_start > 0 and NUMBERED_OPTION_RE.match(block[list_start - 1]):
-                list_start -= 1
-            count = list_end - list_start + 1
-            if 2 <= count <= 12:
-                heading_idx = block_start + list_start - 1 if list_start > 0 else -1
-                if heading_idx < 0:
-                    for scan in range(block_start - 1, -1, -1):
-                        trimmed = plain[scan].strip()
-                        if not trimmed or is_divider_line(trimmed):
-                            continue
-                        if len(trimmed) <= 64 and not is_bare_prompt_line(trimmed):
-                            heading_idx = scan
-                        break
-                title = plain[heading_idx].strip() if heading_idx >= 0 else "Choose option"
-                raw_start = heading_idx if heading_idx >= 0 else block_start + list_start
-                options = []
-                for i in range(list_start, list_end + 1):
-                    match = NUMBERED_OPTION_RE.match(block[i])
-                    if match:
-                        num = match.group(1)
-                        options.append(
-                            ChatChoiceOption(
-                                label=f"{num}. {match.group(2).strip()}",
-                                sequences=[f"{num}\r"],
-                            )
-                        )
-                return (
-                    ChatChoiceInteraction(
-                        title=title,
-                        options=options,
-                        dismiss_sequence="\x1b",
-                    ),
-                    raw_start,
+        wrapped = extract_wrapped_numbered_options(plain, block_start, end_idx)
+        if wrapped is not None:
+            items, opt_line_idx = wrapped
+            heading_idx = opt_line_idx - 1 if opt_line_idx > block_start else -1
+            if heading_idx < 0:
+                for scan in range(opt_line_idx - 1, -1, -1):
+                    trimmed = plain[scan].strip()
+                    if not trimmed or is_divider_line(trimmed):
+                        continue
+                    if len(trimmed) <= 80 and not is_bare_prompt_line(trimmed):
+                        heading_idx = scan
+                    break
+            title = plain[heading_idx].strip() if heading_idx >= 0 else "Choose option"
+            raw_start = heading_idx if heading_idx >= 0 else opt_line_idx
+            any_hl = any(hl for _num, _label, hl in items)
+            hl_idx = next((idx for idx, (_num, _label, hl) in enumerate(items) if hl), 0)
+            options = [
+                ChatChoiceOption(
+                    label=f"{num}. {label}",
+                    selected=(any_hl and idx == hl_idx),
+                    sequences=arrow_sequences(idx - hl_idx) if any_hl else [f"{num}\r"],
                 )
+                for idx, (num, label, _hl) in enumerate(items)
+            ]
+            return (
+                ChatChoiceInteraction(
+                    title=title,
+                    options=options,
+                    dismiss_sequence="\x1b",
+                ),
+                raw_start,
+            )
 
     if require_footer:
         return None

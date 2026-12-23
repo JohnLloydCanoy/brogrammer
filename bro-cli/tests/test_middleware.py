@@ -181,3 +181,63 @@ def test_generic_cli_multi_choice_and_change_detection_and_reset() -> None:
     mw.reset()
     assert mw.build_state().turns == []
     assert mw.build_state().active_interaction is None
+
+
+def test_agy_wrapped_grill_me_question_dialog_and_bullets() -> None:
+    mw = TabChatMiddleware("tab-4", cols=48, rows=40, provider="agy")
+    mw.record_chat_submit("/grill-me on the lacking requirements on the project")
+    mw.feed_output(
+        "> /grill-me on the lacking requirements on the\r\n"
+        "  project\r\n"
+        "▸ Thought for 3s, 426 tokens\r\n"
+        "I checked the repo and found a mismatch.\r\n"
+        "\r\n"
+        "? What runtime/language stack should the\r\n"
+        "  project use?\r\n"
+        "? How should we handle the missing style.css\r\n"
+        "  and settings.js files?\r\n"
+        "? What E2E testing and verification tooling\r\n"
+        "  does the repo need?\r\n"
+        "? What role should sample.txt play?\r\n"
+        "\r\n"
+        "Question\r\n"
+        "Question 1/4: What runtime/language stack\r\n"
+        "should the project use?\r\n"
+        "│ 1. (Recommended) Stay zero-build vanilla\r\n"
+        "  HTML/CSS/JS\r\n"
+        "  2. Add a lightweight bundler/dev server (e.g.\r\n"
+        "  Vite)\r\n"
+        "  3. Migrate to a framework (React, Vue, etc.)\r\n"
+        "  4. Write-in...\r\n"
+        "Enter to select · Esc to cancel\r\n"
+    )
+    state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+
+    assert len(state.turns) == 1
+    reply = state.turns[0].block
+    assert reply is not None
+    assert reply.kind == "output"
+    assert reply.thought_meta == "Thought for 3s, 426 tokens"
+    assert not reply.text.startswith("project")
+    assert "Question 1/4" not in reply.text
+    assert "Vite)" not in reply.text
+    assert "- What runtime/language stack should the project use?" in reply.text
+    assert "- How should we handle the missing style.css and settings.js files?" in reply.text
+    assert "- What E2E testing and verification tooling does the repo need?" in reply.text
+    assert "- What role should sample.txt play?" in reply.text
+
+    interaction = state.active_interaction
+    assert interaction is not None
+    assert interaction.kind == "recurring_choice"
+    assert interaction.step_label == "Question 1/4"
+    assert interaction.title == "What runtime/language stack should the project use?"
+    assert [opt.label for opt in interaction.options] == [
+        "1. (Recommended) Stay zero-build vanilla HTML/CSS/JS",
+        "2. Add a lightweight bundler/dev server (e.g. Vite)",
+        "3. Migrate to a framework (React, Vue, etc.)",
+        "4. Write-in...",
+    ]
+    assert interaction.options[0].highlighted is True
+    assert interaction.options[1].sequences == ["\x1b[B", "\r"]
+
