@@ -41,6 +41,7 @@ describe("storage and settings persistence", () => {
     expect(DEFAULT_APP_SETTINGS.conversationRetentionHours).toBe(
       DEFAULT_CONVERSATION_RETENTION_HOURS,
     );
+    expect(DEFAULT_APP_SETTINGS.surfaceTheme).toBe("forest");
   });
 
   it("roundtrips clean settings and ignores legacy Gemini fields on load", async () => {
@@ -57,6 +58,7 @@ describe("storage and settings persistence", () => {
         conversationRetentionHours: 48,
         geminiModelId: "gemini-3.5-flash-lite",
         autoReviseBeforeSend: true,
+        surfaceTheme: "invalid-theme",
       }),
     );
 
@@ -66,6 +68,7 @@ describe("storage and settings persistence", () => {
       spokenReadback: false,
       requireOfflineSpeech: false,
       conversationRetentionHours: 48,
+      surfaceTheme: "forest",
     });
 
     await saveSettings(
@@ -75,6 +78,7 @@ describe("storage and settings persistence", () => {
         spokenReadback: true,
         requireOfflineSpeech: true,
         conversationRetentionHours: 72,
+        surfaceTheme: "navy",
       },
       store,
     );
@@ -88,8 +92,10 @@ describe("storage and settings persistence", () => {
       "displayName",
       "requireOfflineSpeech",
       "spokenReadback",
+      "surfaceTheme",
     ]);
     expect(storedJson.requireOfflineSpeech).toBe(true);
+    expect(storedJson.surfaceTheme).toBe("navy");
   });
 
   it("normalizes and validates conversation retention hours", () => {

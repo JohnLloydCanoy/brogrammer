@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { COMPOSER_MIC_CONTROL } from "../constants/composerControls";
+import { resolveSurfaceBg } from "../constants/surfaceThemes";
 import type { VoiceModalTarget } from "../constants/voiceAgentRules";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { mapChatModalToVoiceModal } from "../services/voice/voiceAppActions";
@@ -11,7 +12,13 @@ import {
   type ComposerBannerActionKind,
 } from "../services/voice/voiceMicGate";
 import { getMicButtonPresentation } from "../services/ui/composerHelpers";
+import type {
+  TabViewMode,
+  TerminalChatTurn,
+  TerminalScreenSnapshot,
+} from "../services/session/terminalChatView";
 import { SessionHeader } from "../components/chat/SessionHeader";
+import { TerminalChatOverlay } from "../components/chat/TerminalChatOverlay";
 import { TerminalTabBar } from "../components/chat/TerminalTabBar";
 import { XtermView } from "../components/chat/XtermView";
 import { ConfirmActionModal } from "../components/modals/ConfirmActionModal";
@@ -89,9 +96,28 @@ export function ChatScreen({
   const [focusSignal, setFocusSignal] = useState(0);
   const [activeModal, setActiveModal] = useState<ActiveModal>({ type: "none" });
   const [drawerAlertError, setDrawerAlertError] = useState<string | null>(null);
+  const [tabViewModes, setTabViewModes] = useState<Record<string, TabViewMode>>({});
+  const [turnsByTab, setTurnsByTab] = useState<Record<string, TerminalChatTurn[]>>({});
+  const [snapshotsByTab, setSnapshotsByTab] = useState<Record<string, TerminalScreenSnapshot>>({});
+  const autoSwitchedTabsRef = useRef<Set<string>>(new Set());
+  const turnCounterRef = useRef(0);
+  const menuTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
 
+  useEffect(() => {
+    return () => {
+      for (const timer of menuTimersRef.current) {
+        clearTimeout(timer);
+      }
+      menuTimersRef.current = [];
+    };
+  }, []);
+
+  const surfaceBg = resolveSurfaceBg(settings.surfaceTheme);
+  const activeTabId = session.activeTabId;
   const activeProvider = session.activeTab?.provider ?? "shell";
   const isAiCliTab = activeProvider !== "shell";
+  const activeViewMode: TabViewMode = activeTabId ? (tabViewModes[activeTabId] ?? "chat") : "chat";
+  const showChatOverlay = Boolean(session.activeTab && activeViewMode === "chat");
 
   function sendTextToActiveTerminal(raw: string): boolean {
     const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
@@ -101,7 +127,122 @@ export function ChatScreen({
     return session.sendTerminalInput(clean, session.activeTabId);
   }
 
+  function submitPromptToActiveTab(raw: string): boolean {
+    const clean = raw.replace(/[\x00-\x1f\x7f]/g, "").trim();
+    if (!clean || !session.activeTabId || session.activeTab?.status !== "running") {
+      return false;
+    }
+    const targetTabId = session.activeTabId;
+    const sent = session.sendTerminalInput(`${clean}\r`, targetTabId);
+    if (!sent) {
+      return false;
+    }
+    turnCounterRef.current += 1;
+    const startLine = snapshotsByTab[targetTabId]?.totalLines ?? 0;
+    const nextTurn: TerminalChatTurn = {
+      id: `turn-${Date.now()}-${turnCounterRef.current}`,
+      prompt: clean,
+      startLine,
+      sentAt: Date.now(),
+    };
+    setTurnsByTab((prev) => ({
+      ...prev,
+      [targetTabId]: [...(prev[targetTabId] ?? []), nextTurn],
+    }));
+    setDraft("");
+    return true;
+  }
+
+  const sendMenuSequences = useCallback(
+    (sequences: string[]) => {
+      sequences.forEach((seq, index) => {
+        if (index === 0) {
+          session.sendTerminalInput(seq);
+          return;
+        }
+        const timer = setTimeout(() => {
+          menuTimersRef.current = menuTimersRef.current.filter((t) => t !== timer);
+          session.sendTerminalInput(seq);
+        }, index * 20);
+        menuTimersRef.current.push(timer);
+      });
+    },
+    [session.sendTerminalInput],
+  );
+
+  const handleScreenSnapshot = useCallback(
+    (tabId: string, snapshot: TerminalScreenSnapshot) => {
+      setSnapshotsByTab((prev) => ({ ...prev, [tabId]: snapshot }));
+      if (snapshot.bufferType === "alternate") {
+        setTabViewModes((prev) => {
+          const current = prev[tabId] ?? "chat";
+          if (current === "terminal") {
+            return prev;
+          }
+          autoSwitchedTabsRef.current.add(tabId);
+          return { ...prev, [tabId]: "terminal" };
+        });
+      } else if (autoSwitchedTabsRef.current.has(tabId)) {
+        autoSwitchedTabsRef.current.delete(tabId);
+        setTabViewModes((prev) => ({ ...prev, [tabId]: "chat" }));
+      }
+    },
+    [],
+  );
+
+  function handleChangeViewMode(nextMode: TabViewMode) {
+    if (!activeTabId) {
+      return;
+    }
+    autoSwitchedTabsRef.current.delete(activeTabId);
+    setTabViewModes((prev) => ({ ...prev, [activeTabId]: nextMode }));
+  }
+
+  function clearTabViewState(tabId: string) {
+    autoSwitchedTabsRef.current.delete(tabId);
+    setTurnsByTab((prev) => {
+      if (!(tabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setSnapshotsByTab((prev) => {
+      if (!(tabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+  }
+
+  function handleCloseTab(tabId: string) {
+    if (session.closeTerminalTab(tabId)) {
+      clearTabViewState(tabId);
+      setTabViewModes((prev) => {
+        if (!(tabId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
+    }
+  }
+
+  function handleRestartTab(tabId: string) {
+    if (session.restartTerminalTab(tabId)) {
+      clearTabViewState(tabId);
+    }
+  }
+
   function handleVoiceDraft(nextDraft: string) {
+    if (activeViewMode === "chat") {
+      setDraft(nextDraft);
+      return;
+    }
     if (nextDraft.trim().length > 0 && sendTextToActiveTerminal(nextDraft)) {
       setDraft("");
       return;
@@ -163,6 +304,10 @@ export function ChatScreen({
   function handleApplyFileMentions(paths: string[], template: FileMentionTemplate) {
     closeModal();
     const prefix = isAiCliTab ? "@" : "";
+    if (activeViewMode === "chat") {
+      setDraft((prev) => insertFileMentionsIntoDraft(prev, paths, template, prefix));
+      return;
+    }
     const formatted = insertFileMentionsIntoDraft("", paths, template, prefix);
     if (formatted) {
       sendTextToActiveTerminal(formatted);
@@ -268,6 +413,8 @@ export function ChatScreen({
         projectName={paired.host.project_name}
         activeProvider={activeProvider}
         connectionStatus={session.status}
+        viewMode={session.activeTab ? activeViewMode : undefined}
+        onChangeViewMode={session.activeTab ? handleChangeViewMode : undefined}
         onOpenMenu={() => openModal({ type: "sessions" })}
         onOpenFileTree={() => openModal({ type: "fileTree" })}
         onOpenPlans={() => openModal({ type: "plans" })}
@@ -280,27 +427,56 @@ export function ChatScreen({
         tabs={session.terminalTabs}
         activeTabId={session.activeTabId}
         onSelectTab={session.selectTerminalTab}
-        onCloseTab={session.closeTerminalTab}
+        onCloseTab={handleCloseTab}
         onCreateTab={() => session.createTerminalTab()}
       />
 
-      <XtermView
-        activeTab={session.activeTab}
-        buffer={session.activeTabId ? session.terminalBuffers[session.activeTabId] ?? "" : ""}
-        hostIp={paired.qr.ip}
-        onSendInput={(data) => session.sendTerminalInput(data)}
-        onResize={(cols, rows) => {
-          if (session.activeTabId) {
-            session.resizeTerminal(session.activeTabId, cols, rows);
-          }
-        }}
-        onRestartTab={session.restartTerminalTab}
-        onCreateTab={() => session.createTerminalTab()}
-        bottomInset={bottomInset}
-        micSlot={micSlot}
-        noticeSlot={noticeSlot}
-        focusSignal={focusSignal}
-      />
+      <View style={[styles.workspaceArea, { backgroundColor: surfaceBg }]}>
+        <XtermView
+          activeTab={session.activeTab}
+          buffer={session.activeTabId ? session.terminalBuffers[session.activeTabId] ?? "" : ""}
+          hostIp={paired.qr.ip}
+          hidden={showChatOverlay}
+          backgroundColor={surfaceBg}
+          onScreenSnapshot={handleScreenSnapshot}
+          onSendInput={(data) => session.sendTerminalInput(data)}
+          onResize={(cols, rows) => {
+            if (session.activeTabId) {
+              session.resizeTerminal(session.activeTabId, cols, rows);
+            }
+          }}
+          onRestartTab={handleRestartTab}
+          onCreateTab={() => session.createTerminalTab()}
+          bottomInset={bottomInset}
+          micSlot={micSlot}
+          noticeSlot={noticeSlot}
+          focusSignal={focusSignal}
+        />
+
+        {showChatOverlay && session.activeTab ? (
+          <TerminalChatOverlay
+            activeTab={session.activeTab}
+            projectName={paired.host.project_name}
+            turns={turnsByTab[session.activeTab.tab_id] ?? []}
+            snapshot={snapshotsByTab[session.activeTab.tab_id] ?? null}
+            backgroundColor={surfaceBg}
+            hostIp={paired.qr.ip}
+            draft={draft}
+            onChangeDraft={setDraft}
+            onSubmitPrompt={(text) => {
+              submitPromptToActiveTab(text);
+            }}
+            onSendRawInput={(data) => {
+              session.sendTerminalInput(data);
+            }}
+            onSendMenuSequences={sendMenuSequences}
+            onRestartTab={handleRestartTab}
+            micSlot={micSlot}
+            noticeSlot={noticeSlot}
+            bottomInset={bottomInset}
+          />
+        ) : null}
+      </View>
 
       <SideNavDrawer
         visible={activeModal.type === "sessions"}
@@ -399,13 +575,19 @@ export function ChatScreen({
         onToggleMic={voice.handleToggleMic}
         onStartPlan={() => {
           closeModal();
+          if (activeViewMode === "chat") {
+            setDraft("/plan ");
+            return;
+          }
           sendTextToActiveTerminal("/plan ");
           setFocusSignal((prev) => prev + 1);
         }}
         onApprovePlan={(plan) => {
           const sent =
-            sendTextToActiveTerminal("Approved. Proceed with the plan.") &&
-            session.sendTerminalInput("\r", session.activeTabId ?? undefined);
+            activeViewMode === "chat"
+              ? submitPromptToActiveTab("Approved. Proceed with the plan.")
+              : sendTextToActiveTerminal("Approved. Proceed with the plan.") &&
+                session.sendTerminalInput("\r", session.activeTabId ?? undefined);
           if (sent) {
             session.setPlanStatus(plan.id, "approved");
           }
@@ -413,8 +595,10 @@ export function ChatScreen({
         }}
         onRequestPlanChange={(plan, comment) => {
           const sent =
-            sendTextToActiveTerminal(comment) &&
-            session.sendTerminalInput("\r", session.activeTabId ?? undefined);
+            activeViewMode === "chat"
+              ? submitPromptToActiveTab(comment)
+              : sendTextToActiveTerminal(comment) &&
+                session.sendTerminalInput("\r", session.activeTabId ?? undefined);
           if (sent) {
             session.setPlanStatus(plan.id, "changes_requested");
           }
@@ -440,6 +624,10 @@ export function ChatScreen({
 }
 
 const styles = StyleSheet.create({
+  workspaceArea: {
+    flex: 1,
+    position: "relative",
+  },
   micBtn: {
     width: 34,
     height: 34,

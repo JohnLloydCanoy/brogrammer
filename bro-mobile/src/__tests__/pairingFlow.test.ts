@@ -179,6 +179,7 @@ describe("disconnectSessionLocally escape hatch", () => {
       spokenReadback: true,
       requireOfflineSpeech: false,
       conversationRetentionHours: 24,
+      surfaceTheme: "forest" as const,
     };
 
     await savePairing(VALID_QR, store);

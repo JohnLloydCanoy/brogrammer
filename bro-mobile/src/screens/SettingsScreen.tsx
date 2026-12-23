@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -9,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { Button, ModalSheet } from "../components/ui";
+import { SURFACE_THEMES } from "../constants/surfaceThemes";
 import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/speech/localLlm";
@@ -451,6 +453,43 @@ export function SettingsScreen({
           />
         </View>
 
+        <View style={styles.fieldGroup}>
+          <Text style={COMMON_UI.fieldLabel}>Background</Text>
+          <View style={styles.themeRow}>
+            {SURFACE_THEMES.map((option) => {
+              const selected = draft.surfaceTheme === option.id;
+              return (
+                <Pressable
+                  key={option.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${option.label} background`}
+                  onPress={() => patchDraft({ surfaceTheme: option.id })}
+                  style={[
+                    styles.themeChip,
+                    selected ? styles.themeChipSelected : undefined,
+                  ]}
+                >
+                  <View
+                    style={[styles.themeDot, { backgroundColor: option.background }]}
+                  />
+                  <Text
+                    style={[
+                      styles.themeLabel,
+                      selected ? styles.themeLabelSelected : undefined,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={COMMON_UI.helperText}>
+            Updates both Chat and Terminal backgrounds immediately.
+          </Text>
+        </View>
+
         <LocalAiModelSection localModels={localModels} />
 
         <View style={styles.fieldGroup}>
@@ -712,6 +751,41 @@ const styles = StyleSheet.create({
   activePillText: {
     color: COLORS.success,
     fontSize: 10,
+    fontWeight: "700",
+  },
+  themeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  themeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  themeChipSelected: {
+    borderColor: COLORS.accent,
+  },
+  themeDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: COLORS.borderMuted,
+  },
+  themeLabel: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  themeLabelSelected: {
+    color: COLORS.textPrimary,
     fontWeight: "700",
   },
 });

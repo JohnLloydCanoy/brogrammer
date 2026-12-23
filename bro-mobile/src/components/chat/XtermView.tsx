@@ -21,6 +21,10 @@ import {
   URL_TAP_COL_MARGIN,
   normalizeTerminalUrl,
 } from "../../services/session/terminalUrls";
+import {
+  MAX_SNAPSHOT_LOGICAL_LINES,
+  type TerminalScreenSnapshot,
+} from "../../services/session/terminalChatView";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
@@ -362,6 +366,8 @@ html, body, #terminal {
 
   function reportSize() {
     if (!fitAddon) return;
+    var cRect = container.getBoundingClientRect();
+    if (!cRect || cRect.width <= 0 || cRect.height <= 0) return;
     try {
       fitAddon.fit();
     } catch (e) {
@@ -374,6 +380,58 @@ html, body, #terminal {
       lastRows = rows;
       post({ type: "resize", cols: cols, rows: rows });
     }
+  }
+
+  var MAX_SNAPSHOT_LINES = ${MAX_SNAPSHOT_LOGICAL_LINES};
+  var snapshotTimer = null;
+
+  function emitSnapshot() {
+    var buf = term && term.buffer && term.buffer.active;
+    if (!buf) return;
+    var logical = [];
+    for (var i = 0; i < buf.length; i++) {
+      var ln = buf.getLine(i);
+      if (!ln) {
+        logical.push("");
+        continue;
+      }
+      if (ln.isWrapped && logical.length > 0) {
+        logical[logical.length - 1] += ln.translateToString(false);
+      } else {
+        logical.push(ln.translateToString(false));
+      }
+    }
+    var trimmed = [];
+    for (var j = 0; j < logical.length; j++) {
+      trimmed.push(logical[j].replace(/[ \\t]+$/, ""));
+    }
+    var totalLines = trimmed.length;
+    var baseLine = Math.max(0, totalLines - MAX_SNAPSHOT_LINES);
+    var slice = baseLine > 0 ? trimmed.slice(baseLine) : trimmed;
+    post({
+      type: "screen_snapshot",
+      bufferType: buf.type === "alternate" ? "alternate" : "normal",
+      baseLine: baseLine,
+      lines: slice,
+      totalLines: totalLines
+    });
+  }
+
+  function scheduleSnapshot() {
+    if (snapshotTimer) clearTimeout(snapshotTimer);
+    snapshotTimer = setTimeout(function () {
+      snapshotTimer = null;
+      emitSnapshot();
+    }, 100);
+  }
+
+  if (term.onWriteParsed) {
+    term.onWriteParsed(scheduleSnapshot);
+  }
+  if (term.buffer && term.buffer.onBufferChange) {
+    term.buffer.onBufferChange(function () {
+      emitSnapshot();
+    });
   }
 
   function scheduleResize() {
@@ -585,15 +643,26 @@ html, body, #terminal {
         term.write(data, function () {
           if (token === replayToken) {
             isReplaying = false;
+            emitSnapshot();
           }
         });
       } else {
         replayToken++;
         isReplaying = false;
+        emitSnapshot();
       }
     },
     write: function (data) {
       if (data) term.write(data);
+    },
+    setBackground: function (bg) {
+      if (!bg) return;
+      document.documentElement.style.background = bg;
+      document.body.style.background = bg;
+      container.style.background = bg;
+      if (term && term.options) {
+        term.options.theme = Object.assign({}, term.options.theme || {}, { background: bg });
+      }
     },
     setDirectKeys: function (enabled) {
       directKeys = !!enabled;
@@ -623,6 +692,9 @@ export interface XtermViewProps {
   activeTab: TerminalTabInfo | null;
   buffer: string;
   hostIp?: string;
+  hidden?: boolean;
+  backgroundColor?: string;
+  onScreenSnapshot?: (tabId: string, snapshot: TerminalScreenSnapshot) => void;
   onSendInput: (data: string) => void;
   onResize: (cols: number, rows: number) => void;
   onRestartTab: (tabId: string) => void;
@@ -640,6 +712,9 @@ export function XtermView({
   activeTab,
   buffer,
   hostIp,
+  hidden = false,
+  backgroundColor,
+  onScreenSnapshot,
   onSendInput,
   onResize,
   onRestartTab,
@@ -665,7 +740,10 @@ export function XtermView({
   const tabId = activeTab?.tab_id ?? null;
   const activeCols = activeTab?.cols ?? null;
   const activeRows = activeTab?.rows ?? null;
-  const directKeys = activeTab?.status === "running";
+  const directKeys = activeTab?.status === "running" && !hidden;
+  const surfaceBg = backgroundColor ?? COLORS.bgCode;
+  const onScreenSnapshotRef = useRef(onScreenSnapshot);
+  onScreenSnapshotRef.current = onScreenSnapshot;
 
   useEffect(() => {
     setTappedUrl(null);
@@ -721,6 +799,15 @@ export function XtermView({
   }, [directKeys, tabId]);
 
   useEffect(() => {
+    if (!webViewRef.current || !webReadyRef.current) {
+      return;
+    }
+    webViewRef.current.injectJavaScript(
+      `window.__broTerm && window.__broTerm.setBackground(${JSON.stringify(surfaceBg)}); true;`,
+    );
+  }, [surfaceBg]);
+
+  useEffect(() => {
     if (focusSignal <= 0 || !directKeys || !webViewRef.current || !webReadyRef.current) {
       return;
     }
@@ -766,6 +853,10 @@ export function XtermView({
         cols?: number;
         rows?: number;
         sequences?: string[];
+        bufferType?: string;
+        baseLine?: number;
+        lines?: unknown;
+        totalLines?: number;
       };
       try {
         parsed = JSON.parse(event.nativeEvent.data) as typeof parsed;
@@ -776,11 +867,28 @@ export function XtermView({
         webReadyRef.current = true;
         injectSync(tabId, buffer, true);
         webViewRef.current?.injectJavaScript(
-          `window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
+          `window.__broTerm && window.__broTerm.setBackground(${JSON.stringify(surfaceBg)}); window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
         );
         const measured = lastReportedSizeRef.current;
         if (measured && tabId && (activeCols !== measured.cols || activeRows !== measured.rows)) {
           onResize(measured.cols, measured.rows);
+        }
+        return;
+      }
+      if (
+        parsed.type === "screen_snapshot" &&
+        Array.isArray(parsed.lines) &&
+        typeof parsed.baseLine === "number" &&
+        typeof parsed.totalLines === "number"
+      ) {
+        const ownerTabId = syncedRef.current.tabId;
+        if (ownerTabId && onScreenSnapshotRef.current) {
+          onScreenSnapshotRef.current(ownerTabId, {
+            bufferType: parsed.bufferType === "alternate" ? "alternate" : "normal",
+            baseLine: parsed.baseLine,
+            lines: parsed.lines.filter((ln): ln is string => typeof ln === "string"),
+            totalLines: parsed.totalLines,
+          });
         }
         return;
       }
@@ -819,7 +927,7 @@ export function XtermView({
         }
       }
     },
-    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, tabId],
+    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, surfaceBg, tabId],
   );
 
   if (!activeTab) {
@@ -844,7 +952,14 @@ export function XtermView({
   const exitCodeLabel = activeTab.exit_code ?? 0;
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: surfaceBg },
+        hidden ? styles.hiddenContainer : undefined,
+      ]}
+      pointerEvents={hidden ? "none" : "auto"}
+    >
       {!noticeDismissed ? (
         <View style={styles.noticeBanner}>
           <Text style={styles.noticeText}>
@@ -875,7 +990,7 @@ export function XtermView({
         </View>
       ) : null}
 
-      <View style={styles.terminalSurface}>
+      <View style={[styles.terminalSurface, { backgroundColor: surfaceBg }]}>
         {WebViewComponent ? (
           <WebViewComponent
             ref={(instance) => {
@@ -890,7 +1005,7 @@ export function XtermView({
             overScrollMode="never"
             keyboardDisplayRequiresUserAction={false}
             hideKeyboardAccessoryView
-            style={styles.webView}
+            style={[styles.webView, { backgroundColor: surfaceBg }]}
             onMessage={handleWebMessage}
           />
         ) : (
@@ -939,6 +1054,15 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.bgCode,
+  },
+  hiddenContainer: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    opacity: 0,
+    zIndex: 0,
   },
   emptyContainer: {
     flex: 1,

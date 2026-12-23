@@ -1,4 +1,9 @@
 import * as SecureStore from "expo-secure-store";
+import {
+  DEFAULT_SURFACE_THEME,
+  normalizeSurfaceTheme,
+  type SurfaceThemeId,
+} from "../../constants/surfaceThemes";
 import { DEFAULT_CONVERSATION_RETENTION_HOURS } from "../session/sessions";
 import type { PairingStoreAdapter } from "./storage";
 
@@ -12,6 +17,7 @@ export interface AppSettings {
   spokenReadback: boolean;
   requireOfflineSpeech: boolean;
   conversationRetentionHours: number;
+  surfaceTheme: SurfaceThemeId;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -20,6 +26,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   spokenReadback: true,
   requireOfflineSpeech: false,
   conversationRetentionHours: DEFAULT_CONVERSATION_RETENTION_HOURS,
+  surfaceTheme: DEFAULT_SURFACE_THEME,
 };
 
 const defaultSettingsAdapter: PairingStoreAdapter = {
@@ -76,6 +83,7 @@ export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
         ? input.requireOfflineSpeech
         : DEFAULT_APP_SETTINGS.requireOfflineSpeech,
     conversationRetentionHours: normalizeRetentionHours(input.conversationRetentionHours),
+    surfaceTheme: normalizeSurfaceTheme(input.surfaceTheme),
   };
 }
 
@@ -95,6 +103,8 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
       typeof obj.conversationRetentionHours === "number"
         ? obj.conversationRetentionHours
         : undefined,
+    surfaceTheme:
+      typeof obj.surfaceTheme === "string" ? (obj.surfaceTheme as SurfaceThemeId) : undefined,
   };
 }
 
@@ -117,6 +127,7 @@ export async function saveSettings(
     spokenReadback: normalized.spokenReadback,
     requireOfflineSpeech: normalized.requireOfflineSpeech,
     conversationRetentionHours: normalized.conversationRetentionHours,
+    surfaceTheme: normalized.surfaceTheme,
   });
   await adapter.setItemAsync(SETTINGS_PROFILE_STORAGE_KEY, serializedProfile);
   return normalized;

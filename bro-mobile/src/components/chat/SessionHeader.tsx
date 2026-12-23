@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ActionMenu, DrawerMenuButton, type ActionMenuAnchor, type ActionMenuItem } from "../ui";
 import type { WsConnectionStatus } from "../../hooks/useBrogrammerSession";
 import { shouldShowReconnectBanner } from "../../services/network/pairingFlow";
+import type { TabViewMode } from "../../services/session/terminalChatView";
 import type { AgentMode, CommandMode, TerminalProvider } from "../../types/protocol";
 import { COLORS } from "../../theme";
 
@@ -18,6 +19,8 @@ export interface SessionHeaderProps {
   onDisconnectLocally: () => void;
   activeProvider?: TerminalProvider;
   onOpenCliModelPicker?: () => void;
+  viewMode?: TabViewMode;
+  onChangeViewMode?: (mode: TabViewMode) => void;
   // Legacy optional props kept until ChatScreen switches fully to terminal-only props.
   mode?: CommandMode;
   agentMode?: AgentMode;
@@ -61,6 +64,8 @@ export function SessionHeader({
   planCount = 0,
   onDisconnectLocally,
   onOpenCliModelPicker,
+  viewMode,
+  onChangeViewMode,
 }: SessionHeaderProps) {
   const showModelEffort = activeProvider !== "shell" && Boolean(onOpenCliModelPicker);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -156,6 +161,49 @@ export function SessionHeader({
           ) : null}
         </View>
 
+        {viewMode && onChangeViewMode ? (
+          <View style={styles.modeToggle} accessibilityRole="tablist">
+            <Pressable
+              style={[
+                styles.modeSegment,
+                viewMode === "chat" ? styles.modeSegmentActive : undefined,
+              ]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: viewMode === "chat" }}
+              accessibilityLabel="Switch to Chat view"
+              onPress={() => onChangeViewMode("chat")}
+            >
+              <Text
+                style={[
+                  styles.modeSegmentText,
+                  viewMode === "chat" ? styles.modeSegmentTextActive : undefined,
+                ]}
+              >
+                Chat
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[
+                styles.modeSegment,
+                viewMode === "terminal" ? styles.modeSegmentActive : undefined,
+              ]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: viewMode === "terminal" }}
+              accessibilityLabel="Switch to Terminal view"
+              onPress={() => onChangeViewMode("terminal")}
+            >
+              <Text
+                style={[
+                  styles.modeSegmentText,
+                  viewMode === "terminal" ? styles.modeSegmentTextActive : undefined,
+                ]}
+              >
+                Term
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View ref={plusBtnRef} collapsable={false}>
           <Pressable
             style={styles.addFilesBtn}
@@ -247,6 +295,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
+  },
+  modeToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: 10,
+    padding: 2,
+    flexShrink: 0,
+  },
+  modeSegment: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  modeSegmentActive: {
+    backgroundColor: COLORS.accent,
+  },
+  modeSegmentText: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  modeSegmentTextActive: {
+    color: COLORS.textOnAccent,
+    fontWeight: "700",
   },
   reconnectBanner: {
     backgroundColor: COLORS.warningBgAlt,
