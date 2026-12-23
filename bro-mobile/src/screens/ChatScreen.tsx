@@ -12,10 +12,11 @@ import {
   type ComposerBannerActionKind,
 } from "../services/voice/voiceMicGate";
 import { getMicButtonPresentation } from "../services/ui/composerHelpers";
-import type {
-  TabViewMode,
-  TerminalChatTurn,
-  TerminalScreenSnapshot,
+import {
+  resolveNextTurnStartLine,
+  type TabViewMode,
+  type TerminalChatTurn,
+  type TerminalScreenSnapshot,
 } from "../services/session/terminalChatView";
 import { SessionHeader } from "../components/chat/SessionHeader";
 import { TerminalChatOverlay } from "../components/chat/TerminalChatOverlay";
@@ -138,7 +139,7 @@ export function ChatScreen({
       return false;
     }
     turnCounterRef.current += 1;
-    const startLine = snapshotsByTab[targetTabId]?.totalLines ?? 0;
+    const startLine = resolveNextTurnStartLine(snapshotsByTab[targetTabId]);
     const nextTurn: TerminalChatTurn = {
       id: `turn-${Date.now()}-${turnCounterRef.current}`,
       prompt: clean,

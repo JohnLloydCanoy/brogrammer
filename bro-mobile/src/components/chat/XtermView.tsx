@@ -23,6 +23,7 @@ import {
 } from "../../services/session/terminalUrls";
 import {
   MAX_SNAPSHOT_LOGICAL_LINES,
+  shouldForwardTerminalResize,
   type TerminalScreenSnapshot,
 } from "../../services/session/terminalChatView";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
@@ -404,6 +405,9 @@ html, body, #terminal {
     var trimmed = [];
     for (var j = 0; j < logical.length; j++) {
       trimmed.push(logical[j].replace(/[ \\t]+$/, ""));
+    }
+    while (trimmed.length > 0 && trimmed[trimmed.length - 1] === "") {
+      trimmed.pop();
     }
     var totalLines = trimmed.length;
     var baseLine = Math.max(0, totalLines - MAX_SNAPSHOT_LINES);
@@ -822,10 +826,10 @@ export function XtermView({
     if (!webReadyRef.current || !tabId || !measured) {
       return;
     }
-    if (activeCols !== measured.cols || activeRows !== measured.rows) {
+    if (shouldForwardTerminalResize(hidden, measured, activeCols, activeRows)) {
       onResize(measured.cols, measured.rows);
     }
-  }, [tabId, activeCols, activeRows, onResize]);
+  }, [tabId, activeCols, activeRows, hidden, onResize]);
 
   const sendMenuSequences = useCallback(
     (sequences: string[]) => {
@@ -870,7 +874,11 @@ export function XtermView({
           `window.__broTerm && window.__broTerm.setBackground(${JSON.stringify(surfaceBg)}); window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
         );
         const measured = lastReportedSizeRef.current;
-        if (measured && tabId && (activeCols !== measured.cols || activeRows !== measured.rows)) {
+        if (
+          measured &&
+          tabId &&
+          shouldForwardTerminalResize(hidden, measured, activeCols, activeRows)
+        ) {
           onResize(measured.cols, measured.rows);
         }
         return;
@@ -916,8 +924,11 @@ export function XtermView({
         typeof parsed.cols === "number" &&
         typeof parsed.rows === "number"
       ) {
-        lastReportedSizeRef.current = { cols: parsed.cols, rows: parsed.rows };
-        onResize(parsed.cols, parsed.rows);
+        const measured = { cols: parsed.cols, rows: parsed.rows };
+        lastReportedSizeRef.current = measured;
+        if (tabId && shouldForwardTerminalResize(hidden, measured, activeCols, activeRows)) {
+          onResize(measured.cols, measured.rows);
+        }
         return;
       }
       if (parsed.type === "menu_select" && Array.isArray(parsed.sequences)) {
@@ -927,7 +938,7 @@ export function XtermView({
         }
       }
     },
-    [activeCols, activeRows, buffer, directKeys, injectSync, onResize, onSendInput, sendMenuSequences, surfaceBg, tabId],
+    [activeCols, activeRows, buffer, directKeys, hidden, injectSync, onResize, onSendInput, sendMenuSequences, surfaceBg, tabId],
   );
 
   if (!activeTab) {

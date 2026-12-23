@@ -35,13 +35,25 @@ const ALPHA_OPTION_RE = /^\s*[a-zA-Z][.)]\s+\S/;
 const BULLET_OPTION_RE = /^\s*[○◯◻☐☑✓·•\-*]\s+\S/;
 const FOOTER_HINT_RE =
   /^\s*(?:esc\s+to\s+(?:go\s+back|cancel|exit)|use\s+arrow\s+keys|enter\s+to\s+(?:select|confirm)|↑\/↓|ctrl\+c\s+to\s+exit)\b/i;
-const BARE_PROMPT_RE = /^(?:(?:PS\s+)?[^\s]*[>$#]\s*)$/;
+const BARE_PROMPT_MARKERS_RE = /^[>$#%❯›](?:\s+[>$#%❯›])*$/;
+const PS_PROMPT_RE = /^(?:\([^)\r\n]+\)\s+)?PS\s+[^<>\r\n]+>$/;
+const WIN_PATH_PROMPT_RE = /^(?:\([^)\r\n]+\)\s+)?[A-Za-z]:\\[^<>\r\n]*>$/;
+const TOKEN_PROMPT_RE = /^(?:\([^)\r\n]+\)\s+)?[^\s<>]*[^\s<>=-][>$#%❯]$/;
 const YES_NO_PROMPT_RE =
   /\[[yY]\/[nN]\]|\([yY]\/[nN]\)|\b(?:yes\/no|y\/n)\b\s*[?:]?\s*$|continue\?\s*$/i;
 const ENTER_PROMPT_RE = /press\s+(?:enter|return|any\s+key)|hit\s+enter/i;
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function isBarePromptLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return (
+    BARE_PROMPT_MARKERS_RE.test(trimmed) ||
+    PS_PROMPT_RE.test(trimmed) ||
+    WIN_PATH_PROMPT_RE.test(trimmed) ||
+    TOKEN_PROMPT_RE.test(trimmed)
+  );
 }
 
 function isEchoedPromptLine(line: string, echoedPrompt: string): boolean {
@@ -53,8 +65,40 @@ function isEchoedPromptLine(line: string, echoedPrompt: string): boolean {
   if (trimmedLine === trimmedPrompt) {
     return true;
   }
-  const promptEchoRe = new RegExp(`(?:>|PS[^>]*>|\\$)\\s+${escapeRegExp(trimmedPrompt)}$`);
-  return promptEchoRe.test(trimmedLine);
+  if (trimmedLine.endsWith(trimmedPrompt)) {
+    const prefix = trimmedLine.slice(0, trimmedLine.length - trimmedPrompt.length);
+    return /\s$/.test(prefix) && isBarePromptLine(prefix);
+  }
+  return false;
+}
+
+export function resolveNextTurnStartLine(
+  snapshot: TerminalScreenSnapshot | undefined,
+): number {
+  if (!snapshot) {
+    return 0;
+  }
+  let lastNonEmptyIdx = snapshot.lines.length - 1;
+  while (lastNonEmptyIdx >= 0 && snapshot.lines[lastNonEmptyIdx].trim() === "") {
+    lastNonEmptyIdx -= 1;
+  }
+  if (lastNonEmptyIdx < 0) {
+    return snapshot.baseLine;
+  }
+  const lastAbsLine = snapshot.baseLine + lastNonEmptyIdx;
+  return isBarePromptLine(snapshot.lines[lastNonEmptyIdx]) ? lastAbsLine : lastAbsLine + 1;
+}
+
+export function shouldForwardTerminalResize(
+  hidden: boolean,
+  measured: { cols: number; rows: number },
+  activeCols: number | null,
+  activeRows: number | null,
+): boolean {
+  if (hidden) {
+    return activeCols !== measured.cols;
+  }
+  return activeCols !== measured.cols || activeRows !== measured.rows;
 }
 
 export function sliceTurnOutput(
@@ -80,13 +124,19 @@ export function sliceTurnOutput(
   }
 
   let body = slice.slice(start, end);
+  while (body.length > 0 && isBarePromptLine(body[0])) {
+    body = body.slice(1);
+    while (body.length > 0 && body[0].trim() === "") {
+      body = body.slice(1);
+    }
+  }
   if (echoedPrompt && body.length > 0 && isEchoedPromptLine(body[0], echoedPrompt)) {
     body = body.slice(1);
     while (body.length > 0 && body[0].trim() === "") {
       body = body.slice(1);
     }
   }
-  if (body.length > 0 && BARE_PROMPT_RE.test(body[body.length - 1])) {
+  while (body.length > 0 && isBarePromptLine(body[body.length - 1])) {
     body = body.slice(0, -1);
     while (body.length > 0 && body[body.length - 1].trim() === "") {
       body = body.slice(0, -1);
@@ -124,12 +174,15 @@ function stripOptionLabel(line: string): string {
   return line.trim();
 }
 
-export function extractInteractiveMenuOptions(lines: readonly string[]): DetectedMenuOption[] {
+export function extractInteractiveMenuOptions(
+  lines: readonly string[],
+  lastSubmittedPrompt?: string,
+): DetectedMenuOption[] {
   let endIdx = lines.length - 1;
   while (endIdx >= 0 && (lines[endIdx].trim() === "" || FOOTER_HINT_RE.test(lines[endIdx]))) {
     endIdx -= 1;
   }
-  if (endIdx < 0) {
+  if (endIdx < 0 || isBarePromptLine(lines[endIdx])) {
     return [];
   }
 
@@ -156,6 +209,9 @@ export function extractInteractiveMenuOptions(lines: readonly string[]): Detecte
 
   if (cursorHits.length === 1) {
     const cursor = cursorHits[0];
+    if (lastSubmittedPrompt && isEchoedPromptLine(block[cursor.idx], lastSubmittedPrompt)) {
+      return [];
+    }
     let menuStart = cursor.idx;
     while (menuStart > 0 && isSiblingOptionRow(block[menuStart - 1], cursor.textIndent)) {
       menuStart -= 1;
@@ -168,7 +224,7 @@ export function extractInteractiveMenuOptions(lines: readonly string[]): Detecte
       menuEnd += 1;
     }
     const count = menuEnd - menuStart + 1;
-    if (count >= 2 && count <= 8) {
+    if (count >= 2 && count <= 8 && menuEnd === block.length - 1) {
       const options: DetectedMenuOption[] = [];
       for (let i = menuStart; i <= menuEnd; i += 1) {
         const delta = i - cursor.idx;
@@ -215,8 +271,11 @@ export function extractInteractiveMenuOptions(lines: readonly string[]): Detecte
   return [];
 }
 
-export function detectQuickPrompt(lines: readonly string[]): DetectedQuickPrompt | null {
-  if (extractInteractiveMenuOptions(lines).length > 0) {
+export function detectQuickPrompt(
+  lines: readonly string[],
+  lastSubmittedPrompt?: string,
+): DetectedQuickPrompt | null {
+  if (extractInteractiveMenuOptions(lines, lastSubmittedPrompt).length > 0) {
     return null;
   }
   for (let i = lines.length - 1; i >= 0; i -= 1) {

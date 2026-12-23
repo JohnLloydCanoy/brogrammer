@@ -2,6 +2,9 @@ import {
   detectQuickPrompt,
   extractInteractiveMenuOptions,
   extractUrlsFromText,
+  isBarePromptLine,
+  resolveNextTurnStartLine,
+  shouldForwardTerminalResize,
   sliceTurnOutput,
   type TerminalScreenSnapshot,
 } from "../services/session/terminalChatView";
@@ -92,5 +95,105 @@ describe("terminalChatView helpers", () => {
       "https://example.com/a_(b)",
     ]);
     expect(extractUrlsFromText("javascript:alert(1) no links here")).toEqual([]);
+  });
+
+  it("recognizes bare prompts and rejects non-prompt lines", () => {
+    expect(isBarePromptLine(">")).toBe(true);
+    expect(isBarePromptLine("> >")).toBe(true);
+    expect(isBarePromptLine("PS C:\\My App>")).toBe(true);
+    expect(isBarePromptLine("(venv) PS C:\\repo>")).toBe(true);
+    expect(isBarePromptLine("user@host:~$")).toBe(true);
+    expect(isBarePromptLine("❯")).toBe(true);
+
+    expect(isBarePromptLine("<div>")).toBe(false);
+    expect(isBarePromptLine("foo ->")).toBe(false);
+    expect(isBarePromptLine("const f = () =>")).toBe(false);
+    expect(isBarePromptLine("Total cost: 5$")).toBe(false);
+  });
+
+  it("resolves next turn startLine across padded, banner, multi-turn, and non-prompt snapshots", () => {
+    expect(resolveNextTurnStartLine(undefined)).toBe(0);
+
+    // Fresh terminal snapshot with padded blank viewport rows anchors at the bare prompt line.
+    const freshSnap = makeSnapshot(["> ", "", "", ""]);
+    const firstStart = resolveNextTurnStartLine(freshSnap);
+    expect(firstStart).toBe(0);
+
+    const afterGitStatus = makeSnapshot(["> git status", "On branch main", "> >"]);
+    expect(sliceTurnOutput(afterGitStatus, 0, firstStart)).toBe("");
+    expect(sliceTurnOutput(afterGitStatus, firstStart, afterGitStatus.totalLines, "git status")).toBe(
+      "On branch main",
+    );
+
+    // Banner stays in leadingOutput; new command output starts on the prompt line.
+    const bannerSnap = makeSnapshot(["Windows PowerShell", "", "PS C:\\My App> ", "", ""]);
+    expect(resolveNextTurnStartLine(bannerSnap)).toBe(2);
+
+    // Multi-turn snapshot with trailing doubled prompt anchors at the prompt line.
+    const multiSnap = makeSnapshot(["> git status", "On branch main", "> >", "", ""]);
+    expect(resolveNextTurnStartLine(multiSnap)).toBe(2);
+
+    // Non-prompt trailing line advances past that line (respecting non-zero baseLine).
+    const nonPromptSnap = makeSnapshot(["Server listening", "", ""], 50);
+    expect(resolveNextTurnStartLine(nonPromptSnap)).toBe(51);
+  });
+
+  it("strips stacked leading and trailing bare prompts and hides prompt-only output", () => {
+    const stacked = makeSnapshot([
+      ">",
+      ">",
+      "> git branch",
+      "  main",
+      "* working-branch",
+      ">",
+      "",
+      ">",
+      ">",
+      ">",
+    ]);
+    expect(sliceTurnOutput(stacked, 0, stacked.totalLines, "git branch")).toBe(
+      "  main\n* working-branch",
+    );
+
+    const promptOnly = makeSnapshot([">", "", ">", "  ", ">"]);
+    expect(sliceTurnOutput(promptOnly, 0, promptOnly.totalLines)).toBe("");
+  });
+
+  it("suppresses false menus on normal shell output and echoed commands while preserving real menus", () => {
+    expect(
+      extractInteractiveMenuOptions([
+        "> git branch",
+        "  main",
+        "* working-branch",
+        ">",
+        ">",
+        ">",
+        ">",
+      ]),
+    ).toEqual([]);
+
+    expect(
+      extractInteractiveMenuOptions(
+        ["> git branch", "  main", "* working-branch"],
+        "git branch",
+      ),
+    ).toEqual([]);
+
+    expect(
+      extractInteractiveMenuOptions(
+        ["Select branch:", "> main", "  dev"],
+        "branch-picker",
+      ),
+    ).toEqual([
+      { label: "main", sequences: ["\r"], selected: true },
+      { label: "dev", sequences: ["\x1b[B", "\r"], selected: false },
+    ]);
+  });
+
+  it("forwards row-only terminal resizes only when XtermView is visible", () => {
+    expect(shouldForwardTerminalResize(true, { cols: 48, rows: 16 }, 48, 30)).toBe(false);
+    expect(shouldForwardTerminalResize(true, { cols: 52, rows: 16 }, 48, 30)).toBe(true);
+    expect(shouldForwardTerminalResize(false, { cols: 48, rows: 16 }, 48, 30)).toBe(true);
+    expect(shouldForwardTerminalResize(false, { cols: 48, rows: 30 }, 48, 30)).toBe(false);
   });
 });

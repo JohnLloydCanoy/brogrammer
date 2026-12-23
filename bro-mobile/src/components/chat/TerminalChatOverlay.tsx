@@ -134,13 +134,14 @@ export function TerminalChatOverlay({
     });
   }, [snapshot, turns]);
 
+  const lastSubmittedPrompt = turns.length > 0 ? turns[turns.length - 1].prompt : undefined;
   const menuOptions = useMemo(
-    () => (snapshot ? extractInteractiveMenuOptions(snapshot.lines) : []),
-    [snapshot],
+    () => (snapshot ? extractInteractiveMenuOptions(snapshot.lines, lastSubmittedPrompt) : []),
+    [lastSubmittedPrompt, snapshot],
   );
   const quickPrompt = useMemo(
-    () => (snapshot ? detectQuickPrompt(snapshot.lines) : null),
-    [snapshot],
+    () => (snapshot ? detectQuickPrompt(snapshot.lines, lastSubmittedPrompt) : null),
+    [lastSubmittedPrompt, snapshot],
   );
 
   function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
@@ -426,8 +427,6 @@ const styles = StyleSheet.create({
     maxWidth: "96%",
     minWidth: 140,
     backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
     borderRadius: 14,
     borderBottomLeftRadius: 4,
     paddingHorizontal: 12,
