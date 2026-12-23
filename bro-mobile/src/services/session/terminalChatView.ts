@@ -16,6 +16,7 @@ export interface TerminalChatTurn {
   prompt: string;
   startLine: number;
   sentAt: number;
+  frozenOutput?: string;
 }
 
 export interface DetectedMenuOption {

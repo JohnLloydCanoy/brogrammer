@@ -14,10 +14,12 @@ import {
 import { getMicButtonPresentation } from "../services/ui/composerHelpers";
 import {
   resolveNextTurnStartLine,
+  sliceTurnOutput,
   type TabViewMode,
   type TerminalChatTurn,
   type TerminalScreenSnapshot,
 } from "../services/session/terminalChatView";
+import { cleanTuiOutput, parseActiveTuiDialog } from "../services/session/tuiDialogParser";
 import { SessionHeader } from "../components/chat/SessionHeader";
 import { TerminalChatOverlay } from "../components/chat/TerminalChatOverlay";
 import { TerminalTabBar } from "../components/chat/TerminalTabBar";
@@ -37,7 +39,7 @@ import type { SavedProjectRecord } from "../services/session/projects";
 import { getKeyboardAvoidingConfig } from "../services/ui/layout";
 import type { AppSettings } from "../services/core/settings";
 import { COLORS, COMMON_UI } from "../theme";
-import type { AgentMode, CommandMode } from "../types/protocol";
+import type { AgentMode, CommandMode, TerminalProvider } from "../types/protocol";
 import { SettingsScreen } from "./SettingsScreen";
 
 type ActiveModal =
@@ -99,6 +101,7 @@ export function ChatScreen({
   const [drawerAlertError, setDrawerAlertError] = useState<string | null>(null);
   const [tabViewModes, setTabViewModes] = useState<Record<string, TabViewMode>>({});
   const [turnsByTab, setTurnsByTab] = useState<Record<string, TerminalChatTurn[]>>({});
+  const [frozenLeadingByTab, setFrozenLeadingByTab] = useState<Record<string, string>>({});
   const [snapshotsByTab, setSnapshotsByTab] = useState<Record<string, TerminalScreenSnapshot>>({});
   const autoSwitchedTabsRef = useRef<Set<string>>(new Set());
   const turnCounterRef = useRef(0);
@@ -128,6 +131,45 @@ export function ChatScreen({
     return session.sendTerminalInput(clean, session.activeTabId);
   }
 
+  function computeTurnFreeze(
+    tabId: string,
+    provider: TerminalProvider,
+    existingTurns: readonly TerminalChatTurn[],
+  ): { leadingText: string; lastTurnText: string | null } | null {
+    const snap = snapshotsByTab[tabId];
+    if (!snap) {
+      return null;
+    }
+    const dialog = parseActiveTuiDialog(snap.lines, provider);
+    const contentEndLine = dialog ? snap.baseLine + dialog.rawStartIndex : snap.totalLines;
+    const leadingEndLine =
+      existingTurns.length > 0
+        ? Math.min(existingTurns[0].startLine, contentEndLine)
+        : contentEndLine;
+    const rawLeading = sliceTurnOutput(snap, 0, leadingEndLine);
+    const leadingText = provider !== "shell" ? cleanTuiOutput(rawLeading, provider) : rawLeading;
+
+    let lastTurnText: string | null = null;
+    if (existingTurns.length > 0) {
+      const lastTurn = existingTurns[existingTurns.length - 1];
+      const rawLast = sliceTurnOutput(snap, lastTurn.startLine, contentEndLine, lastTurn.prompt);
+      lastTurnText = provider !== "shell" ? cleanTuiOutput(rawLast, provider) : rawLast;
+    }
+    return { leadingText, lastTurnText };
+  }
+
+  function applyFreezeToTabState(tabId: string, provider: TerminalProvider) {
+    const existingTurns = turnsByTab[tabId] ?? [];
+    const freeze = computeTurnFreeze(tabId, provider, existingTurns);
+    if (!freeze) {
+      return null;
+    }
+    if (!(tabId in frozenLeadingByTab)) {
+      setFrozenLeadingByTab((prev) => (tabId in prev ? prev : { ...prev, [tabId]: freeze.leadingText }));
+    }
+    return freeze;
+  }
+
   function submitPromptToActiveTab(raw: string): boolean {
     const clean = raw.replace(/[\x00-\x1f\x7f]/g, "").trim();
     if (!clean || !session.activeTabId || session.activeTab?.status !== "running") {
@@ -138,6 +180,8 @@ export function ChatScreen({
     if (!sent) {
       return false;
     }
+    const provider = session.activeTab?.provider ?? "shell";
+    const freeze = applyFreezeToTabState(targetTabId, provider);
     turnCounterRef.current += 1;
     const startLine = resolveNextTurnStartLine(snapshotsByTab[targetTabId]);
     const nextTurn: TerminalChatTurn = {
@@ -146,12 +190,49 @@ export function ChatScreen({
       startLine,
       sentAt: Date.now(),
     };
-    setTurnsByTab((prev) => ({
-      ...prev,
-      [targetTabId]: [...(prev[targetTabId] ?? []), nextTurn],
-    }));
+    setTurnsByTab((prev) => {
+      const list = prev[targetTabId] ?? [];
+      if (list.length === 0 || !freeze || freeze.lastTurnText === null) {
+        return { ...prev, [targetTabId]: [...list, nextTurn] };
+      }
+      const lastIdx = list.length - 1;
+      const lastTurn = list[lastIdx];
+      const updatedLast =
+        lastTurn.frozenOutput !== undefined
+          ? lastTurn
+          : { ...lastTurn, frozenOutput: freeze.lastTurnText };
+      return { ...prev, [targetTabId]: [...list.slice(0, lastIdx), updatedLast, nextTurn] };
+    });
     setDraft("");
     return true;
+  }
+
+  function handleOpenCliModelPicker() {
+    if (session.activeTabId && session.activeTab) {
+      const targetTabId = session.activeTabId;
+      const freeze = applyFreezeToTabState(targetTabId, session.activeTab.provider);
+      if (freeze && freeze.lastTurnText !== null) {
+        const frozenText = freeze.lastTurnText;
+        setTurnsByTab((prev) => {
+          const list = prev[targetTabId] ?? [];
+          if (list.length === 0) {
+            return prev;
+          }
+          const lastIdx = list.length - 1;
+          if (list[lastIdx].frozenOutput !== undefined) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [targetTabId]: [
+              ...list.slice(0, lastIdx),
+              { ...list[lastIdx], frozenOutput: frozenText },
+            ],
+          };
+        });
+      }
+    }
+    session.openActiveTabModelPicker();
   }
 
   const sendMenuSequences = useCallback(
@@ -202,6 +283,14 @@ export function ChatScreen({
   function clearTabViewState(tabId: string) {
     autoSwitchedTabsRef.current.delete(tabId);
     setTurnsByTab((prev) => {
+      if (!(tabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setFrozenLeadingByTab((prev) => {
       if (!(tabId in prev)) {
         return prev;
       }
@@ -420,7 +509,7 @@ export function ChatScreen({
         onOpenFileTree={() => openModal({ type: "fileTree" })}
         onOpenPlans={() => openModal({ type: "plans" })}
         planCount={session.activePlans.length}
-        onOpenCliModelPicker={session.openActiveTabModelPicker}
+        onOpenCliModelPicker={handleOpenCliModelPicker}
         onDisconnectLocally={() => leaveSession(false)}
       />
 
@@ -459,6 +548,7 @@ export function ChatScreen({
             activeTab={session.activeTab}
             projectName={paired.host.project_name}
             turns={turnsByTab[session.activeTab.tab_id] ?? []}
+            frozenLeadingOutput={frozenLeadingByTab[session.activeTab.tab_id]}
             snapshot={snapshotsByTab[session.activeTab.tab_id] ?? null}
             backgroundColor={surfaceBg}
             hostIp={paired.qr.ip}

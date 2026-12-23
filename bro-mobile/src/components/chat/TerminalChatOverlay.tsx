@@ -18,14 +18,17 @@ import {
   type TerminalChatTurn,
   type TerminalScreenSnapshot,
 } from "../../services/session/terminalChatView";
+import { cleanTuiOutput, parseActiveTuiDialog } from "../../services/session/tuiDialogParser";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
+import { TuiDialogCard } from "./TuiDialogCard";
 
 export interface TerminalChatOverlayProps {
   activeTab: TerminalTabInfo;
   projectName: string;
   turns: readonly TerminalChatTurn[];
+  frozenLeadingOutput?: string;
   snapshot: TerminalScreenSnapshot | null;
   backgroundColor: string;
   hostIp?: string;
@@ -88,6 +91,7 @@ export function TerminalChatOverlay({
   activeTab,
   projectName,
   turns,
+  frozenLeadingOutput,
   snapshot,
   backgroundColor,
   hostIp,
@@ -112,36 +116,58 @@ export function TerminalChatOverlay({
     setSelectedUrl(null);
   }, [activeTab.tab_id]);
 
+  const activeDialog = useMemo(
+    () => (snapshot ? parseActiveTuiDialog(snapshot.lines, activeTab.provider) : null),
+    [activeTab.provider, snapshot],
+  );
+  const liveEndLine = snapshot
+    ? activeDialog
+      ? snapshot.baseLine + activeDialog.rawStartIndex
+      : snapshot.totalLines
+    : 0;
+
   const leadingOutput = useMemo(() => {
+    if (frozenLeadingOutput !== undefined) {
+      return frozenLeadingOutput;
+    }
     if (!snapshot) {
       return "";
     }
-    const endLine = turns.length > 0 ? turns[0].startLine : snapshot.totalLines;
-    return sliceTurnOutput(snapshot, 0, endLine);
-  }, [snapshot, turns]);
+    const endLine = turns.length > 0 ? Math.min(turns[0].startLine, liveEndLine) : liveEndLine;
+    const raw = sliceTurnOutput(snapshot, 0, endLine);
+    return activeTab.provider !== "shell" ? cleanTuiOutput(raw, activeTab.provider) : raw;
+  }, [activeTab.provider, frozenLeadingOutput, liveEndLine, snapshot, turns]);
 
   const renderedTurns = useMemo(() => {
-    if (!snapshot) {
-      return turns.map((turn) => ({ turn, output: "" }));
-    }
     return turns.map((turn, index) => {
+      if (turn.frozenOutput !== undefined) {
+        return { turn, output: turn.frozenOutput };
+      }
+      if (!snapshot) {
+        return { turn, output: "" };
+      }
       const endLine =
-        index + 1 < turns.length ? turns[index + 1].startLine : snapshot.totalLines;
+        index + 1 < turns.length ? Math.min(turns[index + 1].startLine, liveEndLine) : liveEndLine;
+      const raw = sliceTurnOutput(snapshot, turn.startLine, endLine, turn.prompt);
       return {
         turn,
-        output: sliceTurnOutput(snapshot, turn.startLine, endLine, turn.prompt),
+        output: activeTab.provider !== "shell" ? cleanTuiOutput(raw, activeTab.provider) : raw,
       };
     });
-  }, [snapshot, turns]);
+  }, [activeTab.provider, liveEndLine, snapshot, turns]);
 
   const lastSubmittedPrompt = turns.length > 0 ? turns[turns.length - 1].prompt : undefined;
   const menuOptions = useMemo(
-    () => (snapshot ? extractInteractiveMenuOptions(snapshot.lines, lastSubmittedPrompt) : []),
-    [lastSubmittedPrompt, snapshot],
+    () =>
+      snapshot && !activeDialog
+        ? extractInteractiveMenuOptions(snapshot.lines, lastSubmittedPrompt)
+        : [],
+    [activeDialog, lastSubmittedPrompt, snapshot],
   );
   const quickPrompt = useMemo(
-    () => (snapshot ? detectQuickPrompt(snapshot.lines, lastSubmittedPrompt) : null),
-    [lastSubmittedPrompt, snapshot],
+    () =>
+      snapshot && !activeDialog ? detectQuickPrompt(snapshot.lines, lastSubmittedPrompt) : null,
+    [activeDialog, lastSubmittedPrompt, snapshot],
   );
 
   function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
@@ -157,7 +183,10 @@ export function TerminalChatOverlay({
   }
 
   const hasContent =
-    leadingOutput.length > 0 || renderedTurns.length > 0 || menuOptions.length > 0;
+    leadingOutput.length > 0 ||
+    renderedTurns.length > 0 ||
+    menuOptions.length > 0 ||
+    Boolean(activeDialog);
 
   return (
     <View style={[styles.container, { backgroundColor }]}>
@@ -222,7 +251,14 @@ export function TerminalChatOverlay({
                 </View>
               ))}
 
-              {menuOptions.length > 0 && !isExited ? (
+              {activeDialog && !isExited ? (
+                <TuiDialogCard
+                  dialog={activeDialog}
+                  disabled={isExited}
+                  onSendSequences={onSendMenuSequences}
+                  onDismiss={() => onSendRawInput(activeDialog.dismissSequence)}
+                />
+              ) : menuOptions.length > 0 && !isExited ? (
                 <View style={styles.menuCard}>
                   <Text style={styles.outputTag}>Choose option</Text>
                   <View style={styles.menuChipRow}>
