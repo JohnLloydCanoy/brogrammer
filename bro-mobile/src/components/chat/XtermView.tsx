@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from "../../assets/xtermAssets";
 import {
@@ -8,6 +8,20 @@ import {
   TERMINAL_REPLAY_REPLY_RE,
   isSuppressedTerminalReply,
 } from "../../services/session/terminalTabs";
+import {
+  TERMINAL_URL_CHAR_END_RE,
+  TERMINAL_URL_CHAR_START_RE,
+  TERMINAL_URL_EDGE_TRIM_RE,
+  TERMINAL_URL_MATCH_RE,
+  TERMINAL_URL_OPEN_END_RE,
+  TERMINAL_URL_PROMPT_START_RE,
+  TERMINAL_URL_SCHEME_START_RE,
+  TERMINAL_URL_TRAILING_PUNCT_RE,
+  URL_SCAN_WINDOW_ROWS,
+  URL_TAP_COL_MARGIN,
+  normalizeTerminalUrl,
+} from "../../services/session/terminalUrls";
+import { TerminalUrlPopup } from "./TerminalUrlPopup";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
 
@@ -115,12 +129,165 @@ html, body, #terminal {
 
   var container = document.getElementById("terminal");
   var flashEl = document.getElementById("tap-flash");
+  var lastUrlTapAt = 0;
+  var URL_MATCH_SOURCE = ${JSON.stringify(TERMINAL_URL_MATCH_RE.source)};
+  var URL_OPEN_END_RE = new RegExp(${JSON.stringify(TERMINAL_URL_OPEN_END_RE.source)}, "i");
+  var URL_CHAR_START_RE = new RegExp(${JSON.stringify(TERMINAL_URL_CHAR_START_RE.source)});
+  var URL_CHAR_END_RE = new RegExp(${JSON.stringify(TERMINAL_URL_CHAR_END_RE.source)});
+  var URL_SCHEME_START_RE = new RegExp(${JSON.stringify(TERMINAL_URL_SCHEME_START_RE.source)}, "i");
+  var URL_PROMPT_START_RE = new RegExp(${JSON.stringify(TERMINAL_URL_PROMPT_START_RE.source)});
+  var URL_EDGE_TRIM_RE = new RegExp(${JSON.stringify(TERMINAL_URL_EDGE_TRIM_RE.source)}, "g");
+  var URL_TRAILING_PUNCT_RE = new RegExp(${JSON.stringify(TERMINAL_URL_TRAILING_PUNCT_RE.source)});
+  var URL_TAP_MARGIN = ${URL_TAP_COL_MARGIN};
+  var URL_SCAN_WINDOW = ${URL_SCAN_WINDOW_ROWS};
+
+  function countCh(str, ch) {
+    var c = 0;
+    for (var i = 0; i < str.length; i++) {
+      if (str.charAt(i) === ch) c++;
+    }
+    return c;
+  }
+
+  function trimTerminalUrl(raw) {
+    var cleaned = raw.replace(URL_EDGE_TRIM_RE, "");
+    var prev = "";
+    while (cleaned !== prev) {
+      prev = cleaned;
+      cleaned = cleaned.replace(URL_TRAILING_PUNCT_RE, "");
+      while (cleaned.charAt(cleaned.length - 1) === ")" && countCh(cleaned, ")") > countCh(cleaned, "(")) {
+        cleaned = cleaned.slice(0, -1);
+      }
+      while (cleaned.charAt(cleaned.length - 1) === "]" && countCh(cleaned, "]") > countCh(cleaned, "[")) {
+        cleaned = cleaned.slice(0, -1);
+      }
+      while (cleaned.charAt(cleaned.length - 1) === "}" && countCh(cleaned, "}") > countCh(cleaned, "{")) {
+        cleaned = cleaned.slice(0, -1);
+      }
+    }
+    return cleaned;
+  }
+
+  function isHardWrapCandidate(prevText, nextText, cols) {
+    var prevTrimmed = prevText.replace(/[ \\t]+$/, "");
+    if (prevTrimmed.length < Math.max(1, cols - 1)) return false;
+    if (!URL_CHAR_END_RE.test(prevTrimmed)) return false;
+    if (!URL_CHAR_START_RE.test(nextText)) return false;
+    if (URL_SCHEME_START_RE.test(nextText) || URL_PROMPT_START_RE.test(nextText)) return false;
+    return true;
+  }
+
+  function buildStitchedWindow(rows, cols, startRow, maxRow) {
+    var stitched = "";
+    var segments = [];
+    for (var r = startRow; r <= maxRow; r++) {
+      var rawText = rows[r].text;
+      var hasNext = r < maxRow;
+      var softNext = hasNext && rows[r + 1].isWrapped;
+      var trimmedCurrent = rawText.replace(/[ \\t]+$/, "");
+      var hardNext =
+        hasNext &&
+        !softNext &&
+        isHardWrapCandidate(rawText, rows[r + 1].text, cols) &&
+        URL_OPEN_END_RE.test(stitched + trimmedCurrent);
+      var rowText = hardNext ? trimmedCurrent : rawText;
+      var startOffset = stitched.length;
+      stitched += rowText;
+      segments.push({ row: r, text: rowText, startOffset: startOffset, endOffset: stitched.length });
+      if (!softNext && !hardNext) break;
+    }
+    return { stitched: stitched, segments: segments };
+  }
+
+  function locateOffset(segments, offset) {
+    var last = segments[segments.length - 1];
+    for (var i = 0; i < segments.length; i++) {
+      var seg = segments[i];
+      if (offset >= seg.startOffset && offset < seg.endOffset) {
+        return { row: seg.row, col: offset - seg.startOffset };
+      }
+    }
+    return { row: last.row, col: Math.max(0, last.text.length - 1) };
+  }
+
+  function resolveUrlTap(rows, cols, clickedRow, clickedCol) {
+    if (clickedRow < 0 || clickedRow >= rows.length || cols <= 0) return null;
+    var minRow = Math.max(0, clickedRow - URL_SCAN_WINDOW);
+    var maxRow = Math.min(rows.length - 1, clickedRow + URL_SCAN_WINDOW);
+    var startRow = clickedRow;
+    while (startRow > minRow) {
+      if (rows[startRow].isWrapped || isHardWrapCandidate(rows[startRow - 1].text, rows[startRow].text, cols)) {
+        startRow--;
+      } else {
+        break;
+      }
+    }
+    var win = buildStitchedWindow(rows, cols, startRow, maxRow);
+    var clickedSeg = null;
+    for (var i = 0; i < win.segments.length; i++) {
+      if (win.segments[i].row === clickedRow) { clickedSeg = win.segments[i]; break; }
+    }
+    if (!clickedSeg) {
+      win = buildStitchedWindow(rows, cols, clickedRow, maxRow);
+      for (var j = 0; j < win.segments.length; j++) {
+        if (win.segments[j].row === clickedRow) { clickedSeg = win.segments[j]; break; }
+      }
+    }
+    if (!clickedSeg) return null;
+    var clampedCol = Math.max(0, Math.min(clickedCol, clickedSeg.text.length));
+    var clickedOffset = clickedSeg.startOffset + clampedCol;
+    var matcher = new RegExp(URL_MATCH_SOURCE, "gi");
+    var exactHit = null;
+    var nearHit = null;
+    var m;
+    while ((m = matcher.exec(win.stitched)) !== null) {
+      var url = trimTerminalUrl(m[0]);
+      if (!url || !URL_SCHEME_START_RE.test(url)) continue;
+      var cleanStart = m.index;
+      var cleanEnd = cleanStart + url.length;
+      if (clickedOffset >= cleanStart && clickedOffset < cleanEnd) {
+        exactHit = { url: url, start: cleanStart, end: cleanEnd };
+        break;
+      }
+      if (clickedOffset >= cleanStart - URL_TAP_MARGIN && clickedOffset <= cleanEnd + URL_TAP_MARGIN) {
+        var dist = clickedOffset < cleanStart ? cleanStart - clickedOffset : clickedOffset - (cleanEnd - 1);
+        if (!nearHit || dist < nearHit.dist) {
+          nearHit = { url: url, start: cleanStart, end: cleanEnd, dist: dist };
+        }
+      }
+    }
+    var hit = exactHit || nearHit;
+    if (!hit) return null;
+    var startPos = locateOffset(win.segments, hit.start);
+    var endPos = locateOffset(win.segments, hit.end - 1);
+    return { url: hit.url, startRow: startPos.row, endRow: endPos.row };
+  }
+
+  function blurTerminalInput() {
+    if (term && term.blur) {
+      term.blur();
+    }
+    if (document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
+  }
+
   var term = new TerminalCtor({
     fontSize: 11,
     fontFamily: "monospace",
     scrollback: 5000,
     cursorBlink: true,
     convertEol: false,
+    linkHandler: {
+      activate: function (_event, text) {
+        if (!text || !URL_SCHEME_START_RE.test(text)) return;
+        var now = Date.now();
+        if (now - lastUrlTapAt < 350) return;
+        lastUrlTapAt = now;
+        blurTerminalInput();
+        post({ type: "url_tap", url: text });
+      }
+    },
     theme: {
       background: "${COLORS.bgCode}",
       foreground: "${COLORS.textBody}",
@@ -272,9 +439,10 @@ html, body, #terminal {
     return null;
   }
 
-  function flashRow(viewportRow, rowHeight) {
+  function flashRow(viewportRow, rowHeight, rowSpan) {
+    var span = Math.max(1, rowSpan || 1);
     flashEl.style.top = Math.max(0, viewportRow * rowHeight) + "px";
-    flashEl.style.height = Math.max(12, rowHeight) + "px";
+    flashEl.style.height = Math.max(12, rowHeight * span) + "px";
     flashEl.style.opacity = "1";
     setTimeout(function () { flashEl.style.opacity = "0"; }, 180);
   }
@@ -331,17 +499,41 @@ html, body, #terminal {
 
   container.addEventListener("touchend", function (e) {
     if (touchMoved || !e.changedTouches || e.changedTouches.length !== 1) return;
+    if (Date.now() - lastUrlTapAt < 350) return;
     var screen = term.element && term.element.querySelector(".xterm-screen");
     if (!screen) return;
     var rect = screen.getBoundingClientRect();
     if (!rect.height || !term.rows) return;
     var relY = e.changedTouches[0].clientY - rect.top;
     if (relY < 0 || relY > rect.height) return;
+    var relX = e.changedTouches[0].clientX - rect.left;
     var rowHeight = rect.height / term.rows;
+    var cols = term.cols || 80;
+    var colWidth = rect.width > 0 ? rect.width / cols : 7;
     var viewportRow = Math.floor(relY / rowHeight);
+    var clickedCol = Math.max(0, Math.min(cols - 1, Math.floor(relX / colWidth)));
     var buf = term.buffer && term.buffer.active;
     if (!buf) return;
     var clickedRow = buf.viewportY + viewportRow;
+
+    var winStart = Math.max(0, clickedRow - URL_SCAN_WINDOW);
+    var winEnd = Math.min(buf.length - 1, clickedRow + URL_SCAN_WINDOW);
+    var winRows = [];
+    for (var wr = winStart; wr <= winEnd; wr++) {
+      var wln = buf.getLine(wr);
+      winRows.push({ text: wln ? wln.translateToString(false) : "", isWrapped: !!(wln && wln.isWrapped) });
+    }
+    var urlHit = resolveUrlTap(winRows, cols, clickedRow - winStart, clickedCol);
+    if (urlHit) {
+      var startVp = Math.max(0, (winStart + urlHit.startRow) - buf.viewportY);
+      var endVp = Math.min(term.rows - 1, (winStart + urlHit.endRow) - buf.viewportY);
+      flashRow(startVp, rowHeight, endVp - startVp + 1);
+      lastUrlTapAt = Date.now();
+      blurTerminalInput();
+      post({ type: "url_tap", url: urlHit.url });
+      return;
+    }
+
     var lines = [];
     for (var i = 0; i < buf.length; i++) {
       var ln = buf.getLine(i);
@@ -349,7 +541,7 @@ html, body, #terminal {
     }
     var sequences = resolveMenuTap(lines, clickedRow);
     if (sequences) {
-      flashRow(viewportRow, rowHeight);
+      flashRow(viewportRow, rowHeight, 1);
       post({ type: "menu_select", sequences: sequences });
     } else if (directKeys) {
       term.focus();
@@ -402,6 +594,7 @@ html, body, #terminal {
 export interface XtermViewProps {
   activeTab: TerminalTabInfo | null;
   buffer: string;
+  hostIp?: string;
   onSendInput: (data: string) => void;
   onResize: (cols: number, rows: number) => void;
   onRestartTab: (tabId: string) => void;
@@ -418,6 +611,7 @@ const MENU_SEQUENCE_DELAY_MS = 20;
 export function XtermView({
   activeTab,
   buffer,
+  hostIp,
   onSendInput,
   onResize,
   onRestartTab,
@@ -438,11 +632,16 @@ export function XtermView({
   const lastReportedSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const pendingTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const [tappedUrl, setTappedUrl] = useState<string | null>(null);
 
   const tabId = activeTab?.tab_id ?? null;
   const activeCols = activeTab?.cols ?? null;
   const activeRows = activeTab?.rows ?? null;
   const directKeys = activeTab?.status === "running";
+
+  useEffect(() => {
+    setTappedUrl(null);
+  }, [tabId]);
 
   useEffect(() => {
     return () => {
@@ -535,6 +734,7 @@ export function XtermView({
       let parsed: {
         type?: string;
         data?: string;
+        url?: string;
         cols?: number;
         rows?: number;
         sequences?: string[];
@@ -553,6 +753,14 @@ export function XtermView({
         const measured = lastReportedSizeRef.current;
         if (measured && tabId && (activeCols !== measured.cols || activeRows !== measured.rows)) {
           onResize(measured.cols, measured.rows);
+        }
+        return;
+      }
+      if (parsed.type === "url_tap" && typeof parsed.url === "string") {
+        const safeUrl = normalizeTerminalUrl(parsed.url);
+        if (safeUrl) {
+          Keyboard.dismiss();
+          setTappedUrl(safeUrl);
         }
         return;
       }
@@ -659,6 +867,11 @@ export function XtermView({
             </Text>
           </ScrollView>
         )}
+        <TerminalUrlPopup
+          url={tappedUrl}
+          hostIp={hostIp}
+          onClose={() => setTappedUrl(null)}
+        />
       </View>
 
       {noticeSlot}

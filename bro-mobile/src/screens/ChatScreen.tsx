@@ -287,6 +287,7 @@ export function ChatScreen({
       <XtermView
         activeTab={session.activeTab}
         buffer={session.activeTabId ? session.terminalBuffers[session.activeTabId] ?? "" : ""}
+        hostIp={paired.qr.ip}
         onSendInput={(data) => session.sendTerminalInput(data)}
         onResize={(cols, rows) => {
           if (session.activeTabId) {
