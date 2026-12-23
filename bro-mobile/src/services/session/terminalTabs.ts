@@ -250,3 +250,17 @@ export function resolveTerminalMenuTap(
 
   return null;
 }
+
+// xterm.js auto-generated query replies (DA1/DA2/DECRQM/DA3/XTVERSION/OSC colors)
+// that ConPTY/shells echo as literal text (e.g. "[?1;2c") when received late or replayed.
+export const TERMINAL_AUTO_REPLY_RE =
+  /^(?:\x1b\[\?[\d;]*c|\x1b\[>[\d;]*c|\x1b\[\??\d+;\d+\$y|\x1bP(?:!\||>\|)[^\x1b]*(?:\x1b\\|\x07)|\x1b\]1[012];rgb:[^\x07\x1b]*(?:\x07|\x1b\\))$/;
+
+export const TERMINAL_REPLAY_REPLY_RE = /^\x1b\[\??\d+(?:;\d+)?[Rn]$/;
+
+export function isSuppressedTerminalReply(data: string, isReplaying: boolean): boolean {
+  if (TERMINAL_AUTO_REPLY_RE.test(data)) {
+    return true;
+  }
+  return isReplaying && TERMINAL_REPLAY_REPLY_RE.test(data);
+}

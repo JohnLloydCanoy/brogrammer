@@ -2,6 +2,8 @@ import {
   MAX_TAB_BUFFER_CHARS,
   MAX_TERMINAL_TABS,
   QUICK_KEYS,
+  TERMINAL_AUTO_REPLY_RE,
+  TERMINAL_REPLAY_REPLY_RE,
   appendTerminalOutput,
   applyTerminalClosed,
   applyTerminalExited,
@@ -10,6 +12,7 @@ import {
   applyTerminalResize,
   clearTerminalBuffer,
   createInitialTerminalTabsState,
+  isSuppressedTerminalReply,
   resolveTerminalMenuTap,
 } from "../services/session/terminalTabs";
 import type { TerminalTabInfo } from "../types/protocol";
@@ -135,5 +138,58 @@ describe("terminalTabs reducers and quick keys", () => {
     expect(resolveTerminalMenuTap(["> git status"], 0)).toBeNull();
     expect(resolveTerminalMenuTap(["plain output line", "second line"], 0)).toBeNull();
     expect(resolveTerminalMenuTap(["1. Only one row"], 0)).toBeNull();
+  });
+
+  it("suppresses xterm auto-replies always and DSR/CPR only during replay", () => {
+    const alwaysSuppressed = [
+      "\x1b[?1;2c",
+      "\x1b[?62;1;2;6;7;8;9c",
+      "\x1b[>0;276;0c",
+      "\x1b[?2004;1$y",
+      "\x1b[4;2$y",
+      "\x1bP!|00000000\x1b\\",
+      "\x1bP>|xterm.js(6.0.0)\x1b\\",
+      "\x1b]11;rgb:0b0b/1313/2b2b\x1b\\",
+      "\x1b]10;rgb:ffff/ffff/ffff\x07",
+    ];
+    for (const seq of alwaysSuppressed) {
+      expect(isSuppressedTerminalReply(seq, false)).toBe(true);
+      expect(isSuppressedTerminalReply(seq, true)).toBe(true);
+    }
+
+    const replayOnlySuppressed = ["\x1b[0n", "\x1b[24;1R", "\x1b[?12;34R"];
+    for (const seq of replayOnlySuppressed) {
+      expect(isSuppressedTerminalReply(seq, true)).toBe(true);
+      expect(isSuppressedTerminalReply(seq, false)).toBe(false);
+    }
+
+    const neverSuppressed = [
+      "claude",
+      "[?1;2c",
+      "\r",
+      "\x03",
+      "\x1b",
+      "\x1b[A",
+      "\x1b[B",
+      "\x1b[C",
+      "\x1b[D",
+      "\x1b[H",
+      "\x1b[F",
+      "\x1b[3~",
+      "\x1b[200~ls\x1b[201~",
+    ];
+    for (const seq of neverSuppressed) {
+      expect(isSuppressedTerminalReply(seq, false)).toBe(false);
+      expect(isSuppressedTerminalReply(seq, true)).toBe(false);
+    }
+
+    const injectedAuto = new RegExp(JSON.parse(JSON.stringify(TERMINAL_AUTO_REPLY_RE.source)));
+    const injectedReplay = new RegExp(JSON.parse(JSON.stringify(TERMINAL_REPLAY_REPLY_RE.source)));
+    expect(injectedAuto.test("\x1b[?1;2c")).toBe(true);
+    expect(injectedAuto.test("\x1b]11;rgb:0b0b/1313/2b2b\x1b\\")).toBe(true);
+    expect(injectedAuto.test("\x1b[A")).toBe(false);
+    expect(injectedReplay.test("\x1b[24;1R")).toBe(true);
+    expect(injectedReplay.test("\x1b[0n")).toBe(true);
+    expect(injectedReplay.test("\x1b[3~")).toBe(false);
   });
 });

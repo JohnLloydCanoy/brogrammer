@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, 
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from "../../assets/xtermAssets";
-import { QUICK_KEYS } from "../../services/session/terminalTabs";
+import {
+  QUICK_KEYS,
+  TERMINAL_AUTO_REPLY_RE,
+  TERMINAL_REPLAY_REPLY_RE,
+  isSuppressedTerminalReply,
+} from "../../services/session/terminalTabs";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
 
@@ -188,10 +193,15 @@ html, body, #terminal {
   }
   window.addEventListener("resize", scheduleResize);
 
+  var AUTO_REPLY_RE = new RegExp(${JSON.stringify(TERMINAL_AUTO_REPLY_RE.source)});
+  var REPLAY_REPLY_RE = new RegExp(${JSON.stringify(TERMINAL_REPLAY_REPLY_RE.source)});
+  var replayToken = 0;
+  var isReplaying = false;
+
   term.onData(function (data) {
-    if (directKeys && data) {
-      post({ type: "input", data: data });
-    }
+    if (!directKeys || !data) return;
+    if (AUTO_REPLY_RE.test(data) || (isReplaying && REPLAY_REPLY_RE.test(data))) return;
+    post({ type: "input", data: data });
   });
 
   var CURSOR_ROW_RE = /^(\\s*)([❯▸›●>])\\s+\\S/;
@@ -349,7 +359,18 @@ html, body, #terminal {
   window.__broTerm = {
     resetAndWrite: function (data) {
       term.reset();
-      if (data) term.write(data);
+      if (data) {
+        var token = ++replayToken;
+        isReplaying = true;
+        term.write(data, function () {
+          if (token === replayToken) {
+            isReplaying = false;
+          }
+        });
+      } else {
+        replayToken++;
+        isReplaying = false;
+      }
     },
     write: function (data) {
       if (data) term.write(data);
@@ -536,7 +557,9 @@ export function XtermView({
         return;
       }
       if (parsed.type === "input" && typeof parsed.data === "string") {
-        onSendInput(parsed.data);
+        if (!isSuppressedTerminalReply(parsed.data, false)) {
+          onSendInput(parsed.data);
+        }
         return;
       }
       if (
