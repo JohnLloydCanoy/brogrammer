@@ -25,6 +25,7 @@ import { COLORS, TYPOGRAPHY } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
+import { ThinkingWaveIndicator } from "./ThinkingWaveIndicator";
 import { TuiDialogCard } from "./TuiDialogCard";
 
 export interface TerminalChatOverlayProps {
@@ -209,6 +210,8 @@ export function TerminalChatOverlay({
           turn,
           markdown: turn.frozenOutput ?? "",
           thoughtMeta: turn.frozenThoughtMeta ?? null,
+          activityStatus: null,
+          isLoading: false,
           isStartupCard: false,
           isPreLaunchShell: false,
           matchedInSnapshot: false,
@@ -238,6 +241,8 @@ export function TerminalChatOverlay({
         turn: entry.turn,
         output: entry.markdown,
         thoughtMeta: entry.thoughtMeta,
+        activityStatus: entry.activityStatus,
+        isLoading: entry.isLoading,
         isStartupCard: entry.isStartupCard,
         isPreLaunchShell: entry.isPreLaunchShell,
       }));
@@ -248,6 +253,8 @@ export function TerminalChatOverlay({
           turn,
           output: turn.frozenOutput,
           thoughtMeta: null,
+          activityStatus: null,
+          isLoading: false,
           isStartupCard: false,
           isPreLaunchShell: false,
         };
@@ -257,6 +264,8 @@ export function TerminalChatOverlay({
           turn,
           output: "",
           thoughtMeta: null,
+          activityStatus: null,
+          isLoading: false,
           isStartupCard: false,
           isPreLaunchShell: false,
         };
@@ -268,6 +277,8 @@ export function TerminalChatOverlay({
         turn,
         output: activeTab.provider !== "shell" ? cleanTuiOutput(raw, activeTab.provider) : raw,
         thoughtMeta: null,
+        activityStatus: null,
+        isLoading: false,
         isStartupCard: false,
         isPreLaunchShell: false,
       };
@@ -351,37 +362,59 @@ export function TerminalChatOverlay({
                 <OutputBubble text={leadingOutput} onSelectUrl={setSelectedUrl} />
               )}
 
-              {renderedTurns.map(({ turn, output, thoughtMeta, isStartupCard, isPreLaunchShell }) => (
-                <View key={turn.id} style={styles.turnBlock}>
-                  <View style={styles.userRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Reuse ${turn.prompt}`}
-                      onPress={() => onChangeDraft(turn.prompt)}
-                      style={({ pressed }) => [
-                        styles.userBubble,
-                        pressed ? styles.pressed : undefined,
-                      ]}
-                    >
-                      <Text selectable style={styles.userText}>
-                        {turn.prompt}
-                      </Text>
-                    </Pressable>
-                  </View>
+              {renderedTurns.map(
+                (
+                  { turn, output, thoughtMeta, activityStatus, isLoading, isStartupCard, isPreLaunchShell },
+                  index,
+                ) => {
+                  const isLatestTurn = index === renderedTurns.length - 1;
+                  const showThinking =
+                    isAiProvider &&
+                    !isStartupCard &&
+                    !isPreLaunchShell &&
+                    !isExited &&
+                    !activeDialog &&
+                    output.length === 0 &&
+                    !thoughtMeta &&
+                    (isLoading || (isLatestTurn && !turn.prompt.startsWith("/")));
 
-                  {isAiProvider && isStartupCard ? (
-                    <CompactStartupBubble text={output} />
-                  ) : isAiProvider && !isPreLaunchShell ? (
-                    <AiReplyBubble
-                      markdown={output}
-                      thoughtMeta={thoughtMeta}
-                      onSelectUrl={setSelectedUrl}
-                    />
-                  ) : (
-                    <OutputBubble text={output} onSelectUrl={setSelectedUrl} />
-                  )}
-                </View>
-              ))}
+                  return (
+                    <View key={turn.id} style={styles.turnBlock}>
+                      <View style={styles.userRow}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Reuse ${turn.prompt}`}
+                          onPress={() => onChangeDraft(turn.prompt)}
+                          style={({ pressed }) => [
+                            styles.userBubble,
+                            pressed ? styles.pressed : undefined,
+                          ]}
+                        >
+                          <Text selectable style={styles.userText}>
+                            {turn.prompt}
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      {isAiProvider && isStartupCard ? (
+                        <CompactStartupBubble text={output} />
+                      ) : isAiProvider && !isPreLaunchShell ? (
+                        showThinking ? (
+                          <ThinkingWaveIndicator activity={activityStatus} />
+                        ) : (
+                          <AiReplyBubble
+                            markdown={output}
+                            thoughtMeta={thoughtMeta}
+                            onSelectUrl={setSelectedUrl}
+                          />
+                        )
+                      ) : (
+                        <OutputBubble text={output} onSelectUrl={setSelectedUrl} />
+                      )}
+                    </View>
+                  );
+                },
+              )}
 
               {activeDialog && !isExited ? (
                 <TuiDialogCard

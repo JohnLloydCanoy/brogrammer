@@ -9,6 +9,8 @@ export interface ExtractedAiTurn {
   turn: TerminalChatTurn;
   markdown: string;
   thoughtMeta: string | null;
+  activityStatus: string | null;
+  isLoading: boolean;
   isStartupCard: boolean;
   isPreLaunchShell: boolean;
   matchedInSnapshot: boolean;
@@ -23,6 +25,15 @@ const DIVIDER_LINE_RE = /^[_\-─━═╌╍┄┅┈┉·•]{6,}$/;
 const SHORTCUT_FOOTER_RE = /^\?\s+for\s+shortcuts\b/i;
 const STATUS_FOOTER_RE = /^(?:auto|safe|plan|normal)\s*[·•]\s+/i;
 const ESC_DISMISS_RE = /^(?:[│|]\s*)?esc\s+to\s+dismiss\b/i;
+const ESC_CANCEL_RE = /\besc\s+to\s+cancel\b/i;
+const TIP_LINE_RE = /^Tip:\s+/i;
+const SINGLE_EFFORT_WORD_RE = /^(?:none|low|medium|high|xhigh|max)$/i;
+const BRAILLE_SPINNER_RE = /^[\u2800-\u28ff]+\s*(.+)$/;
+const TOOL_ACTIVITY_RE =
+  /^[○◯●•✓▸▹]?\s*(?:Explored|Exploring|Running|Ran|Reading|Read|Searching|Searched|Editing|Edited|Writing|Wrote|Listing|Listed|Checking|Checked)\b(?:\s+\d+\s+files?|\s*\(|\s+command|\s+files?|\s+project|\s+directory)/i;
+const CTRL_O_EXPAND_RE = /\(ctrl\+o\s+to\s+expand\)/i;
+const ACTIVE_VERB_RE =
+  /^(?:Running|Exploring|Reading|Searching|Editing|Writing|Listing|Checking)\b/i;
 const KEYBOARD_HINT_RE = /^Keyboard:\s*↑\/↓/i;
 const AGY_DIALOG_FOOTER_RE = /\besc\s+Go\s+Back\b|\benter\s+Select\b/i;
 const CTRL_C_EXIT_RE = /^ctrl\+c\s+to\s+exit\b/i;
@@ -74,7 +85,8 @@ function isDefiniteFooterSignal(trimmed: string): boolean {
     AUTO_MODE_LINE_RE.test(trimmed) ||
     KEYBOARD_HINT_RE.test(trimmed) ||
     AGY_DIALOG_FOOTER_RE.test(trimmed) ||
-    CTRL_C_EXIT_RE.test(trimmed)
+    CTRL_C_EXIT_RE.test(trimmed) ||
+    ESC_CANCEL_RE.test(trimmed)
   );
 }
 
@@ -85,8 +97,33 @@ function isFooterCandidateLine(trimmed: string): boolean {
     isDefiniteFooterSignal(trimmed) ||
     AUTO_APPROVE_WRAP_RE.test(trimmed) ||
     ESC_DISMISS_RE.test(trimmed) ||
+    TIP_LINE_RE.test(trimmed) ||
+    SINGLE_EFFORT_WORD_RE.test(trimmed) ||
     isBarePromptLine(trimmed)
   );
+}
+
+function countParenDelta(text: string): number {
+  let delta = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "(") {
+      delta += 1;
+    } else if (text[i] === ")") {
+      delta -= 1;
+    }
+  }
+  return delta;
+}
+
+function normalizeActivityLabel(raw: string): string {
+  return raw
+    .replace(/^[○◯●•✓▸▹]\s*/, "")
+    .replace(/\s*\(ctrl\+o\s+to\s+expand\)/gi, "")
+    .replace(/\s+Tip:\s.*$/i, "")
+    .replace(/\s+esc\s+to\s+cancel\b.*$/i, "")
+    .replace(/\s+\d+s$/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 function isNoiseLine(trimmed: string): boolean {
@@ -297,22 +334,40 @@ export function cleanStartupBanner(rawLines: readonly string[]): string {
   return collapseBlankLines(kept).join("\n");
 }
 
-/** Clean an AI CLI reply slice into formatted Markdown while extracting thought metadata. */
+/** Clean an AI CLI reply slice into formatted Markdown while extracting thought and live activity metadata. */
 export function cleanAiReplyMarkdown(
   rawLines: readonly string[],
   provider: TerminalProvider,
-): { markdown: string; thoughtMeta: string | null } {
+): {
+  markdown: string;
+  thoughtMeta: string | null;
+  activityStatus: string | null;
+  isWorking: boolean;
+} {
   if (provider === "shell") {
-    return { markdown: rawLines.join("\n").trim(), thoughtMeta: null };
+    return {
+      markdown: rawLines.join("\n").trim(),
+      thoughtMeta: null,
+      activityStatus: null,
+      isWorking: false,
+    };
   }
 
   let thoughtMeta: string | null = null;
+  let activityStatus: string | null = null;
+  let isWorking = false;
+  let activityParenDepth = 0;
+  let skipTipContinuation = false;
+  let skipEffortContinuation = false;
   let inFence = false;
   const kept: string[] = [];
 
   for (const rawLine of rawLines) {
     const plainTrimmed = stripInlineEmphasis(rawLine).trim();
     if (CODE_FENCE_RE.test(plainTrimmed)) {
+      activityParenDepth = 0;
+      skipTipContinuation = false;
+      skipEffortContinuation = false;
       inFence = !inFence;
       kept.push(plainTrimmed);
       continue;
@@ -322,17 +377,82 @@ export function cleanAiReplyMarkdown(
       continue;
     }
     if (!plainTrimmed) {
+      activityParenDepth = 0;
+      skipTipContinuation = false;
       kept.push("");
+      continue;
+    }
+
+    if (ESC_CANCEL_RE.test(plainTrimmed)) {
+      isWorking = true;
+      activityParenDepth = 0;
+      skipTipContinuation = false;
+      skipEffortContinuation = true;
+      continue;
+    }
+    if (skipEffortContinuation) {
+      skipEffortContinuation = false;
+      if (SINGLE_EFFORT_WORD_RE.test(plainTrimmed)) {
+        continue;
+      }
+    }
+
+    if (TIP_LINE_RE.test(plainTrimmed)) {
+      activityParenDepth = 0;
+      skipTipContinuation = true;
+      continue;
+    }
+
+    const spinnerMatch = plainTrimmed.match(BRAILLE_SPINNER_RE);
+    if (spinnerMatch) {
+      isWorking = true;
+      activityParenDepth = 0;
+      skipTipContinuation = false;
+      const label = normalizeActivityLabel(spinnerMatch[1]);
+      if (label) {
+        activityStatus = label;
+      }
       continue;
     }
 
     const thoughtMatch = plainTrimmed.match(THOUGHT_LINE_RE);
     if (thoughtMatch) {
+      activityParenDepth = 0;
+      skipTipContinuation = false;
       thoughtMeta = thoughtMatch[1].trim();
       continue;
     }
 
     if (isNoiseLine(plainTrimmed)) {
+      activityParenDepth = 0;
+      skipTipContinuation = false;
+      continue;
+    }
+
+    if (activityParenDepth > 0) {
+      activityParenDepth = Math.max(0, activityParenDepth + countParenDelta(plainTrimmed));
+      if (CTRL_O_EXPAND_RE.test(plainTrimmed)) {
+        activityParenDepth = 0;
+      }
+      continue;
+    }
+
+    if (TOOL_ACTIVITY_RE.test(plainTrimmed) || CTRL_O_EXPAND_RE.test(plainTrimmed)) {
+      skipTipContinuation = false;
+      const cleanedLabel = normalizeActivityLabel(plainTrimmed);
+      if (cleanedLabel) {
+        activityStatus = cleanedLabel;
+        if (ACTIVE_VERB_RE.test(cleanedLabel)) {
+          isWorking = true;
+        }
+      }
+      const delta = countParenDelta(plainTrimmed);
+      activityParenDepth = delta > 0 ? delta : 0;
+      continue;
+    }
+
+    if (skipTipContinuation) {
+      skipTipContinuation = false;
       continue;
     }
 
@@ -349,6 +469,8 @@ export function cleanAiReplyMarkdown(
   return {
     markdown: collapseBlankLines(unwrapped).join("\n"),
     thoughtMeta,
+    activityStatus,
+    isWorking,
   };
 }
 
@@ -422,6 +544,8 @@ export function extractAiCliTranscript(
         turn,
         markdown: turn.frozenOutput ?? "",
         thoughtMeta: null,
+        activityStatus: null,
+        isLoading: false,
         isStartupCard: false,
         isPreLaunchShell: true,
         matchedInSnapshot: false,
@@ -435,6 +559,8 @@ export function extractAiCliTranscript(
         turn,
         markdown: hasLiveStartup ? cleanedStartup : (turn.frozenOutput ?? ""),
         thoughtMeta: null,
+        activityStatus: null,
+        isLoading: false,
         isStartupCard: true,
         isPreLaunchShell: false,
         matchedInSnapshot: hasLiveStartup,
@@ -448,6 +574,8 @@ export function extractAiCliTranscript(
         turn,
         markdown: turn.frozenOutput ?? "",
         thoughtMeta: turn.frozenThoughtMeta ?? null,
+        activityStatus: null,
+        isLoading: false,
         isStartupCard: false,
         isPreLaunchShell: false,
         matchedInSnapshot: false,
@@ -469,6 +597,10 @@ export function extractAiCliTranscript(
       turn,
       markdown: cleaned.markdown,
       thoughtMeta: cleaned.thoughtMeta,
+      activityStatus: cleaned.activityStatus,
+      isLoading:
+        cleaned.markdown.length === 0 &&
+        (cleaned.isWorking || cleaned.activityStatus !== null),
       isStartupCard: false,
       isPreLaunchShell: false,
       matchedInSnapshot: true,

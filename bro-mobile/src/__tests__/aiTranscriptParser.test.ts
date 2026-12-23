@@ -111,6 +111,8 @@ describe("aiTranscriptParser", () => {
     expect(cleaned).toEqual({
       markdown: "I am Gemini Carbon, running at medium reasoning effort.",
       thoughtMeta: "Thought for 5s, 348 tokens",
+      activityStatus: null,
+      isWorking: false,
     });
   });
 
@@ -185,5 +187,66 @@ describe("aiTranscriptParser", () => {
     expect(cleanStartupBanner(["Antigravity CLI 1.6.3", "________", "? for shortcuts"])).toBe(
       "Antigravity CLI 1.6.3",
     );
+  });
+
+  it("extracts live tool activity into isLoading state without leaking Tip or esc to cancel", () => {
+    const turns = [makeTurn("t1", "is the Project broken")];
+    const snap1 = makeSnapshot([
+      "> is the Project broken",
+      "Explored 4 files (index.html, settings.js,",
+      "s...)",
+      "○ Running (Get-ChildItem...) (ctrl+o to expand)",
+      "⡇ Running command... 2s",
+      "Tip: Press ctrl+g to open an external editor for",
+      "your prompt",
+      "esc to cancel        auto · Gemini Helium ·",
+      "medium",
+    ]);
+    const res1 = extractAiCliTranscript(snap1, turns, "agy");
+    expect(res1.turns[0]).toMatchObject({
+      markdown: "",
+      isLoading: true,
+      activityStatus: "Running command...",
+    });
+
+    const snap2 = makeSnapshot([
+      "> is the Project broken",
+      "Explored 4 files (index...) (ctrl+o to expand)",
+      "⡇ Reading file...",
+      "Tip: Press ctrl+g to open an external editor for",
+      "esc to cancel        auto · Gemini Helium · medium",
+    ]);
+    const res2 = extractAiCliTranscript(snap2, turns, "agy");
+    expect(res2.turns[0]).toMatchObject({
+      markdown: "",
+      isLoading: true,
+      activityStatus: "Reading file...",
+    });
+  });
+
+  it("hides explored activity once the final AI reply arrives", () => {
+    const turns = [makeTurn("t1", "is the Project broken")];
+    const plain = [
+      "> is the Project broken",
+      "Explored 4 files (index.html, settings.js)",
+      "▸ Thought for 4s, 210 tokens",
+      "No, the project builds cleanly with zero errors.",
+      "____________________________________",
+      "? for shortcuts",
+    ];
+    const styled = [
+      "> is the Project broken",
+      "**Explored** 4 files (index.html, settings.js)",
+      "▸ Thought for 4s, 210 tokens",
+      "No, the project builds cleanly with **zero errors**.",
+      "____________________________________",
+      "? for shortcuts",
+    ];
+    const res = extractAiCliTranscript(makeSnapshot(plain, styled), turns, "agy");
+    expect(res.turns[0]).toMatchObject({
+      markdown: "No, the project builds cleanly with **zero errors**.",
+      thoughtMeta: "Thought for 4s, 210 tokens",
+      isLoading: false,
+    });
   });
 });
