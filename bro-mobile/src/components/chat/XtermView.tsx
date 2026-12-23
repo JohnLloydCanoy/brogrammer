@@ -486,9 +486,7 @@ html, body, #terminal {
     term.onWriteParsed(scheduleSnapshot);
   }
   if (term.buffer && term.buffer.onBufferChange) {
-    term.buffer.onBufferChange(function () {
-      emitSnapshot();
-    });
+    term.buffer.onBufferChange(scheduleSnapshot);
   }
 
   function scheduleResize() {

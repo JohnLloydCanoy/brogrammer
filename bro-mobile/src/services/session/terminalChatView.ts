@@ -1,6 +1,11 @@
 import { TERMINAL_URL_MATCH_RE, normalizeTerminalUrl } from "./terminalUrls";
+import type { TerminalProvider } from "../../types/protocol";
 
 export type TabViewMode = "chat" | "terminal";
+
+export function shouldAutoSwitchToTerminalOnAlternate(provider: TerminalProvider): boolean {
+  return provider === "shell";
+}
 
 export const MAX_SNAPSHOT_LOGICAL_LINES = 400;
 

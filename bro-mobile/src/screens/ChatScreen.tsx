@@ -14,6 +14,7 @@ import {
 import { getMicButtonPresentation } from "../services/ui/composerHelpers";
 import {
   resolveNextTurnStartLine,
+  shouldAutoSwitchToTerminalOnAlternate,
   sliceTurnOutput,
   type TabViewMode,
   type TerminalChatTurn,
@@ -105,8 +106,18 @@ export function ChatScreen({
   const [frozenLeadingByTab, setFrozenLeadingByTab] = useState<Record<string, string>>({});
   const [snapshotsByTab, setSnapshotsByTab] = useState<Record<string, TerminalScreenSnapshot>>({});
   const autoSwitchedTabsRef = useRef<Set<string>>(new Set());
+  const altSwitchTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const tabProvidersRef = useRef<Record<string, TerminalProvider>>({});
   const turnCounterRef = useRef(0);
   const menuTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  useEffect(() => {
+    const nextProviders: Record<string, TerminalProvider> = {};
+    for (const tab of session.terminalTabs) {
+      nextProviders[tab.tab_id] = tab.provider;
+    }
+    tabProvidersRef.current = nextProviders;
+  }, [session.terminalTabs]);
 
   useEffect(() => {
     return () => {
@@ -114,6 +125,10 @@ export function ChatScreen({
         clearTimeout(timer);
       }
       menuTimersRef.current = [];
+      for (const timer of Object.values(altSwitchTimersRef.current)) {
+        clearTimeout(timer);
+      }
+      altSwitchTimersRef.current = {};
     };
   }, []);
 
@@ -299,35 +314,64 @@ export function ChatScreen({
     [session.sendTerminalInput],
   );
 
+  const cancelPendingAltSwitch = useCallback((tabId: string) => {
+    const timer = altSwitchTimersRef.current[tabId];
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      delete altSwitchTimersRef.current[tabId];
+    }
+  }, []);
+
   const handleScreenSnapshot = useCallback(
     (tabId: string, snapshot: TerminalScreenSnapshot) => {
       setSnapshotsByTab((prev) => ({ ...prev, [tabId]: snapshot }));
-      if (snapshot.bufferType === "alternate") {
-        setTabViewModes((prev) => {
-          const current = prev[tabId] ?? "chat";
-          if (current === "terminal") {
-            return prev;
-          }
-          autoSwitchedTabsRef.current.add(tabId);
-          return { ...prev, [tabId]: "terminal" };
-        });
-      } else if (autoSwitchedTabsRef.current.has(tabId)) {
+      const provider = tabProvidersRef.current[tabId] ?? "shell";
+      if (!shouldAutoSwitchToTerminalOnAlternate(provider)) {
+        cancelPendingAltSwitch(tabId);
         autoSwitchedTabsRef.current.delete(tabId);
-        setTabViewModes((prev) => ({ ...prev, [tabId]: "chat" }));
+        return;
+      }
+      if (snapshot.bufferType === "alternate") {
+        if (altSwitchTimersRef.current[tabId] !== undefined) {
+          return;
+        }
+        altSwitchTimersRef.current[tabId] = setTimeout(() => {
+          delete altSwitchTimersRef.current[tabId];
+          const latestProvider = tabProvidersRef.current[tabId] ?? "shell";
+          if (!shouldAutoSwitchToTerminalOnAlternate(latestProvider)) {
+            return;
+          }
+          setTabViewModes((prev) => {
+            const current = prev[tabId] ?? "chat";
+            if (current === "terminal") {
+              return prev;
+            }
+            autoSwitchedTabsRef.current.add(tabId);
+            return { ...prev, [tabId]: "terminal" };
+          });
+        }, 300);
+      } else {
+        cancelPendingAltSwitch(tabId);
+        if (autoSwitchedTabsRef.current.has(tabId)) {
+          autoSwitchedTabsRef.current.delete(tabId);
+          setTabViewModes((prev) => ({ ...prev, [tabId]: "chat" }));
+        }
       }
     },
-    [],
+    [cancelPendingAltSwitch],
   );
 
   function handleChangeViewMode(nextMode: TabViewMode) {
     if (!activeTabId) {
       return;
     }
+    cancelPendingAltSwitch(activeTabId);
     autoSwitchedTabsRef.current.delete(activeTabId);
     setTabViewModes((prev) => ({ ...prev, [activeTabId]: nextMode }));
   }
 
   function clearTabViewState(tabId: string) {
+    cancelPendingAltSwitch(tabId);
     autoSwitchedTabsRef.current.delete(tabId);
     setTurnsByTab((prev) => {
       if (!(tabId in prev)) {

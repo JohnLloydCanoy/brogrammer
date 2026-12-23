@@ -4,6 +4,7 @@ import {
   extractUrlsFromText,
   isBarePromptLine,
   resolveNextTurnStartLine,
+  shouldAutoSwitchToTerminalOnAlternate,
   shouldForwardTerminalResize,
   sliceTurnOutput,
   type TerminalScreenSnapshot,
@@ -195,5 +196,12 @@ describe("terminalChatView helpers", () => {
     expect(shouldForwardTerminalResize(true, { cols: 52, rows: 16 }, 48, 30)).toBe(true);
     expect(shouldForwardTerminalResize(false, { cols: 48, rows: 16 }, 48, 30)).toBe(true);
     expect(shouldForwardTerminalResize(false, { cols: 48, rows: 30 }, 48, 30)).toBe(false);
+  });
+
+  it("auto-switches to Terminal on alternate buffer only for plain shell tabs", () => {
+    expect(shouldAutoSwitchToTerminalOnAlternate("shell")).toBe(true);
+    expect(shouldAutoSwitchToTerminalOnAlternate("agy")).toBe(false);
+    expect(shouldAutoSwitchToTerminalOnAlternate("claude")).toBe(false);
+    expect(shouldAutoSwitchToTerminalOnAlternate("codex")).toBe(false);
   });
 });
