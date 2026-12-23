@@ -19,6 +19,7 @@ import {
   type TerminalChatTurn,
   type TerminalScreenSnapshot,
 } from "../services/session/terminalChatView";
+import { extractAiCliTranscript } from "../services/session/aiTranscriptParser";
 import { cleanTuiOutput, parseActiveTuiDialog } from "../services/session/tuiDialogParser";
 import { SessionHeader } from "../components/chat/SessionHeader";
 import { TerminalChatOverlay } from "../components/chat/TerminalChatOverlay";
@@ -181,7 +182,7 @@ export function ChatScreen({
       return false;
     }
     const provider = session.activeTab?.provider ?? "shell";
-    const freeze = applyFreezeToTabState(targetTabId, provider);
+    const freeze = provider === "shell" ? applyFreezeToTabState(targetTabId, provider) : null;
     turnCounterRef.current += 1;
     const startLine = resolveNextTurnStartLine(snapshotsByTab[targetTabId]);
     const nextTurn: TerminalChatTurn = {
@@ -208,7 +209,7 @@ export function ChatScreen({
   }
 
   function handleOpenCliModelPicker() {
-    if (session.activeTabId && session.activeTab) {
+    if (session.activeTabId && session.activeTab && session.activeTab.provider === "shell") {
       const targetTabId = session.activeTabId;
       const freeze = applyFreezeToTabState(targetTabId, session.activeTab.provider);
       if (freeze && freeze.lastTurnText !== null) {
@@ -234,6 +235,52 @@ export function ChatScreen({
     }
     session.openActiveTabModelPicker();
   }
+
+  // Keep latest non-empty AI replies cached per turn so history survives screen clears and scrollback eviction.
+  useEffect(() => {
+    if (!activeTabId || activeProvider === "shell") {
+      return;
+    }
+    const snap = snapshotsByTab[activeTabId];
+    if (!snap) {
+      return;
+    }
+    const dialog = parseActiveTuiDialog(snap.lines, activeProvider);
+    setTurnsByTab((prev) => {
+      const list = prev[activeTabId];
+      if (!list || list.length === 0) {
+        return prev;
+      }
+      const extracted = extractAiCliTranscript(snap, list, activeProvider, dialog?.rawStartIndex);
+      let changed = false;
+      const nextList = list.map((turn, idx) => {
+        const item = extracted.turns[idx];
+        if (!item || !item.matchedInSnapshot) {
+          return turn;
+        }
+        const hasBody = item.markdown.length > 0 || item.thoughtMeta !== null;
+        if (!hasBody) {
+          return turn;
+        }
+        const nextFrozenOutput = item.markdown.length > 0 ? item.markdown : turn.frozenOutput;
+        const nextThoughtMeta =
+          item.thoughtMeta !== null ? item.thoughtMeta : turn.frozenThoughtMeta;
+        if (
+          nextFrozenOutput === turn.frozenOutput &&
+          nextThoughtMeta === turn.frozenThoughtMeta
+        ) {
+          return turn;
+        }
+        changed = true;
+        return {
+          ...turn,
+          frozenOutput: nextFrozenOutput,
+          frozenThoughtMeta: nextThoughtMeta,
+        };
+      });
+      return changed ? { ...prev, [activeTabId]: nextList } : prev;
+    });
+  }, [activeProvider, activeTabId, snapshotsByTab]);
 
   const sendMenuSequences = useCallback(
     (sequences: string[]) => {

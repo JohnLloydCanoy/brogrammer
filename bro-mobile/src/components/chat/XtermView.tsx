@@ -390,16 +390,20 @@ html, body, #terminal {
     var buf = term && term.buffer && term.buffer.active;
     if (!buf) return;
     var logical = [];
+    var logicalRows = [];
     for (var i = 0; i < buf.length; i++) {
       var ln = buf.getLine(i);
       if (!ln) {
         logical.push("");
+        logicalRows.push([]);
         continue;
       }
       if (ln.isWrapped && logical.length > 0) {
         logical[logical.length - 1] += ln.translateToString(false);
+        logicalRows[logicalRows.length - 1].push(i);
       } else {
         logical.push(ln.translateToString(false));
+        logicalRows.push([i]);
       }
     }
     var trimmed = [];
@@ -408,15 +412,64 @@ html, body, #terminal {
     }
     while (trimmed.length > 0 && trimmed[trimmed.length - 1] === "") {
       trimmed.pop();
+      logicalRows.pop();
     }
     var totalLines = trimmed.length;
     var baseLine = Math.max(0, totalLines - MAX_SNAPSHOT_LINES);
     var slice = baseLine > 0 ? trimmed.slice(baseLine) : trimmed;
+    var rowSlice = baseLine > 0 ? logicalRows.slice(baseLine) : logicalRows;
+    var styledSlice = [];
+    var cell = buf.getNullCell ? buf.getNullCell() : null;
+
+    function flushRun(runStyle, runText) {
+      if (!runText) return "";
+      if (runStyle === 0) return runText;
+      var m = runText.match(/^(\\s*)([\\s\\S]*?)(\\s*)$/);
+      if (!m) return runText;
+      var core = m[2];
+      if (!/[A-Za-z0-9]/.test(core) || core.indexOf("*") !== -1) return runText;
+      if (runStyle & 1) return m[1] + "**" + core + "**" + m[3];
+      if (runStyle === 2) return m[1] + "*" + core + "*" + m[3];
+      return runText;
+    }
+
+    for (var s = 0; s < rowSlice.length; s++) {
+      var rows = rowSlice[s];
+      if (!cell || rows.length === 0) {
+        styledSlice.push(slice[s]);
+        continue;
+      }
+      var out = "";
+      var runStyle = 0;
+      var runText = "";
+      for (var r = 0; r < rows.length; r++) {
+        var rowLine = buf.getLine(rows[r]);
+        if (!rowLine) continue;
+        for (var c = 0; c < rowLine.length; c++) {
+          var got = rowLine.getCell(c, cell);
+          if (!got || got.getWidth() === 0) continue;
+          var isDim = got.isDim && got.isDim();
+          var st = isDim ? 0 : (got.isBold && got.isBold() ? 1 : 0) | (got.isItalic && got.isItalic() ? 2 : 0);
+          var ch = got.getChars() || " ";
+          if (st !== runStyle) {
+            out += flushRun(runStyle, runText);
+            runStyle = st;
+            runText = ch;
+          } else {
+            runText += ch;
+          }
+        }
+      }
+      out += flushRun(runStyle, runText);
+      styledSlice.push(out.replace(/[ \\t]+$/, ""));
+    }
+
     post({
       type: "screen_snapshot",
       bufferType: buf.type === "alternate" ? "alternate" : "normal",
       baseLine: baseLine,
       lines: slice,
+      styledLines: styledSlice,
       totalLines: totalLines
     });
   }
@@ -860,6 +913,7 @@ export function XtermView({
         bufferType?: string;
         baseLine?: number;
         lines?: unknown;
+        styledLines?: unknown;
         totalLines?: number;
       };
       try {
@@ -895,6 +949,9 @@ export function XtermView({
             bufferType: parsed.bufferType === "alternate" ? "alternate" : "normal",
             baseLine: parsed.baseLine,
             lines: parsed.lines.filter((ln): ln is string => typeof ln === "string"),
+            styledLines: Array.isArray(parsed.styledLines)
+              ? parsed.styledLines.filter((ln): ln is string => typeof ln === "string")
+              : undefined,
             totalLines: parsed.totalLines,
           });
         }

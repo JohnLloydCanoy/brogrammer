@@ -8,6 +8,7 @@ export interface TerminalScreenSnapshot {
   bufferType: "normal" | "alternate";
   baseLine: number;
   lines: string[];
+  styledLines?: string[];
   totalLines: number;
 }
 
@@ -17,6 +18,7 @@ export interface TerminalChatTurn {
   startLine: number;
   sentAt: number;
   frozenOutput?: string;
+  frozenThoughtMeta?: string | null;
 }
 
 export interface DetectedMenuOption {

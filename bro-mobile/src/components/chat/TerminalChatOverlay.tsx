@@ -18,9 +18,12 @@ import {
   type TerminalChatTurn,
   type TerminalScreenSnapshot,
 } from "../../services/session/terminalChatView";
+import { extractAiCliTranscript } from "../../services/session/aiTranscriptParser";
+import { parsePlanMarkdown } from "../../services/session/planMarkdown";
 import { cleanTuiOutput, parseActiveTuiDialog } from "../../services/session/tuiDialogParser";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
+import { MarkdownBlocks } from "./MarkdownBlocks";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
 import { TuiDialogCard } from "./TuiDialogCard";
 
@@ -86,6 +89,74 @@ function OutputBubble({
   );
 }
 
+function CompactStartupBubble({ text }: { text: string }) {
+  if (!text) {
+    return null;
+  }
+  return (
+    <View style={styles.startupCard}>
+      <Text selectable style={styles.startupText}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
+function AiReplyBubble({
+  markdown,
+  thoughtMeta,
+  onSelectUrl,
+}: {
+  markdown: string;
+  thoughtMeta: string | null;
+  onSelectUrl: (url: string) => void;
+}) {
+  const blocks = useMemo(() => (markdown ? parsePlanMarkdown(markdown) : []), [markdown]);
+  const urls = useMemo(() => extractUrlsFromText(markdown), [markdown]);
+  if (!markdown && !thoughtMeta) {
+    return null;
+  }
+
+  return (
+    <View style={styles.aiReplyCard}>
+      {blocks.length > 0 ? <MarkdownBlocks blocks={blocks} /> : null}
+      {urls.length > 0 ? (
+        <View style={styles.urlChipRow}>
+          {urls.map((url) => (
+            <Pressable
+              key={url}
+              accessibilityRole="button"
+              accessibilityLabel={`Open link actions for ${url}`}
+              onPress={() => onSelectUrl(url)}
+              style={({ pressed }) => [styles.urlChip, pressed ? styles.pressed : undefined]}
+            >
+              <Ionicons name="link-outline" size={12} color={COLORS.accent} />
+              <Text numberOfLines={1} ellipsizeMode="middle" style={styles.urlChipText}>
+                {url}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {thoughtMeta || markdown ? (
+        <View style={styles.aiReplyFooter}>
+          {thoughtMeta ? (
+            <View style={styles.thoughtPill}>
+              <Ionicons name="sparkles-outline" size={11} color={COLORS.textMuted} />
+              <Text style={styles.thoughtPillText} numberOfLines={1}>
+                {thoughtMeta}
+              </Text>
+            </View>
+          ) : (
+            <View />
+          )}
+          {markdown ? <CopyButton text={markdown} accessibilityLabel="Copy reply" /> : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** Messenger-style visualizer overlay backed by a hidden live xterm.js PTY. */
 export function TerminalChatOverlay({
   activeTab,
@@ -116,6 +187,7 @@ export function TerminalChatOverlay({
     setSelectedUrl(null);
   }, [activeTab.tab_id]);
 
+  const isAiProvider = activeTab.provider !== "shell";
   const activeDialog = useMemo(
     () => (snapshot ? parseActiveTuiDialog(snapshot.lines, activeTab.provider) : null),
     [activeTab.provider, snapshot],
@@ -126,7 +198,30 @@ export function TerminalChatOverlay({
       : snapshot.totalLines
     : 0;
 
+  const aiTranscript = useMemo(() => {
+    if (!isAiProvider) {
+      return null;
+    }
+    if (!snapshot) {
+      return {
+        leadingStartupText: "",
+        turns: turns.map((turn) => ({
+          turn,
+          markdown: turn.frozenOutput ?? "",
+          thoughtMeta: turn.frozenThoughtMeta ?? null,
+          isStartupCard: false,
+          isPreLaunchShell: false,
+          matchedInSnapshot: false,
+        })),
+      };
+    }
+    return extractAiCliTranscript(snapshot, turns, activeTab.provider, activeDialog?.rawStartIndex);
+  }, [activeDialog?.rawStartIndex, activeTab.provider, isAiProvider, snapshot, turns]);
+
   const leadingOutput = useMemo(() => {
+    if (isAiProvider) {
+      return aiTranscript?.leadingStartupText ?? "";
+    }
     if (frozenLeadingOutput !== undefined) {
       return frozenLeadingOutput;
     }
@@ -134,17 +229,37 @@ export function TerminalChatOverlay({
       return "";
     }
     const endLine = turns.length > 0 ? Math.min(turns[0].startLine, liveEndLine) : liveEndLine;
-    const raw = sliceTurnOutput(snapshot, 0, endLine);
-    return activeTab.provider !== "shell" ? cleanTuiOutput(raw, activeTab.provider) : raw;
-  }, [activeTab.provider, frozenLeadingOutput, liveEndLine, snapshot, turns]);
+    return sliceTurnOutput(snapshot, 0, endLine);
+  }, [aiTranscript, frozenLeadingOutput, isAiProvider, liveEndLine, snapshot, turns]);
 
   const renderedTurns = useMemo(() => {
+    if (isAiProvider && aiTranscript) {
+      return aiTranscript.turns.map((entry) => ({
+        turn: entry.turn,
+        output: entry.markdown,
+        thoughtMeta: entry.thoughtMeta,
+        isStartupCard: entry.isStartupCard,
+        isPreLaunchShell: entry.isPreLaunchShell,
+      }));
+    }
     return turns.map((turn, index) => {
       if (turn.frozenOutput !== undefined) {
-        return { turn, output: turn.frozenOutput };
+        return {
+          turn,
+          output: turn.frozenOutput,
+          thoughtMeta: null,
+          isStartupCard: false,
+          isPreLaunchShell: false,
+        };
       }
       if (!snapshot) {
-        return { turn, output: "" };
+        return {
+          turn,
+          output: "",
+          thoughtMeta: null,
+          isStartupCard: false,
+          isPreLaunchShell: false,
+        };
       }
       const endLine =
         index + 1 < turns.length ? Math.min(turns[index + 1].startLine, liveEndLine) : liveEndLine;
@@ -152,9 +267,12 @@ export function TerminalChatOverlay({
       return {
         turn,
         output: activeTab.provider !== "shell" ? cleanTuiOutput(raw, activeTab.provider) : raw,
+        thoughtMeta: null,
+        isStartupCard: false,
+        isPreLaunchShell: false,
       };
     });
-  }, [activeTab.provider, liveEndLine, snapshot, turns]);
+  }, [activeTab.provider, aiTranscript, isAiProvider, liveEndLine, snapshot, turns]);
 
   const lastSubmittedPrompt = turns.length > 0 ? turns[turns.length - 1].prompt : undefined;
   const menuOptions = useMemo(
@@ -227,9 +345,13 @@ export function TerminalChatOverlay({
             </View>
           ) : (
             <>
-              <OutputBubble text={leadingOutput} onSelectUrl={setSelectedUrl} />
+              {isAiProvider ? (
+                <CompactStartupBubble text={leadingOutput} />
+              ) : (
+                <OutputBubble text={leadingOutput} onSelectUrl={setSelectedUrl} />
+              )}
 
-              {renderedTurns.map(({ turn, output }) => (
+              {renderedTurns.map(({ turn, output, thoughtMeta, isStartupCard, isPreLaunchShell }) => (
                 <View key={turn.id} style={styles.turnBlock}>
                   <View style={styles.userRow}>
                     <Pressable
@@ -247,7 +369,17 @@ export function TerminalChatOverlay({
                     </Pressable>
                   </View>
 
-                  <OutputBubble text={output} onSelectUrl={setSelectedUrl} />
+                  {isAiProvider && isStartupCard ? (
+                    <CompactStartupBubble text={output} />
+                  ) : isAiProvider && !isPreLaunchShell ? (
+                    <AiReplyBubble
+                      markdown={output}
+                      thoughtMeta={thoughtMeta}
+                      onSelectUrl={setSelectedUrl}
+                    />
+                  ) : (
+                    <OutputBubble text={output} onSelectUrl={setSelectedUrl} />
+                  )}
                 </View>
               ))}
 
@@ -468,6 +600,53 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     gap: 6,
+  },
+  startupCard: {
+    alignSelf: "flex-start",
+    maxWidth: "92%",
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  startupText: {
+    color: COLORS.textMuted,
+    fontFamily: TYPOGRAPHY.mono,
+    fontSize: 10.5,
+    lineHeight: 14,
+  },
+  aiReplyCard: {
+    alignSelf: "flex-start",
+    maxWidth: "96%",
+    minWidth: 120,
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    borderBottomLeftRadius: 4,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  aiReplyFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingTop: 2,
+  },
+  thoughtPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: COLORS.bgCode,
+    flexShrink: 1,
+  },
+  thoughtPillText: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: "600",
   },
   outputHeader: {
     flexDirection: "row",
