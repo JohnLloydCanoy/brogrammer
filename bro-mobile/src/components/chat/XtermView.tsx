@@ -263,13 +263,39 @@ html, body, #terminal {
     return { url: hit.url, startRow: startPos.row, endRow: endPos.row };
   }
 
-  function blurTerminalInput() {
+  var suppressFocusUntil = 0;
+  var suppressFocusTimer = null;
+
+  function suppressKeyboardForLinkTap() {
+    suppressFocusUntil = Date.now() + 600;
+    var ta = (term && term.textarea) || container.querySelector(".xterm-helper-textarea");
+    if (ta) {
+      ta.setAttribute("readonly", "readonly");
+      ta.setAttribute("inputmode", "none");
+      ta.blur();
+    }
     if (term && term.blur) {
       term.blur();
     }
     if (document.activeElement && document.activeElement.blur) {
       document.activeElement.blur();
     }
+    if (suppressFocusTimer) {
+      clearTimeout(suppressFocusTimer);
+    }
+    suppressFocusTimer = setTimeout(function () {
+      suppressFocusTimer = null;
+      syncTextareaMode();
+    }, 600);
+  }
+
+  function clearKeyboardSuppression() {
+    suppressFocusUntil = 0;
+    if (suppressFocusTimer) {
+      clearTimeout(suppressFocusTimer);
+      suppressFocusTimer = null;
+    }
+    syncTextareaMode();
   }
 
   var term = new TerminalCtor({
@@ -284,7 +310,7 @@ html, body, #terminal {
         var now = Date.now();
         if (now - lastUrlTapAt < 350) return;
         lastUrlTapAt = now;
-        blurTerminalInput();
+        suppressKeyboardForLinkTap();
         post({ type: "url_tap", url: text });
       }
     },
@@ -314,7 +340,7 @@ html, body, #terminal {
     ta.setAttribute("autocorrect", "off");
     ta.setAttribute("autocapitalize", "off");
     ta.setAttribute("spellcheck", "false");
-    if (directKeys) {
+    if (directKeys && Date.now() >= suppressFocusUntil) {
       ta.removeAttribute("readonly");
       ta.removeAttribute("inputmode");
     } else {
@@ -328,7 +354,7 @@ html, body, #terminal {
   syncTextareaMode();
   if (term.textarea) {
     term.textarea.addEventListener("focus", function () {
-      if (!directKeys) {
+      if (!directKeys || Date.now() < suppressFocusUntil) {
         term.textarea.blur();
       }
     });
@@ -529,7 +555,8 @@ html, body, #terminal {
       var endVp = Math.min(term.rows - 1, (winStart + urlHit.endRow) - buf.viewportY);
       flashRow(startVp, rowHeight, endVp - startVp + 1);
       lastUrlTapAt = Date.now();
-      blurTerminalInput();
+      e.preventDefault();
+      suppressKeyboardForLinkTap();
       post({ type: "url_tap", url: urlHit.url });
       return;
     }
@@ -544,9 +571,10 @@ html, body, #terminal {
       flashRow(viewportRow, rowHeight, 1);
       post({ type: "menu_select", sequences: sequences });
     } else if (directKeys) {
+      clearKeyboardSuppression();
       term.focus();
     }
-  }, { passive: true });
+  }, { passive: false });
 
   window.__broTerm = {
     resetAndWrite: function (data) {
@@ -760,6 +788,11 @@ export function XtermView({
         const safeUrl = normalizeTerminalUrl(parsed.url);
         if (safeUrl) {
           Keyboard.dismiss();
+          const timer = setTimeout(() => {
+            pendingTimersRef.current = pendingTimersRef.current.filter((t) => t !== timer);
+            Keyboard.dismiss();
+          }, 120);
+          pendingTimersRef.current.push(timer);
           setTappedUrl(safeUrl);
         }
         return;

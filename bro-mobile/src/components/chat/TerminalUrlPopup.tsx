@@ -42,7 +42,7 @@ export function TerminalUrlPopup({ url, hostIp, onClose }: TerminalUrlPopupProps
     <View style={styles.card} accessibilityRole="summary">
       <View style={styles.headerRow}>
         <Ionicons name="link-outline" size={16} color={COLORS.accent} />
-        <Text selectable numberOfLines={2} ellipsizeMode="middle" style={styles.urlText}>
+        <Text numberOfLines={2} ellipsizeMode="tail" style={styles.urlText}>
           {url}
         </Text>
         <Pressable
