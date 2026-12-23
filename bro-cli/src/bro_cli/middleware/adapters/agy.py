@@ -2,6 +2,19 @@ from __future__ import annotations
 
 import re
 
+from bro_cli.middleware.adapters.ai_processing import (
+    AGY_DIALOG_FOOTER_RE as _AGY_DIALOG_FOOTER_RE,
+    AUTO_APPROVE_WRAP_RE as _AUTO_APPROVE_WRAP_RE,
+    AUTO_MODE_LINE_RE as _AUTO_MODE_LINE_RE,
+    ESC_CANCEL_RE as _ESC_CANCEL_RE,
+    ESC_DISMISS_RE as _ESC_DISMISS_RE,
+    KEYBOARD_HINT_RE as _KEYBOARD_HINT_RE,
+    SHORTCUT_FOOTER_RE as _SHORTCUT_FOOTER_RE,
+    STATUS_FOOTER_RE as _STATUS_FOOTER_RE,
+    clean_ai_reply_lines,
+    is_noise_line as _is_noise_line,
+    is_tip_line,
+)
 from bro_cli.middleware.adapters.common import (
     CURSOR_NUMBERED_OPTION_RE,
     FOOTER_HINT_RE,
@@ -15,6 +28,7 @@ from bro_cli.middleware.adapters.common import (
     extract_wrapped_numbered_options,
     is_bare_prompt_line,
     is_divider_line,
+    is_echoed_prompt_line,
     strip_inline_emphasis,
 )
 from bro_cli.middleware.types import (
@@ -31,45 +45,10 @@ from bro_cli.middleware.types import (
     ChatTurnEntry,
 )
 
-_SHORTCUT_FOOTER_RE = re.compile(r"^\?\s+for\s+shortcuts\b", re.IGNORECASE)
-_STATUS_FOOTER_RE = re.compile(r"^(?:auto|safe|plan|normal)\s*[·•]\s+", re.IGNORECASE)
-_ESC_DISMISS_RE = re.compile(r"^(?:[│|]\s*)?esc\s+to\s+dismiss\b", re.IGNORECASE)
-_ESC_CANCEL_RE = re.compile(r"\besc\s+to\s+cancel\b", re.IGNORECASE)
-_TIP_LINE_RE = re.compile(r"^Tip:\s+", re.IGNORECASE)
 _SINGLE_EFFORT_WORD_RE = re.compile(r"^(?:none|low|medium|high|xhigh|max)$", re.IGNORECASE)
-_BRAILLE_SPINNER_RE = re.compile(r"^[\u2800-\u28ff]+\s*(.+)$")
-_TOOL_ACTIVITY_RE = re.compile(
-    r"^[○◯●•✓▸▹]?\s*(?:Explored|Exploring|Running|Ran|Reading|Read|Searching|Searched|Editing|Edited|Writing|Wrote|Listing|Listed|Checking|Checked)\b(?:\s+\d+\s+files?|\s*\(|\s+command|\s+files?|\s+project|\s+directory)",
-    re.IGNORECASE,
-)
-_CTRL_O_EXPAND_RE = re.compile(r"\(ctrl\+o\s+to\s+expand\)", re.IGNORECASE)
-_ACTIVE_VERB_RE = re.compile(
-    r"^(?:Running|Exploring|Reading|Searching|Editing|Writing|Listing|Checking)\b",
-    re.IGNORECASE,
-)
-_KEYBOARD_HINT_RE = re.compile(r"^Keyboard:\s*↑\/↓", re.IGNORECASE)
-_AGY_DIALOG_FOOTER_RE = re.compile(r"\besc\s+Go\s+Back\b|\benter\s+Select\b", re.IGNORECASE)
 _CTRL_C_EXIT_RE = re.compile(r"^ctrl\+c\s+to\s+exit\b", re.IGNORECASE)
-_AUTO_MODE_LINE_RE = re.compile(r"^[>❯›]\s+Auto mode:", re.IGNORECASE)
-_AUTO_APPROVE_WRAP_RE = re.compile(r"^auto-approve\.\.\.$", re.IGNORECASE)
-_CLEAR_SEARCH_RE = re.compile(r"^Clear search$", re.IGNORECASE)
-_EFFORT_SCALE_RE = re.compile(
-    r"^(?:none|low|medium|high|xhigh|max)(?:\s+(?:none|low|medium|high|xhigh|max)){2,}$",
-    re.IGNORECASE,
-)
-_THOUGHT_LINE_RE = re.compile(r"^[▸▹▾•*]?\s*(Thought for [^\r\n]+)$", re.IGNORECASE)
 _PROMPT_MARKER_LINE_RE = re.compile(r"^[>❯›]\s+(.+)$")
 _GLUED_TRAILING_DIVIDER_RE = re.compile(r"[_\-─━═]{4,}$")
-_BARE_TRIANGLE_RE = re.compile(r"^[▸▹▾►◄◂]+$")
-_BLOCK_ART_CHAR_RE = re.compile(r"[▀▄█▌▐░▒▓■□▪▫]")
-_SLASH_REPLY_PREFIX_RE = re.compile(r"^(\s*)└\s+")
-_UNICODE_BULLET_RE = re.compile(r"^(\s*)[•◦]\s+")
-_SOLID_BULLET_RE = re.compile(r"^(\s*)●\s+")
-_CODE_FENCE_RE = re.compile(r"^```")
-_HEADING_RE = re.compile(r"^#{1,6}\s+")
-_TABLE_ROW_RE = re.compile(r"^\|.*\|$")
-_BLOCKQUOTE_RE = re.compile(r"^>\s?")
-_LIST_ITEM_START_RE = re.compile(r"^(?:[-*+]\s+|\d+[.)]\s+)")
 
 _SWITCH_MODEL_HEADING_RE = re.compile(r"^Switch Model$", re.IGNORECASE)
 _QUESTION_HEADER_RE = re.compile(r"^Question(?:\s+(\d+/\d+))?:\s*(.+)$", re.IGNORECASE)
@@ -98,12 +77,6 @@ def is_cli_launch_prompt(prompt: str, provider: str) -> bool:
     return first == provider or (provider == "agy" and first == "antigravity")
 
 
-def _is_block_art_line(trimmed: str) -> bool:
-    if re.search(r"[A-Za-z0-9]", trimmed):
-        return False
-    return len(_BLOCK_ART_CHAR_RE.findall(trimmed)) >= 4
-
-
 def _is_definite_footer_signal(trimmed: str) -> bool:
     return bool(
         _SHORTCUT_FOOTER_RE.match(trimmed)
@@ -123,106 +96,10 @@ def _is_footer_candidate(trimmed: str) -> bool:
         or _is_definite_footer_signal(trimmed)
         or _AUTO_APPROVE_WRAP_RE.match(trimmed)
         or _ESC_DISMISS_RE.match(trimmed)
-        or _TIP_LINE_RE.match(trimmed)
+        or is_tip_line(trimmed)
         or _SINGLE_EFFORT_WORD_RE.match(trimmed)
         or is_bare_prompt_line(trimmed)
     )
-
-
-def _is_noise_line(trimmed: str) -> bool:
-    return bool(
-        is_divider_line(trimmed)
-        or _SHORTCUT_FOOTER_RE.match(trimmed)
-        or _STATUS_FOOTER_RE.match(trimmed)
-        or _ESC_DISMISS_RE.match(trimmed)
-        or _KEYBOARD_HINT_RE.match(trimmed)
-        or _AGY_DIALOG_FOOTER_RE.search(trimmed)
-        or _CTRL_C_EXIT_RE.match(trimmed)
-        or _AUTO_MODE_LINE_RE.match(trimmed)
-        or _AUTO_APPROVE_WRAP_RE.match(trimmed)
-        or _CLEAR_SEARCH_RE.match(trimmed)
-        or _EFFORT_SCALE_RE.match(trimmed)
-        or _BARE_TRIANGLE_RE.match(trimmed)
-        or is_bare_prompt_line(trimmed)
-        or _is_block_art_line(trimmed)
-    )
-
-
-def _normalize_activity(raw: str) -> str:
-    text = re.sub(r"^[○◯●•✓▸▹]\s*", "", raw)
-    text = _CTRL_O_EXPAND_RE.sub("", text)
-    text = re.sub(r"\s+Tip:\s.*$", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s+esc\s+to\s+cancel\b.*$", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s+\d+s$", "", text)
-    return re.sub(r"\s{2,}", " ", text).strip()
-
-
-def _dedent(lines: list[str]) -> list[str]:
-    min_indent = 10_000
-    in_fence = False
-    for line in lines:
-        trimmed = line.strip()
-        if _CODE_FENCE_RE.match(trimmed):
-            in_fence = not in_fence
-            continue
-        if in_fence or not trimmed:
-            continue
-        lead = len(line) - len(line.lstrip(" "))
-        if lead < min_indent:
-            min_indent = lead
-    if min_indent in (0, 10_000):
-        return lines
-    out: list[str] = []
-    in_fence = False
-    for line in lines:
-        trimmed = line.strip()
-        if _CODE_FENCE_RE.match(trimmed):
-            in_fence = not in_fence
-            out.append(trimmed)
-            continue
-        out.append(line if (in_fence or not trimmed) else line[min_indent:])
-    return out
-
-
-def _is_structural_md(line: str) -> bool:
-    trimmed = line.strip()
-    if not trimmed:
-        return True
-    lead = len(line) - len(line.lstrip(" "))
-    return bool(
-        lead >= 4
-        or _HEADING_RE.match(trimmed)
-        or is_divider_line(trimmed)
-        or _TABLE_ROW_RE.match(trimmed)
-        or _BLOCKQUOTE_RE.match(trimmed)
-        or _CODE_FENCE_RE.match(trimmed)
-    )
-
-
-def _unwrap_prose(lines: list[str]) -> list[str]:
-    out: list[str] = []
-    in_fence = False
-    for line in lines:
-        trimmed = line.strip()
-        if _CODE_FENCE_RE.match(trimmed):
-            in_fence = not in_fence
-            out.append(trimmed)
-            continue
-        if in_fence:
-            out.append(line)
-            continue
-        if not trimmed:
-            out.append("")
-            continue
-        if not out or out[-1] == "":
-            out.append(line)
-            continue
-        prev = out[-1]
-        if _is_structural_md(prev) or _is_structural_md(line) or _LIST_ITEM_START_RE.match(trimmed):
-            out.append(line)
-            continue
-        out[-1] = f"{prev.rstrip()} {trimmed}"
-    return out
 
 
 def find_tui_transcript_end(
@@ -253,9 +130,37 @@ def find_tui_transcript_end(
     return cursor if (saw_definite or (saw_divider and saw_prompt)) else limit
 
 
-def clean_startup_banner(raw_lines: list[str]) -> str:
+_CALLOUT_LINE_RE = re.compile(r"^[│┃|]")
+_BOX_BORDER_RE = re.compile(r"^[┌┐└┘╭╮╰╯─━═\s]+$")
+_ESC_DISMISS_ANY_RE = re.compile(r"\besc\s+to\s+dismiss\b", re.IGNORECASE)
+
+
+def _strip_dismissible_callout_boxes(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        trimmed = lines[i].strip()
+        if trimmed and (_CALLOUT_LINE_RE.match(trimmed) or _BOX_BORDER_RE.match(trimmed)):
+            run_end = i + 1
+            while run_end < len(lines):
+                cand = lines[run_end].strip()
+                if cand and (_CALLOUT_LINE_RE.match(cand) or _BOX_BORDER_RE.match(cand)):
+                    run_end += 1
+                    continue
+                break
+            run = lines[i:run_end]
+            if not any(_ESC_DISMISS_ANY_RE.search(line) for line in run):
+                out.extend(run)
+            i = run_end
+            continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
+def clean_startup_banner(raw_lines: list[str], launch_prompt: str | None = None) -> str:
     kept: list[str] = []
-    for line in raw_lines:
+    for line in _strip_dismissible_callout_boxes(raw_lines):
         trimmed = line.strip()
         if not trimmed:
             kept.append("")
@@ -269,111 +174,11 @@ def clean_startup_banner(raw_lines: list[str]) -> str:
             or _STATUS_FOOTER_RE.match(trimmed)
             or _KEYBOARD_HINT_RE.match(trimmed)
             or is_bare_prompt_line(trimmed)
+            or (launch_prompt and is_echoed_prompt_line(trimmed, launch_prompt))
         ):
             continue
         kept.append(line.rstrip(" \t"))
     return "\n".join(collapse_blank_lines(kept))
-
-
-def clean_ai_reply_lines(raw_lines: list[str]) -> tuple[str, str | None, str | None, bool]:
-    """Return (markdown, thought_meta, activity_status, is_working)."""
-    thought_meta: str | None = None
-    activity_status: str | None = None
-    is_working = False
-    paren_depth = 0
-    skip_tip_cont = False
-    skip_effort_cont = False
-    in_fence = False
-    kept: list[str] = []
-
-    for raw_line in raw_lines:
-        plain_trimmed = strip_inline_emphasis(raw_line).strip()
-        if _CODE_FENCE_RE.match(plain_trimmed):
-            paren_depth = 0
-            skip_tip_cont = False
-            skip_effort_cont = False
-            in_fence = not in_fence
-            kept.append(plain_trimmed)
-            continue
-        if in_fence:
-            kept.append(raw_line)
-            continue
-        if not plain_trimmed:
-            paren_depth = 0
-            skip_tip_cont = False
-            kept.append("")
-            continue
-
-        if _ESC_CANCEL_RE.search(plain_trimmed):
-            is_working = True
-            paren_depth = 0
-            skip_tip_cont = False
-            skip_effort_cont = True
-            continue
-        if skip_effort_cont:
-            skip_effort_cont = False
-            if _SINGLE_EFFORT_WORD_RE.match(plain_trimmed):
-                continue
-
-        if _TIP_LINE_RE.match(plain_trimmed):
-            paren_depth = 0
-            skip_tip_cont = True
-            continue
-
-        spinner = _BRAILLE_SPINNER_RE.match(plain_trimmed)
-        if spinner:
-            is_working = True
-            paren_depth = 0
-            skip_tip_cont = False
-            label = _normalize_activity(spinner.group(1))
-            if label:
-                activity_status = label
-            continue
-
-        thought = _THOUGHT_LINE_RE.match(plain_trimmed)
-        if thought:
-            paren_depth = 0
-            skip_tip_cont = False
-            thought_meta = thought.group(1).strip()
-            continue
-
-        if _is_noise_line(plain_trimmed):
-            paren_depth = 0
-            skip_tip_cont = False
-            continue
-
-        if paren_depth > 0:
-            paren_depth = max(0, paren_depth + plain_trimmed.count("(") - plain_trimmed.count(")"))
-            if _CTRL_O_EXPAND_RE.search(plain_trimmed):
-                paren_depth = 0
-            continue
-
-        if _TOOL_ACTIVITY_RE.match(plain_trimmed) or _CTRL_O_EXPAND_RE.search(plain_trimmed):
-            skip_tip_cont = False
-            label = _normalize_activity(plain_trimmed)
-            if label:
-                activity_status = label
-                if _ACTIVE_VERB_RE.match(label):
-                    is_working = True
-            delta = plain_trimmed.count("(") - plain_trimmed.count(")")
-            paren_depth = max(0, delta)
-            continue
-
-        if skip_tip_cont:
-            skip_tip_cont = False
-            continue
-
-        cleaned = raw_line.rstrip(" \t")
-        cleaned = _SLASH_REPLY_PREFIX_RE.sub(r"\1", cleaned)
-        cleaned = _UNICODE_BULLET_RE.sub(r"\1- ", cleaned)
-        cleaned = _SOLID_BULLET_RE.sub(r"\1", cleaned)
-        cleaned = _QUESTION_BULLET_RE.sub(r"\1- \2", cleaned)
-        kept.append(cleaned)
-
-    dedented = _dedent(kept)
-    collapsed = collapse_blank_lines(dedented)
-    unwrapped = _unwrap_prose(collapsed)
-    return "\n".join(collapse_blank_lines(unwrapped)), thought_meta, activity_status, is_working
 
 
 def _normalize_prompt(text: str) -> str:
@@ -688,10 +493,14 @@ def _merge_terminal_typed_ai_turns(
     lines: list[str],
     transcript_end: int,
     ai_turns: list[TrackedTurn],
+    *,
+    provider: str,
+    start_line: int = 0,
+    excluded_prompts: set[str] | None = None,
 ) -> tuple[list[TrackedTurn], dict[int, int]]:
     """Match tracked AI turns sequentially AND capture Terminal-typed prompts in order."""
     match_by_idx: dict[int, int] = {}
-    search_from = 0
+    search_from = start_line
     for idx, turn in enumerate(ai_turns):
         for line_idx in range(search_from, transcript_end):
             if _matches_prompt(lines[line_idx], turn.prompt):
@@ -704,9 +513,13 @@ def _merge_terminal_typed_ai_turns(
         discovered: list[TrackedTurn] = []
         disc_matches: dict[int, int] = {}
         known_norms = {_normalize_prompt(t.prompt) for t in ai_turns}
-        for line_idx in range(transcript_end):
+        if excluded_prompts:
+            known_norms.update(excluded_prompts)
+        for line_idx in range(start_line, transcript_end):
             cand = _extract_prompt_candidate(lines[line_idx])
             if not cand:
+                continue
+            if is_cli_launch_prompt(cand, provider):
                 continue
             if _normalize_prompt(cand) in known_norms:
                 continue
@@ -766,10 +579,38 @@ def parse_ai_cli_state(
     launch_turn = tracked_turns[launch_idx] if launch_idx >= 0 else None
     ai_turns = tracked_turns[launch_idx + 1 :] if launch_idx >= 0 else list(tracked_turns)
 
-    ai_turns, match_by_idx = _merge_terminal_typed_ai_turns(plain_lines, transcript_end, ai_turns)
+    launch_line_idx: int | None = None
+    if launch_turn is not None:
+        for i in range(transcript_end):
+            if is_echoed_prompt_line(plain_lines[i], launch_turn.prompt):
+                launch_line_idx = i
+    after_launch_line = launch_line_idx + 1 if launch_line_idx is not None else 0
+
+    excluded = {
+        _normalize_prompt(t.prompt)
+        for t in [*pre_launch, *([launch_turn] if launch_turn is not None else [])]
+    }
+    ai_turns, match_by_idx = _merge_terminal_typed_ai_turns(
+        plain_lines,
+        transcript_end,
+        ai_turns,
+        provider=provider,
+        start_line=after_launch_line,
+        excluded_prompts=excluded,
+    )
     first_ai_line = min(match_by_idx.values()) if match_by_idx else None
     startup_end = first_ai_line if first_ai_line is not None else transcript_end
-    cleaned_startup = clean_startup_banner(plain_lines[:startup_end])
+    startup_lines = list(plain_lines[after_launch_line:startup_end])
+    footer_limit = dialog_start if dialog_start is not None else len(plain_lines)
+    if first_ai_line is None and transcript_end < footer_limit:
+        for line in plain_lines[transcript_end:footer_limit]:
+            if _ESC_DISMISS_RE.match(line.strip()):
+                startup_lines.append(line)
+                break
+    cleaned_startup = clean_startup_banner(
+        startup_lines,
+        launch_prompt=launch_turn.prompt if launch_turn is not None else None,
+    )
 
     entries: list[ChatTurnEntry] = []
     for turn in pre_launch:
@@ -782,10 +623,20 @@ def parse_ai_cli_state(
 
     leading_block: ChatTurnBlock | None = None
     if launch_turn is not None:
-        text = cleaned_startup if cleaned_startup else (launch_turn.cached_text or "")
         if cleaned_startup:
+            text = cleaned_startup
             launch_turn.cached_text = cleaned_startup
             launch_turn.is_startup = True
+        elif launch_turn.cached_text and not launch_turn.is_startup:
+            text = clean_startup_banner(
+                launch_turn.cached_text.splitlines(),
+                launch_prompt=launch_turn.prompt,
+            )
+            if text:
+                launch_turn.cached_text = text
+                launch_turn.is_startup = True
+        else:
+            text = launch_turn.cached_text or ""
         entries.append(
             ChatTurnEntry(
                 id=launch_turn.id,
@@ -799,10 +650,10 @@ def parse_ai_cli_state(
     for idx, turn in enumerate(ai_turns):
         match_idx = match_by_idx.get(idx)
         if match_idx is None:
-            if turn.cached_text or turn.cached_thought_meta:
+            if turn.cached_text:
                 block = ChatOutputBlock(
                     format="markdown",
-                    text=turn.cached_text or "",
+                    text=turn.cached_text,
                     thought_meta=turn.cached_thought_meta,
                 )
             elif (
@@ -829,11 +680,11 @@ def parse_ai_cli_state(
         md, thought_meta, activity, is_working = clean_ai_reply_lines(
             styled_lines[reply_start:next_boundary]
         )
-        if md or thought_meta is not None:
+        if thought_meta is not None:
+            turn.cached_thought_meta = thought_meta
+        if md or turn.cached_text:
             if md:
                 turn.cached_text = md
-            if thought_meta is not None:
-                turn.cached_thought_meta = thought_meta
             block = ChatOutputBlock(
                 format="markdown",
                 text=md or (turn.cached_text or ""),
@@ -842,15 +693,10 @@ def parse_ai_cli_state(
         elif interaction is None and (
             is_working
             or activity is not None
+            or thought_meta is not None
             or (idx == len(ai_turns) - 1 and not turn.prompt.lstrip().startswith("/"))
         ):
             block = ChatLoadingBlock(activity=activity)
-        elif turn.cached_text:
-            block = ChatOutputBlock(
-                format="markdown",
-                text=turn.cached_text,
-                thought_meta=turn.cached_thought_meta,
-            )
         else:
             block = None
 

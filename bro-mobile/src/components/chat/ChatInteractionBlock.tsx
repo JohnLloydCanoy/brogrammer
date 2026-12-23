@@ -174,7 +174,7 @@ export function ChatInteractionBlock({
             >
               <Text
                 style={[styles.optionLabel, opt.selected ? styles.optionLabelHighlighted : undefined]}
-                numberOfLines={1}
+                numberOfLines={3}
               >
                 {opt.label}
               </Text>
@@ -228,7 +228,7 @@ export function ChatInteractionBlock({
                   size={17}
                   color={opt.checked ? COLORS.accent : COLORS.textMuted}
                 />
-                <Text style={styles.optionLabel} numberOfLines={1}>
+                <Text style={styles.optionLabel} numberOfLines={3}>
                   {opt.label}
                 </Text>
               </View>
@@ -309,7 +309,7 @@ export function ChatInteractionBlock({
                   styles.optionLabel,
                   opt.highlighted ? styles.optionLabelHighlighted : undefined,
                 ]}
-                numberOfLines={1}
+                numberOfLines={3}
               >
                 {opt.label}
               </Text>

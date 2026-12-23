@@ -241,3 +241,206 @@ def test_agy_wrapped_grill_me_question_dialog_and_bullets() -> None:
     assert interaction.options[0].highlighted is True
     assert interaction.options[1].sequences == ["\x1b[B", "\r"]
 
+
+def test_agy_processing_leak_regression_matches_screenshots() -> None:
+    mw = TabChatMiddleware("tab-5", cols=48, rows=40, provider="shell")
+    mw.feed_output("> ")
+    mw.record_chat_submit("agy")
+    mw.set_provider("agy")
+    mw.record_chat_submit("/grill-me on this project")
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "> agy\r\n"
+        "  Antigravity CLI 1.6.3\r\n"
+        "  Gemini Helium (Medium)\r\n"
+        "  ~/Desktop/Projects/brogrammer-e2e-sandbox\r\n"
+        "> /grill-me on this project\r\n"
+        "• Explored 6 files (README.md, plan.md, index...)\r\n"
+        "• Ran (Get-ChildItem -Force; git status --shor...)\r\n"
+        "• Running (Get-ChildItem...) (ctrl+o to expand)\r\n"
+        "⡇ Running command... 1s\r\n"
+        "└ Tip: Press esc to interrupt generation.\r\n"
+        "____________________________________\r\n"
+        "esc to cancel   auto · Gemini Helium · medium\r\n"
+    )
+    mid_state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+
+    startup_block = mid_state.turns[0].block
+    assert startup_block is not None
+    assert startup_block.kind == "startup"
+    assert "> agy" not in startup_block.text
+    assert "Antigravity CLI 1.6.3" in startup_block.text
+
+    processing_block = mid_state.turns[1].block
+    assert processing_block is not None
+    assert processing_block.kind == "loading"
+    assert processing_block.activity == "Running command..."
+
+    # Wrapped thought + bold counted tool summary alone must stay in loading.
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "  Antigravity CLI 1.6.3\r\n"
+        "> /grill-me on this project\r\n"
+        "○ Thought for 23.6s (Repository\r\n"
+        "configuration...) \x1b[1mRan\x1b[0m 2 commands (+1 ·\r\n"
+        "Get-ChildItem -Force -Name)\r\n"
+    )
+    thought_only_state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    thought_block = thought_only_state.turns[1].block
+    assert thought_block is not None
+    assert thought_block.kind == "loading"
+
+    # Once final prose + Question 1/4 arrives, thought pill is short and processing is gone.
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "  Antigravity CLI 1.6.3\r\n"
+        "> /grill-me on this project\r\n"
+        "○ Thought for 23.6s (Repository\r\n"
+        "configuration...) \x1b[1mRan\x1b[0m 2 commands (+1 ·\r\n"
+        "Get-ChildItem -Force -Name)\r\n"
+        "• You picked both \"barebones sandbox\" and\r\n"
+        "  \"Full framework\". Which shape should this\r\n"
+        "  repo actually have?\r\n"
+        "• How should sample.txt be handled?\r\n"
+        "\r\n"
+        "Question 1/4: Which shape should this repo\r\n"
+        "actually have?\r\n"
+        "│ 1. (Recommended) Minimal framework scaffold\r\n"
+        "  2. Barebones sandbox\r\n"
+        "Enter to select · Esc to cancel\r\n"
+    )
+    final_state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    reply = final_state.turns[1].block
+    assert reply is not None
+    assert reply.kind == "output"
+    assert reply.thought_meta == "Thought for 23.6s"
+    assert "Thought for" not in reply.text
+    assert "configuration" not in reply.text
+    assert "Ran 2 commands" not in reply.text
+    assert "Get-ChildItem" not in reply.text
+    assert "How should sample.txt be handled?" in reply.text
+    assert final_state.active_interaction is not None
+    assert final_state.active_interaction.kind == "recurring_choice"
+    assert final_state.active_interaction.step_label == "Question 1/4"
+
+
+def test_claude_code_tool_processing_filtered_cleanly() -> None:
+    mw = TabChatMiddleware("tab-6", cols=80, rows=30, provider="claude")
+    mw.record_chat_submit("check app.py")
+    mw.feed_output(
+        "> check app.py\r\n"
+        "● Read(src/app.py)\r\n"
+        "  ⎿  Read 42 lines (ctrl+r to expand)\r\n"
+        "● Bash(pytest)\r\n"
+        "✶ Thinking… (esc to interrupt · 4s)\r\n"
+    )
+    loading_state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    assert loading_state.turns[0].block is not None
+    assert loading_state.turns[0].block.kind == "loading"
+    assert loading_state.turns[0].block.activity == "Thinking…"
+
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "> check app.py\r\n"
+        "● Read(src/app.py)\r\n"
+        "  ⎿  Read 42 lines (ctrl+r to expand)\r\n"
+        "● Bash(pytest)\r\n"
+        "  ⎿  All 12 tests passed.\r\n"
+        "app.py looks clean and all tests pass.\r\n"
+    )
+    done_state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    reply = done_state.turns[0].block
+    assert reply is not None
+    assert reply.kind == "output"
+    assert reply.text == "app.py looks clean and all tests pass."
+
+
+def test_codex_cli_tool_processing_filtered_cleanly() -> None:
+    mw = TabChatMiddleware("tab-7", cols=80, rows=30, provider="codex")
+    mw.record_chat_submit("summarize changes")
+    mw.feed_output(
+        "> summarize changes\r\n"
+        "• Explored\r\n"
+        "  └ Read README.md\r\n"
+        "  └ Search foo in src/\r\n"
+        "• Ran git status --short\r\n"
+        "  └ On branch main\r\n"
+        "• Edited src/app.py (+4 -2)\r\n"
+        "\r\n"
+        "Updated app.py with minimal changes.\r\n"
+    )
+    state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    reply = state.turns[0].block
+    assert reply is not None
+    assert reply.kind == "output"
+    assert reply.text == "Updated app.py with minimal changes."
+
+
+def test_processing_filter_preserves_prose_and_slash_confirmations() -> None:
+    mw = TabChatMiddleware("tab-8", cols=80, rows=24, provider="agy")
+    mw.record_chat_submit("how do I start it?")
+    mw.feed_output(
+        "> how do I start it?\r\n"
+        "Running the server requires Python 3.11.\r\n"
+        "Read the README before deploying.\r\n"
+        "└ Model set to Gemini Neon\r\n"
+    )
+    state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    reply = state.turns[0].block
+    assert reply is not None
+    assert reply.kind == "output"
+    assert "Running the server requires Python 3.11." in reply.text
+    assert "Read the README before deploying." in reply.text
+    assert "Model set to Gemini Neon" in reply.text
+
+
+def test_agy_launch_does_not_duplicate_turn_or_leak_callout_box() -> None:
+    mw = TabChatMiddleware("tab-9", cols=60, rows=30, provider="shell")
+    mw.feed_output("> ")
+    mw.record_chat_submit("git status")
+    mw.feed_output("git status\r\nOn branch main\r\n> ")
+    mw.build_state()
+
+    mw.record_chat_submit("agy")
+    mw.feed_output(
+        "> agy\r\n"
+        "     ▄▄▄\r\n"
+        "  Antigravity CLI 1.6.3\r\n"
+        "  ~/Desktop/Projects/brogrammer-e2e-sandbox\r\n"
+        "│ Introducing Gemini Helium\r\n"
+        "│ The next evolution of Gemini models for\r\n"
+        "│ efficient, fast tasks.\r\n"
+        "│ esc to dismiss\r\n"
+        "____________________________________\r\n"
+        "> \r\n"
+        "____________________________________\r\n"
+        "? for shortcuts\r\n"
+    )
+    # Simulate race where shell adapter caches raw launch output before provider switches.
+    mw.build_state()
+
+    mw.set_provider("agy")
+    state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+
+    assert len(state.turns) == 2
+    assert state.turns[0].prompt == "git status"
+    assert state.turns[1].prompt == "agy"
+    startup = state.turns[1].block
+    assert startup is not None
+    assert startup.kind == "startup"
+    assert "Antigravity CLI 1.6.3" in startup.text
+    assert "~/Desktop/Projects/brogrammer-e2e-sandbox" in startup.text
+    assert "> agy" not in startup.text
+    assert "Introducing Gemini Helium" not in startup.text
+    assert "esc to dismiss" not in startup.text
+    assert "? for shortcuts" not in startup.text
+    assert "____" not in startup.text
+
