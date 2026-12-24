@@ -444,3 +444,124 @@ def test_agy_launch_does_not_duplicate_turn_or_leak_callout_box() -> None:
     assert "? for shortcuts" not in startup.text
     assert "____" not in startup.text
 
+
+def test_agy_exit_back_to_shell_preserves_ai_history_and_resumes_shell() -> None:
+    mw = TabChatMiddleware("tab-10", cols=80, rows=30, provider="shell")
+    mw.feed_output("> ")
+    mw.record_chat_submit("git status")
+    mw.feed_output("git status\r\nOn branch main\r\n> ")
+    mw.build_state()
+
+    mw.record_chat_submit("agy")
+    mw.set_provider("agy")
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "  Antigravity CLI 1.6.3\r\n"
+        "  ~/repo\r\n"
+        "____________________________________\r\n"
+        "? for shortcuts\r\n"
+    )
+    mw.build_state()
+
+    mw.record_chat_submit("summarize")
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "  Antigravity CLI 1.6.3\r\n"
+        "> summarize\r\n"
+        "▸ Thought for 5s\r\n"
+        "Project uses \x1b[1mFastAPI\x1b[0m.\r\n"
+        "> /model\r\n"
+        "└ Model set to Gemini Helium (Medium)\r\n"
+        "____________________________________\r\n"
+        "> \r\n"
+        "____________________________________\r\n"
+        "? for shortcuts\r\n"
+    )
+    mw.record_chat_submit("/model")
+    mw.build_state()
+
+    mw.record_chat_submit("/exit")
+    mw.feed_output(
+        "____________________________________\r\n"
+        "Resume with -c (or command below):\r\n"
+        "agy --conversation=abc-123\r\n"
+        "> "
+    )
+    mw.set_provider("shell")
+    state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+
+    assert state.leading_block is None
+    assert [t.prompt for t in state.turns] == [
+        "git status",
+        "agy",
+        "summarize",
+        "/model",
+        "/exit",
+    ]
+
+    assert state.turns[0].block is not None
+    assert state.turns[0].block.kind == "output"
+    assert state.turns[0].block.format == "plain"
+    assert state.turns[0].block.text == "On branch main"
+
+    assert state.turns[1].block is not None
+    assert state.turns[1].block.kind == "startup"
+    assert "Antigravity CLI 1.6.3" in state.turns[1].block.text
+
+    assert state.turns[2].block is not None
+    assert state.turns[2].block.kind == "output"
+    assert state.turns[2].block.format == "markdown"
+    assert state.turns[2].block.thought_meta == "Thought for 5s"
+    assert state.turns[2].block.text == "Project uses **FastAPI**."
+
+    assert state.turns[3].block is not None
+    assert state.turns[3].block.kind == "output"
+    assert state.turns[3].block.format == "markdown"
+    assert state.turns[3].block.text == "Model set to Gemini Helium (Medium)"
+    assert "____" not in state.turns[3].block.text
+    assert "└" not in state.turns[3].block.text
+
+    assert state.turns[4].block is not None
+    assert state.turns[4].block.kind == "output"
+    assert state.turns[4].block.format == "plain"
+    assert "Resume with -c" in state.turns[4].block.text
+
+    # Running a new shell command after /exit works cleanly without disturbing frozen AI history.
+    mw.record_chat_submit("pwd")
+    mw.feed_output("pwd\r\nC:\\repo\r\n> ")
+    state_after_pwd = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    assert [t.prompt for t in state_after_pwd.turns] == [
+        "git status",
+        "agy",
+        "summarize",
+        "/model",
+        "/exit",
+        "pwd",
+    ]
+    assert state_after_pwd.turns[5].block is not None
+    assert state_after_pwd.turns[5].block.text == "C:\\repo"
+    assert state_after_pwd.turns[2].block is not None
+    assert state_after_pwd.turns[2].block.format == "markdown"
+
+    # Re-launching agy preserves previous agy startup and markdown turns in pre_launch.
+    mw.record_chat_submit("agy")
+    mw.set_provider("agy")
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "  Antigravity CLI 1.6.3\r\n"
+        "  ~/repo\r\n"
+        "____________________________________\r\n"
+        "? for shortcuts\r\n"
+    )
+    relaunch = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    assert relaunch.turns[1].block is not None
+    assert relaunch.turns[1].block.kind == "startup"
+    assert relaunch.turns[2].block is not None
+    assert relaunch.turns[2].block.kind == "output"
+    assert relaunch.turns[2].block.format == "markdown"
+    assert relaunch.turns[3].block is not None
+    assert relaunch.turns[3].block.format == "markdown"
+

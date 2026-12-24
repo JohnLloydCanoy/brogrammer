@@ -9,7 +9,10 @@ from bro_cli.middleware.types import (
     ChatInteraction,
     ChatMultiChoiceInteraction,
     ChatMultiChoiceOption,
+    ChatOutputBlock,
     ChatRawFallbackBlock,
+    ChatStartupBlock,
+    ChatTurnBlock,
     ChatWriteInInteraction,
 )
 
@@ -62,11 +65,25 @@ class TrackedTurn:
     prompt: str
     start_line: int = 0
     origin: str = "chat"  # "chat" | "terminal"
+    provider: str = "shell"
+    frozen: bool = False
     cached_text: str | None = None
     cached_format: str = "markdown"
     cached_thought_meta: str | None = None
     is_startup: bool = False
     is_pre_launch_shell: bool = False
+
+
+def render_cached_turn_block(turn: TrackedTurn) -> ChatTurnBlock | None:
+    if turn.is_startup and turn.cached_text:
+        return ChatStartupBlock(text=turn.cached_text)
+    if turn.cached_text:
+        return ChatOutputBlock(
+            format="plain" if turn.cached_format == "plain" else "markdown",
+            text=turn.cached_text,
+            thought_meta=turn.cached_thought_meta,
+        )
+    return None
 
 
 def strip_inline_emphasis(line: str) -> str:
