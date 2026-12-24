@@ -16,6 +16,9 @@ from bro_cli.middleware.types import (
 )
 
 
+_EXIT_COMMANDS = frozenset({"/exit", "exit", "/quit", "quit"})
+
+
 class TabChatMiddleware:
     """Per-tab host middleware turning live PTY output into typed Chat state frames."""
 
@@ -31,6 +34,7 @@ class TabChatMiddleware:
         self.screen = VirtualTerminalScreen(cols=cols, rows=rows)
         self._turns: list[TrackedTurn] = []
         self._turn_seq = 0
+        self._shell_resume_line = 0
         self._last_state_json: str | None = None
 
     def feed_output(self, chunk: str) -> None:
@@ -40,13 +44,27 @@ class TabChatMiddleware:
         self.screen.resize(cols, rows)
 
     def set_provider(self, provider: TerminalProvider) -> None:
-        if provider != self.provider:
-            self.provider = provider
+        if provider == self.provider:
+            return
+        if self.provider != "shell" and provider == "shell":
+            last_is_exit = bool(
+                self._turns and self._turns[-1].prompt.strip().lower() in _EXIT_COMMANDS
+            )
+            freeze_until = len(self._turns) - 1 if last_is_exit else len(self._turns)
+            for turn in self._turns[:freeze_until]:
+                turn.frozen = True
+            if last_is_exit:
+                self._shell_resume_line = self._turns[-1].start_line
+            else:
+                base_line, plain_lines, _total = self.screen.snapshot_lines()
+                self._shell_resume_line = resolve_shell_next_start_line(base_line, plain_lines)
+        self.provider = provider
 
     def reset(self, cols: int | None = None, rows: int | None = None) -> None:
         self.screen.reset(cols=cols, rows=rows)
         self._turns.clear()
         self._turn_seq = 0
+        self._shell_resume_line = 0
         self._last_state_json = None
 
     def record_chat_submit(self, text: str, *, sensitive: bool = False) -> None:
@@ -63,6 +81,7 @@ class TabChatMiddleware:
             prompt=clean,
             start_line=start_line,
             origin="chat",
+            provider=self.provider,
             is_startup=is_cli_launch_prompt(clean, self.provider),
         )
         self._turns.append(turn)
@@ -72,7 +91,11 @@ class TabChatMiddleware:
         try:
             if self.provider == "shell":
                 leading, entries, interaction = parse_shell_state(
-                    base_line, plain_lines, total_lines, self._turns
+                    base_line,
+                    plain_lines,
+                    total_lines,
+                    self._turns,
+                    shell_resume_line=self._shell_resume_line,
                 )
             elif self.provider == "agy":
                 leading, entries, interaction = parse_agy_state(
