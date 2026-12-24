@@ -29,6 +29,7 @@ from bro_cli.middleware.adapters.common import (
     is_bare_prompt_line,
     is_divider_line,
     is_echoed_prompt_line,
+    render_cached_turn_block,
     strip_inline_emphasis,
 )
 from bro_cli.middleware.types import (
@@ -614,12 +615,13 @@ def parse_ai_cli_state(
 
     entries: list[ChatTurnEntry] = []
     for turn in pre_launch:
-        block: ChatTurnBlock | None = (
-            ChatOutputBlock(format="plain", text=turn.cached_text)
-            if turn.cached_text
-            else None
+        entries.append(
+            ChatTurnEntry(
+                id=turn.id,
+                prompt=turn.prompt,
+                block=render_cached_turn_block(turn),
+            )
         )
-        entries.append(ChatTurnEntry(id=turn.id, prompt=turn.prompt, block=block))
 
     leading_block: ChatTurnBlock | None = None
     if launch_turn is not None:
@@ -685,6 +687,7 @@ def parse_ai_cli_state(
         if md or turn.cached_text:
             if md:
                 turn.cached_text = md
+                turn.cached_format = "markdown"
             block = ChatOutputBlock(
                 format="markdown",
                 text=md or (turn.cached_text or ""),
