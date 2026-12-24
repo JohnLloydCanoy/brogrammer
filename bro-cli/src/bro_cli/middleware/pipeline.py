@@ -15,7 +15,6 @@ from bro_cli.middleware.types import (
     TerminalChatStatePayload,
 )
 
-
 _EXIT_COMMANDS = frozenset({"/exit", "exit", "/quit", "quit"})
 
 
