@@ -6,6 +6,10 @@ import { COLORS, RADII, TYPOGRAPHY } from "../../theme";
 
 const TAP_LOCK_MS = 400;
 
+function formatInteractionTitle(raw: string): string {
+  return raw.replace(/`([^`]+)`/g, "$1");
+}
+
 export interface ChatInteractionBlockProps {
   interaction: ChatInteraction;
   disabled?: boolean;
@@ -84,7 +88,7 @@ export function ChatInteractionBlock({
     return (
       <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
         <View style={styles.header}>
-          <Text style={styles.title}>{interaction.title}</Text>
+          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
           {interaction.dismiss_sequence ? (
             <Pressable
               accessibilityRole="button"
@@ -145,7 +149,7 @@ export function ChatInteractionBlock({
     return (
       <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
         <View style={styles.header}>
-          <Text style={styles.title}>{interaction.title}</Text>
+          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
           {interaction.dismiss_sequence ? (
             <Pressable
               accessibilityRole="button"
@@ -199,7 +203,7 @@ export function ChatInteractionBlock({
     return (
       <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
         <View style={styles.header}>
-          <Text style={styles.title}>{interaction.title}</Text>
+          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
           {interaction.dismiss_sequence ? (
             <Pressable
               accessibilityRole="button"
@@ -271,7 +275,7 @@ export function ChatInteractionBlock({
     <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
       <View style={styles.header}>
         <View style={styles.titleGroup}>
-          <Text style={styles.title}>{interaction.title}</Text>
+          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
           {interaction.step_label ? (
             <Text style={styles.stepLabel}>{interaction.step_label}</Text>
           ) : null}

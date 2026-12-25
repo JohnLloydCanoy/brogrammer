@@ -26,6 +26,17 @@ import {
   TERMINAL_RESIZE_DEBOUNCE_MS,
   shouldForwardTerminalResize,
 } from "../../services/session/terminalChatView";
+import {
+  ALPHA_ROW_RE,
+  BULLET_ROW_RE,
+  CURSOR_NUMBERED_ROW_RE,
+  CURSOR_ROW_RE,
+  DIVIDER_LINE_RE,
+  MENU_FOOTER_RE,
+  NUMBERED_ROW_RE,
+  OVERFLOW_ROW_RE,
+  TAB_COMPLETE_HINT_RE,
+} from "../../services/session/terminalMenuTap";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
 import { SuggestionTray, type SuggestionTrayFooterAction } from "../ui";
 import {
@@ -280,7 +291,7 @@ html, body, #terminal {
   var suppressFocusUntil = 0;
   var suppressFocusTimer = null;
 
-  function suppressKeyboardForLinkTap() {
+  function suppressKeyboardForTap() {
     suppressFocusUntil = Date.now() + 600;
     var ta = (term && term.textarea) || container.querySelector(".xterm-helper-textarea");
     if (ta) {
@@ -324,7 +335,7 @@ html, body, #terminal {
         var now = Date.now();
         if (now - lastUrlTapAt < 350) return;
         lastUrlTapAt = now;
-        suppressKeyboardForLinkTap();
+        suppressKeyboardForTap();
         post({ type: "url_tap", url: text });
       }
     },
@@ -449,48 +460,44 @@ html, body, #terminal {
     post({ type: "input", data: data });
   });
 
-  var CURSOR_ROW_RE = /^(\\s*)([❯▸›●>])\\s+\\S/;
-  var NUMBERED_ROW_RE = /^\\s*(\\d+)[.)]\\s+\\S/;
-  var ALPHA_ROW_RE = /^\\s*[a-zA-Z][.)]\\s+\\S/;
-  var BULLET_ROW_RE = /^\\s*[○◯◻☐☑✓·•\\-*]\\s+\\S/;
-  var DIVIDER_LINE_RE = /^[\\s─━═\\-_]{4,}$/;
-  var OVERFLOW_ROW_RE = /^\\s*[↓↑]\\s+\\d+\\s+more\\b/i;
-  var TAB_COMPLETE_HINT_RE = /\\btab\\s+complete\\b/i;
+  var CURSOR_ROW_RE = new RegExp(${JSON.stringify(CURSOR_ROW_RE.source)});
+  var NUMBERED_ROW_RE = new RegExp(${JSON.stringify(NUMBERED_ROW_RE.source)});
+  var CURSOR_NUMBERED_ROW_RE = new RegExp(${JSON.stringify(CURSOR_NUMBERED_ROW_RE.source)});
+  var ALPHA_ROW_RE = new RegExp(${JSON.stringify(ALPHA_ROW_RE.source)});
+  var BULLET_ROW_RE = new RegExp(${JSON.stringify(BULLET_ROW_RE.source)});
+  var DIVIDER_LINE_RE = new RegExp(${JSON.stringify(DIVIDER_LINE_RE.source)});
+  var OVERFLOW_ROW_RE = new RegExp(${JSON.stringify(OVERFLOW_ROW_RE.source)}, "i");
+  var TAB_COMPLETE_HINT_RE = new RegExp(${JSON.stringify(TAB_COMPLETE_HINT_RE.source)}, "i");
+  var MENU_FOOTER_RE = new RegExp(${JSON.stringify(MENU_FOOTER_RE.source)}, "i");
 
-  function isMenuBoundary(line) {
-    return !line || !line.trim() || DIVIDER_LINE_RE.test(line);
+  function isMenuBoundary(row) {
+    if (!row) return true;
+    if (row.isWrapped) return false;
+    return !row.text || !row.text.trim() || DIVIDER_LINE_RE.test(row.text);
   }
 
-  function isSibling(line, textIndent) {
-    if (isMenuBoundary(line) || OVERFLOW_ROW_RE.test(line)) return false;
+  function resolveMenuTap(rows, clickedRow) {
+    if (clickedRow < 0 || clickedRow >= rows.length) return null;
+    var clicked = rows[clickedRow];
     if (
-      CURSOR_ROW_RE.test(line) ||
-      NUMBERED_ROW_RE.test(line) ||
-      ALPHA_ROW_RE.test(line) ||
-      BULLET_ROW_RE.test(line)
+      isMenuBoundary(clicked) ||
+      (!clicked.isWrapped && (OVERFLOW_ROW_RE.test(clicked.text) || MENU_FOOTER_RE.test(clicked.text)))
     ) {
-      return true;
+      return null;
     }
-    var lead = line.length - line.trimStart().length;
-    return lead >= Math.max(2, textIndent);
-  }
-
-  function resolveMenuTap(lines, clickedRow) {
-    if (clickedRow < 0 || clickedRow >= lines.length) return null;
-    var clicked = lines[clickedRow];
-    if (isMenuBoundary(clicked) || OVERFLOW_ROW_RE.test(clicked)) return null;
 
     var blockStart = clickedRow;
-    while (blockStart > 0 && !isMenuBoundary(lines[blockStart - 1])) blockStart--;
+    while (blockStart > 0 && !isMenuBoundary(rows[blockStart - 1])) blockStart--;
     var blockEnd = clickedRow;
-    while (blockEnd < lines.length - 1 && !isMenuBoundary(lines[blockEnd + 1])) blockEnd++;
+    while (blockEnd < rows.length - 1 && !isMenuBoundary(rows[blockEnd + 1])) blockEnd++;
 
     var cursors = [];
     for (var r = blockStart; r <= blockEnd; r++) {
-      var m = lines[r].match(CURSOR_ROW_RE);
+      if (rows[r].isWrapped) continue;
+      var m = rows[r].text.match(CURSOR_ROW_RE);
       if (m) {
-        var end = lines[r].indexOf(m[2], m[1].length) + 1;
-        var rest = lines[r].slice(end);
+        var end = rows[r].text.indexOf(m[2], m[1].length) + 1;
+        var rest = rows[r].text.slice(end);
         var gap = rest.length - rest.trimStart().length;
         cursors.push({ row: r, indent: end + gap });
       }
@@ -498,37 +505,84 @@ html, body, #terminal {
 
     if (cursors.length === 1) {
       var cur = cursors[0];
-      var mStart = cur.row;
-      while (mStart > blockStart && isSibling(lines[mStart - 1], cur.indent)) mStart--;
-      var mEnd = cur.row;
-      while (mEnd < blockEnd && isSibling(lines[mEnd + 1], cur.indent)) mEnd++;
-      if (mEnd > mStart && clickedRow >= mStart && clickedRow <= mEnd) {
+      var cursorIsNumbered = CURSOR_NUMBERED_ROW_RE.test(rows[cur.row].text);
+      var items = [];
+      for (var ir = blockStart; ir <= blockEnd; ir++) {
+        var irow = rows[ir];
+        var itext = irow.text;
+        if (!irow.isWrapped && (OVERFLOW_ROW_RE.test(itext) || MENU_FOOTER_RE.test(itext))) {
+          if (items.length > 0) break;
+          continue;
+        }
+        var lead = itext.length - itext.trimStart().length;
+        var isStart =
+          !irow.isWrapped &&
+          (CURSOR_ROW_RE.test(itext) ||
+            NUMBERED_ROW_RE.test(itext) ||
+            ALPHA_ROW_RE.test(itext) ||
+            BULLET_ROW_RE.test(itext) ||
+            (!cursorIsNumbered && lead >= Math.max(2, cur.indent)));
+        if (isStart) {
+          items.push({ startRow: ir, endRow: ir, isCursor: ir === cur.row });
+        } else if (
+          items.length > 0 &&
+          (irow.isWrapped || cursorIsNumbered || lead >= Math.max(2, cur.indent))
+        ) {
+          items[items.length - 1].endRow = ir;
+        }
+      }
+      var curIdx = -1;
+      var clickIdx = -1;
+      for (var ii = 0; ii < items.length; ii++) {
+        if (items[ii].isCursor) curIdx = ii;
+        if (clickedRow >= items[ii].startRow && clickedRow <= items[ii].endRow) clickIdx = ii;
+      }
+      if (items.length >= 2 && curIdx >= 0 && clickIdx >= 0) {
+        var lastEnd = items[items.length - 1].endRow;
         var hasTabComplete = false;
-        var scanLimit = Math.min(lines.length - 1, mEnd + 6);
-        for (var k = mEnd + 1; k <= scanLimit; k++) {
-          if (TAB_COMPLETE_HINT_RE.test(lines[k])) {
+        var scanLimit = Math.min(rows.length - 1, lastEnd + 6);
+        for (var k = lastEnd + 1; k <= scanLimit; k++) {
+          if (TAB_COMPLETE_HINT_RE.test(rows[k].text)) {
             hasTabComplete = true;
             break;
           }
         }
         var confirmKey = hasTabComplete ? "\\t" : "\\r";
-        var delta = clickedRow - cur.row;
-        if (delta === 0) return [confirmKey];
+        var delta = clickIdx - curIdx;
         var seq = [];
-        var arrow = delta > 0 ? "\\x1b[B" : "\\x1b[A";
-        for (var i = 0; i < Math.abs(delta); i++) seq.push(arrow);
+        if (delta !== 0) {
+          var arrow = delta > 0 ? "\\x1b[B" : "\\x1b[A";
+          for (var si = 0; si < Math.abs(delta); si++) seq.push(arrow);
+        }
         seq.push(confirmKey);
-        return seq;
+        return { sequences: seq, startRow: items[clickIdx].startRow, endRow: items[clickIdx].endRow };
       }
     }
 
-    var numMatch = clicked.match(NUMBERED_ROW_RE);
-    if (numMatch) {
-      var lStart = clickedRow;
-      while (lStart > blockStart && NUMBERED_ROW_RE.test(lines[lStart - 1])) lStart--;
-      var lEnd = clickedRow;
-      while (lEnd < blockEnd && NUMBERED_ROW_RE.test(lines[lEnd + 1])) lEnd++;
-      if (lEnd > lStart) return [numMatch[1] + "\\r"];
+    var numberedItems = [];
+    for (var nr = blockStart; nr <= blockEnd; nr++) {
+      var nrow = rows[nr];
+      if (!nrow.isWrapped && (OVERFLOW_ROW_RE.test(nrow.text) || MENU_FOOTER_RE.test(nrow.text))) {
+        if (numberedItems.length > 0) break;
+        continue;
+      }
+      var nm = !nrow.isWrapped ? nrow.text.match(NUMBERED_ROW_RE) : null;
+      if (nm) {
+        numberedItems.push({ startRow: nr, endRow: nr, num: nm[1] });
+      } else if (numberedItems.length > 0) {
+        numberedItems[numberedItems.length - 1].endRow = nr;
+      }
+    }
+    var nClickIdx = -1;
+    for (var ni = 0; ni < numberedItems.length; ni++) {
+      if (clickedRow >= numberedItems[ni].startRow && clickedRow <= numberedItems[ni].endRow) {
+        nClickIdx = ni;
+        break;
+      }
+    }
+    if (numberedItems.length >= 2 && nClickIdx >= 0) {
+      var nhit = numberedItems[nClickIdx];
+      return { sequences: [nhit.num + "\\r"], startRow: nhit.startRow, endRow: nhit.endRow };
     }
     return null;
   }
@@ -624,20 +678,24 @@ html, body, #terminal {
       flashRow(startVp, rowHeight, endVp - startVp + 1);
       lastUrlTapAt = Date.now();
       e.preventDefault();
-      suppressKeyboardForLinkTap();
+      suppressKeyboardForTap();
       post({ type: "url_tap", url: urlHit.url });
       return;
     }
 
-    var lines = [];
+    var bufRows = [];
     for (var i = 0; i < buf.length; i++) {
       var ln = buf.getLine(i);
-      lines.push(ln ? ln.translateToString(true) : "");
+      bufRows.push({ text: ln ? ln.translateToString(true) : "", isWrapped: !!(ln && ln.isWrapped) });
     }
-    var sequences = resolveMenuTap(lines, clickedRow);
-    if (sequences) {
-      flashRow(viewportRow, rowHeight, 1);
-      post({ type: "menu_select", sequences: sequences });
+    var menuHit = resolveMenuTap(bufRows, clickedRow);
+    if (menuHit) {
+      var mStartVp = Math.max(0, menuHit.startRow - buf.viewportY);
+      var mEndVp = Math.min(term.rows - 1, menuHit.endRow - buf.viewportY);
+      flashRow(mStartVp, rowHeight, mEndVp - mStartVp + 1);
+      e.preventDefault();
+      suppressKeyboardForTap();
+      post({ type: "menu_select", sequences: menuHit.sequences });
     } else if (directKeys) {
       clearKeyboardSuppression();
       term.focus();
@@ -943,6 +1001,7 @@ export function XtermView({
       if (parsed.type === "menu_select" && Array.isArray(parsed.sequences)) {
         const cleanSeqs = parsed.sequences.filter((s): s is string => typeof s === "string");
         if (cleanSeqs.length > 0) {
+          Keyboard.dismiss();
           setTrackedDraft("");
           sendMenuSequences(cleanSeqs);
         }
