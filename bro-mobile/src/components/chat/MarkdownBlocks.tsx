@@ -429,7 +429,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   listItemText: {
-    flex: 1,
+    flexShrink: 1,
     color: COLORS.textBody,
     fontSize: 15,
     lineHeight: 22,
