@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
@@ -25,7 +25,12 @@ import { EndSessionModal } from "../components/modals/EndSessionModal";
 import { FileTreeModal } from "../components/modals/FileTreeModal";
 import { PlanDrawerModal } from "../components/modals/PlanDrawerModal";
 import { SideNavDrawer } from "../components/modals/SideNavDrawer";
+import { SlashCommandsModal } from "../components/modals/SlashCommandsModal";
 import { FailureModal } from "../components/ui";
+import {
+  applySlashCommandToDraft,
+  mergeSlashCommands,
+} from "../services/session/slashCommands";
 import type { ConnectConversationResult, PairedState } from "../hooks/useAppBoot";
 import { useBrogrammerSession } from "../hooks/useBrogrammerSession";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
@@ -44,6 +49,7 @@ type ActiveModal =
   | { type: "sessions" }
   | { type: "fileTree" }
   | { type: "plans" }
+  | { type: "slash" }
   | { type: "endSession" };
 
 export interface ChatScreenProps {
@@ -92,6 +98,7 @@ export function ChatScreen({
   const [mode] = useState<CommandMode>("shell");
   const [agentMode] = useState<AgentMode>("safe");
   const [draft, setDraft] = useState("");
+  const [recentBangCommands, setRecentBangCommands] = useState<string[]>([]);
   const [focusSignal, setFocusSignal] = useState(0);
   const [activeModal, setActiveModal] = useState<ActiveModal>({ type: "none" });
   const [drawerAlertError, setDrawerAlertError] = useState<string | null>(null);
@@ -129,6 +136,26 @@ export function ChatScreen({
   const activeViewMode: TabViewMode = activeTabId ? (tabViewModes[activeTabId] ?? "chat") : "chat";
   const showChatOverlay = Boolean(session.activeTab && activeViewMode === "chat");
 
+  const mergedAgyCommands = useMemo(
+    () => mergeSlashCommands(session.commands),
+    [session.commands],
+  );
+
+  useEffect(() => {
+    if (
+      session.status === "connected" &&
+      (activeProvider === "claude" || activeProvider === "codex") &&
+      !session.commandsByProvider[activeProvider]
+    ) {
+      void session.loadCommandsForProvider(activeProvider);
+    }
+  }, [
+    session.status,
+    activeProvider,
+    session.commandsByProvider,
+    session.loadCommandsForProvider,
+  ]);
+
   function sendTextToActiveTerminal(raw: string): boolean {
     const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
     if (!clean || !session.activeTabId || session.activeTab?.status !== "running") {
@@ -148,6 +175,14 @@ export function ChatScreen({
       return false;
     }
     if (!sensitive) {
+      if (payload.startsWith("!") && payload.length > 1) {
+        setRecentBangCommands((prev) =>
+          [payload, ...prev.filter((item) => item.toLowerCase() !== payload.toLowerCase())].slice(
+            0,
+            5,
+          ),
+        );
+      }
       setDraft("");
     }
     return true;
@@ -505,6 +540,12 @@ export function ChatScreen({
             micSlot={micSlot}
             noticeSlot={noticeSlot}
             bottomInset={bottomInset}
+            commandsByProvider={session.commandsByProvider}
+            commandsError={activeProvider === "agy" ? session.commandsError : null}
+            contextFiles={session.contextFiles}
+            recentBangCommands={recentBangCommands}
+            onOpenSlashCommandsModal={() => openModal({ type: "slash" })}
+            onOpenFileTreeModal={() => openModal({ type: "fileTree" })}
           />
         ) : null}
       </View>
@@ -591,6 +632,20 @@ export function ChatScreen({
         mode={isAiCliTab ? "agent" : "shell"}
         onRefresh={() => void session.refreshMetadata()}
         onApplyMentions={handleApplyFileMentions}
+        onClose={closeModal}
+      />
+
+      <SlashCommandsModal
+        visible={activeModal.type === "slash"}
+        commands={mergedAgyCommands}
+        loading={session.commandsLoading}
+        loadError={session.commandsError}
+        onRefresh={() => void session.refreshCommands()}
+        onSelectCommand={(trigger) => {
+          setDraft((prev) => applySlashCommandToDraft(prev, trigger));
+          closeModal();
+        }}
+        onCreateSkill={session.createSkill}
         onClose={closeModal}
       />
 

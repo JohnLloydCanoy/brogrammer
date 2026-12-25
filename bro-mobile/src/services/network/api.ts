@@ -229,8 +229,12 @@ export function fetchCommands(
   qr: PairingQR,
   timeoutMs = 4000,
   fetchFn: typeof fetch = fetch,
+  provider?: "agy" | "claude" | "codex",
 ): Promise<CommandsResponse> {
-  return requestJson<CommandsResponse>(qr, "/commands", "GET", timeoutMs, fetchFn);
+  const path = provider
+    ? `/commands?provider=${encodeURIComponent(provider)}`
+    : "/commands";
+  return requestJson<CommandsResponse>(qr, path, "GET", timeoutMs, fetchFn);
 }
 
 export function createSkill(

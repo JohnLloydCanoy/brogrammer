@@ -272,3 +272,154 @@ def test_create_skill_yaml_safe_description(tmp_path: Path) -> None:
     name, parsed_desc = parse_skill_frontmatter(skill_md)
     assert name == "colon-safe"
     assert parsed_desc == 'Use when user says: "check: all" things'
+
+
+def test_discover_claude_commands_and_precedence(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    claude_user_dir = tmp_path / "claude_home"
+
+    # Workspace nested command -> /frontend:review
+    ws_nested = project_root / ".claude" / "commands" / "frontend"
+    ws_nested.mkdir(parents=True)
+    (ws_nested / "review.md").write_text(
+        "# Review UI changes\nCheck layout and accessibility.\n",
+        encoding="utf-8",
+    )
+    # Workspace command overriding user command with same name
+    (project_root / ".claude" / "commands" / "deploy.md").write_text(
+        "---\ndescription: Workspace deploy.\n---\nRun workspace deploy.\n",
+        encoding="utf-8",
+    )
+    # Workspace skill under .claude/skills/*/SKILL.md
+    ws_skill = project_root / ".claude" / "skills" / "api-audit"
+    ws_skill.mkdir(parents=True)
+    (ws_skill / "SKILL.md").write_text(
+        "---\nname: api-audit\ndescription: Audit API endpoints.\n---\n",
+        encoding="utf-8",
+    )
+
+    # User commands
+    user_cmds = claude_user_dir / "commands"
+    user_cmds.mkdir(parents=True)
+    (user_cmds / "deploy.md").write_text(
+        "---\ndescription: User deploy should lose.\n---\n",
+        encoding="utf-8",
+    )
+    (user_cmds / "notes.md").write_text(
+        "Summarize recent git notes.\n",
+        encoding="utf-8",
+    )
+
+    # User skill overriding builtin 'init'
+    user_init = claude_user_dir / "skills" / "init"
+    user_init.mkdir(parents=True)
+    (user_init / "SKILL.md").write_text(
+        "---\nname: init\ndescription: Custom init skill.\n---\n",
+        encoding="utf-8",
+    )
+
+    items = discover_slash_commands(
+        project_root,
+        provider="claude",
+        claude_user_dir=claude_user_dir,
+    )
+    by_trigger = {item["trigger"]: item for item in items}
+
+    assert by_trigger["/frontend:review"]["description"] == "Review UI changes"
+    assert by_trigger["/frontend:review"]["source"] == "workspace"
+    assert by_trigger["/frontend:review"]["kind"] == "command"
+    assert by_trigger["/deploy"]["description"] == "Workspace deploy."
+    assert by_trigger["/deploy"]["source"] == "workspace"
+    assert by_trigger["/api-audit"]["kind"] == "skill"
+    assert by_trigger["/api-audit"]["source"] == "workspace"
+    assert by_trigger["/notes"]["description"] == "Summarize recent git notes."
+    assert by_trigger["/notes"]["source"] == "user"
+    assert by_trigger["/init"]["description"] == "Custom init skill."
+    assert by_trigger["/init"]["source"] == "user"
+    assert by_trigger["/compact"]["source"] == "builtin"
+    for item in items:
+        _validate_rest_def("SlashCommandItem", item)
+
+
+def test_discover_codex_commands_and_precedence(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    codex_user_dir = tmp_path / "codex_home"
+
+    ws_prompts = project_root / ".codex" / "prompts"
+    ws_prompts.mkdir(parents=True)
+    (ws_prompts / "release.md").write_text(
+        "---\ndescription: Workspace release prompt.\n---\n",
+        encoding="utf-8",
+    )
+    ws_skill = project_root / ".codex" / "skills" / "perf-check"
+    ws_skill.mkdir(parents=True)
+    (ws_skill / "SKILL.md").write_text(
+        "---\nname: perf-check\ndescription: Profile hot paths.\n---\n",
+        encoding="utf-8",
+    )
+
+    user_prompts = codex_user_dir / "prompts"
+    user_prompts.mkdir(parents=True)
+    (user_prompts / "release.md").write_text(
+        "---\ndescription: User release should lose.\n---\n",
+        encoding="utf-8",
+    )
+    (user_prompts / "triage.md").write_text(
+        "# Triage failing tests\n",
+        encoding="utf-8",
+    )
+
+    items = discover_slash_commands(
+        project_root,
+        provider="codex",
+        codex_user_dir=codex_user_dir,
+    )
+    by_trigger = {item["trigger"]: item for item in items}
+
+    assert by_trigger["/release"]["description"] == "Workspace release prompt."
+    assert by_trigger["/release"]["source"] == "workspace"
+    assert by_trigger["/perf-check"]["kind"] == "skill"
+    assert by_trigger["/perf-check"]["source"] == "workspace"
+    assert by_trigger["/triage"]["description"] == "Triage failing tests"
+    assert by_trigger["/triage"]["source"] == "user"
+    assert by_trigger["/review"]["source"] == "builtin"
+    for item in items:
+        _validate_rest_def("SlashCommandItem", item)
+
+
+def test_commands_rest_endpoint_provider_param(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    project_root = tmp_path / "project"
+    ws_claude = project_root / ".claude" / "commands"
+    ws_claude.mkdir(parents=True)
+    (ws_claude / "ship.md").write_text("Ship checklist.\n", encoding="utf-8")
+    ws_codex = project_root / ".codex" / "prompts"
+    ws_codex.mkdir(parents=True)
+    (ws_codex / "audit.md").write_text("Audit checklist.\n", encoding="utf-8")
+
+    config_dir = tmp_path / "gemini_config"
+    config_dir.mkdir()
+    key = generate_api_key()
+    headers = {"Authorization": f"Bearer {key}"}
+    client = TestClient(
+        create_app(project_root, api_key=key, user_config_dir=config_dir)
+    )
+
+    claude_resp = client.get("/commands?provider=claude", headers=headers)
+    assert claude_resp.status_code == 200
+    claude_body = claude_resp.json()
+    _validate_rest_def("CommandsResponse", claude_body)
+    claude_triggers = {item["trigger"] for item in claude_body["commands"]}
+    assert "/ship" in claude_triggers
+    assert "/memory" in claude_triggers
+
+    codex_resp = client.get("/commands?provider=codex", headers=headers)
+    assert codex_resp.status_code == 200
+    codex_body = codex_resp.json()
+    _validate_rest_def("CommandsResponse", codex_body)
+    codex_triggers = {item["trigger"] for item in codex_body["commands"]}
+    assert "/audit" in codex_triggers
+    assert "/personality" in codex_triggers
+
+    invalid_resp = client.get("/commands?provider=shell", headers=headers)
+    assert invalid_resp.status_code == 422

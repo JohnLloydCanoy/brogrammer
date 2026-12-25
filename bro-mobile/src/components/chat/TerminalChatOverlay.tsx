@@ -9,11 +9,20 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { CopyButton, InputPill } from "../ui";
+import { CopyButton, InputPill, SuggestionTray, type SuggestionTrayFooterAction } from "../ui";
+import {
+  resolveChatSuggestions,
+  type AiCliProvider,
+} from "../../services/session/chatSuggestions";
 import { extractUrlsFromText } from "../../services/session/terminalChatView";
 import { parsePlanMarkdown } from "../../services/session/planMarkdown";
 import { COLORS, TYPOGRAPHY } from "../../theme";
-import type { ChatTurnBlock, TerminalChatState, TerminalTabInfo } from "../../types/protocol";
+import type {
+  ChatTurnBlock,
+  SlashCommandItem,
+  TerminalChatState,
+  TerminalTabInfo,
+} from "../../types/protocol";
 import { ChatInteractionBlock } from "./ChatInteractionBlock";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
@@ -36,6 +45,12 @@ export interface TerminalChatOverlayProps {
   micSlot?: ReactNode;
   noticeSlot?: ReactNode;
   bottomInset?: number;
+  commandsByProvider?: Partial<Record<AiCliProvider, readonly SlashCommandItem[]>>;
+  commandsError?: string | null;
+  contextFiles?: readonly string[];
+  recentBangCommands?: readonly string[];
+  onOpenSlashCommandsModal?: () => void;
+  onOpenFileTreeModal?: () => void;
 }
 
 function UrlChips({
@@ -195,6 +210,12 @@ export function TerminalChatOverlay({
   micSlot,
   noticeSlot,
   bottomInset = 0,
+  commandsByProvider,
+  commandsError = null,
+  contextFiles = [],
+  recentBangCommands = [],
+  onOpenSlashCommandsModal,
+  onOpenFileTreeModal,
 }: TerminalChatOverlayProps) {
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const nearBottomRef = useRef(true);
@@ -202,6 +223,52 @@ export function TerminalChatOverlay({
 
   const isExited = activeTab.status === "exited";
   const exitCodeLabel = activeTab.exit_code ?? 0;
+  const activeProvider = chatState?.provider ?? activeTab.provider;
+
+  const suggestionResolution = useMemo(() => {
+    if (isExited) {
+      return null;
+    }
+    return resolveChatSuggestions({
+      draft,
+      provider: activeProvider,
+      providerCommands: commandsByProvider,
+      commandsError,
+      contextFiles,
+      recentBangCommands,
+    });
+  }, [
+    isExited,
+    draft,
+    activeProvider,
+    commandsByProvider,
+    commandsError,
+    contextFiles,
+    recentBangCommands,
+  ]);
+
+  const suggestionFooter: SuggestionTrayFooterAction | undefined = useMemo(() => {
+    if (!suggestionResolution) {
+      return undefined;
+    }
+    if (suggestionResolution.footerKind === "commands" && onOpenSlashCommandsModal) {
+      return {
+        label: "Browse all commands",
+        icon: "terminal-outline",
+        accessibilityLabel: "Browse all slash commands",
+        onPress: onOpenSlashCommandsModal,
+      };
+    }
+    if (suggestionResolution.footerKind === "files" && onOpenFileTreeModal) {
+      return {
+        label: "Browse all files",
+        icon: "folder-open-outline",
+        accessibilityLabel: "Browse all project files",
+        onPress: onOpenFileTreeModal,
+      };
+    }
+    return undefined;
+  }, [suggestionResolution, onOpenSlashCommandsModal, onOpenFileTreeModal]);
 
   useEffect(() => {
     setSelectedUrl(null);
@@ -332,6 +399,32 @@ export function TerminalChatOverlay({
             <Text style={styles.stopChipText}>Ctrl+C</Text>
           </Pressable>
         </View>
+
+        {suggestionResolution ? (
+          <SuggestionTray
+            items={suggestionResolution.items.map((item) => ({
+              key: item.key,
+              label: item.label,
+              description: item.description,
+              meta: item.meta,
+              accessibilityLabel:
+                item.action === "submit" ? item.label : `Insert ${item.label}`,
+              onPress: () => {
+                if (item.action === "submit") {
+                  onSubmitPrompt(item.value);
+                  return;
+                }
+                onChangeDraft(item.value);
+              },
+            }))}
+            highlightQuery={suggestionResolution.query}
+            highlightPrefix={suggestionResolution.highlightPrefix}
+            emptyText={suggestionResolution.emptyText}
+            errorText={suggestionResolution.errorText}
+            footerAction={suggestionFooter}
+            maxHeight={180}
+          />
+        ) : null}
 
         <InputPill
           value={draft}
