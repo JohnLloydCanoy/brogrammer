@@ -767,6 +767,8 @@ export interface XtermViewProps {
   bottomInset?: number;
   micSlot?: ReactNode;
   noticeSlot?: ReactNode;
+  liveDockSlot?: ReactNode;
+  liveVoiceActive?: boolean;
   focusSignal?: number;
   commandsByProvider?: Partial<Record<AiCliProvider, readonly SlashCommandItem[]>>;
   commandsError?: string | null;
@@ -792,6 +794,8 @@ export function XtermView({
   bottomInset = 0,
   micSlot,
   noticeSlot,
+  liveDockSlot,
+  liveVoiceActive = false,
   focusSignal = 0,
   commandsByProvider,
   commandsError = null,
@@ -821,7 +825,7 @@ export function XtermView({
   const activeRows = activeTab?.rows ?? null;
   const activeProvider = activeTab?.provider ?? "shell";
   const isTabExited = activeTab?.status === "exited";
-  const directKeys = activeTab?.status === "running" && !hidden;
+  const directKeys = activeTab?.status === "running" && !hidden && !liveVoiceActive;
   const surfaceBg = backgroundColor ?? COLORS.bgCode;
 
   const setTrackedDraft = useCallback((next: string) => {
@@ -839,6 +843,12 @@ export function XtermView({
       setTrackedDraft("");
     }
   }, [hidden, isTabExited, setTrackedDraft]);
+
+  useEffect(() => {
+    if (liveVoiceActive) {
+      Keyboard.dismiss();
+    }
+  }, [liveVoiceActive]);
 
   useEffect(() => {
     return () => {
@@ -1212,31 +1222,35 @@ export function XtermView({
 
       {noticeSlot}
 
-      <View style={[styles.quickKeyBar, bottomInset > 0 ? { paddingBottom: 6 + bottomInset } : undefined]}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.quickKeyScroll}
-          contentContainerStyle={styles.quickKeyContent}
-        >
-          {QUICK_KEYS.map((key) => (
-            <Pressable
-              key={key.id}
-              style={[styles.quickKeyBtn, isExited ? styles.quickKeyDisabled : undefined]}
-              accessibilityRole="button"
-              accessibilityLabel={key.accessibilityLabel}
-              disabled={isExited}
-              onPress={() => {
-                setTrackedDraft(applyTerminalInputChunk(terminalDraftRef.current, key.data));
-                onSendInput(key.data);
-              }}
-            >
-              <Text style={styles.quickKeyText}>{key.label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-        {micSlot ? <View style={styles.micSlot}>{micSlot}</View> : null}
-      </View>
+      {liveDockSlot ? (
+        liveDockSlot
+      ) : (
+        <View style={[styles.quickKeyBar, bottomInset > 0 ? { paddingBottom: 6 + bottomInset } : undefined]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.quickKeyScroll}
+            contentContainerStyle={styles.quickKeyContent}
+          >
+            {QUICK_KEYS.map((key) => (
+              <Pressable
+                key={key.id}
+                style={[styles.quickKeyBtn, isExited ? styles.quickKeyDisabled : undefined]}
+                accessibilityRole="button"
+                accessibilityLabel={key.accessibilityLabel}
+                disabled={isExited}
+                onPress={() => {
+                  setTrackedDraft(applyTerminalInputChunk(terminalDraftRef.current, key.data));
+                  onSendInput(key.data);
+                }}
+              >
+                <Text style={styles.quickKeyText}>{key.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          {micSlot ? <View style={styles.micSlot}>{micSlot}</View> : null}
+        </View>
+      )}
     </View>
   );
 }

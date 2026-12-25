@@ -12,7 +12,8 @@ export type ChatScreenModalType =
   | "plans"
   | "fileTree"
   | "slash"
-  | "endSession";
+  | "endSession"
+  | "liveConfirm";
 
 export interface VoiceAppActionHandlers {
   setDraft: (text: string) => void;
@@ -46,6 +47,9 @@ export function mapChatModalToVoiceModal(
   }
   if (modalType === "endSession") {
     return "end_session";
+  }
+  if (modalType === "liveConfirm") {
+    return "none";
   }
   return modalType;
 }

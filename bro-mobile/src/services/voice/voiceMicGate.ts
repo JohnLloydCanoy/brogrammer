@@ -14,13 +14,16 @@ export const NO_MODEL_DOWNLOADED_NOTICE =
   "Pick and download resources in Settings → Resources Download to enable hands-free voice.";
 export const MODEL_DOWNLOADING_NOTICE =
   "Resources are still downloading. You can keep typing while they finish.";
+export const LIVE_VOICE_NO_LLM_HINT =
+  "Live voice running with fast cleanup — download a local AI in Settings for smarter rewrites.";
 
 export type BannerTone = "info" | "warning" | "error";
 
 export type ComposerBannerActionKind =
   | "install_offline_pack"
   | "open_settings"
-  | "cancel_confirm";
+  | "cancel_confirm"
+  | "dismiss_terminal_error";
 
 export interface MicTapInput {
   flowState: VoiceFlowState;
@@ -37,14 +40,15 @@ export type MicTapDecision =
   | { action: "confirm_send" }
   | { action: "confirm_end_session" }
   | { action: "pause" }
-  | { action: "start" }
-  | { action: "resume" }
+  | { action: "start"; notice?: string }
+  | { action: "resume"; notice?: string }
   | { action: "open_model_settings"; tone: "info"; message: string }
   | { action: "prompt_offline_pack"; tone: "warning"; message: string }
   | { action: "notice"; tone: BannerTone; message: string };
 
 export interface ComposerBannerInput {
   validationError: string | null;
+  terminalError?: string | null;
   voiceError: string | null;
   modelLoadError: string | null;
   offlinePackMissing: boolean;
@@ -78,9 +82,6 @@ export function resolveMicTapDecision(input: MicTapInput): MicTapDecision {
   if (!input.nativeSttAvailable) {
     return { action: "notice", tone: "error", message: EXPO_GO_STT_NOTICE };
   }
-  if (!input.nativeLlmAvailable) {
-    return { action: "notice", tone: "error", message: EXPO_GO_LLM_NOTICE };
-  }
   if (input.offlinePackMissing) {
     return {
       action: "prompt_offline_pack",
@@ -95,17 +96,11 @@ export function resolveMicTapDecision(input: MicTapInput): MicTapDecision {
       message: MODEL_DOWNLOADING_NOTICE,
     };
   }
-  if (!input.activeModelId) {
-    return {
-      action: "open_model_settings",
-      tone: "info",
-      message: NO_MODEL_DOWNLOADED_NOTICE,
-    };
-  }
-  if (input.recorderStatus === "paused") {
-    return { action: "resume" };
-  }
-  return { action: "start" };
+  const needsLlmHint = !input.nativeLlmAvailable || !input.activeModelId;
+  const baseAction = input.recorderStatus === "paused" ? "resume" : "start";
+  return needsLlmHint
+    ? { action: baseAction, notice: LIVE_VOICE_NO_LLM_HINT }
+    : { action: baseAction };
 }
 
 /** Resolve the highest-priority actionable status/warning/error banner for CommandComposer. */
@@ -114,6 +109,14 @@ export function resolveComposerBanner(
 ): ComposerBanner | null {
   if (input.validationError) {
     return { tone: "error", message: input.validationError };
+  }
+  if (input.terminalError) {
+    return {
+      tone: "error",
+      message: input.terminalError,
+      actionLabel: "Dismiss",
+      actionKind: "dismiss_terminal_error",
+    };
   }
   if (input.offlinePackMissing) {
     const isUnsupported = input.offlinePackReason === "unsupported";

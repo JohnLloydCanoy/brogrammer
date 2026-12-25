@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { COMPOSER_MIC_CONTROL } from "../constants/composerControls";
@@ -23,10 +23,12 @@ import { XtermView } from "../components/chat/XtermView";
 import { ConfirmActionModal } from "../components/modals/ConfirmActionModal";
 import { EndSessionModal } from "../components/modals/EndSessionModal";
 import { FileTreeModal } from "../components/modals/FileTreeModal";
+import { LiveModeConfirmModal } from "../components/modals/LiveModeConfirmModal";
 import { ModelPickerModal } from "../components/modals/ModelPickerModal";
 import { PlanDrawerModal } from "../components/modals/PlanDrawerModal";
 import { SideNavDrawer } from "../components/modals/SideNavDrawer";
 import { SlashCommandsModal } from "../components/modals/SlashCommandsModal";
+import { LiveVoiceDock } from "../components/voice/LiveVoiceDock";
 import { FailureModal } from "../components/ui";
 import {
   DEFAULT_MODEL_SELECTION,
@@ -57,7 +59,8 @@ type ActiveModal =
   | { type: "fileTree" }
   | { type: "plans" }
   | { type: "slash" }
-  | { type: "endSession" };
+  | { type: "endSession" }
+  | { type: "liveConfirm"; mode: "start" | "end" };
 
 export interface ChatScreenProps {
   paired: PairedState;
@@ -347,15 +350,21 @@ export function ChatScreen({
   }
 
   function handleVoiceDraft(nextDraft: string) {
-    if (activeViewMode === "chat") {
-      setDraft(nextDraft);
-      return;
-    }
-    if (nextDraft.trim().length > 0 && sendTextToActiveTerminal(nextDraft)) {
-      setDraft("");
-      return;
-    }
     setDraft(nextDraft);
+  }
+
+  function sendToActiveTabFromVoice(text: string): boolean {
+    if (activeViewMode === "chat") {
+      return submitPromptToActiveTab(text);
+    }
+    return (
+      sendTextToActiveTerminal(text) &&
+      session.sendTerminalInput("\r", session.activeTabId ?? undefined)
+    );
+  }
+
+  function cancelActiveTabFromVoice(): boolean {
+    return session.sendTerminalInput("\x03", session.activeTabId ?? undefined);
   }
 
   function openVoiceModal(modal: VoiceModalTarget) {
@@ -388,7 +397,18 @@ export function ChatScreen({
     onOpenModal: openVoiceModal,
     onCloseModal: () => setActiveModal({ type: "none" }),
     onEndSession: () => leaveSession(true),
+    activeTabId: session.activeTabId,
+    activeProvider,
+    activeChatState,
+    onSendToActiveTab: sendToActiveTabFromVoice,
+    onCancelActiveTab: cancelActiveTabFromVoice,
   });
+
+  useEffect(() => {
+    if (voice.liveSessionActive) {
+      Keyboard.dismiss();
+    }
+  }, [voice.liveSessionActive]);
 
   const taskRunning = session.activeTaskId !== null;
   const closeModal = () => setActiveModal({ type: "none" });
@@ -431,8 +451,13 @@ export function ChatScreen({
     setFocusSignal((prev) => prev + 1);
   }
 
+  const activeTerminalError =
+    (session.activeTabId ? session.terminalErrorsByTab[session.activeTabId] : null) ??
+    session.globalError;
+
   const banner = resolveComposerBanner({
     validationError: null,
+    terminalError: activeTerminalError,
     voiceError: voice.recorderError,
     modelLoadError: voice.modelLoadError,
     offlinePackMissing: voice.offlinePackMissing,
@@ -443,7 +468,9 @@ export function ChatScreen({
   });
 
   function handleBannerAction(kind: ComposerBannerActionKind) {
-    if (kind === "install_offline_pack") {
+    if (kind === "dismiss_terminal_error") {
+      session.clearTerminalError(session.activeTabId ?? undefined);
+    } else if (kind === "install_offline_pack") {
       void voice.handleInstallOfflineSpeechPack();
     } else if (kind === "open_settings") {
       openModal({ type: "settings" });
@@ -508,7 +535,16 @@ export function ChatScreen({
       accessibilityRole="button"
       accessibilityLabel={micView.accessibilityLabel}
       disabled={micView.disabled}
-      onPress={voice.handleToggleMic}
+      onPress={() => {
+        if (voice.liveSessionActive) {
+          openModal({ type: "liveConfirm", mode: "end" });
+        } else if (voice.voiceFlow.flowState === "normal") {
+          Keyboard.dismiss();
+          openModal({ type: "liveConfirm", mode: "start" });
+        } else {
+          voice.handleToggleMic();
+        }
+      }}
     >
       <Ionicons
         name={micView.iconName}
@@ -517,6 +553,25 @@ export function ChatScreen({
       />
     </Pressable>
   );
+
+  const liveDockSlot = voice.liveSessionActive ? (
+    <LiveVoiceDock
+      statusLabel={
+        voice.speaking
+          ? "Speaking reply…"
+          : voice.recorderStatus === "transcribing"
+            ? "Cleaning speech…"
+            : 'Listening… say "send" to submit'
+      }
+      draftPreview={draft.trim() || voice.interimTranscript.trim()}
+      isListening={voice.isListening}
+      isSpeechActive={voice.isSpeechActive}
+      isProcessing={voice.recorderStatus === "transcribing"}
+      isSpeaking={voice.speaking}
+      bottomInset={bottomInset}
+      onPressOrb={() => openModal({ type: "liveConfirm", mode: "end" })}
+    />
+  ) : null;
 
   return (
     <KeyboardAvoidingView
@@ -562,6 +617,8 @@ export function ChatScreen({
           bottomInset={bottomInset}
           micSlot={micSlot}
           noticeSlot={noticeSlot}
+          liveDockSlot={liveDockSlot}
+          liveVoiceActive={voice.liveSessionActive}
           focusSignal={focusSignal}
           commandsByProvider={session.commandsByProvider}
           commandsError={activeProvider === "agy" ? session.commandsError : null}
@@ -592,6 +649,7 @@ export function ChatScreen({
             onRestartTab={handleRestartTab}
             micSlot={micSlot}
             noticeSlot={noticeSlot}
+            liveDockSlot={liveDockSlot}
             bottomInset={bottomInset}
             commandsByProvider={session.commandsByProvider}
             commandsError={activeProvider === "agy" ? session.commandsError : null}
@@ -787,6 +845,32 @@ export function ChatScreen({
         onCancel={closeModal}
         onConfirmEnd={() => leaveSession(true)}
         onDisconnectLocally={() => leaveSession(false)}
+      />
+
+      <LiveModeConfirmModal
+        visible={activeModal.type === "liveConfirm"}
+        mode={activeModal.type === "liveConfirm" ? activeModal.mode : "start"}
+        providerLabel={
+          activeProvider === "agy"
+            ? "AGY"
+            : activeProvider === "claude"
+              ? "Claude"
+              : activeProvider === "codex"
+                ? "Codex"
+                : "Terminal"
+        }
+        hasLocalLlm={Boolean(localModels.nativeAvailable && localModels.activeModelId)}
+        onCancel={closeModal}
+        onConfirm={() => {
+          const confirmMode = activeModal.type === "liveConfirm" ? activeModal.mode : "start";
+          closeModal();
+          if (confirmMode === "start") {
+            Keyboard.dismiss();
+            voice.startLiveSession();
+          } else {
+            voice.endLiveSession();
+          }
+        }}
       />
 
       <StatusBar style="light" />

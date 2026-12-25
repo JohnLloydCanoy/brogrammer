@@ -4,7 +4,9 @@ import {
   buildDirectReadAloudText,
   buildFallbackSpokenSummary,
   buildReplyInputForSummary,
+  buildTerminalTurnSummaryInput,
   speakCompletedEntry,
+  speakCompletedTerminalTurn,
   stripForSpeech,
   summarizeCliReplyLocally,
   type LocalSummaryLlm,
@@ -113,5 +115,70 @@ describe("replyReadback", () => {
     });
     expect(spoken?.source).toBe("fallback");
     expect(speak).toHaveBeenCalledWith("All 12 tests passed cleanly.");
+  });
+
+  it("converts completed PTY turns and skips loading/startup/empty blocks", async () => {
+    expect(
+      buildTerminalTurnSummaryInput(
+        { id: "t1", input: "hi", output: null },
+        "agy",
+      ),
+    ).toBeNull();
+    expect(
+      buildTerminalTurnSummaryInput(
+        { id: "t2", input: "hi", output: { kind: "loading", activity: "Thinking" } },
+        "agy",
+      ),
+    ).toBeNull();
+    expect(
+      buildTerminalTurnSummaryInput(
+        { id: "t3", input: "", output: { kind: "startup", text: "Welcome" } },
+        "agy",
+      ),
+    ).toBeNull();
+    expect(
+      buildTerminalTurnSummaryInput(
+        { id: "t4", input: "ls", output: { kind: "output", format: "plain", text: "   " } },
+        "shell",
+      ),
+    ).toBeNull();
+
+    const mapped = buildTerminalTurnSummaryInput(
+      {
+        id: "t5",
+        input: "run tests",
+        output: { kind: "output", format: "markdown", text: "All tests passed." },
+      },
+      "agy",
+    );
+    expect(mapped).toMatchObject({
+      mode: "agent",
+      commandText: "run tests",
+      segments: [{ stream: "agent", data: "All tests passed." }],
+    });
+
+    const fallbackMapped = buildTerminalTurnSummaryInput(
+      {
+        id: "t6",
+        input: "status",
+        output: { kind: "raw_fallback", text: "Timed out." },
+      },
+      "shell",
+    );
+    expect(fallbackMapped?.mode).toBe("shell");
+
+    const speak = jest.fn(async () => undefined);
+    const result = await speakCompletedTerminalTurn({
+      turn: {
+        id: "t5",
+        input: "run tests",
+        output: { kind: "output", format: "markdown", text: "All tests passed." },
+      },
+      provider: "agy",
+      spokenReadback: true,
+      speaker: { isMuted: false, speak },
+    });
+    expect(result?.text).toBe("All tests passed.");
+    expect(speak).toHaveBeenCalledWith("All tests passed.");
   });
 });
