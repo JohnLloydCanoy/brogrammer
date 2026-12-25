@@ -14,9 +14,13 @@ import {
 } from "../services/voice/replyReadback";
 import {
   LIVE_SILENCE_AUTO_SEND_MS,
+  TTS_ECHO_TAIL_MS,
   cleanSpokenTranscript,
+  isLikelyTtsEcho,
+  needsLiveLlmPolish,
   resolveDeterministicLiveVoice,
   shouldArmLiveSilenceTimer,
+  shouldBargeInOnInterim,
   type LiveVoiceResult,
 } from "../services/voice/speechCleaner";
 import type { AppSettings } from "../services/core/settings";
@@ -170,11 +174,43 @@ export function useVoiceAssistant({
   onCancelActiveTabRef.current = onCancelActiveTab;
 
   const speakerRef = useRef<EchoGuardedSpeaker | null>(null);
+  const lastSpokenRef = useRef<{ text: string; endedAt: number }>({
+    text: "",
+    endedAt: 0,
+  });
+  const draftMinConfidenceRef = useRef<number>(-1);
   const autoStartedRef = useRef(false);
   const mountedRef = useRef(true);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
   const spokenTurnsByTabRef = useRef<Record<string, Set<string>>>({});
   const seededTabsRef = useRef<Set<string>>(new Set());
+
+  const getActiveOrRecentSpokenText = useCallback((): string => {
+    const speaker = speakerRef.current;
+    if (speaker?.isSpeaking) {
+      return speaker.currentSpokenText || lastSpokenRef.current.text;
+    }
+    const { text, endedAt } = lastSpokenRef.current;
+    if (text && endedAt > 0 && Date.now() - endedAt <= TTS_ECHO_TAIL_MS) {
+      return text;
+    }
+    return "";
+  }, []);
+
+  const warmLocalLlmInBackground = useCallback((source: string) => {
+    const lm = localModelsRef.current;
+    if (!lm.nativeAvailable || !lm.activeModelId) {
+      return;
+    }
+    void lm.ensureRuntimeLoaded().catch((err) => {
+      reportClientError("voice", source, err, "warn");
+      if (mountedRef.current) {
+        setModelLoadError(
+          err instanceof Error ? err.message : "Could not load local AI model.",
+        );
+      }
+    });
+  }, []);
 
   const handleManualDraftChange = useCallback(
     (nextDraft: string) => {
@@ -184,6 +220,7 @@ export function useVoiceAssistant({
       }
       isRestructuringRef.current = false;
       setIsRestructuring(false);
+      draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
       setDraft(nextDraft);
       setVoiceFlow((prev) => ({
@@ -251,6 +288,7 @@ export function useVoiceAssistant({
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
+    draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
     setLiveSessionActive(false);
@@ -265,6 +303,30 @@ export function useVoiceAssistant({
       if (!pending || !liveSessionActiveRef.current || isRestructuringRef.current) {
         return;
       }
+
+      if (
+        !needsLiveLlmPolish({
+          text: pending,
+          minConfidence: draftMinConfidenceRef.current,
+          provider: activeProviderRef.current,
+        })
+      ) {
+        reportClientLog("info", "voice", "Live voice fast-send (0ms)");
+        const sent = onSendToActiveTabRef.current(pending);
+        if (sent) {
+          setDraft("");
+          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+          draftMinConfidenceRef.current = -1;
+          setFailedAutoSendDraft(null);
+          setVoiceNotice("Sent to active session.");
+        } else {
+          setVoiceFlow((prev) => ({ ...prev, draft: pending }));
+          setFailedAutoSendDraft(pending);
+          setVoiceNotice("Could not send — check connection or active tab.");
+        }
+        return;
+      }
+
       const epoch = ++flushEpochRef.current;
       isRestructuringRef.current = true;
       setIsRestructuring(true);
@@ -334,18 +396,21 @@ export function useVoiceAssistant({
           case "no_op":
             setDraft("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+            draftMinConfidenceRef.current = -1;
             setFailedAutoSendDraft(null);
             setVoiceNotice("Ignored background speech.");
             return;
           case "clear":
             setDraft("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+            draftMinConfidenceRef.current = -1;
             setFailedAutoSendDraft(null);
             setVoiceNotice("Draft cleared.");
             return;
           case "cancel": {
             setDraft("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+            draftMinConfidenceRef.current = -1;
             setFailedAutoSendDraft(null);
             const ok = onCancelActiveTabRef.current();
             setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
@@ -362,6 +427,7 @@ export function useVoiceAssistant({
             if (!finalText) {
               setDraft("");
               setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+              draftMinConfidenceRef.current = -1;
               setFailedAutoSendDraft(null);
               return;
             }
@@ -370,6 +436,7 @@ export function useVoiceAssistant({
             if (sent) {
               setDraft("");
               setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+              draftMinConfidenceRef.current = -1;
               setFailedAutoSendDraft(null);
               setVoiceNotice("Sent to active session.");
             } else {
@@ -488,6 +555,16 @@ export function useVoiceAssistant({
         return;
       }
 
+      const echoRef = getActiveOrRecentSpokenText();
+      if (echoRef && isLikelyTtsEcho(cleaned, echoRef)) {
+        reportClientLog("info", "voice", "Ignored TTS echo utterance");
+        return;
+      }
+      if (speakerRef.current?.isSpeaking) {
+        reportClientLog("info", "voice", "Barge-in utterance — interrupting TTS");
+        void speakerRef.current.interrupt();
+      }
+
       const deterministic = resolveDeterministicLiveVoice(cleaned, draftRef.current);
       switch (deterministic.intent) {
         case "no_op":
@@ -499,6 +576,7 @@ export function useVoiceAssistant({
           return;
         case "cancel": {
           flushEpochRef.current += 1;
+          draftMinConfidenceRef.current = -1;
           const ok = onCancelActiveTabRef.current();
           setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
           return;
@@ -507,6 +585,7 @@ export function useVoiceAssistant({
           flushEpochRef.current += 1;
           setDraft("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+          draftMinConfidenceRef.current = -1;
           setFailedAutoSendDraft(null);
           setVoiceNotice("Draft cleared.");
           return;
@@ -514,13 +593,25 @@ export function useVoiceAssistant({
           void flushLiveDraftForSend(deterministic.output);
           return;
         case "draft":
+          if (result.confidence >= 0) {
+            draftMinConfidenceRef.current =
+              draftMinConfidenceRef.current < 0
+                ? result.confidence
+                : Math.min(draftMinConfidenceRef.current, result.confidence);
+          }
           setDraft(deterministic.output);
           setVoiceFlow((prev) => ({ ...prev, draft: deterministic.output }));
           setFailedAutoSendDraft(null);
           return;
       }
     },
-    [applyConfirmEffects, endLiveSession, flushLiveDraftForSend, setDraft],
+    [
+      applyConfirmEffects,
+      endLiveSession,
+      flushLiveDraftForSend,
+      getActiveOrRecentSpokenText,
+      setDraft,
+    ],
   );
 
   const recorder = useVoiceRecorder(
@@ -540,13 +631,37 @@ export function useVoiceAssistant({
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
 
+  const echoRefForUi = liveSessionActive ? getActiveOrRecentSpokenText() : "";
+  const visibleInterimTranscript =
+    echoRefForUi &&
+    recorder.interimTranscript.trim() &&
+    isLikelyTtsEcho(recorder.interimTranscript, echoRefForUi)
+      ? ""
+      : recorder.interimTranscript;
+
+  useEffect(() => {
+    if (!liveSessionActive || !speaking || !recorder.interimTranscript.trim()) {
+      return;
+    }
+    const spoken =
+      speakerRef.current?.currentSpokenText || lastSpokenRef.current.text;
+    if (shouldBargeInOnInterim(recorder.interimTranscript, spoken)) {
+      reportClientLog(
+        "info",
+        "voice",
+        "Barge-in detected during talkback — interrupting TTS",
+      );
+      void speakerRef.current?.interrupt();
+    }
+  }, [liveSessionActive, speaking, recorder.interimTranscript]);
+
   useEffect(() => {
     if (
       !shouldArmLiveSilenceTimer({
         liveSessionActive,
         draft,
         isSpeechActive: recorder.isSpeechActive,
-        interimTranscript: recorder.interimTranscript,
+        interimTranscript: visibleInterimTranscript,
         isRestructuring,
         speaking,
         flowState: voiceFlow.flowState,
@@ -563,7 +678,7 @@ export function useVoiceAssistant({
     liveSessionActive,
     draft,
     recorder.isSpeechActive,
-    recorder.interimTranscript,
+    visibleInterimTranscript,
     isRestructuring,
     speaking,
     voiceFlow.flowState,
@@ -575,6 +690,17 @@ export function useVoiceAssistant({
     speakerRef.current = new EchoGuardedSpeaker({
       setMicMutedForTts: (muted) => recorderRef.current.setMutedForTts(muted),
       onSpeakingChange: (nextSpeaking) => {
+        if (nextSpeaking) {
+          lastSpokenRef.current = {
+            text: speakerRef.current?.currentSpokenText ?? "",
+            endedAt: 0,
+          };
+        } else {
+          lastSpokenRef.current = {
+            text: lastSpokenRef.current.text,
+            endedAt: Date.now(),
+          };
+        }
         setSpeaking(nextSpeaking);
         if (!nextSpeaking) {
           setSpeakingEntryId(null);
@@ -612,7 +738,14 @@ export function useVoiceAssistant({
       spokenReadback: settingsRef.current.spokenReadback,
       speaker: speakerRef.current,
       llmEngine: localModelsRef.current.llmEngine,
-      isStillActive: () => mountedRef.current && settingsRef.current.spokenReadback,
+      allowBargeIn: liveSessionActiveRef.current,
+      isStillActive: () =>
+        mountedRef.current &&
+        settingsRef.current.spokenReadback &&
+        (!liveSessionActiveRef.current ||
+          (!recorderRef.current.isSpeechActive &&
+            !draftRef.current.trim() &&
+            !recorderRef.current.interimTranscript.trim())),
     });
   }, [session.entries]);
 
@@ -667,7 +800,13 @@ export function useVoiceAssistant({
         spokenReadback: settingsRef.current.spokenReadback,
         speaker: speakerRef.current,
         llmEngine: localModelsRef.current.llmEngine,
-        isStillActive: () => mountedRef.current && liveSessionActiveRef.current,
+        allowBargeIn: true,
+        isStillActive: () =>
+          mountedRef.current &&
+          liveSessionActiveRef.current &&
+          !recorderRef.current.isSpeechActive &&
+          !draftRef.current.trim() &&
+          !recorderRef.current.interimTranscript.trim(),
       });
     }, 1200);
     return () => clearTimeout(timer);
@@ -694,7 +833,7 @@ export function useVoiceAssistant({
         setVoiceNotice("Download a local AI model in Settings to use hands-free voice.");
       } else {
         try {
-          await localModelsRef.current.ensureRuntimeLoaded();
+          warmLocalLlmInBackground("autoStartListening.ensureLlm");
           await recorderRef.current.start();
         } catch (err) {
           reportClientError("voice", "autoStartListening", err);
@@ -707,7 +846,7 @@ export function useVoiceAssistant({
       }
       await speakerRef.current?.speak(formatPairingGreeting(settings.displayName));
     })();
-  }, [autoStartListening, settings.displayName]);
+  }, [autoStartListening, settings.displayName, warmLocalLlmInBackground]);
 
   useEffect(() => {
     if (voiceFlow.confirmExpiresAt === null) {
@@ -816,20 +955,9 @@ export function useVoiceAssistant({
               return;
             }
             if (ok) {
-              if (lm.nativeAvailable && lm.activeModelId) {
-                try {
-                  await lm.ensureRuntimeLoaded();
-                } catch (err) {
-                  reportClientError("voice", "startLiveSession.recheckLlm", err, "warn");
-                  if (mountedRef.current) {
-                    setModelLoadError(
-                      err instanceof Error ? err.message : "Could not load local AI model.",
-                    );
-                  }
-                }
-              }
               liveSessionActiveRef.current = true;
               setLiveSessionActive(true);
+              warmLocalLlmInBackground("startLiveSession.recheckLlm");
               await recorder.start();
             } else {
               setVoiceNotice(decision.message);
@@ -857,18 +985,7 @@ export function useVoiceAssistant({
         liveSessionActiveRef.current = true;
         setLiveSessionActive(true);
         void (async () => {
-          if (lm.nativeAvailable && lm.activeModelId) {
-            try {
-              await lm.ensureRuntimeLoaded();
-            } catch (err) {
-              reportClientError("voice", "startLiveSession.ensureLlm", err, "warn");
-              if (mountedRef.current) {
-                setModelLoadError(
-                  err instanceof Error ? err.message : "Could not load local AI model.",
-                );
-              }
-            }
-          }
+          warmLocalLlmInBackground("startLiveSession.ensureLlm");
           try {
             if (isResume) {
               await recorder.resume();
@@ -888,7 +1005,7 @@ export function useVoiceAssistant({
         })();
       }
     }
-  }, [recorder, applyConfirmEffects, endLiveSession, onOpenModal]);
+  }, [recorder, applyConfirmEffects, endLiveSession, onOpenModal, warmLocalLlmInBackground]);
 
   const handleToggleMic = useCallback(() => {
     if (liveSessionActiveRef.current) {
@@ -977,6 +1094,7 @@ export function useVoiceAssistant({
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
+    draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     setVoiceNotice(null);
     setVoiceFlow((prev) => ({
@@ -991,6 +1109,7 @@ export function useVoiceAssistant({
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
+    draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
     setLiveSessionActive(false);
@@ -1008,7 +1127,7 @@ export function useVoiceAssistant({
     speaking,
     remainingSec,
     isSpeechActive: recorder.isSpeechActive,
-    interimTranscript: recorder.interimTranscript,
+    interimTranscript: visibleInterimTranscript,
   });
 
   return {
@@ -1017,7 +1136,7 @@ export function useVoiceAssistant({
     isListening: recorder.isListening,
     isSpeechActive: recorder.isSpeechActive,
     isRestructuring,
-    interimTranscript: recorder.interimTranscript,
+    interimTranscript: visibleInterimTranscript,
     speakerMuted,
     speaking,
     speakingEntryId,

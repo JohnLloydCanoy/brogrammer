@@ -10,6 +10,7 @@ export interface SpeechEngineAdapter {
 
 export interface SpeakOptions {
   onFinished?: () => void;
+  allowBargeIn?: boolean;
 }
 
 const defaultSpeechAdapter: SpeechEngineAdapter = {
@@ -34,6 +35,7 @@ export class EchoGuardedSpeaker {
 
   private muted = false;
   private speaking = false;
+  private spokenText = "";
   private micMutedForSpeech = false;
   private generation = 0;
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -55,6 +57,10 @@ export class EchoGuardedSpeaker {
     return this.speaking;
   }
 
+  get currentSpokenText(): string {
+    return this.spokenText;
+  }
+
   async speak(text: string, options?: SpeakOptions): Promise<void> {
     const clean = text.trim();
     if (this.disposed) {
@@ -65,14 +71,20 @@ export class EchoGuardedSpeaker {
       return;
     }
 
+    const allowBargeIn = options?.allowBargeIn === true;
     this.clearResumeTimer();
     this.generation += 1;
     const activeGen = this.generation;
     this.pendingOnFinished = options?.onFinished ?? null;
 
-    // Gate mic capture synchronously before stopping prior playback so no race window exists.
-    this.micMutedForSpeech = true;
-    this.deps.setMicMutedForTts(true);
+    if (!allowBargeIn) {
+      // Gate mic capture synchronously before stopping prior playback so no race window exists.
+      this.micMutedForSpeech = true;
+      this.deps.setMicMutedForTts(true);
+    } else if (this.micMutedForSpeech) {
+      this.micMutedForSpeech = false;
+      this.deps.setMicMutedForTts(false);
+    }
 
     await this.speech.stop();
 
@@ -80,13 +92,21 @@ export class EchoGuardedSpeaker {
       return;
     }
 
+    this.spokenText = clean;
     this.setSpeaking(true);
     const finishSpeech = () => {
       if (this.disposed || activeGen !== this.generation) {
         return;
       }
+      this.spokenText = "";
       this.setSpeaking(false);
-      this.scheduleMicUnmute(activeGen, this.resumeBufferMs);
+      if (this.micMutedForSpeech) {
+        this.scheduleMicUnmute(activeGen, this.resumeBufferMs);
+        return;
+      }
+      const cb = this.pendingOnFinished;
+      this.pendingOnFinished = null;
+      cb?.();
     };
 
     this.speech.speak(clean, {
@@ -101,6 +121,7 @@ export class EchoGuardedSpeaker {
     this.clearResumeTimer();
     this.generation += 1;
     const activeGen = this.generation;
+    this.spokenText = "";
     this.setSpeaking(false);
     await this.speech.stop();
 
@@ -128,6 +149,7 @@ export class EchoGuardedSpeaker {
     this.clearResumeTimer();
     this.generation += 1;
     this.pendingOnFinished = null;
+    this.spokenText = "";
     if (this.micMutedForSpeech) {
       this.micMutedForSpeech = false;
       this.deps.setMicMutedForTts(false);

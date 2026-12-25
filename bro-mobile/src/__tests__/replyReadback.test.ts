@@ -180,5 +180,19 @@ describe("replyReadback", () => {
     });
     expect(result?.text).toBe("All tests passed.");
     expect(speak).toHaveBeenCalledWith("All tests passed.");
+
+    const bargeSpeak = jest.fn(async () => undefined);
+    await speakCompletedTerminalTurn({
+      turn: {
+        id: "t7",
+        input: "run tests",
+        output: { kind: "output", format: "markdown", text: "Server is up." },
+      },
+      provider: "agy",
+      spokenReadback: true,
+      allowBargeIn: true,
+      speaker: { isMuted: false, speak: bargeSpeak },
+    });
+    expect(bargeSpeak).toHaveBeenCalledWith("Server is up.", { allowBargeIn: true });
   });
 });

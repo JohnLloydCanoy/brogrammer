@@ -1,6 +1,8 @@
 import type { TerminalProvider } from "../../types/protocol";
 
 export const LIVE_SILENCE_AUTO_SEND_MS = 2000;
+export const LIVE_HIGH_CONFIDENCE_THRESHOLD = 0.78;
+export const TTS_ECHO_TAIL_MS = 800;
 
 export const LIVE_VOICE_INTENTS = [
   "draft",
@@ -46,19 +48,17 @@ export interface LiveSilenceTimerState {
   failedAutoSendDraft: string | null;
 }
 
+export interface LivePolishCheckInput {
+  text: string;
+  minConfidence: number;
+  provider: TerminalProvider;
+}
+
 export const LIVE_VOICE_SYSTEM_PROMPT = [
-  "You are a fast live speech restructurer for a coding terminal.",
-  "Input JSON has: provider, draft, input, files.",
-  "Return ONLY JSON: {\"intent\":\"...\",\"output\":\"...\"}.",
-  "Allowed intents: draft, send, cancel, clear, stop_live, no_op.",
-  "Rules:",
-  "- Restructure the full spoken utterance (input, merged with draft if non-empty) for spelling, grammar, punctuation, context-based fillers/self-corrections, and coding terms matching provider and files.",
-  "- Preserve the user's meaning strictly without inventing extra tasks.",
-  "- Return intent='send' with the cleaned prompt/command in output for valid requests.",
-  "- Return intent='no_op', output='' ONLY when the entire input is pure background chatter, noise, or meaningless fragments.",
-  "- If the user clearly asks to cancel/abort/ctrl c: intent='cancel', output=''.",
-  "- If the user clearly asks to clear/scratch that/start over: intent='clear', output=''.",
-  "- If the user clearly asks to stop live/end live/stop listening/turn off mic: intent='stop_live', output=''.",
+  "Fix coding-terminal speech transcript. Return ONLY JSON: {\"intent\":\"...\",\"output\":\"...\"}.",
+  "Allowed intents: send, cancel, clear, stop_live, no_op.",
+  "Fix spelling, grammar, self-corrections, and coding/file terms using provider and files. Preserve meaning.",
+  "Use intent='no_op', output='' ONLY for pure background noise or meaningless chatter.",
 ].join("\n");
 
 export const LIVE_VOICE_GBNF = String.raw`root ::= "{\"intent\":\"" intent "\",\"output\":" string "}"
@@ -66,8 +66,73 @@ intent ::= "draft" | "send" | "cancel" | "clear" | "stop_live" | "no_op"
 string ::= "\"" char* "\""
 char ::= [^"\\\x00-\x1f] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])`;
 
-const MAX_LIVE_CONTEXT_FILES = 15;
+const MAX_LIVE_CONTEXT_FILES = 5;
 const MAX_LIVE_DRAFT_CHARS = 800;
+
+const ALLOWED_SINGLE_WORDS = new Set([
+  "yes",
+  "no",
+  "ok",
+  "okay",
+  "continue",
+  "approve",
+  "retry",
+  "help",
+  "exit",
+  "status",
+  "diff",
+  "ls",
+  "pwd",
+  "done",
+  "go",
+  "next",
+  "back",
+  "skip",
+  "y",
+  "n",
+]);
+const CLI_COMMAND_HEADS = new Set([
+  "git",
+  "npm",
+  "npx",
+  "yarn",
+  "pnpm",
+  "cd",
+  "ls",
+  "dir",
+  "cat",
+  "type",
+  "py",
+  "python",
+  "python3",
+  "pytest",
+  "node",
+  "docker",
+  "adb",
+  "gh",
+  "curl",
+  "mkdir",
+  "rm",
+  "cp",
+  "mv",
+  "echo",
+  "pwd",
+  "grep",
+  "rg",
+  "find",
+  "brogrammer",
+  "expo",
+  "eas",
+  "pip",
+  "uv",
+]);
+const CONTEXT_FILLER_OR_CORRECTION_RE =
+  /\b(?:like|basically|actually|literally|sort\s+of|kind\s+of|so\s+yeah|wait\s+no|no\s+wait|never\s*mind|i\s+meant|instead\s+of\s+that|rather)\b/i;
+const UNRESOLVED_SPOKEN_SYNTAX_RE =
+  /\b(?:dot\s+[a-z]{1,5}|slash\s+[a-z]+|underscore|hyphen|backtick)\b/i;
+const REPEATED_BIGRAM_RE = /\b([a-z0-9]+\s+[a-z0-9]+)\s+\1\b/i;
+const BARGE_IN_CUE_RE =
+  /^(?:stop|wait|hold\s+on|cancel|quiet|mute|shut\s+up|hey|excuse\s+me)\b/i;
 
 const FILLER_PHRASE_RE =
   /\b(?:u+h-huh|m+m-hm+|u+m+|u+h+m*|e+r+m*|h+m+|m{2,}|a+h+|you\s+know|i\s+mean)\b/gi;
@@ -246,7 +311,22 @@ function selectRelevantFiles(
     }
   }
   scored.sort((a, b) => b.score - a.score || a.index - b.index);
-  return scored.slice(0, MAX_LIVE_CONTEXT_FILES).map((item) => item.path);
+  const seen = new Set<string>();
+  const basenames: string[] = [];
+  for (const item of scored) {
+    const slashIdx = Math.max(item.path.lastIndexOf("/"), item.path.lastIndexOf("\\"));
+    const basename = slashIdx >= 0 ? item.path.slice(slashIdx + 1) : item.path;
+    const key = basename.toLowerCase();
+    if (!basename || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    basenames.push(basename);
+    if (basenames.length >= MAX_LIVE_CONTEXT_FILES) {
+      break;
+    }
+  }
+  return basenames;
 }
 
 /** Build the compact `{ provider, draft, input, files }` user prompt for the local LLM. */
@@ -393,5 +473,96 @@ export function shouldArmLiveSilenceTimer(state: LiveSilenceTimerState): boolean
 
 /** Bound live-voice LLM generation length for responsive ~1s mobile restructuring. */
 export function computeLiveVoiceMaxTokens(text: string): number {
-  return Math.min(160, Math.max(64, Math.ceil(text.trim().length / 2) + 32));
+  return Math.min(128, Math.max(40, Math.ceil(text.trim().length / 3) + 20));
+}
+
+/** Return true when a cleaned draft likely benefits from local llama.rn restructuring. */
+export function needsLiveLlmPolish(params: LivePolishCheckInput): boolean {
+  const trimmed = params.text.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (params.minConfidence >= 0 && params.minConfidence < LIVE_HIGH_CONFIDENCE_THRESHOLD) {
+    return true;
+  }
+
+  const words = trimmed.split(/\s+/);
+  if (words.length === 1) {
+    const token = words[0];
+    if (token.startsWith("/")) {
+      return false;
+    }
+    const bare = token.toLowerCase().replace(/[.!?]+$/, "");
+    return !ALLOWED_SINGLE_WORDS.has(bare);
+  }
+
+  if (CONTEXT_FILLER_OR_CORRECTION_RE.test(trimmed)) {
+    return true;
+  }
+  if (UNRESOLVED_SPOKEN_SYNTAX_RE.test(trimmed)) {
+    return true;
+  }
+  if (REPEATED_BIGRAM_RE.test(trimmed)) {
+    return true;
+  }
+  if (words.length >= 14 && !/[,.?!:;-]/.test(trimmed)) {
+    return true;
+  }
+  if (params.provider === "shell" && words.length >= 5) {
+    const head = words[0].toLowerCase();
+    const isCliHead =
+      CLI_COMMAND_HEADS.has(head) || head.startsWith("./") || head.startsWith("/");
+    if (!isCliHead) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function tokenizeForEcho(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** Return true when a transcript strongly matches active/recent TTS playback. */
+export function isLikelyTtsEcho(transcript: string, spokenText: string): boolean {
+  const cleaned = cleanSpokenTranscript(transcript);
+  const tTokens = tokenizeForEcho(cleaned);
+  const sTokens = tokenizeForEcho(spokenText);
+  if (tTokens.length === 0 || sTokens.length === 0) {
+    return false;
+  }
+  if (sTokens.join(" ").includes(tTokens.join(" "))) {
+    return true;
+  }
+  const spokenSet = new Set(sTokens);
+  let matches = 0;
+  for (const token of tTokens) {
+    if (spokenSet.has(token)) {
+      matches += 1;
+    }
+  }
+  return matches / tTokens.length >= 0.55;
+}
+
+/** Return true when live interim speech is a real human interruption, not TTS echo. */
+export function shouldBargeInOnInterim(
+  interimText: string,
+  spokenText: string,
+): boolean {
+  const cleaned = cleanSpokenTranscript(interimText);
+  if (!cleaned) {
+    return false;
+  }
+  if (spokenText.trim() && isLikelyTtsEcho(cleaned, spokenText)) {
+    return false;
+  }
+  if (BARGE_IN_CUE_RE.test(cleaned)) {
+    return true;
+  }
+  return tokenizeForEcho(cleaned).length >= 2;
 }

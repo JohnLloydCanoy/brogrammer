@@ -167,6 +167,7 @@ export async function speakCompletedEntry(params: {
   spokenReadback: boolean;
   speaker: Pick<EchoGuardedSpeaker, "isMuted" | "speak">;
   llmEngine?: LocalSummaryLlm | null;
+  allowBargeIn?: boolean;
   isStillActive?: () => boolean;
 }): Promise<ReplySummaryResult | null> {
   if (!params.spokenReadback || params.speaker.isMuted) {
@@ -179,7 +180,9 @@ export async function speakCompletedEntry(params: {
   }
 
   if (!params.speaker.isMuted) {
-    await params.speaker.speak(summary.text);
+    await (params.allowBargeIn
+      ? params.speaker.speak(summary.text, { allowBargeIn: true })
+      : params.speaker.speak(summary.text));
   }
   return summary;
 }
@@ -217,6 +220,7 @@ export async function speakCompletedTerminalTurn(params: {
   spokenReadback: boolean;
   speaker: Pick<EchoGuardedSpeaker, "isMuted" | "speak">;
   llmEngine?: LocalSummaryLlm | null;
+  allowBargeIn?: boolean;
   isStillActive?: () => boolean;
 }): Promise<ReplySummaryResult | null> {
   const entry = buildTerminalTurnSummaryInput(params.turn, params.provider);
@@ -228,6 +232,7 @@ export async function speakCompletedTerminalTurn(params: {
     spokenReadback: params.spokenReadback,
     speaker: params.speaker,
     llmEngine: params.llmEngine,
+    allowBargeIn: params.allowBargeIn,
     isStillActive: params.isStillActive,
   });
 }

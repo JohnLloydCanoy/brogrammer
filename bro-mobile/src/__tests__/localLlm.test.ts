@@ -179,7 +179,8 @@ describe("localLlm", () => {
       ok: true,
       result: { intent: "send", output: "Fix ChatScreen.tsx overlap." },
     });
-    expect(completion.mock.calls[0][0].n_predict).toBe(64);
+    expect(completion.mock.calls[0][0].n_predict).toBe(40);
+    expect(completion.mock.calls[0][0].temperature).toBe(0);
 
     const longInput = "a".repeat(500);
     const noiseRes = await engine.inferLiveVoice({
@@ -191,6 +192,7 @@ describe("localLlm", () => {
       ok: true,
       result: { intent: "no_op", output: "" },
     });
-    expect(completion.mock.calls[1][0].n_predict).toBe(160);
+    expect(completion.mock.calls[1][0].n_predict).toBe(128);
+    expect(completion.mock.calls[1][0].temperature).toBe(0);
   });
 });

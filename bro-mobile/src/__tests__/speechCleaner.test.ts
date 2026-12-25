@@ -1,13 +1,18 @@
 import {
+  LIVE_HIGH_CONFIDENCE_THRESHOLD,
   LIVE_SILENCE_AUTO_SEND_MS,
+  TTS_ECHO_TAIL_MS,
   buildLiveDraftPreview,
   cleanSpokenTranscript,
   computeLiveVoiceMaxTokens,
   formatLiveVoiceUserMessage,
+  isLikelyTtsEcho,
   isPureLiveControlIntent,
+  needsLiveLlmPolish,
   parseLiveVoiceResponse,
   resolveDeterministicLiveVoice,
   shouldArmLiveSilenceTimer,
+  shouldBargeInOnInterim,
 } from "../services/voice/speechCleaner";
 
 describe("speechCleaner", () => {
@@ -67,8 +72,32 @@ describe("speechCleaner", () => {
       provider: "agy",
       draft: "",
       input: "fix ChatScreen",
-      files: ["bro-mobile/src/screens/ChatScreen.tsx"],
+      files: ["ChatScreen.tsx"],
     });
+
+    const dupMsg = JSON.parse(
+      formatLiveVoiceUserMessage({
+        input: "update index file",
+        draft: "",
+        provider: "agy",
+        contextFiles: [
+          "a/index.ts",
+          "b/index.ts",
+          "c/index1.ts",
+          "d/index2.ts",
+          "e/index3.ts",
+          "f/index4.ts",
+          "g/index5.ts",
+        ],
+      }),
+    );
+    expect(dupMsg.files).toEqual([
+      "index.ts",
+      "index1.ts",
+      "index2.ts",
+      "index3.ts",
+      "index4.ts",
+    ]);
 
     expect(parseLiveVoiceResponse('{"intent":"send","output":"run pytest"}')).toEqual({
       ok: true,
@@ -187,9 +216,97 @@ describe("speechCleaner", () => {
     ).toBe(true);
   });
 
-  it("bounds dynamic live-voice max tokens between 64 and 160", () => {
-    expect(computeLiveVoiceMaxTokens("hi")).toBe(64);
-    expect(computeLiveVoiceMaxTokens("a".repeat(100))).toBe(82);
-    expect(computeLiveVoiceMaxTokens("a".repeat(500))).toBe(160);
+  it("bounds dynamic live-voice max tokens between 40 and 128", () => {
+    expect(computeLiveVoiceMaxTokens("hi")).toBe(40);
+    expect(computeLiveVoiceMaxTokens("a".repeat(120))).toBe(60);
+    expect(computeLiveVoiceMaxTokens("a".repeat(500))).toBe(128);
+  });
+
+  it("skips llama.rn polish for clean high-confidence transcripts and routes complex cases", () => {
+    expect(LIVE_HIGH_CONFIDENCE_THRESHOLD).toBe(0.78);
+    expect(TTS_ECHO_TAIL_MS).toBe(800);
+
+    // Clean fast-path cases (0ms)
+    expect(
+      needsLiveLlmPolish({
+        text: "fix the overlap bug in ChatScreen.tsx",
+        minConfidence: 0.92,
+        provider: "agy",
+      }),
+    ).toBe(false);
+    expect(
+      needsLiveLlmPolish({
+        text: "git status and diff the last commit",
+        minConfidence: -1,
+        provider: "shell",
+      }),
+    ).toBe(false);
+    expect(
+      needsLiveLlmPolish({ text: "yes", minConfidence: 0.9, provider: "agy" }),
+    ).toBe(false);
+    expect(
+      needsLiveLlmPolish({ text: "/plan", minConfidence: 0.85, provider: "agy" }),
+    ).toBe(false);
+
+    // LLM polish triggers
+    expect(
+      needsLiveLlmPolish({
+        text: "fix the overlap bug",
+        minConfidence: 0.65,
+        provider: "agy",
+      }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({ text: "hello", minConfidence: 0.95, provider: "agy" }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({
+        text: "update the header like actually make it smaller",
+        minConfidence: 0.95,
+        provider: "agy",
+      }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({
+        text: "check foo dot tsx",
+        minConfidence: 0.95,
+        provider: "agy",
+      }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({
+        text: "fix the fix the bug",
+        minConfidence: 0.95,
+        provider: "agy",
+      }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({
+        text: "please check the logs and then update the parser and then rerun all tests right now",
+        minConfidence: 0.95,
+        provider: "agy",
+      }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({
+        text: "show me all running processes",
+        minConfidence: 0.95,
+        provider: "shell",
+      }),
+    ).toBe(true);
+  });
+
+  it("filters TTS self-echo and detects real human barge-in on interim speech", () => {
+    const spoken = "All twelve tests passed cleanly and the server is ready.";
+    expect(isLikelyTtsEcho("tests passed cleanly", spoken)).toBe(true);
+    expect(isLikelyTtsEcho("all twelve tests passed", spoken)).toBe(true);
+    expect(isLikelyTtsEcho("fix the login screen now", spoken)).toBe(false);
+    expect(isLikelyTtsEcho("", spoken)).toBe(false);
+
+    expect(shouldBargeInOnInterim("tests passed cleanly", spoken)).toBe(false);
+    expect(shouldBargeInOnInterim("stop", spoken)).toBe(true);
+    expect(shouldBargeInOnInterim("wait hold on", spoken)).toBe(true);
+    expect(shouldBargeInOnInterim("check ChatScreen now", spoken)).toBe(true);
+    expect(shouldBargeInOnInterim("okay", spoken)).toBe(false);
   });
 });

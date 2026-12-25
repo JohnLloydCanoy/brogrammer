@@ -284,7 +284,7 @@ export class LocalLlmEngine {
       userMessage: formatLiveVoiceUserMessage(params),
       grammar: LIVE_VOICE_GBNF,
       nPredict: computeLiveVoiceMaxTokens(combined),
-      temperature: DEFAULT_LLM_TEMPERATURE,
+      temperature: 0,
     });
     return parseLiveVoiceResponse(text);
   }
