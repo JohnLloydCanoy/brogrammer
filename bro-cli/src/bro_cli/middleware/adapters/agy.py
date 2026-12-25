@@ -363,9 +363,13 @@ def parse_agy_switch_model_dialog(
         )
 
     if in_effort and (effort_labels or effort_track_dots):
-        active_dot_idx = next(
-            (i for i, d in enumerate(effort_track_dots) if d in ("●", "◉")), 0
-        )
+        if "◉" in effort_track_dots:
+            active_dot_idx = effort_track_dots.index("◉")
+        else:
+            active_dot_idx = max(
+                (i for i, d in enumerate(effort_track_dots) if d == "●"),
+                default=0,
+            )
         if 0 <= active_dot_idx < len(effort_labels):
             effort_val = effort_labels[active_dot_idx]
         else:

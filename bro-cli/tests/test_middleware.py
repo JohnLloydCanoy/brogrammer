@@ -228,6 +228,32 @@ def test_agy_switch_model_effort_slider_parses_as_control_not_options() -> None:
     assert xh.controls[0].id == "effort"
     assert xh.controls[0].value == "xhigh"
 
+    # Filled-prefix slider with active thumb marker (◉) matching real agy TUI output.
+    for track, expected in (
+        ("◉─────○─────○", "low"),
+        ("●━━━━━◉─────○", "medium"),
+        ("●━━━━━●━━━━━◉", "high"),
+        ("●━━━━━●━━━━━●━━━━━◉", "xhigh"),
+    ):
+        labels_row = (
+            "low   medium   high   xhigh"
+            if expected == "xhigh"
+            else "low   medium   high"
+        )
+        mw.feed_output(
+            "\x1b[2J\x1b[H"
+            "Switch Model\r\n"
+            "  Gemini Neon\r\n"
+            "> Claude Opus 5.5 (current)\r\n"
+            f"Effort ◂ {track} ▸\r\n"
+            f"{labels_row}\r\n"
+            "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back\r\n"
+        )
+        parsed = mw.build_state().active_interaction
+        assert parsed is not None and parsed.kind == "recurring_choice"
+        assert parsed.controls[0].id == "effort"
+        assert parsed.controls[0].value == expected
+
 
 def test_generic_cli_multi_choice_and_change_detection_and_reset() -> None:
     mw = TabChatMiddleware("tab-3", cols=80, rows=24, provider="claude")
