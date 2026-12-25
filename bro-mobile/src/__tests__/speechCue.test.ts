@@ -213,6 +213,26 @@ describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
     expect(speaker.currentSpokenText).toBe("");
     expect(onDoneFinished).toHaveBeenCalledTimes(1);
 
+    // interrupt({ flushMic: true }) synchronously mutes for 200ms to flush Android STT buffer.
+    const flushedFinished = jest.fn();
+    await speaker.speak("Flushing mixed buffer.", {
+      allowBargeIn: true,
+      onFinished: flushedFinished,
+    });
+    expect(setMutedMock).not.toHaveBeenCalled();
+
+    await speaker.interrupt({ flushMic: true });
+    expect(speaker.isSpeaking).toBe(false);
+    expect(speaker.currentSpokenText).toBe("");
+    expect(setMutedMock).toHaveBeenNthCalledWith(1, true);
+    expect(flushedFinished).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(ECHO_INTERRUPT_BUFFER_MS - 1);
+    expect(setMutedMock).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(setMutedMock).toHaveBeenNthCalledWith(2, false);
+    expect(flushedFinished).toHaveBeenCalledTimes(1);
+
     await speaker.dispose();
   });
 });

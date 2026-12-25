@@ -587,6 +587,12 @@ export function ChatScreen({
           openModal({ type: "liveConfirm", mode: "end" });
         }
       }}
+      onPressCancel={voice.handleCancelLiveCommand}
+      cancelAccessibilityLabel={
+        draft.trim() || voice.isRestructuring
+          ? "Clear voice draft"
+          : "Cancel active command"
+      }
     />
   ) : null;
 

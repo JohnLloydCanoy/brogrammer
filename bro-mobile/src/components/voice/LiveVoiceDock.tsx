@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ComponentRef } from "react";
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { CloseButton } from "../ui";
 import { COLORS } from "../../theme";
 
 export interface LiveVoiceDockProps {
@@ -13,6 +14,8 @@ export interface LiveVoiceDockProps {
   isSpeaking: boolean;
   bottomInset?: number;
   onPressOrb: () => void;
+  onPressCancel?: () => void;
+  cancelAccessibilityLabel?: string;
 }
 
 const ORB_SIZE = 72;
@@ -27,6 +30,8 @@ export function LiveVoiceDock({
   isSpeaking,
   bottomInset = 0,
   onPressOrb,
+  onPressCancel,
+  cancelAccessibilityLabel,
 }: LiveVoiceDockProps) {
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -109,42 +114,53 @@ export function LiveVoiceDock({
         {statusLabel}
       </Text>
 
-      <View style={styles.orbWrap}>
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.halo,
-            isSpeaking ? styles.haloSpeaking : styles.haloListening,
-            {
-              transform: [{ scale: haloScale }],
-              opacity: haloOpacity,
-            },
-          ]}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            isSpeaking
-              ? "Assistant speaking. Tap to interrupt and listen."
-              : "Active live voice session. Tap to end live mode."
-          }
-          onPress={onPressOrb}
-          style={({ pressed }) => [
-            styles.orb,
-            isSpeaking
-              ? styles.orbSpeaking
-              : isSpeechActive
-                ? styles.orbActiveSpeech
-                : undefined,
-            pressed ? styles.orbPressed : undefined,
-          ]}
-        >
-          <Ionicons name={iconName} size={30} color={COLORS.textOnAccent} />
-        </Pressable>
+      <View style={styles.orbRow}>
+        {onPressCancel ? <View style={styles.sideSlot} /> : null}
+        <View style={styles.orbWrap}>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.halo,
+              isSpeaking ? styles.haloSpeaking : styles.haloListening,
+              {
+                transform: [{ scale: haloScale }],
+                opacity: haloOpacity,
+              },
+            ]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              isSpeaking
+                ? "Assistant speaking. Speak or tap to interrupt and listen."
+                : "Active live voice session. Tap to end live mode."
+            }
+            onPress={onPressOrb}
+            style={({ pressed }) => [
+              styles.orb,
+              isSpeaking
+                ? styles.orbSpeaking
+                : isSpeechActive
+                  ? styles.orbActiveSpeech
+                  : undefined,
+              pressed ? styles.orbPressed : undefined,
+            ]}
+          >
+            <Ionicons name={iconName} size={30} color={COLORS.textOnAccent} />
+          </Pressable>
+        </View>
+        {onPressCancel ? (
+          <View style={styles.sideSlot}>
+            <CloseButton
+              onPress={onPressCancel}
+              accessibilityLabel={cancelAccessibilityLabel ?? "Cancel current command"}
+            />
+          </View>
+        ) : null}
       </View>
 
       <Text style={styles.hintText}>
-        {isSpeaking ? "Tap orb to interrupt" : "Tap to end live"}
+        {isSpeaking ? "Speak or tap orb to interrupt" : "Tap to end live"}
       </Text>
     </View>
   );
@@ -206,6 +222,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     fontWeight: "500",
+  },
+  orbRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 18,
+  },
+  sideSlot: {
+    width: 36,
+    alignItems: "center",
+    justifyContent: "center",
   },
   orbWrap: {
     width: ORB_SIZE + 36,

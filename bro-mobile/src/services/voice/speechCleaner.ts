@@ -4,6 +4,7 @@ export const LIVE_SILENCE_AUTO_SEND_MS = 2000;
 export const LIVE_SPECULATIVE_POLISH_DELAY_MS = 700;
 export const LIVE_POLISH_HARD_TIMEOUT_MS = 2200;
 export const LIVE_HIGH_CONFIDENCE_THRESHOLD = 0.78;
+export const LIVE_BARGE_IN_MIN_CONFIDENCE = 0.72;
 export const MAX_LIVE_POLISH_INPUT_CHARS = 450;
 export const TTS_ECHO_TAIL_MS = 1800;
 
@@ -55,6 +56,12 @@ export interface LivePolishCheckInput {
   text: string;
   minConfidence: number;
   provider: TerminalProvider;
+}
+
+export interface VoiceBargeInCheckInput {
+  text: string;
+  spokenText: string;
+  confidence?: number;
 }
 
 export const LIVE_VOICE_SYSTEM_PROMPT = [
@@ -592,25 +599,68 @@ function tokenizeForEcho(text: string): string[] {
     .filter(Boolean);
 }
 
-/** Return true when a transcript strongly matches active/recent TTS playback. */
-export function isLikelyTtsEcho(transcript: string, spokenText: string): boolean {
+function stemEchoToken(token: string): string {
+  return token.length >= 5 ? token.slice(0, 4) : token;
+}
+
+function computeTtsOverlapRatio(
+  transcript: string,
+  spokenText: string,
+): { overlap: number; substringMatch: boolean; tokenCount: number } {
   const cleaned = cleanSpokenTranscript(transcript);
   const tTokens = tokenizeForEcho(cleaned);
   const sTokens = tokenizeForEcho(spokenText);
   if (tTokens.length === 0 || sTokens.length === 0) {
-    return false;
+    return { overlap: 0, substringMatch: false, tokenCount: tTokens.length };
   }
-  if (sTokens.join(" ").includes(tTokens.join(" "))) {
-    return true;
-  }
+  const substringMatch = sTokens.join(" ").includes(tTokens.join(" "));
   const spokenSet = new Set(sTokens);
+  const spokenStems = new Set(sTokens.map(stemEchoToken));
   let matches = 0;
   for (const token of tTokens) {
-    if (spokenSet.has(token)) {
+    if (spokenSet.has(token) || (token.length >= 5 && spokenStems.has(stemEchoToken(token)))) {
       matches += 1;
     }
   }
-  return matches / tTokens.length >= 0.45;
+  return {
+    overlap: matches / tTokens.length,
+    substringMatch,
+    tokenCount: tTokens.length,
+  };
+}
+
+/** Return true when a transcript strongly matches active/recent TTS playback. */
+export function isLikelyTtsEcho(transcript: string, spokenText: string): boolean {
+  const { overlap, substringMatch } = computeTtsOverlapRatio(transcript, spokenText);
+  return substringMatch || overlap >= 0.45;
+}
+
+/** Return true when speech during TTS playback is a valid human interrupt, not echo. */
+export function shouldInterruptTtsOnVoice(params: VoiceBargeInCheckInput): boolean {
+  const cleaned = cleanSpokenTranscript(params.text);
+  if (!cleaned) {
+    return false;
+  }
+  if (BARGE_IN_CUE_RE.test(cleaned)) {
+    return true;
+  }
+  const conf = params.confidence ?? -1;
+  if (conf >= 0 && conf < LIVE_BARGE_IN_MIN_CONFIDENCE) {
+    return false;
+  }
+  if (tokenizeForEcho(cleaned).length < 2) {
+    return false;
+  }
+  if (params.spokenText.trim()) {
+    const { overlap, substringMatch } = computeTtsOverlapRatio(
+      cleaned,
+      params.spokenText,
+    );
+    if (substringMatch || overlap >= 0.35) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Return true when live interim speech is a real human interruption, not TTS echo. */
@@ -618,15 +668,5 @@ export function shouldBargeInOnInterim(
   interimText: string,
   spokenText: string,
 ): boolean {
-  const cleaned = cleanSpokenTranscript(interimText);
-  if (!cleaned) {
-    return false;
-  }
-  if (spokenText.trim() && isLikelyTtsEcho(cleaned, spokenText)) {
-    return false;
-  }
-  if (BARGE_IN_CUE_RE.test(cleaned)) {
-    return true;
-  }
-  return tokenizeForEcho(cleaned).length >= 2;
+  return shouldInterruptTtsOnVoice({ text: interimText, spokenText });
 }

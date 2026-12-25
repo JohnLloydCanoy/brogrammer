@@ -22,6 +22,7 @@ import {
   needsLiveLlmPolish,
   resolveDeterministicLiveVoice,
   shouldArmLiveSilenceTimer,
+  shouldInterruptTtsOnVoice,
   type LiveVoiceResult,
   type ParseLiveVoiceResult,
 } from "../services/voice/speechCleaner";
@@ -113,6 +114,7 @@ export interface UseVoiceAssistantResult {
   handleReadAloudEntry: (entry: FeedEntry) => void;
   handleStopReadAloud: () => void;
   handleInterruptTalkback: () => void;
+  handleCancelLiveCommand: () => void;
   loadPromptIntoDraft: (text: string, targetMode: CommandMode) => void;
   prepareStartPlanDraft: () => void;
   resetAfterCommandSend: () => void;
@@ -664,14 +666,28 @@ export function useVoiceAssistant({
         return;
       }
 
+      // Interrupt-only while TTS is speaking: never allow speech during talkback into draft.
+      if (speakerRef.current?.isSpeaking) {
+        const spoken =
+          speakerRef.current.currentSpokenText || lastSpokenRef.current.text;
+        if (
+          shouldInterruptTtsOnVoice({
+            text: cleaned,
+            spokenText: spoken,
+            confidence: result.confidence,
+          })
+        ) {
+          reportClientLog("info", "voice", "Voice barge-in utterance — interrupting TTS");
+          void speakerRef.current.interrupt({ flushMic: true });
+          setVoiceNotice("Interrupted — listening…");
+        }
+        return;
+      }
+
       const echoRef = getActiveOrRecentSpokenText();
       if (echoRef && isLikelyTtsEcho(cleaned, echoRef)) {
         reportClientLog("info", "voice", "Ignored TTS echo utterance");
         return;
-      }
-      if (speakerRef.current?.isSpeaking) {
-        reportClientLog("info", "voice", "Barge-in utterance — interrupting TTS");
-        void speakerRef.current.interrupt();
       }
 
       const deterministic = resolveDeterministicLiveVoice(cleaned, draftRef.current);
@@ -745,12 +761,36 @@ export function useVoiceAssistant({
   recorderRef.current = recorder;
 
   const echoRefForUi = liveSessionActive ? getActiveOrRecentSpokenText() : "";
-  const visibleInterimTranscript =
-    echoRefForUi &&
-    recorder.interimTranscript.trim() &&
-    isLikelyTtsEcho(recorder.interimTranscript, echoRefForUi)
+  const visibleInterimTranscript = speaking
+    ? ""
+    : echoRefForUi &&
+        recorder.interimTranscript.trim() &&
+        isLikelyTtsEcho(recorder.interimTranscript, echoRefForUi)
       ? ""
       : recorder.interimTranscript;
+
+  useEffect(() => {
+    if (
+      !liveSessionActive ||
+      !speaking ||
+      !speakerRef.current?.isSpeaking ||
+      !recorder.interimTranscript.trim()
+    ) {
+      return;
+    }
+    const spoken =
+      speakerRef.current.currentSpokenText || lastSpokenRef.current.text;
+    if (
+      shouldInterruptTtsOnVoice({
+        text: recorder.interimTranscript,
+        spokenText: spoken,
+      })
+    ) {
+      reportClientLog("info", "voice", "Voice barge-in detected — interrupting TTS");
+      void speakerRef.current.interrupt({ flushMic: true });
+      setVoiceNotice("Interrupted — listening…");
+    }
+  }, [liveSessionActive, speaking, recorder.interimTranscript]);
 
   useEffect(() => {
     if (
@@ -933,6 +973,7 @@ export function useVoiceAssistant({
       spokenReadback: settingsRef.current.spokenReadback,
       speaker: speakerRef.current,
       llmEngine: localModelsRef.current.llmEngine,
+      allowBargeIn: liveSessionActiveRef.current,
       isStillActive: () =>
         mountedRef.current &&
         settingsRef.current.spokenReadback &&
@@ -994,6 +1035,7 @@ export function useVoiceAssistant({
         spokenReadback: settingsRef.current.spokenReadback,
         speaker: speakerRef.current,
         llmEngine: localModelsRef.current.llmEngine,
+        allowBargeIn: true,
         isStillActive: () =>
           mountedRef.current &&
           liveSessionActiveRef.current &&
@@ -1256,8 +1298,44 @@ export function useVoiceAssistant({
 
   const handleInterruptTalkback = useCallback(() => {
     setSpeakingEntryId(null);
-    void speakerRef.current?.interrupt();
+    void speakerRef.current?.interrupt({ flushMic: true });
   }, []);
+
+  const handleCancelLiveCommand = useCallback(() => {
+    const hasPendingDraft = Boolean(
+      draftRef.current.trim() ||
+        recorderRef.current.interimTranscript.trim() ||
+        isRestructuringRef.current,
+    );
+    if (hasPendingDraft) {
+      flushEpochRef.current += 1;
+      cancelSpeculativePolish();
+      isRestructuringRef.current = false;
+      setIsRestructuring(false);
+      const engine = localModelsRef.current.llmEngine;
+      if (typeof engine.cancelActive === "function") {
+        void engine.cancelActive();
+      }
+      setDraft("");
+      setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+      draftMinConfidenceRef.current = -1;
+      setFailedAutoSendDraft(null);
+      if (liveSessionActiveRef.current) {
+        recorderRef.current.setPausedForProcessing(false);
+      }
+      setVoiceNotice("Draft cleared.");
+      return;
+    }
+
+    flushEpochRef.current += 1;
+    cancelSpeculativePolish();
+    if (speakerRef.current?.isSpeaking) {
+      setSpeakingEntryId(null);
+      void speakerRef.current.interrupt({ flushMic: true });
+    }
+    const ok = onCancelActiveTabRef.current();
+    setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
+  }, [cancelSpeculativePolish, setDraft]);
 
   const loadPromptIntoDraft = useCallback(
     (text: string, targetMode: CommandMode) => {
@@ -1359,6 +1437,7 @@ export function useVoiceAssistant({
     handleReadAloudEntry,
     handleStopReadAloud,
     handleInterruptTalkback,
+    handleCancelLiveCommand,
     loadPromptIntoDraft,
     prepareStartPlanDraft,
     resetAfterCommandSend,

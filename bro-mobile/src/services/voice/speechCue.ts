@@ -13,6 +13,10 @@ export interface SpeakOptions {
   allowBargeIn?: boolean;
 }
 
+export interface InterruptOptions {
+  flushMic?: boolean;
+}
+
 const defaultSpeechAdapter: SpeechEngineAdapter = {
   speak: (text, options) => Speech.speak(text, options),
   stop: () => Speech.stop(),
@@ -117,12 +121,16 @@ export class EchoGuardedSpeaker {
     });
   }
 
-  async interrupt(): Promise<void> {
+  async interrupt(options?: InterruptOptions): Promise<void> {
     this.clearResumeTimer();
     this.generation += 1;
     const activeGen = this.generation;
     this.spokenText = "";
     this.setSpeaking(false);
+    if (options?.flushMic && !this.micMutedForSpeech && !this.disposed) {
+      this.micMutedForSpeech = true;
+      this.deps.setMicMutedForTts(true);
+    }
     await this.speech.stop();
 
     if (this.disposed || activeGen !== this.generation) {

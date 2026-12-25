@@ -1,4 +1,5 @@
 import {
+  LIVE_BARGE_IN_MIN_CONFIDENCE,
   LIVE_HIGH_CONFIDENCE_THRESHOLD,
   LIVE_POLISH_HARD_TIMEOUT_MS,
   LIVE_SILENCE_AUTO_SEND_MS,
@@ -18,6 +19,7 @@ import {
   resolveDeterministicLiveVoice,
   shouldArmLiveSilenceTimer,
   shouldBargeInOnInterim,
+  shouldInterruptTtsOnVoice,
 } from "../services/voice/speechCleaner";
 
 describe("speechCleaner", () => {
@@ -364,18 +366,55 @@ describe("speechCleaner", () => {
     ).toBe(true);
   });
 
-  it("filters TTS self-echo and detects real human barge-in on interim speech", () => {
-    const spoken = "All twelve tests passed cleanly and the server is ready.";
-    expect(isLikelyTtsEcho("tests passed cleanly", spoken)).toBe(true);
-    expect(isLikelyTtsEcho("all twelve tests passed", spoken)).toBe(true);
+  it("filters stem-aware TTS self-echo and detects smart interrupt-only voice barge-in", () => {
+    expect(LIVE_BARGE_IN_MIN_CONFIDENCE).toBe(0.72);
+    const spoken = "Updated tests cleanly and the server is ready.";
+    expect(isLikelyTtsEcho("tests cleanly", spoken)).toBe(true);
+    expect(isLikelyTtsEcho("updating tests cleanly", spoken)).toBe(true);
     expect(isLikelyTtsEcho("tests cleanly alpha beta", spoken)).toBe(true);
     expect(isLikelyTtsEcho("fix the login screen now", spoken)).toBe(false);
     expect(isLikelyTtsEcho("", spoken)).toBe(false);
 
-    expect(shouldBargeInOnInterim("tests passed cleanly", spoken)).toBe(false);
+    expect(shouldBargeInOnInterim("updating tests cleanly", spoken)).toBe(false);
     expect(shouldBargeInOnInterim("stop", spoken)).toBe(true);
     expect(shouldBargeInOnInterim("wait hold on", spoken)).toBe(true);
     expect(shouldBargeInOnInterim("check ChatScreen now", spoken)).toBe(true);
     expect(shouldBargeInOnInterim("okay", spoken)).toBe(false);
+
+    expect(
+      shouldInterruptTtsOnVoice({
+        text: "check ChatScreen now",
+        spokenText: spoken,
+        confidence: 0.9,
+      }),
+    ).toBe(true);
+    expect(
+      shouldInterruptTtsOnVoice({
+        text: "check ChatScreen now",
+        spokenText: spoken,
+        confidence: 0.5,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterruptTtsOnVoice({
+        text: "updating alpha beta",
+        spokenText: spoken,
+        confidence: 0.95,
+      }),
+    ).toBe(true);
+    expect(
+      shouldInterruptTtsOnVoice({
+        text: "updating testing alpha",
+        spokenText: spoken,
+        confidence: 0.95,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterruptTtsOnVoice({
+        text: "stop",
+        spokenText: spoken,
+        confidence: 0.4,
+      }),
+    ).toBe(true);
   });
 });
