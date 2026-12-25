@@ -267,14 +267,27 @@
         { "$ref": "#/$defs/ChatRawFallbackBlock" }
       ]
     },
+    "ChatMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "is_alternate_buffer"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/TerminalProvider" },
+        "is_alternate_buffer": { "type": "boolean" },
+        "model": { "type": ["string", "null"] },
+        "effort": { "type": ["string", "null"] },
+        "mode": { "type": ["string", "null"] },
+        "notice": { "type": ["string", "null"] }
+      }
+    },
     "ChatTurnEntry": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "prompt", "block"],
+      "required": ["id", "input", "output"],
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "prompt": { "type": "string" },
-        "block": {
+        "input": { "type": "string" },
+        "output": {
           "oneOf": [
             { "$ref": "#/$defs/ChatTurnBlock" },
             { "type": "null" }
@@ -402,13 +415,12 @@
     "TerminalChatStateMessage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "seq", "tab_id", "provider", "is_alternate_buffer", "turns"],
+      "required": ["type", "seq", "tab_id", "meta", "turns"],
       "properties": {
         "type": { "const": "terminal_chat_state" },
         "seq": { "type": "integer", "minimum": 1 },
         "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "provider": { "$ref": "#/$defs/TerminalProvider" },
-        "is_alternate_buffer": { "type": "boolean" },
+        "meta": { "$ref": "#/$defs/ChatMeta" },
         "leading_block": {
           "oneOf": [
             { "$ref": "#/$defs/ChatTurnBlock" },

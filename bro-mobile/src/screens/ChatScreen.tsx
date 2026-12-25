@@ -30,7 +30,7 @@ import { SlashCommandsModal } from "../components/modals/SlashCommandsModal";
 import { FailureModal } from "../components/ui";
 import {
   DEFAULT_MODEL_SELECTION,
-  formatHeaderModelEffortLabel,
+  formatHeaderLabelFromMeta,
   groupModelOptions,
 } from "../services/session/models";
 import {
@@ -189,7 +189,6 @@ export function ChatScreen({
     () => groupModelOptions(activeProviderModels),
     [activeProviderModels],
   );
-  const activeHeaderModelLabel = formatHeaderModelEffortLabel(activeTabModelSelection);
 
   function sendTextToActiveTerminal(raw: string): boolean {
     const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
@@ -270,7 +269,11 @@ export function ChatScreen({
 
   // Drive shell-only alternate-buffer auto-switch (300ms debounce) from host chatState.
   const activeChatState = activeTabId ? (session.terminalChatStates[activeTabId] ?? null) : null;
-  const activeAltBuffer = activeChatState?.is_alternate_buffer ?? false;
+  const activeAltBuffer = activeChatState?.meta.is_alternate_buffer ?? false;
+  const activeHeaderModelLabel = formatHeaderLabelFromMeta(
+    activeChatState?.meta,
+    activeTabModelSelection,
+  );
   useEffect(() => {
     if (!activeTabId) {
       return;

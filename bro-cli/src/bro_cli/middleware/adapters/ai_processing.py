@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import re
 
+from bro_cli.api.schemas import TerminalProvider
 from bro_cli.middleware.adapters.common import (
     collapse_blank_lines,
     is_bare_prompt_line,
     is_divider_line,
     strip_inline_emphasis,
 )
+from bro_cli.middleware.types import ChatMeta
 
 SHORTCUT_FOOTER_RE = re.compile(r"^\?\s+for\s+shortcuts\b", re.IGNORECASE)
 STATUS_FOOTER_RE = re.compile(r"^(?:auto|safe|plan|normal)\s*[·•]\s+", re.IGNORECASE)
@@ -17,6 +19,28 @@ KEYBOARD_HINT_RE = re.compile(r"^Keyboard:\s*↑\/↓", re.IGNORECASE)
 AGY_DIALOG_FOOTER_RE = re.compile(r"\besc\s+Go\s+Back\b|\benter\s+Select\b", re.IGNORECASE)
 AUTO_MODE_LINE_RE = re.compile(r"^[>❯›]\s+Auto mode:", re.IGNORECASE)
 AUTO_APPROVE_WRAP_RE = re.compile(r"^auto-approve\.\.\.$", re.IGNORECASE)
+
+BOX_BORDER_LINE_RE = re.compile(r"^[┌┐└┘╭╮╰╯─━═\s]+$")
+UNICODE_BOX_PIPE_RE = re.compile(r"^[│┃]")
+ASCII_CALLOUT_PIPE_RE = re.compile(r"^\|(?!.*\|.*\s*$)")
+PROMO_LINE_RE = re.compile(
+    r"^(?:[│┃|]\s*)?Introducing\s+(?:Gemini|Claude|Codex|GPT|Antigravity)\b",
+    re.IGNORECASE,
+)
+MODEL_SET_LINE_RE = re.compile(
+    r"^(?:[└⎿│├>❯›]\s*)?(?:Model|Effort)\s+set\s+to\s+(.+)$",
+    re.IGNORECASE,
+)
+ECHOED_SLASH_SYSTEM_PROMPT_RE = re.compile(r"^[>❯›]\s+/(?:model|effort)\b", re.IGNORECASE)
+_STATUS_META_RE = re.compile(
+    r"^(auto|safe|plan|normal)\s*[·•]\s*([^·•\r\n]+?)(?:\s*[·•]\s*(none|low|medium|high|xhigh|max))?\s*$",
+    re.IGNORECASE,
+)
+_MODEL_PAREN_EFFORT_RE = re.compile(
+    r"^(.+?)\s*\((none|low|medium|high|xhigh|max)\)\s*$",
+    re.IGNORECASE,
+)
+_ESC_DISMISS_INLINE_RE = re.compile(r"\besc\s+to\s+dismiss\b", re.IGNORECASE)
 
 _CTRL_C_EXIT_RE = re.compile(r"^ctrl\+c\s+to\s+exit\b", re.IGNORECASE)
 _CLEAR_SEARCH_RE = re.compile(r"^Clear search$", re.IGNORECASE)
@@ -220,8 +244,126 @@ def _next_paren_depth(current: int, plain_trimmed: str) -> int:
     return max(0, current + plain_trimmed.count("(") - plain_trimmed.count(")"))
 
 
+def is_promo_line(trimmed: str) -> bool:
+    return bool(PROMO_LINE_RE.match(trimmed))
+
+
+def strip_callout_boxes(lines: list[str]) -> list[str]:
+    """Strip Unicode callout/promo boxes and Introducing... banners outside code fences."""
+    out: list[str] = []
+    in_fence = False
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        trimmed = raw.strip()
+        if _CODE_FENCE_RE.match(trimmed):
+            in_fence = not in_fence
+            out.append(raw)
+            i += 1
+            continue
+        if in_fence:
+            out.append(raw)
+            i += 1
+            continue
+
+        if trimmed and (BOX_BORDER_LINE_RE.match(trimmed) or UNICODE_BOX_PIPE_RE.match(trimmed)):
+            run_end = i + 1
+            while run_end < len(lines):
+                cand = lines[run_end].strip()
+                if cand and (BOX_BORDER_LINE_RE.match(cand) or UNICODE_BOX_PIPE_RE.match(cand)):
+                    run_end += 1
+                    continue
+                break
+            # Only skip blocks that actually use box-drawing borders/pipes or promo text.
+            run = lines[i:run_end]
+            has_unicode_box = any(
+                any(ch in line for ch in "┌┐└┘╭╮╰╯│┃") for line in run
+            )
+            if has_unicode_box or any(
+                _ESC_DISMISS_INLINE_RE.search(line) or PROMO_LINE_RE.match(line.strip())
+                for line in run
+            ):
+                i = run_end
+                continue
+            out.extend(run)
+            i = run_end
+            continue
+
+        if PROMO_LINE_RE.match(trimmed):
+            i += 1
+            while i < len(lines):
+                cont = lines[i].strip()
+                if not cont or is_divider_line(cont) or _CODE_FENCE_RE.match(cont):
+                    break
+                i += 1
+            continue
+
+        out.append(raw)
+        i += 1
+    return out
+
+
+def extract_cli_meta(
+    plain_lines: list[str],
+    provider: TerminalProvider,
+    *,
+    is_alternate_buffer: bool = False,
+) -> ChatMeta:
+    """Compile structured CLI metadata (mode, model, effort, notice) from the live screen."""
+    mode: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    notice: str | None = None
+
+    status_idx = -1
+    for idx in range(len(plain_lines) - 1, -1, -1):
+        trimmed = strip_inline_emphasis(plain_lines[idx]).strip()
+        if not trimmed:
+            continue
+        match = _STATUS_META_RE.match(trimmed)
+        if match:
+            mode = match.group(1).lower()
+            model = match.group(2).strip()
+            effort = match.group(3).lower() if match.group(3) else None
+            status_idx = idx
+            break
+
+    notice_idx = -1
+    for idx in range(len(plain_lines) - 1, -1, -1):
+        trimmed = strip_inline_emphasis(plain_lines[idx]).strip()
+        if not trimmed:
+            continue
+        match = MODEL_SET_LINE_RE.match(trimmed)
+        if match:
+            raw_val = match.group(1).strip()
+            kind_prefix = "Effort set to" if re.match(r"^(?:[└⎿│├>❯›]\s*)?Effort\b", trimmed, re.IGNORECASE) else "Model set to"
+            notice = f"{kind_prefix} {raw_val}"
+            notice_idx = idx
+            if model is None or (kind_prefix == "Model set to" and notice_idx > status_idx):
+                if kind_prefix == "Model set to":
+                    paren = _MODEL_PAREN_EFFORT_RE.match(raw_val)
+                    if paren:
+                        model = paren.group(1).strip()
+                        effort = paren.group(2).lower()
+                    else:
+                        model = raw_val
+                elif effort is None:
+                    effort = raw_val.lower()
+            break
+
+    return ChatMeta(
+        provider=provider,
+        is_alternate_buffer=is_alternate_buffer,
+        model=model,
+        effort=effort,
+        mode=mode,
+        notice=notice,
+    )
+
+
 def clean_ai_reply_lines(raw_lines: list[str]) -> tuple[str, str | None, str | None, bool]:
     """Return (markdown, thought_meta, activity_status, is_working)."""
+    filtered_lines = strip_callout_boxes(raw_lines)
     thought_meta: str | None = None
     activity_status: str | None = None
     is_working = False
@@ -232,7 +374,7 @@ def clean_ai_reply_lines(raw_lines: list[str]) -> tuple[str, str | None, str | N
     in_fence = False
     kept: list[str] = []
 
-    for raw_line in raw_lines:
+    for raw_line in filtered_lines:
         plain_trimmed = strip_inline_emphasis(raw_line).strip()
         if _CODE_FENCE_RE.match(plain_trimmed):
             paren_depth = 0
@@ -298,7 +440,12 @@ def clean_ai_reply_lines(raw_lines: list[str]) -> tuple[str, str | None, str | N
             paren_depth = _next_paren_depth(0, plain_trimmed)
             continue
 
-        if is_noise_line(plain_trimmed):
+        if (
+            is_noise_line(plain_trimmed)
+            or PROMO_LINE_RE.match(plain_trimmed)
+            or MODEL_SET_LINE_RE.match(plain_trimmed)
+            or ECHOED_SLASH_SYSTEM_PROMPT_RE.match(plain_trimmed)
+        ):
             paren_depth = 0
             in_tool_block = False
             skip_tip_cont = False

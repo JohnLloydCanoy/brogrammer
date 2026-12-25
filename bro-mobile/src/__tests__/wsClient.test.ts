@@ -371,8 +371,10 @@ describe("BrogrammerWsClient", () => {
         type: "terminal_chat_state",
         seq: 5,
         tab_id: "tab-1",
-        provider: "agy",
-        is_alternate_buffer: false,
+        meta: {
+          provider: "agy",
+          is_alternate_buffer: false,
+        },
         turns: [],
       },
       { type: "terminal_closed", seq: 5, tab_id: "tab-1" },

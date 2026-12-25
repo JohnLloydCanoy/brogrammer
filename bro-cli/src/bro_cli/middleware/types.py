@@ -40,10 +40,19 @@ ChatTurnBlock = Annotated[
 ]
 
 
+class ChatMeta(_StrictBlockModel):
+    provider: TerminalProvider
+    is_alternate_buffer: bool = False
+    model: str | None = None
+    effort: str | None = None
+    mode: str | None = None
+    notice: str | None = None
+
+
 class ChatTurnEntry(_StrictBlockModel):
     id: str = Field(min_length=1)
-    prompt: str
-    block: ChatTurnBlock | None = None
+    input: str
+    output: ChatTurnBlock | None = None
 
 
 class ChatChoiceOption(_StrictBlockModel):
@@ -124,8 +133,7 @@ ChatInteraction = Annotated[
 
 class TerminalChatStatePayload(_StrictBlockModel):
     tab_id: str = Field(min_length=1, max_length=64)
-    provider: TerminalProvider
-    is_alternate_buffer: bool = False
+    meta: ChatMeta
     leading_block: ChatTurnBlock | None = None
     turns: list[ChatTurnEntry] = Field(default_factory=list)
     active_interaction: ChatInteraction | None = None
@@ -133,13 +141,14 @@ class TerminalChatStatePayload(_StrictBlockModel):
     def to_frame(self) -> dict[str, Any]:
         payload = self.model_dump(mode="json", exclude_none=True)
         payload["type"] = "terminal_chat_state"
-        # Preserve explicit null block fields where schema requires the key.
+        payload["meta"] = self.meta.model_dump(mode="json", exclude_none=True)
+        # Preserve explicit null output fields where schema requires the key.
         payload["turns"] = [
             {
                 "id": turn.id,
-                "prompt": turn.prompt,
-                "block": turn.block.model_dump(mode="json", exclude_none=True)
-                if turn.block is not None
+                "input": turn.input,
+                "output": turn.output.model_dump(mode="json", exclude_none=True)
+                if turn.output is not None
                 else None,
             }
             for turn in self.turns

@@ -13,7 +13,9 @@ from bro_cli.middleware.adapters.ai_processing import (
     STATUS_FOOTER_RE as _STATUS_FOOTER_RE,
     clean_ai_reply_lines,
     is_noise_line as _is_noise_line,
+    is_promo_line,
     is_tip_line,
+    strip_callout_boxes,
 )
 from bro_cli.middleware.adapters.common import (
     CURSOR_NUMBERED_OPTION_RE,
@@ -73,6 +75,13 @@ _AGY_CONTROL_ROW_RE = re.compile(
 _MIN_PREFIX_MATCH_LEN = 16
 _FOOTER_SCAN_LIMIT = 14
 _AGY_SCAN_WINDOW = 45
+_SILENT_SYSTEM_COMMANDS = frozenset({"/model", "/effort"})
+
+
+def is_silent_system_prompt(prompt: str) -> bool:
+    """Return True for meta-only CLI slash commands whose output lives in ChatMeta."""
+    parts = prompt.strip().split(None, 1)
+    return bool(parts and parts[0].lower() in _SILENT_SYSTEM_COMMANDS)
 
 
 def is_cli_launch_prompt(prompt: str, provider: str) -> bool:
@@ -168,7 +177,7 @@ def _strip_dismissible_callout_boxes(lines: list[str]) -> list[str]:
 
 def clean_startup_banner(raw_lines: list[str], launch_prompt: str | None = None) -> str:
     kept: list[str] = []
-    for line in _strip_dismissible_callout_boxes(raw_lines):
+    for line in strip_callout_boxes(_strip_dismissible_callout_boxes(raw_lines)):
         trimmed = line.strip()
         if not trimmed:
             kept.append("")
@@ -182,6 +191,7 @@ def clean_startup_banner(raw_lines: list[str], launch_prompt: str | None = None)
             or _STATUS_FOOTER_RE.match(trimmed)
             or _KEYBOARD_HINT_RE.match(trimmed)
             or is_bare_prompt_line(trimmed)
+            or is_promo_line(trimmed)
             or (launch_prompt and is_echoed_prompt_line(trimmed, launch_prompt))
         ):
             continue
@@ -580,6 +590,8 @@ def _merge_terminal_typed_ai_turns(
                 continue
             if is_cli_launch_prompt(cand, provider):
                 continue
+            if is_silent_system_prompt(cand):
+                continue
             if _normalize_prompt(cand) in known_norms:
                 continue
             disc_matches[len(ai_turns) + len(discovered)] = line_idx
@@ -673,11 +685,13 @@ def parse_ai_cli_state(
 
     entries: list[ChatTurnEntry] = []
     for turn in pre_launch:
+        if turn.provider != "shell" and is_silent_system_prompt(turn.prompt):
+            continue
         entries.append(
             ChatTurnEntry(
                 id=turn.id,
-                prompt=turn.prompt,
-                block=render_cached_turn_block(turn),
+                input=turn.prompt,
+                output=render_cached_turn_block(turn),
             )
         )
 
@@ -700,14 +714,16 @@ def parse_ai_cli_state(
         entries.append(
             ChatTurnEntry(
                 id=launch_turn.id,
-                prompt=launch_turn.prompt,
-                block=ChatStartupBlock(text=text) if text else None,
+                input=launch_turn.prompt,
+                output=ChatStartupBlock(text=text) if text else None,
             )
         )
     elif cleaned_startup:
         leading_block = ChatStartupBlock(text=cleaned_startup)
 
     for idx, turn in enumerate(ai_turns):
+        if is_silent_system_prompt(turn.prompt):
+            continue
         match_idx = match_by_idx.get(idx)
         if match_idx is None:
             if turn.cached_text:
@@ -724,7 +740,7 @@ def parse_ai_cli_state(
                 block = ChatLoadingBlock(activity=None)
             else:
                 block = None
-            entries.append(ChatTurnEntry(id=turn.id, prompt=turn.prompt, block=block))
+            entries.append(ChatTurnEntry(id=turn.id, input=turn.prompt, output=block))
             continue
 
         next_boundary = transcript_end
@@ -737,6 +753,11 @@ def parse_ai_cli_state(
         reply_start = _consume_wrapped_prompt_end(
             plain_lines, match_idx, turn.prompt, next_boundary
         )
+        # Stop at any echoed prompt marker (e.g. unrecorded `/model`) so nothing bleeds in.
+        for scan_idx in range(reply_start, next_boundary):
+            if _extract_prompt_candidate(plain_lines[scan_idx]) is not None:
+                next_boundary = scan_idx
+                break
         md, thought_meta, activity, is_working = clean_ai_reply_lines(
             styled_lines[reply_start:next_boundary]
         )
@@ -761,7 +782,7 @@ def parse_ai_cli_state(
         else:
             block = None
 
-        entries.append(ChatTurnEntry(id=turn.id, prompt=turn.prompt, block=block))
+        entries.append(ChatTurnEntry(id=turn.id, input=turn.prompt, output=block))
 
     return leading_block, entries, interaction
 

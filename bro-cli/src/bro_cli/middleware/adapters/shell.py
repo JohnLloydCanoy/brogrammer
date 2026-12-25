@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bro_cli.middleware.adapters.agy import is_silent_system_prompt
 from bro_cli.middleware.adapters.ai_processing import is_noise_line
 from bro_cli.middleware.adapters.common import (
     TrackedTurn,
@@ -166,11 +167,13 @@ def parse_shell_state(
     turn_entries: list[ChatTurnEntry] = []
     for idx, turn in enumerate(active_turns):
         if turn.frozen:
+            if turn.provider != "shell" and is_silent_system_prompt(turn.prompt):
+                continue
             turn_entries.append(
                 ChatTurnEntry(
                     id=turn.id,
-                    prompt=turn.prompt,
-                    block=render_cached_turn_block(turn),
+                    input=turn.prompt,
+                    output=render_cached_turn_block(turn),
                 )
             )
             continue
@@ -192,6 +195,6 @@ def parse_shell_state(
         block: ChatTurnBlock | None = (
             ChatOutputBlock(format="plain", text=text) if text else None
         )
-        turn_entries.append(ChatTurnEntry(id=turn.id, prompt=turn.prompt, block=block))
+        turn_entries.append(ChatTurnEntry(id=turn.id, input=turn.prompt, output=block))
 
     return leading_block, turn_entries, interaction
