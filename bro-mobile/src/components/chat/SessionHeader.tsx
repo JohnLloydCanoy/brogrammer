@@ -195,7 +195,7 @@ export function SessionHeader({
             onPress={handleToggleMenu}
             hitSlop={6}
           >
-            <Ionicons name="add" size={24} color={COLORS.textPrimary} />
+            <Ionicons name="attach" size={22} color={COLORS.textPrimary} />
           </Pressable>
         </View>
       </View>
@@ -258,12 +258,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
     flexShrink: 0,
     maxWidth: 190,
   },

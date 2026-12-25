@@ -1,9 +1,9 @@
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import { SideDrawer } from "../ui";
 import type { SavedConversationSummary } from "../../services/session/chatCache";
 import type { SavedProjectRecord } from "../../services/session/projects";
-import type { TerminalProvider, TerminalTabInfo } from "../../types/protocol";
+import type { TerminalTabInfo } from "../../types/protocol";
 import { COLORS, RADII } from "../../theme";
 
 export interface SideNavDrawerProps {
@@ -31,20 +31,6 @@ export interface SideNavDrawerProps {
   onSelectConversation?: (conversation: SavedConversationSummary) => void;
 }
 
-function ProviderIcon({ provider, active }: { provider: TerminalProvider; active: boolean }) {
-  const color = active ? COLORS.accent : COLORS.textMuted;
-  switch (provider) {
-    case "claude":
-      return <Ionicons name="sparkles-outline" size={14} color={color} />;
-    case "codex":
-      return <Ionicons name="code-slash-outline" size={14} color={color} />;
-    case "agy":
-      return <MaterialCommunityIcons name="robot-outline" size={14} color={color} />;
-    default:
-      return <Ionicons name="terminal-outline" size={14} color={color} />;
-  }
-}
-
 export function SideNavDrawer({
   visible,
   displayName,
@@ -53,13 +39,9 @@ export function SideNavDrawer({
   projects = [],
   activeProjectId = null,
   activeProjectName = null,
-  onlineProjectIds,
   connectingProjectId = null,
-  activeTabs = [],
-  activeTabId = null,
   onSelectProject,
   onRemoveProject,
-  onSelectTab,
   onCreateTerminal,
   connectingConversationId = null,
 }: SideNavDrawerProps) {
@@ -132,7 +114,6 @@ export function SideNavDrawer({
               (activeProjectId === null &&
                 activeProjectName !== null &&
                 project.projectName === activeProjectName);
-            const isOnline = onlineProjectIds ? onlineProjectIds.has(project.projectId) : false;
             const isItemConnecting = connectingProjectId === project.projectId;
 
             return (
@@ -140,7 +121,7 @@ export function SideNavDrawer({
                 <View style={[styles.projectRow, isActive ? styles.projectRowActive : undefined]}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`${project.projectName}, ${isOnline ? "online" : "offline"}`}
+                    accessibilityLabel={project.projectName}
                     disabled={isConnecting}
                     onPress={() => onSelectProject?.(project.projectId)}
                     style={({ pressed }) => [
@@ -149,12 +130,6 @@ export function SideNavDrawer({
                       isConnecting && !isItemConnecting ? styles.rowDisabled : undefined,
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.statusDot,
-                        isOnline ? styles.statusDotOnline : styles.statusDotOffline,
-                      ]}
-                    />
                     <View style={styles.projectCopy}>
                       <Text
                         style={[
@@ -164,9 +139,6 @@ export function SideNavDrawer({
                         numberOfLines={1}
                       >
                         {project.projectName}
-                      </Text>
-                      <Text style={styles.projectMeta} numberOfLines={1}>
-                        {isOnline ? "Online" : "Offline"} · {project.qr.ip}:{project.qr.port}
                       </Text>
                     </View>
                   </Pressable>
@@ -190,45 +162,6 @@ export function SideNavDrawer({
                     </Pressable>
                   ) : null}
                 </View>
-
-                {isActive && activeTabs.length > 0 ? (
-                  <View style={styles.tabList}>
-                    {activeTabs.map((tab) => {
-                      const isTabActive = tab.tab_id === activeTabId;
-                      const isExited = tab.status === "exited";
-                      return (
-                        <Pressable
-                          key={tab.tab_id}
-                          accessibilityRole="button"
-                          accessibilityLabel={`${tab.title}${isExited ? ", exited" : ""}`}
-                          disabled={isConnecting}
-                          onPress={() => {
-                            onSelectTab?.(tab.tab_id);
-                            onClose();
-                          }}
-                          style={({ pressed }) => [
-                            styles.tabRow,
-                            isTabActive ? styles.tabRowActive : undefined,
-                            pressed && !isConnecting ? styles.rowPressed : undefined,
-                          ]}
-                        >
-                          <ProviderIcon provider={tab.provider} active={isTabActive} />
-                          <Text
-                            style={[
-                              styles.tabTitle,
-                              isTabActive ? styles.tabTitleActive : undefined,
-                              isExited ? styles.tabTitleExited : undefined,
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {tab.title}
-                          </Text>
-                          {isExited ? <Text style={styles.exitedBadge}>Exited</Text> : null}
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ) : null}
               </View>
             );
           })
@@ -285,7 +218,7 @@ const styles = StyleSheet.create({
     paddingRight: 6,
   },
   projectRowActive: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.border,
   },
   projectMainPress: {
     flex: 1,
@@ -294,17 +227,6 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 10,
     paddingVertical: 9,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  statusDotOnline: {
-    backgroundColor: COLORS.success,
-  },
-  statusDotOffline: {
-    backgroundColor: COLORS.textSubtle,
   },
   projectCopy: {
     flex: 1,
@@ -319,50 +241,9 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontWeight: "600",
   },
-  projectMeta: {
-    color: COLORS.textSubtle,
-    fontSize: 11,
-  },
   removeBtn: {
     padding: 6,
     borderRadius: RADII.sm,
-  },
-  tabList: {
-    marginLeft: 20,
-    gap: 2,
-    paddingBottom: 4,
-  },
-  tabRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderRadius: RADII.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  tabRowActive: {
-    backgroundColor: COLORS.bgCode,
-  },
-  tabTitle: {
-    flex: 1,
-    color: COLORS.textSecondary,
-    fontSize: 13,
-  },
-  tabTitleActive: {
-    color: COLORS.textPrimary,
-    fontWeight: "600",
-  },
-  tabTitleExited: {
-    color: COLORS.textSubtle,
-  },
-  exitedBadge: {
-    color: COLORS.textMuted,
-    fontSize: 10,
-    fontWeight: "600",
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.bg,
   },
   profileRow: {
     flexDirection: "row",

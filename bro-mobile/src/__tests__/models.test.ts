@@ -147,7 +147,7 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
       "high",
     ]);
 
-    expect(formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION)).toBe("Auto · Default");
+    expect(formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION)).toBe("Model & Effort");
     expect(
       formatHeaderModelEffortLabel({
         kind: "standard",
@@ -232,6 +232,6 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
         },
       ),
     ).toBe("Neon · High");
-    expect(formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION)).toBe("Auto · Default");
+    expect(formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION)).toBe("Model & Effort");
   });
 });

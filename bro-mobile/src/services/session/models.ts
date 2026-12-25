@@ -288,7 +288,7 @@ export function formatModelSelectionLabel(selection: ModelSelection): string {
 
 export function formatHeaderModelEffortLabel(selection: ModelSelection): string {
   if (selection.kind === "default") {
-    return "Auto · Default";
+    return "Model & Effort";
   }
   if (selection.kind === "standard") {
     const modelName = selection.familyLabel

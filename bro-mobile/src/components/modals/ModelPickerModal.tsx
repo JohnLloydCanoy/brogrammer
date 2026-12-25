@@ -91,8 +91,17 @@ export function ModelPickerModal({
         ? executors.find((f) => f.familyKey === selection.executorFamilyKey)
         : undefined) ?? executors[0];
 
+    const defaultStandardSelection = standardFamilies[0]
+      ? buildStandardSelection(
+          standardFamilies[0],
+          pickDefaultEffortOption(standardFamilies[0], "medium"),
+        )
+      : selection;
+
     if (justOpened) {
-      setPendingSelection(selection);
+      setPendingSelection(
+        selection.kind === "default" ? defaultStandardSelection : selection,
+      );
       setThinkingOpen(false);
       setOrchestratorOpen(selection.kind === "orchestrator");
       setPlannerKey(defaultPlanner?.familyKey ?? "");
@@ -114,7 +123,10 @@ export function ModelPickerModal({
       return;
     }
 
-    // Backfill planner/executor keys if families finished loading while modal stayed open.
+    // Backfill concrete model selection if families finished loading while modal stayed open.
+    if (pendingSelection.kind === "default" && standardFamilies[0]) {
+      setPendingSelection(defaultStandardSelection);
+    }
     if (!plannerKey && defaultPlanner) {
       setPlannerKey(defaultPlanner.familyKey);
       setPlannerEffort(pickDefaultEffortOption(defaultPlanner, "medium").effort);
@@ -123,7 +135,16 @@ export function ModelPickerModal({
       setExecutorKey(defaultExecutor.familyKey);
       setExecutorEffort(pickDefaultEffortOption(defaultExecutor, "medium").effort);
     }
-  }, [visible, selection, families, plannerKey, executorKey, planners, executors]);
+  }, [
+    visible,
+    selection,
+    families,
+    pendingSelection.kind,
+    plannerKey,
+    executorKey,
+    planners,
+    executors,
+  ]);
 
   const activePlanner = planners.find((f) => f.familyKey === plannerKey) ?? planners[0];
   const activeExecutor = executors.find((f) => f.familyKey === executorKey) ?? executors[0];
@@ -314,23 +335,6 @@ export function ModelPickerModal({
               </>
             ) : (
               <>
-            <Pressable
-              style={({ pressed }) => [styles.menuRow, pressed ? styles.menuRowPressed : undefined]}
-              onPress={() => {
-                setPendingSelection({ kind: "default" });
-              }}
-            >
-              <View style={styles.checkSlot}>
-                {pendingSelection.kind === "default" ? (
-                  <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
-                ) : null}
-              </View>
-              <View style={styles.rowTextWrap}>
-                <Text style={styles.rowTitle}>Auto</Text>
-                <Text style={styles.rowSubtitle}>Adapts to your needs</Text>
-              </View>
-            </Pressable>
-
             {families.length === 0 && loading ? (
               <View style={styles.loadingRow}>
                 <ActivityIndicator size="small" color={COLORS.accent} />
@@ -473,13 +477,15 @@ export function ModelPickerModal({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Apply model selection"
+                disabled={pendingSelection.kind === "default"}
                 onPress={() => {
                   onSelect(pendingSelection);
                   onClose();
                 }}
                 style={({ pressed }) => [
                   styles.applyBtn,
-                  pressed ? styles.btnPressed : undefined,
+                  pendingSelection.kind === "default" ? styles.btnDisabled : undefined,
+                  pressed && pendingSelection.kind !== "default" ? styles.btnPressed : undefined,
                 ]}
               >
                 <Text style={styles.applyBtnText}>Apply</Text>
@@ -647,5 +653,8 @@ const styles = StyleSheet.create({
   },
   btnPressed: {
     opacity: 0.72,
+  },
+  btnDisabled: {
+    opacity: 0.45,
   },
 });
