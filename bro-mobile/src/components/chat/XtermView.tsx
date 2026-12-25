@@ -23,8 +23,17 @@ import {
 } from "../../services/session/terminalUrls";
 import { shouldForwardTerminalResize } from "../../services/session/terminalChatView";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
+import { SuggestionTray, type SuggestionTrayFooterAction } from "../ui";
+import {
+  resolveChatSuggestions,
+  type AiCliProvider,
+} from "../../services/session/chatSuggestions";
+import {
+  applyTerminalInputChunk,
+  buildTerminalReplacementPayload,
+} from "../../services/session/terminalInputDraft";
 import { COLORS, TYPOGRAPHY } from "../../theme";
-import type { TerminalTabInfo } from "../../types/protocol";
+import type { SlashCommandItem, TerminalTabInfo } from "../../types/protocol";
 
 interface WebViewMessageEvent {
   nativeEvent: { data: string };
@@ -404,9 +413,16 @@ html, body, #terminal {
   var NUMBERED_ROW_RE = /^\\s*(\\d+)[.)]\\s+\\S/;
   var ALPHA_ROW_RE = /^\\s*[a-zA-Z][.)]\\s+\\S/;
   var BULLET_ROW_RE = /^\\s*[○◯◻☐☑✓·•\\-*]\\s+\\S/;
+  var DIVIDER_LINE_RE = /^[\\s─━═\\-_]{4,}$/;
+  var OVERFLOW_ROW_RE = /^\\s*[↓↑]\\s+\\d+\\s+more\\b/i;
+  var TAB_COMPLETE_HINT_RE = /\\btab\\s+complete\\b/i;
+
+  function isMenuBoundary(line) {
+    return !line || !line.trim() || DIVIDER_LINE_RE.test(line);
+  }
 
   function isSibling(line, textIndent) {
-    if (!line || !line.trim()) return false;
+    if (isMenuBoundary(line) || OVERFLOW_ROW_RE.test(line)) return false;
     if (
       CURSOR_ROW_RE.test(line) ||
       NUMBERED_ROW_RE.test(line) ||
@@ -422,12 +438,12 @@ html, body, #terminal {
   function resolveMenuTap(lines, clickedRow) {
     if (clickedRow < 0 || clickedRow >= lines.length) return null;
     var clicked = lines[clickedRow];
-    if (!clicked || !clicked.trim()) return null;
+    if (isMenuBoundary(clicked) || OVERFLOW_ROW_RE.test(clicked)) return null;
 
     var blockStart = clickedRow;
-    while (blockStart > 0 && lines[blockStart - 1] && lines[blockStart - 1].trim()) blockStart--;
+    while (blockStart > 0 && !isMenuBoundary(lines[blockStart - 1])) blockStart--;
     var blockEnd = clickedRow;
-    while (blockEnd < lines.length - 1 && lines[blockEnd + 1] && lines[blockEnd + 1].trim()) blockEnd++;
+    while (blockEnd < lines.length - 1 && !isMenuBoundary(lines[blockEnd + 1])) blockEnd++;
 
     var cursors = [];
     for (var r = blockStart; r <= blockEnd; r++) {
@@ -447,12 +463,21 @@ html, body, #terminal {
       var mEnd = cur.row;
       while (mEnd < blockEnd && isSibling(lines[mEnd + 1], cur.indent)) mEnd++;
       if (mEnd > mStart && clickedRow >= mStart && clickedRow <= mEnd) {
+        var hasTabComplete = false;
+        var scanLimit = Math.min(lines.length - 1, mEnd + 6);
+        for (var k = mEnd + 1; k <= scanLimit; k++) {
+          if (TAB_COMPLETE_HINT_RE.test(lines[k])) {
+            hasTabComplete = true;
+            break;
+          }
+        }
+        var confirmKey = hasTabComplete ? "\\t" : "\\r";
         var delta = clickedRow - cur.row;
-        if (delta === 0) return ["\\r"];
+        if (delta === 0) return [confirmKey];
         var seq = [];
         var arrow = delta > 0 ? "\\x1b[B" : "\\x1b[A";
         for (var i = 0; i < Math.abs(delta); i++) seq.push(arrow);
-        seq.push("\\r");
+        seq.push(confirmKey);
         return seq;
       }
     }
@@ -645,6 +670,12 @@ export interface XtermViewProps {
   micSlot?: ReactNode;
   noticeSlot?: ReactNode;
   focusSignal?: number;
+  commandsByProvider?: Partial<Record<AiCliProvider, readonly SlashCommandItem[]>>;
+  commandsError?: string | null;
+  contextFiles?: readonly string[];
+  recentBangCommands?: readonly string[];
+  onOpenSlashCommandsModal?: () => void;
+  onOpenFileTreeModal?: () => void;
 }
 
 const MENU_SEQUENCE_DELAY_MS = 20;
@@ -664,6 +695,12 @@ export function XtermView({
   micSlot,
   noticeSlot,
   focusSignal = 0,
+  commandsByProvider,
+  commandsError = null,
+  contextFiles = [],
+  recentBangCommands = [],
+  onOpenSlashCommandsModal,
+  onOpenFileTreeModal,
 }: XtermViewProps) {
   const WebViewComponent = useMemo(() => loadWebViewComponent(), []);
   const html = useMemo(() => buildXtermHtml(), []);
@@ -677,16 +714,32 @@ export function XtermView({
   const pendingTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
   const [tappedUrl, setTappedUrl] = useState<string | null>(null);
+  const [terminalDraft, setTerminalDraft] = useState("");
+  const terminalDraftRef = useRef("");
 
   const tabId = activeTab?.tab_id ?? null;
   const activeCols = activeTab?.cols ?? null;
   const activeRows = activeTab?.rows ?? null;
+  const activeProvider = activeTab?.provider ?? "shell";
+  const isTabExited = activeTab?.status === "exited";
   const directKeys = activeTab?.status === "running" && !hidden;
   const surfaceBg = backgroundColor ?? COLORS.bgCode;
 
+  const setTrackedDraft = useCallback((next: string) => {
+    terminalDraftRef.current = next;
+    setTerminalDraft(next);
+  }, []);
+
   useEffect(() => {
     setTappedUrl(null);
-  }, [tabId]);
+    setTrackedDraft("");
+  }, [tabId, setTrackedDraft]);
+
+  useEffect(() => {
+    if (hidden || isTabExited) {
+      setTrackedDraft("");
+    }
+  }, [hidden, isTabExited, setTrackedDraft]);
 
   useEffect(() => {
     return () => {
@@ -829,6 +882,7 @@ export function XtermView({
       }
       if (parsed.type === "input" && typeof parsed.data === "string") {
         if (!isSuppressedTerminalReply(parsed.data, false)) {
+          setTrackedDraft(applyTerminalInputChunk(terminalDraftRef.current, parsed.data));
           onSendInput(parsed.data);
         }
         return;
@@ -848,11 +902,81 @@ export function XtermView({
       if (parsed.type === "menu_select" && Array.isArray(parsed.sequences)) {
         const cleanSeqs = parsed.sequences.filter((s): s is string => typeof s === "string");
         if (cleanSeqs.length > 0) {
+          setTrackedDraft("");
           sendMenuSequences(cleanSeqs);
         }
       }
     },
-    [activeCols, activeRows, buffer, directKeys, hidden, injectSync, onResize, onSendInput, sendMenuSequences, surfaceBg, tabId],
+    [activeCols, activeRows, buffer, directKeys, hidden, injectSync, onResize, onSendInput, sendMenuSequences, setTrackedDraft, surfaceBg, tabId],
+  );
+
+  const suggestionResolution = useMemo(() => {
+    if (hidden || isTabExited || !activeTab) {
+      return null;
+    }
+    return resolveChatSuggestions({
+      draft: terminalDraft,
+      provider: activeProvider,
+      providerCommands: commandsByProvider,
+      commandsError,
+      contextFiles,
+      recentBangCommands,
+    });
+  }, [
+    hidden,
+    isTabExited,
+    activeTab,
+    terminalDraft,
+    activeProvider,
+    commandsByProvider,
+    commandsError,
+    contextFiles,
+    recentBangCommands,
+  ]);
+
+  const suggestionFooter: SuggestionTrayFooterAction | undefined = useMemo(() => {
+    if (!suggestionResolution) {
+      return undefined;
+    }
+    if (suggestionResolution.footerKind === "commands" && onOpenSlashCommandsModal) {
+      return {
+        label: "Browse all commands",
+        icon: "terminal-outline",
+        accessibilityLabel: "Browse all slash commands",
+        onPress: onOpenSlashCommandsModal,
+      };
+    }
+    if (suggestionResolution.footerKind === "files" && onOpenFileTreeModal) {
+      return {
+        label: "Browse all files",
+        icon: "folder-open-outline",
+        accessibilityLabel: "Browse all project files",
+        onPress: onOpenFileTreeModal,
+      };
+    }
+    return undefined;
+  }, [suggestionResolution, onOpenSlashCommandsModal, onOpenFileTreeModal]);
+
+  const handleSelectSuggestion = useCallback(
+    (action: "draft" | "submit", value: string) => {
+      const current = terminalDraftRef.current;
+      const replacement = buildTerminalReplacementPayload(current, value);
+      if (action === "submit") {
+        setTrackedDraft("");
+        onSendInput(`${replacement}\r`);
+      } else {
+        setTrackedDraft(value);
+        if (replacement) {
+          onSendInput(replacement);
+        }
+      }
+      if (directKeys) {
+        webViewRef.current?.injectJavaScript(
+          "window.__broTerm && window.__broTerm.focus(); true;",
+        );
+      }
+    },
+    [directKeys, onSendInput, setTrackedDraft],
   );
 
   if (!activeTab) {
@@ -949,6 +1073,28 @@ export function XtermView({
 
       {noticeSlot}
 
+      {suggestionResolution ? (
+        <View style={styles.suggestionTrayWrap}>
+          <SuggestionTray
+            items={suggestionResolution.items.map((item) => ({
+              key: item.key,
+              label: item.label,
+              description: item.description,
+              meta: item.meta,
+              accessibilityLabel:
+                item.action === "submit" ? item.label : `Insert ${item.label}`,
+              onPress: () => handleSelectSuggestion(item.action, item.value),
+            }))}
+            highlightQuery={suggestionResolution.query}
+            highlightPrefix={suggestionResolution.highlightPrefix}
+            emptyText={suggestionResolution.emptyText}
+            errorText={suggestionResolution.errorText}
+            footerAction={suggestionFooter}
+            maxHeight={180}
+          />
+        </View>
+      ) : null}
+
       <View style={[styles.quickKeyBar, bottomInset > 0 ? { paddingBottom: 6 + bottomInset } : undefined]}>
         <ScrollView
           horizontal
@@ -963,7 +1109,10 @@ export function XtermView({
               accessibilityRole="button"
               accessibilityLabel={key.accessibilityLabel}
               disabled={isExited}
-              onPress={() => onSendInput(key.data)}
+              onPress={() => {
+                setTrackedDraft(applyTerminalInputChunk(terminalDraftRef.current, key.data));
+                onSendInput(key.data);
+              }}
             >
               <Text style={styles.quickKeyText}>{key.label}</Text>
             </Pressable>
@@ -1084,6 +1233,11 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.mono,
     fontSize: 12,
     lineHeight: 17,
+  },
+  suggestionTrayWrap: {
+    paddingHorizontal: 10,
+    paddingBottom: 6,
+    backgroundColor: COLORS.bgDeep,
   },
   quickKeyBar: {
     flexDirection: "row",

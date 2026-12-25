@@ -252,4 +252,40 @@ describe("chatSuggestions service", () => {
       "http://192.168.1.5:8765/commands?provider=codex",
     ]);
   });
+
+  test("returns full scrollable list (>6 items) and keeps /, @, ! actions paste-only", () => {
+    const manyCommands: SlashCommandItem[] = Array.from({ length: 20 }, (_, i) => ({
+      name: `cmd-${i}`,
+      trigger: `/cmd-${i}`,
+      description: `Command ${i}`,
+      source: "workspace",
+      kind: "command",
+      editable: false,
+    }));
+
+    const slashRes = resolveChatSuggestions({
+      draft: "/",
+      provider: "agy",
+      providerCommands: { agy: manyCommands },
+      contextFiles: [],
+    });
+    expect(slashRes?.items.length).toBeGreaterThan(20);
+    expect(slashRes?.items.every((item) => item.action === "draft")).toBe(true);
+
+    const manyFiles = Array.from({ length: 15 }, (_, i) => `src/file_${i}.ts`);
+    const atRes = resolveChatSuggestions({
+      draft: "@",
+      provider: "claude",
+      contextFiles: manyFiles,
+    });
+    expect(atRes?.items.length).toBe(15);
+    expect(atRes?.items.every((item) => item.action === "draft")).toBe(true);
+
+    const bangRes = resolveChatSuggestions({
+      draft: "!",
+      provider: "codex",
+      contextFiles: [],
+    });
+    expect(bangRes?.items.every((item) => item.action === "draft")).toBe(true);
+  });
 });
