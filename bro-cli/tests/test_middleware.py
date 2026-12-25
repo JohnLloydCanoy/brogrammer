@@ -159,6 +159,74 @@ def test_agy_adapter_handles_startup_loading_reply_and_switch_model() -> None:
     assert dialog_state.active_interaction.title == "Switch Model"
     assert len(dialog_state.active_interaction.controls) == 4
     assert dialog_state.active_interaction.controls[0].focused is True
+    # Option taps only highlight (no "\r"); Apply sends confirm_sequence.
+    for opt in dialog_state.active_interaction.options:
+        assert "\r" not in opt.sequences
+    assert dialog_state.active_interaction.options[0].sequences == ["\x1b[A"]
+    assert dialog_state.active_interaction.options[1].sequences == []
+    assert dialog_state.active_interaction.options[2].sequences == ["\x1b[B"]
+
+
+def test_agy_switch_model_effort_slider_parses_as_control_not_options() -> None:
+    mw = TabChatMiddleware("tab-effort", cols=60, rows=30, provider="agy")
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "Switch Model\r\n"
+        "  Gemini Neon\r\n"
+        "  Gemini Carbon\r\n"
+        "> Gemini Helium (current)\r\n"
+        "  Gemini Hydrogen\r\n"
+        "  Orchestrator\r\n"
+        "  Claude Opus 5.5\r\n"
+        "  Claude Sonnet 5.5\r\n"
+        "Effort ◂\r\n"
+        "●─────○─────○─────○\r\n"
+        "▸\r\n"
+        "low   medium   high   xhigh\r\n"
+        "enter Select  esc Cancel\r\n"
+    )
+    state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    inter = state.active_interaction
+    assert inter is not None and inter.kind == "recurring_choice"
+    assert len(inter.options) == 7
+    assert all("effort" not in o.label.lower() and "●" not in o.label for o in inter.options)
+    assert all("\r" not in o.sequences for o in inter.options)
+    assert len(inter.controls) == 1
+    assert inter.controls[0].id == "effort"
+    assert inter.controls[0].value == "low"
+    assert inter.controls[0].prev_sequences == ["\x1b[D"]
+    assert inter.controls[0].next_sequences == ["\x1b[C"]
+
+    # Medium dot selected.
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "Switch Model\r\n"
+        "  Gemini Neon\r\n"
+        "> Gemini Helium (current)\r\n"
+        "Effort ◂ ○─────●─────○─────○ ▸\r\n"
+        "low   medium   high   xhigh\r\n"
+        "enter Select  esc Cancel\r\n"
+    )
+    med = mw.build_state().active_interaction
+    assert med is not None and med.kind == "recurring_choice"
+    assert med.controls[0].id == "effort"
+    assert med.controls[0].value == "medium"
+
+    # XHigh dot selected.
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "Switch Model\r\n"
+        "  Gemini Neon\r\n"
+        "> Gemini Helium (current)\r\n"
+        "Effort ◂ ○─────○─────○─────● ▸\r\n"
+        "low   medium   high   xhigh\r\n"
+        "enter Select  esc Cancel\r\n"
+    )
+    xh = mw.build_state().active_interaction
+    assert xh is not None and xh.kind == "recurring_choice"
+    assert xh.controls[0].id == "effort"
+    assert xh.controls[0].value == "xhigh"
 
 
 def test_generic_cli_multi_choice_and_change_detection_and_reset() -> None:

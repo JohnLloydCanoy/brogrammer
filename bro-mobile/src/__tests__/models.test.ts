@@ -166,7 +166,7 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
         effort: "medium",
         displayName: "Claude Opus (Medium)",
       }),
-    ).toBe("Opus · Medium");
+    ).toBe("Opus · Med");
     expect(
       formatHeaderModelEffortLabel({
         kind: "standard",

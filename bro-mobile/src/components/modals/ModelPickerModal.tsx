@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -68,17 +68,19 @@ export function ModelPickerModal({
 
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const [orchestratorOpen, setOrchestratorOpen] = useState(false);
+  const [pendingSelection, setPendingSelection] = useState<ModelSelection>(selection);
   const [plannerKey, setPlannerKey] = useState<string>("");
   const [plannerEffort, setPlannerEffort] = useState<string>("medium");
   const [executorKey, setExecutorKey] = useState<string>("");
   const [executorEffort, setExecutorEffort] = useState<string>("medium");
+  const prevVisibleRef = useRef(false);
 
   useEffect(() => {
+    const justOpened = visible && !prevVisibleRef.current;
+    prevVisibleRef.current = visible;
     if (!visible) {
       return;
     }
-    setThinkingOpen(false);
-    setOrchestratorOpen(selection.kind === "orchestrator");
 
     const defaultPlanner =
       (selection.kind === "orchestrator"
@@ -88,32 +90,49 @@ export function ModelPickerModal({
       (selection.kind === "orchestrator"
         ? executors.find((f) => f.familyKey === selection.executorFamilyKey)
         : undefined) ?? executors[0];
-    setPlannerKey(defaultPlanner?.familyKey ?? "");
-    setPlannerEffort(
-      selection.kind === "orchestrator"
-        ? selection.plannerEffort
-        : defaultPlanner
-          ? pickDefaultEffortOption(defaultPlanner, "medium").effort
-          : "medium",
-    );
-    setExecutorKey(defaultExecutor?.familyKey ?? "");
-    setExecutorEffort(
-      selection.kind === "orchestrator"
-        ? selection.executorEffort
-        : defaultExecutor
-          ? pickDefaultEffortOption(defaultExecutor, "medium").effort
-          : "medium",
-    );
-  }, [visible, selection, families]);
+
+    if (justOpened) {
+      setPendingSelection(selection);
+      setThinkingOpen(false);
+      setOrchestratorOpen(selection.kind === "orchestrator");
+      setPlannerKey(defaultPlanner?.familyKey ?? "");
+      setPlannerEffort(
+        selection.kind === "orchestrator"
+          ? selection.plannerEffort
+          : defaultPlanner
+            ? pickDefaultEffortOption(defaultPlanner, "medium").effort
+            : "medium",
+      );
+      setExecutorKey(defaultExecutor?.familyKey ?? "");
+      setExecutorEffort(
+        selection.kind === "orchestrator"
+          ? selection.executorEffort
+          : defaultExecutor
+            ? pickDefaultEffortOption(defaultExecutor, "medium").effort
+            : "medium",
+      );
+      return;
+    }
+
+    // Backfill planner/executor keys if families finished loading while modal stayed open.
+    if (!plannerKey && defaultPlanner) {
+      setPlannerKey(defaultPlanner.familyKey);
+      setPlannerEffort(pickDefaultEffortOption(defaultPlanner, "medium").effort);
+    }
+    if (!executorKey && defaultExecutor) {
+      setExecutorKey(defaultExecutor.familyKey);
+      setExecutorEffort(pickDefaultEffortOption(defaultExecutor, "medium").effort);
+    }
+  }, [visible, selection, families, plannerKey, executorKey, planners, executors]);
 
   const activePlanner = planners.find((f) => f.familyKey === plannerKey) ?? planners[0];
   const activeExecutor = executors.find((f) => f.familyKey === executorKey) ?? executors[0];
   const activeStandardFamily =
-    (selection.kind === "standard"
-      ? standardFamilies.find((f) => f.familyKey === selection.familyKey)
+    (pendingSelection.kind === "standard"
+      ? standardFamilies.find((f) => f.familyKey === pendingSelection.familyKey)
       : undefined) ?? standardFamilies[0];
 
-  function applyOrchestrator(
+  function updateOrchestratorDraft(
     planner: StandardModelFamily,
     pEffort: string,
     executor: StandardModelFamily,
@@ -128,7 +147,7 @@ export function ModelPickerModal({
     const eOpt =
       executor.options.find((o) => o.effort === eEffort) ??
       pickDefaultEffortOption(executor, "medium");
-    onSelect(
+    setPendingSelection(
       buildOrchestratorSelection(
         orchestratorFamily.defaultModelId,
         planner,
@@ -193,7 +212,7 @@ export function ModelPickerModal({
                           const nextEffort = pickDefaultEffortOption(p, "medium").effort;
                           setPlannerKey(p.familyKey);
                           setPlannerEffort(nextEffort);
-                          applyOrchestrator(p, nextEffort, activeExecutor, executorEffort);
+                          updateOrchestratorDraft(p, nextEffort, activeExecutor, executorEffort);
                         }}
                       >
                         <Text
@@ -220,7 +239,7 @@ export function ModelPickerModal({
                         ]}
                         onPress={() => {
                           setPlannerEffort(opt.effort);
-                          applyOrchestrator(activePlanner, opt.effort, activeExecutor, executorEffort);
+                          updateOrchestratorDraft(activePlanner, opt.effort, activeExecutor, executorEffort);
                         }}
                       >
                         <Text
@@ -250,7 +269,7 @@ export function ModelPickerModal({
                           const nextEffort = pickDefaultEffortOption(e, "medium").effort;
                           setExecutorKey(e.familyKey);
                           setExecutorEffort(nextEffort);
-                          applyOrchestrator(activePlanner, plannerEffort, e, nextEffort);
+                          updateOrchestratorDraft(activePlanner, plannerEffort, e, nextEffort);
                         }}
                       >
                         <Text
@@ -277,7 +296,7 @@ export function ModelPickerModal({
                         ]}
                         onPress={() => {
                           setExecutorEffort(opt.effort);
-                          applyOrchestrator(activePlanner, plannerEffort, activeExecutor, opt.effort);
+                          updateOrchestratorDraft(activePlanner, plannerEffort, activeExecutor, opt.effort);
                         }}
                       >
                         <Text
@@ -298,12 +317,11 @@ export function ModelPickerModal({
             <Pressable
               style={({ pressed }) => [styles.menuRow, pressed ? styles.menuRowPressed : undefined]}
               onPress={() => {
-                onSelect({ kind: "default" });
-                onClose();
+                setPendingSelection({ kind: "default" });
               }}
             >
               <View style={styles.checkSlot}>
-                {selection.kind === "default" ? (
+                {pendingSelection.kind === "default" ? (
                   <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
                 ) : null}
               </View>
@@ -322,7 +340,8 @@ export function ModelPickerModal({
 
             {standardFamilies.map((family) => {
               const selected =
-                selection.kind === "standard" && selection.familyKey === family.familyKey;
+                pendingSelection.kind === "standard" &&
+                pendingSelection.familyKey === family.familyKey;
               return (
                 <Pressable
                   key={family.familyKey}
@@ -332,12 +351,11 @@ export function ModelPickerModal({
                   ]}
                   onPress={() => {
                     const preferred =
-                      selection.kind === "standard"
-                        ? family.options.find((o) => o.effort === selection.effort)
+                      pendingSelection.kind === "standard"
+                        ? family.options.find((o) => o.effort === pendingSelection.effort)
                         : undefined;
                     const opt = preferred ?? pickDefaultEffortOption(family, "medium");
-                    onSelect(buildStandardSelection(family, opt));
-                    onClose();
+                    setPendingSelection(buildStandardSelection(family, opt));
                   }}
                 >
                   <View style={styles.checkSlot}>
@@ -360,10 +378,18 @@ export function ModelPickerModal({
                   styles.menuRow,
                   pressed ? styles.menuRowPressed : undefined,
                 ]}
-                onPress={() => setOrchestratorOpen(true)}
+                onPress={() => {
+                  updateOrchestratorDraft(
+                    activePlanner,
+                    plannerEffort,
+                    activeExecutor,
+                    executorEffort,
+                  );
+                  setOrchestratorOpen(true);
+                }}
               >
                 <View style={styles.checkSlot}>
-                  {selection.kind === "orchestrator" ? (
+                  {pendingSelection.kind === "orchestrator" ? (
                     <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
                   ) : null}
                 </View>
@@ -396,7 +422,8 @@ export function ModelPickerModal({
                 {thinkingOpen
                   ? activeStandardFamily.options.map((opt) => {
                       const selected =
-                        selection.kind === "standard" && selection.modelId === opt.id;
+                        pendingSelection.kind === "standard" &&
+                        pendingSelection.modelId === opt.id;
                       return (
                         <Pressable
                           key={opt.id}
@@ -405,8 +432,9 @@ export function ModelPickerModal({
                             pressed ? styles.menuRowPressed : undefined,
                           ]}
                           onPress={() => {
-                            onSelect(buildStandardSelection(activeStandardFamily, opt));
-                            onClose();
+                            setPendingSelection(
+                              buildStandardSelection(activeStandardFamily, opt),
+                            );
                           }}
                         >
                           <View style={styles.checkSlot}>
@@ -428,6 +456,35 @@ export function ModelPickerModal({
             ) : null}
               </>
             )}
+
+            <View style={styles.divider} />
+            <View style={styles.footerActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel model selection"
+                onPress={onClose}
+                style={({ pressed }) => [
+                  styles.cancelBtn,
+                  pressed ? styles.btnPressed : undefined,
+                ]}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Apply model selection"
+                onPress={() => {
+                  onSelect(pendingSelection);
+                  onClose();
+                }}
+                style={({ pressed }) => [
+                  styles.applyBtn,
+                  pressed ? styles.btnPressed : undefined,
+                ]}
+              >
+                <Text style={styles.applyBtnText}>Apply</Text>
+              </Pressable>
+            </View>
         </Pressable>
       </Pressable>
     </Modal>
@@ -555,5 +612,40 @@ const styles = StyleSheet.create({
   },
   pillTextSelected: {
     color: COLORS.accent,
+  },
+  footerActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    paddingBottom: 4,
+  },
+  cancelBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.bgCode,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  cancelBtnText: {
+    color: COLORS.textBody,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  applyBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.accent,
+  },
+  applyBtnText: {
+    color: COLORS.textOnAccent,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  btnPressed: {
+    opacity: 0.72,
   },
 });

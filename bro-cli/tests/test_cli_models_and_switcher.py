@@ -150,31 +150,46 @@ def test_switch_terminal_model_claude_sends_model_and_effort() -> None:
 
 
 def test_switch_terminal_model_agy_standard_orchestrator_and_timeout() -> None:
-    # Standard selection closes picker after arrow + Enter.
-    agy_open = [
-        "Switch Model",
-        "Search: ",
-        "❯ Auto (current)",
-        "  Gemini 4 Neon (High)",
-        "  Orchestrator",
-        "↑/↓ Navigate · enter Select · esc Cancel",
-    ]
-    screen = ["ready"]
+    # Standard selection highlights family, steps Effort slider, then presses Enter once.
+    efforts = ["low", "medium", "high", "xhigh"]
+    std_state = {"open": False, "cursor": 0, "effort_idx": 0}
     writes: list[str] = []
 
+    def render_std() -> list[str]:
+        if not std_state["open"]:
+            return ["ready"]
+        c = std_state["cursor"]
+        dots = "─────".join("●" if i == std_state["effort_idx"] else "○" for i in range(4))
+        return [
+            "Switch Model",
+            f"{'❯' if c == 0 else ' '} Gemini Helium (current)",
+            f"{'❯' if c == 1 else ' '} Gemini Neon",
+            f"{'❯' if c == 2 else ' '} Orchestrator",
+            f"Effort ◂ {dots} ▸",
+            "low   medium   high   xhigh",
+            "↑/↓ Navigate · enter Select · esc Cancel",
+        ]
+
     def write_std(data: str) -> None:
-        nonlocal screen
         writes.append(data)
         if data == "/model\r":
-            screen = list(agy_open)
+            std_state["open"] = True
+        elif data == "\x1b[B":
+            std_state["cursor"] = (std_state["cursor"] + 1) % 3
+        elif data == "\x1b[A":
+            std_state["cursor"] = (std_state["cursor"] - 1) % 3
+        elif data == "\x1b[C":
+            std_state["effort_idx"] = min(3, std_state["effort_idx"] + 1)
+        elif data == "\x1b[D":
+            std_state["effort_idx"] = max(0, std_state["effort_idx"] - 1)
         elif data == "\r":
-            screen = ["ready"]
+            std_state["open"] = False
 
     asyncio.run(
         switch_terminal_model(
             provider="agy",
             write_fn=write_std,
-            read_lines_fn=lambda: screen,
+            read_lines_fn=render_std,
             model="gemini-4-neon-high",
             display_name="Gemini 4 Neon (High)",
             effort="high",
@@ -182,7 +197,9 @@ def test_switch_terminal_model_agy_standard_orchestrator_and_timeout() -> None:
             step_delay_sec=0,
         )
     )
-    assert writes == ["/model\r", "\x1b[B", "\r"]
+    assert std_state["cursor"] == 1
+    assert efforts[std_state["effort_idx"]] == "high"
+    assert writes == ["/model\r", "\x1b[B", "\x1b[C", "\x1b[C", "\r"]
 
     # Orchestrator adjusts Planner/Executor controls before Enter.
     planner_models = ["Gemini Carbon", "Gemini Neon"]

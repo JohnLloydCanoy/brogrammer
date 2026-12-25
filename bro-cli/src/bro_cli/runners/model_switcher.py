@@ -24,6 +24,7 @@ _VENDOR_PREFIX_RE = re.compile(r"^(?:gemini(?:\s+\d+(?:\.\d+)*)?|claude)\s+", re
 _EFFORT_PAREN_RE = re.compile(r"^(.+?)\s*\(([^)]+)\)\s*$")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _EFFORT_KEYWORDS = ("minimal", "low", "medium", "high", "xhigh", "max")
+_EFFORT_ORDER = ("none", "low", "medium", "high", "xhigh", "max")
 
 
 def resolve_claude_model_target(model: str | None) -> str:
@@ -86,18 +87,26 @@ def _match_agy_option_index(
         return None
 
     target_raw = (display_name or model).strip()
-    target_lower = target_raw.lower()
-    for idx, label in enumerate(labels):
-        if label.strip().lower() == target_lower:
-            return idx
+    family_raw = _EFFORT_PAREN_RE.sub(r"\1", target_raw).strip()
+    candidates = [target_raw]
+    if family_raw and family_raw.lower() != target_raw.lower():
+        candidates.append(family_raw)
 
-    target_norm = _normalize_match(target_raw)
-    if target_norm:
+    for cand in candidates:
+        cand_lower = cand.lower()
         for idx, label in enumerate(labels):
-            if _normalize_match(label) == target_norm:
+            if label.strip().lower() == cand_lower:
+                return idx
+
+    for cand in candidates:
+        cand_norm = _normalize_match(cand)
+        if not cand_norm:
+            continue
+        for idx, label in enumerate(labels):
+            if _normalize_match(label) == cand_norm:
                 return idx
         for idx, label in enumerate(labels):
-            if target_norm in _normalize_match(label):
+            if cand_norm in _normalize_match(label):
                 return idx
     return None
 
@@ -255,8 +264,10 @@ async def switch_terminal_model(
             )
 
         matched_opt = dialog.options[match_idx]
+        move_seqs = _strip_confirm(matched_opt.sequences)
+        if move_seqs:
+            await _send_seq(write_fn, move_seqs, step_delay_sec)
         if is_orch and orchestrator is not None:
-            await _send_seq(write_fn, _strip_confirm(matched_opt.sequences), step_delay_sec)
             await asyncio.sleep(max(0.08, step_delay_sec * 2))
             p_family, p_effort = _parse_role_target(orchestrator.get("planner"))
             e_family, e_effort = _parse_role_target(orchestrator.get("executor"))
@@ -280,9 +291,36 @@ async def switch_terminal_model(
                         break
                     await _send_seq(write_fn, ctrl.next_sequences, step_delay_sec)
                     await asyncio.sleep(max(0.06, step_delay_sec * 2))
-            await asyncio.to_thread(write_fn, dialog.confirm_sequence)
-        else:
-            await _send_seq(write_fn, matched_opt.sequences, step_delay_sec)
+        elif effort is not None and model is not None:
+            await asyncio.sleep(max(0.08, step_delay_sec * 2))
+            target_eff = effort.strip().lower()
+            target_rank = _EFFORT_ORDER.index(target_eff) if target_eff in _EFFORT_ORDER else -1
+            for _ in range(8):
+                cur_parsed = parse_agy_switch_model_dialog(read_lines_fn())
+                if cur_parsed is None:
+                    break
+                cur_dialog, _ = cur_parsed
+                ctrl = next((c for c in cur_dialog.controls if c.id == "effort"), None)
+                if ctrl is None:
+                    break
+                cur_eff = ctrl.value.strip().lower()
+                if cur_eff == target_eff:
+                    break
+                cur_rank = _EFFORT_ORDER.index(cur_eff) if cur_eff in _EFFORT_ORDER else -1
+                if cur_rank >= 0 and target_rank >= 0 and cur_rank > target_rank:
+                    step_seqs = ctrl.prev_sequences
+                else:
+                    step_seqs = ctrl.next_sequences
+                await _send_seq(write_fn, step_seqs, step_delay_sec)
+                await asyncio.sleep(max(0.06, step_delay_sec * 2))
+                after_parsed = parse_agy_switch_model_dialog(read_lines_fn())
+                if after_parsed is not None:
+                    after_ctrl = next(
+                        (c for c in after_parsed[0].controls if c.id == "effort"), None
+                    )
+                    if after_ctrl is not None and after_ctrl.value.strip().lower() == cur_eff:
+                        break
+        await asyncio.to_thread(write_fn, dialog.confirm_sequence)
 
         closed = await _wait_for_condition(
             read_lines_fn,

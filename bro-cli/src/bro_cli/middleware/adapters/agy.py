@@ -52,6 +52,13 @@ _PROMPT_MARKER_LINE_RE = re.compile(r"^[>❯›]\s+(.+)$")
 _GLUED_TRAILING_DIVIDER_RE = re.compile(r"[_\-─━═]{4,}$")
 
 _SWITCH_MODEL_HEADING_RE = re.compile(r"^Switch Model$", re.IGNORECASE)
+_EFFORT_HEADER_RE = re.compile(r"^\s*Effort\b(?:\s*[◂◄<])?", re.IGNORECASE)
+_EFFORT_TRAIL_ARROW_RE = re.compile(r"^[◂▸◄►<>]+$")
+_EFFORT_DOT_RE = re.compile(r"[●◉○◯]")
+_EFFORT_LABELS_ROW_RE = re.compile(
+    r"^\s*(?:(?:none|low|medium|high|xhigh|max)\s+){1,5}(?:none|low|medium|high|xhigh|max)\s*$",
+    re.IGNORECASE,
+)
 _QUESTION_HEADER_RE = re.compile(r"^Question(?:\s+(\d+/\d+))?:\s*(.+)$", re.IGNORECASE)
 _QUESTION_LABEL_ONLY_RE = re.compile(r"^Question$", re.IGNORECASE)
 _QUESTION_BULLET_RE = re.compile(r"^(\s*)\?\s+(.+)$")
@@ -221,6 +228,13 @@ def _unwrap_bracket(raw: str) -> tuple[str, bool]:
     return trimmed, False
 
 
+def _arrow_move_only(delta: int) -> list[str]:
+    if delta == 0:
+        return []
+    step = "\x1b[B" if delta > 0 else "\x1b[A"
+    return [step] * abs(delta)
+
+
 def parse_agy_switch_model_dialog(
     lines: list[str],
 ) -> tuple[ChatRecurringChoiceInteraction, int] | None:
@@ -251,6 +265,9 @@ def parse_agy_switch_model_dialog(
     raw_options: list[tuple[str, bool, bool]] = []
     raw_controls: list[tuple[str, str, str, bool]] = []
     in_controls = False
+    in_effort = False
+    effort_track_dots: list[str] = []
+    effort_labels: list[str] = []
 
     for raw_line in lines[heading_idx + 1 :]:
         trimmed = raw_line.strip()
@@ -263,9 +280,26 @@ def parse_agy_switch_model_dialog(
         ):
             break
 
+        if _EFFORT_HEADER_RE.match(raw_line):
+            in_controls = True
+            in_effort = True
+            effort_track_dots.extend(_EFFORT_DOT_RE.findall(raw_line))
+            continue
+
+        if in_effort:
+            if _EFFORT_LABELS_ROW_RE.match(trimmed):
+                effort_labels = [tok.lower() for tok in trimmed.split()]
+                continue
+            if _EFFORT_DOT_RE.search(trimmed):
+                effort_track_dots.extend(_EFFORT_DOT_RE.findall(trimmed))
+                continue
+            if _EFFORT_TRAIL_ARROW_RE.match(trimmed):
+                continue
+
         ctrl_match = _AGY_CONTROL_ROW_RE.match(raw_line)
         if ctrl_match:
             in_controls = True
+            in_effort = False
             role = ctrl_match.group(2)
             model_val, model_focused = _unwrap_bracket(ctrl_match.group(3))
             effort_val, effort_focused = _unwrap_bracket(ctrl_match.group(4))
@@ -295,7 +329,8 @@ def parse_agy_switch_model_dialog(
             label=label,
             current=current,
             highlighted=(idx == found_hl),
-            sequences=arrow_sequences(idx - found_hl),
+            # Highlight only; Apply sends confirm_sequence ("\r").
+            sequences=_arrow_move_only(idx - found_hl),
         )
         for idx, (label, current, _hl) in enumerate(raw_options)
     ]
@@ -324,6 +359,25 @@ def parse_agy_switch_model_dialog(
                 focused=focused,
                 prev_sequences=prev_seq,
                 next_sequences=next_seq,
+            )
+        )
+
+    if in_effort and (effort_labels or effort_track_dots):
+        active_dot_idx = next(
+            (i for i, d in enumerate(effort_track_dots) if d in ("●", "◉")), 0
+        )
+        if 0 <= active_dot_idx < len(effort_labels):
+            effort_val = effort_labels[active_dot_idx]
+        else:
+            effort_val = effort_labels[0] if effort_labels else "medium"
+        controls.append(
+            ChatRecurringControl(
+                id="effort",
+                label="Effort",
+                value=effort_val,
+                focused=True,
+                prev_sequences=["\x1b[D"],
+                next_sequences=["\x1b[C"],
             )
         )
 
