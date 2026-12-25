@@ -57,6 +57,7 @@ export function SessionHeader({
   topInset,
   projectName,
   activeProvider = "shell",
+  activeModelLabel,
   connectionStatus,
   onOpenMenu,
   onOpenFileTree,
@@ -153,8 +154,8 @@ export function SessionHeader({
               accessibilityLabel="Open model and effort picker"
               onPress={onOpenCliModelPicker}
             >
-              <Text style={styles.modelEffortLabel} numberOfLines={1}>
-                Model &amp; Effort
+              <Text style={styles.modelEffortLabel} numberOfLines={1} ellipsizeMode="tail">
+                {activeModelLabel ?? "Model & Effort"}
               </Text>
               <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
             </Pressable>
@@ -263,12 +264,14 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
-    flexShrink: 0,
+    flexShrink: 1,
+    maxWidth: 185,
   },
   modelEffortLabel: {
     color: COLORS.textBody,
     fontSize: 12,
     fontWeight: "600",
+    flexShrink: 1,
   },
   addFilesBtn: {
     width: 38,

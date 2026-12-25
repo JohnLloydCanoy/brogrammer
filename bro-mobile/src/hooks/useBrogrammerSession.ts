@@ -95,6 +95,10 @@ export interface UseBrogrammerSessionResult {
   models: ModelOption[];
   modelsLoading: boolean;
   modelsError: string | null;
+  modelsByProvider: Partial<Record<AiCliProvider, ModelOption[]>>;
+  modelsLoadingByProvider: Partial<Record<AiCliProvider, boolean>>;
+  modelsErrorByProvider: Partial<Record<AiCliProvider, string | null>>;
+  modelSelectionByTab: Record<string, ModelSelection>;
   commands: SlashCommandItem[];
   commandsByProvider: Partial<Record<AiCliProvider, SlashCommandItem[]>>;
   commandsLoading: boolean;
@@ -116,6 +120,8 @@ export interface UseBrogrammerSessionResult {
   loadCommandsForProvider: (provider: AiCliProvider) => Promise<SlashCommandItem[]>;
   createSkill: (payload: CreateSkillRequest) => Promise<CreateSkillResponse>;
   refreshModels: (refresh?: boolean) => Promise<ModelOption[]>;
+  loadModelsForProvider: (provider: AiCliProvider, refresh?: boolean) => Promise<ModelOption[]>;
+  applyTabModelSelection: (tabId: string, next: ModelSelection) => boolean;
   refreshUsage: () => Promise<UsageResponse | null>;
   terminalTabs: TerminalTabInfo[];
   activeTabId: string | null;
@@ -217,6 +223,19 @@ export function useBrogrammerSession(
     Partial<Record<AiCliProvider, SlashCommandItem[]>>
   >({});
   const fetchedProvidersRef = useRef<Set<AiCliProvider>>(new Set());
+  const [modelsByProvider, setModelsByProvider] = useState<
+    Partial<Record<AiCliProvider, ModelOption[]>>
+  >({});
+  const [modelsLoadingByProvider, setModelsLoadingByProvider] = useState<
+    Partial<Record<AiCliProvider, boolean>>
+  >({});
+  const [modelsErrorByProvider, setModelsErrorByProvider] = useState<
+    Partial<Record<AiCliProvider, string | null>>
+  >({});
+  const [modelSelectionByTab, setModelSelectionByTab] = useState<
+    Record<string, ModelSelection>
+  >({});
+  const fetchedModelProvidersRef = useRef<Set<AiCliProvider>>(new Set());
   const usageResource = useAsyncResource<UsageResponse | null>({
     initialValue: null,
     fetcher: () => fetchUsage(qr),
@@ -241,6 +260,63 @@ export function useBrogrammerSession(
       return { ...prev, agy: commandsResource.data };
     });
   }, [commandsResource.data]);
+
+  useEffect(() => {
+    setModelsByProvider((prev) => {
+      if (prev.agy === modelsResource.data) {
+        return prev;
+      }
+      return { ...prev, agy: modelsResource.data };
+    });
+  }, [modelsResource.data]);
+
+  useEffect(() => {
+    setModelsLoadingByProvider((prev) => {
+      if (prev.agy === modelsResource.loading) {
+        return prev;
+      }
+      return { ...prev, agy: modelsResource.loading };
+    });
+  }, [modelsResource.loading]);
+
+  useEffect(() => {
+    setModelsErrorByProvider((prev) => {
+      if (prev.agy === modelsResource.error) {
+        return prev;
+      }
+      return { ...prev, agy: modelsResource.error };
+    });
+  }, [modelsResource.error]);
+
+  const loadModelsForProvider = useCallback(
+    async (provider: AiCliProvider, refresh = false): Promise<ModelOption[]> => {
+      if (provider === "agy") {
+        const loaded = await refreshModels(refresh);
+        setModelsByProvider((prev) => ({ ...prev, agy: loaded }));
+        return loaded;
+      }
+      if (!refresh && fetchedModelProvidersRef.current.has(provider)) {
+        return modelsByProvider[provider] ?? EMPTY_MODELS;
+      }
+      fetchedModelProvidersRef.current.add(provider);
+      setModelsLoadingByProvider((prev) => ({ ...prev, [provider]: true }));
+      setModelsErrorByProvider((prev) => ({ ...prev, [provider]: null }));
+      try {
+        const res = await fetchModels(qr, { provider, refresh });
+        setModelsByProvider((prev) => ({ ...prev, [provider]: res.models }));
+        return res.models;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Could not load models.";
+        fetchedModelProvidersRef.current.delete(provider);
+        setModelsErrorByProvider((prev) => ({ ...prev, [provider]: message }));
+        reportClientError("network", `fetchModels:${provider}`, err, "warn");
+        return modelsByProvider[provider] ?? EMPTY_MODELS;
+      } finally {
+        setModelsLoadingByProvider((prev) => ({ ...prev, [provider]: false }));
+      }
+    },
+    [qr, refreshModels, modelsByProvider],
+  );
 
   const loadCommandsForProvider = useCallback(
     async (provider: AiCliProvider): Promise<SlashCommandItem[]> => {
@@ -359,6 +435,14 @@ export function useBrogrammerSession(
           terminalStateRef.current = next;
           return next;
         });
+        setModelSelectionByTab((prev) => {
+          if (!(msg.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[msg.tab_id];
+          return next;
+        });
         return;
       }
       if (msg.type === "terminal_exited") {
@@ -379,6 +463,14 @@ export function useBrogrammerSession(
           return next;
         });
         setTerminalChatStates((prev) => {
+          if (!(msg.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[msg.tab_id];
+          return next;
+        });
+        setModelSelectionByTab((prev) => {
           if (!(msg.tab_id in prev)) {
             return prev;
           }
@@ -747,6 +839,14 @@ export function useBrogrammerSession(
           delete next[tabId];
           return next;
         });
+        setModelSelectionByTab((prev) => {
+          if (!(tabId in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[tabId];
+          return next;
+        });
       }
       return sent;
     },
@@ -798,6 +898,32 @@ export function useBrogrammerSession(
     return sent;
   }, []);
 
+  const applyTabModelSelection = useCallback(
+    (tabId: string, next: ModelSelection): boolean => {
+      setModelSelectionByTab((prev) => ({ ...prev, [tabId]: next }));
+      setModelSelection(next);
+      const fields =
+        next.kind === "default"
+          ? {}
+          : next.kind === "standard"
+            ? {
+                model: next.modelId,
+                display_name: next.displayName,
+                effort: next.effort,
+              }
+            : {
+                model: next.modelId,
+                display_name: "Orchestrator",
+                orchestrator: {
+                  planner: next.plannerDisplayName,
+                  executor: next.executorDisplayName,
+                },
+              };
+      return clientRef.current?.sendTerminalSetModel(tabId, fields) ?? false;
+    },
+    [],
+  );
+
   const openActiveTabModelPicker = useCallback(
     (): boolean => sendTerminalLine("/model"),
     [sendTerminalLine],
@@ -823,6 +949,10 @@ export function useBrogrammerSession(
     models: modelsResource.data,
     modelsLoading: modelsResource.loading,
     modelsError: modelsResource.error,
+    modelsByProvider,
+    modelsLoadingByProvider,
+    modelsErrorByProvider,
+    modelSelectionByTab,
     commands: commandsResource.data,
     commandsByProvider,
     commandsLoading: commandsResource.loading,
@@ -844,6 +974,8 @@ export function useBrogrammerSession(
     loadCommandsForProvider,
     createSkill,
     refreshModels,
+    loadModelsForProvider,
+    applyTabModelSelection,
     refreshUsage,
     terminalTabs: terminalState.tabs,
     activeTabId: terminalState.activeTabId,

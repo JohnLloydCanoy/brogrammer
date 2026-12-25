@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from collections.abc import Callable
+from typing import TypeVar
+
+from bro_cli.api.schemas import EffortLevel, TerminalProvider
+from bro_cli.middleware.adapters.agy import parse_agy_switch_model_dialog
+from bro_cli.middleware.adapters.common import detect_single_choice_interaction
+
+_T = TypeVar("_T")
+
+_CLAUDE_ALIAS_MAP = {
+    "claude-opus": "opus",
+    "opus": "opus",
+    "claude-sonnet": "sonnet",
+    "sonnet": "sonnet",
+    "claude-haiku": "haiku",
+    "haiku": "haiku",
+}
+_VENDOR_PREFIX_RE = re.compile(r"^(?:gemini(?:\s+\d+(?:\.\d+)*)?|claude)\s+", re.IGNORECASE)
+_EFFORT_PAREN_RE = re.compile(r"^(.+?)\s*\(([^)]+)\)\s*$")
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_EFFORT_KEYWORDS = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def resolve_claude_model_target(model: str | None) -> str:
+    """Resolve a Brogrammer Claude model ID to the inline `/model` argument."""
+    if not model:
+        return "default"
+    base = model.split("@", 1)[0].strip()
+    if not base:
+        return "default"
+    lowered = base.lower()
+    if lowered in _CLAUDE_ALIAS_MAP:
+        return _CLAUDE_ALIAS_MAP[lowered]
+    if lowered.startswith("claude-"):
+        return base[len("claude-") :]
+    return base
+
+
+def resolve_codex_model_slug(model: str | None) -> str | None:
+    """Strip any `@effort` suffix from a Brogrammer Codex model ID."""
+    if not model:
+        return None
+    slug = model.split("@", 1)[0].strip()
+    return slug or None
+
+
+def _normalize_match(text: str) -> str:
+    cleaned = _VENDOR_PREFIX_RE.sub("", text.strip().lower())
+    return _NON_ALNUM_RE.sub(" ", cleaned).strip()
+
+
+def _parse_role_target(raw: str | None) -> tuple[str | None, str | None]:
+    if not raw:
+        return None, None
+    match = _EFFORT_PAREN_RE.match(raw.strip())
+    if match:
+        return match.group(1).strip(), match.group(2).strip().lower()
+    return raw.strip(), None
+
+
+def _strip_confirm(sequences: list[str]) -> list[str]:
+    return [seq for seq in sequences if seq != "\r"]
+
+
+def _match_agy_option_index(
+    labels: list[str],
+    *,
+    model: str | None,
+    display_name: str | None,
+    is_orchestrator: bool,
+) -> int | None:
+    if model is None:
+        for idx, label in enumerate(labels):
+            if _normalize_match(label) == "auto" or label.strip().lower().startswith("auto "):
+                return idx
+        return None
+    if is_orchestrator:
+        for idx, label in enumerate(labels):
+            if "orchestrator" in label.lower():
+                return idx
+        return None
+
+    target_raw = (display_name or model).strip()
+    target_lower = target_raw.lower()
+    for idx, label in enumerate(labels):
+        if label.strip().lower() == target_lower:
+            return idx
+
+    target_norm = _normalize_match(target_raw)
+    if target_norm:
+        for idx, label in enumerate(labels):
+            if _normalize_match(label) == target_norm:
+                return idx
+        for idx, label in enumerate(labels):
+            if target_norm in _normalize_match(label):
+                return idx
+    return None
+
+
+def _match_codex_option_index(
+    labels: list[str],
+    *,
+    slug: str | None,
+    display_name: str | None,
+) -> int | None:
+    if not labels:
+        return None
+    if slug is None:
+        for idx, label in enumerate(labels):
+            low = label.lower()
+            if "default" in low or "auto" in low:
+                return idx
+        return 0
+
+    slug_low = slug.lower()
+    slug_norm = _normalize_match(slug)
+    disp_norm = _normalize_match(display_name.split("(", 1)[0]) if display_name else ""
+    for idx, label in enumerate(labels):
+        low = label.lower()
+        if slug_low in low:
+            return idx
+        label_norm = _normalize_match(label)
+        if slug_norm and slug_norm == label_norm:
+            return idx
+        if disp_norm and disp_norm == label_norm:
+            return idx
+    for idx, label in enumerate(labels):
+        label_norm = _normalize_match(label)
+        if (slug_norm and slug_norm in label_norm) or (disp_norm and disp_norm in label_norm):
+            return idx
+    return None
+
+
+def _is_effort_menu(labels: list[str]) -> bool:
+    hits = 0
+    for label in labels:
+        low = label.lower()
+        if any(re.search(rf"\b{kw}\b", low) for kw in _EFFORT_KEYWORDS):
+            hits += 1
+    return hits >= 2
+
+
+def _match_effort_option_index(labels: list[str], effort: str) -> int | None:
+    target = effort.strip().lower()
+    for idx, label in enumerate(labels):
+        if re.search(rf"\b{re.escape(target)}\b", label.lower()):
+            return idx
+    return None
+
+
+async def _wait_for_condition(
+    read_lines_fn: Callable[[], list[str]],
+    predicate: Callable[[list[str]], _T | None],
+    *,
+    timeout_sec: float,
+    poll_sec: float = 0.06,
+) -> _T | None:
+    deadline = time.monotonic() + max(0.05, timeout_sec)
+    while True:
+        result = predicate(read_lines_fn())
+        if result is not None:
+            return result
+        if time.monotonic() >= deadline:
+            return None
+        await asyncio.sleep(poll_sec)
+
+
+async def _send_seq(
+    write_fn: Callable[[str], None],
+    sequences: list[str],
+    delay_sec: float,
+) -> None:
+    for seq in sequences:
+        await asyncio.to_thread(write_fn, seq)
+        if delay_sec > 0:
+            await asyncio.sleep(delay_sec)
+
+
+async def switch_terminal_model(
+    *,
+    provider: TerminalProvider,
+    write_fn: Callable[[str], None],
+    read_lines_fn: Callable[[], list[str]],
+    model: str | None = None,
+    display_name: str | None = None,
+    effort: EffortLevel | None = None,
+    orchestrator: dict[str, str | None] | None = None,
+    timeout_sec: float = 3.0,
+    step_delay_sec: float = 0.03,
+) -> None:
+    """Drive a live AI CLI PTY session to switch model and effort."""
+    if provider == "shell":
+        raise RuntimeError(
+            "Switch model is only available when an AI CLI (agy, claude, or codex) is running."
+        )
+
+    if provider == "claude":
+        target = resolve_claude_model_target(model)
+        await asyncio.to_thread(write_fn, f"/model {target}\r")
+        if effort is not None and model is not None:
+            await asyncio.sleep(max(0.12, step_delay_sec * 4))
+            await asyncio.to_thread(write_fn, f"/effort {effort}\r")
+        return
+
+    if provider == "agy":
+        await asyncio.to_thread(write_fn, "/model\r")
+        parsed = await _wait_for_condition(
+            read_lines_fn,
+            parse_agy_switch_model_dialog,
+            timeout_sec=timeout_sec,
+        )
+        if parsed is None:
+            await asyncio.to_thread(write_fn, "\x1b")
+            raise RuntimeError(
+                "Could not open agy model picker; wait for the current turn to finish."
+            )
+
+        dialog, _ = parsed
+        is_orch = orchestrator is not None
+        labels = [opt.label for opt in dialog.options]
+        match_idx = _match_agy_option_index(
+            labels,
+            model=model,
+            display_name=display_name,
+            is_orchestrator=is_orch,
+        )
+        if match_idx is None and model is not None:
+            search_term = (
+                "orchestrator"
+                if is_orch
+                else _EFFORT_PAREN_RE.sub(r"\1", (display_name or model)).strip()
+            )
+            await asyncio.to_thread(write_fn, search_term)
+            await asyncio.sleep(max(0.12, step_delay_sec * 4))
+            refreshed = parse_agy_switch_model_dialog(read_lines_fn())
+            if refreshed is not None:
+                dialog, _ = refreshed
+                labels = [opt.label for opt in dialog.options]
+                match_idx = _match_agy_option_index(
+                    labels,
+                    model=model,
+                    display_name=display_name,
+                    is_orchestrator=is_orch,
+                )
+
+        if match_idx is None:
+            await asyncio.to_thread(write_fn, "\x1b")
+            raise RuntimeError(
+                f"Model '{display_name or model}' was not found in the agy model picker."
+            )
+
+        matched_opt = dialog.options[match_idx]
+        if is_orch and orchestrator is not None:
+            await _send_seq(write_fn, _strip_confirm(matched_opt.sequences), step_delay_sec)
+            await asyncio.sleep(max(0.08, step_delay_sec * 2))
+            p_family, p_effort = _parse_role_target(orchestrator.get("planner"))
+            e_family, e_effort = _parse_role_target(orchestrator.get("executor"))
+            targets = [
+                ("planner-model", p_family),
+                ("planner-effort", p_effort),
+                ("executor-model", e_family),
+                ("executor-effort", e_effort),
+            ]
+            for ctrl_id, target_val in targets:
+                if not target_val:
+                    continue
+                target_norm = _normalize_match(target_val)
+                for _ in range(16):
+                    cur_parsed = parse_agy_switch_model_dialog(read_lines_fn())
+                    if cur_parsed is None:
+                        break
+                    cur_dialog, _ = cur_parsed
+                    ctrl = next((c for c in cur_dialog.controls if c.id == ctrl_id), None)
+                    if ctrl is None or _normalize_match(ctrl.value) == target_norm:
+                        break
+                    await _send_seq(write_fn, ctrl.next_sequences, step_delay_sec)
+                    await asyncio.sleep(max(0.06, step_delay_sec * 2))
+            await asyncio.to_thread(write_fn, dialog.confirm_sequence)
+        else:
+            await _send_seq(write_fn, matched_opt.sequences, step_delay_sec)
+
+        closed = await _wait_for_condition(
+            read_lines_fn,
+            lambda lines: True if parse_agy_switch_model_dialog(lines) is None else None,
+            timeout_sec=min(timeout_sec, 1.5),
+        )
+        if closed is None:
+            await asyncio.to_thread(write_fn, "\x1b")
+            raise RuntimeError("Model selection did not close the agy picker.")
+        return
+
+    # codex
+    await asyncio.to_thread(write_fn, "/model\r")
+    parsed_codex = await _wait_for_condition(
+        read_lines_fn,
+        lambda lines: detect_single_choice_interaction(lines, require_footer=False),
+        timeout_sec=timeout_sec,
+    )
+    if parsed_codex is None:
+        await asyncio.to_thread(write_fn, "\x1b")
+        raise RuntimeError(
+            "Could not open Codex model picker; wait for the current turn to finish."
+        )
+
+    choice, _ = parsed_codex
+    slug = resolve_codex_model_slug(model)
+    codex_labels = [opt.label for opt in choice.options]
+    match_idx = _match_codex_option_index(codex_labels, slug=slug, display_name=display_name)
+    if match_idx is None:
+        await asyncio.to_thread(write_fn, "\x1b")
+        raise RuntimeError(
+            f"Model '{display_name or model}' was not found in the Codex model picker."
+        )
+
+    await _send_seq(write_fn, choice.options[match_idx].sequences, step_delay_sec)
+    if effort is not None and slug is not None:
+        effort_parsed = await _wait_for_condition(
+            read_lines_fn,
+            lambda lines: (
+                res
+                if (res := detect_single_choice_interaction(lines, require_footer=False)) is not None
+                and _is_effort_menu([opt.label for opt in res[0].options])
+                else None
+            ),
+            timeout_sec=min(timeout_sec, 1.2),
+        )
+        if effort_parsed is not None:
+            effort_choice, _ = effort_parsed
+            eff_idx = _match_effort_option_index(
+                [opt.label for opt in effort_choice.options], effort
+            )
+            if eff_idx is None:
+                await asyncio.to_thread(write_fn, "\x1b")
+                raise RuntimeError(f"Effort '{effort}' was not found in the Codex picker.")
+            await _send_seq(write_fn, effort_choice.options[eff_idx].sequences, step_delay_sec)

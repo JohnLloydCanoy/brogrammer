@@ -13,9 +13,10 @@ from typing import Any, Protocol
 
 import psutil
 
-from bro_cli.api.schemas import TerminalProvider
+from bro_cli.api.schemas import EffortLevel, TerminalProvider
 from bro_cli.common import utc_now_iso
 from bro_cli.middleware import TabChatMiddleware
+from bro_cli.runners.model_switcher import switch_terminal_model
 from bro_cli.services.daemon import terminate_process_tree
 
 logger = logging.getLogger(__name__)
@@ -325,6 +326,7 @@ class _TerminalTab:
     reader_task: asyncio.Task[None] | None = field(default=None, repr=False)
     monitor_task: asyncio.Task[None] | None = field(default=None, repr=False)
     chat_emit_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    model_switch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     def to_info(self) -> dict[str, Any]:
         return {
@@ -554,6 +556,32 @@ class TerminalManager:
         tab.backend.write(f"{text}\r")
         if not sensitive:
             self._schedule_chat_emit(tab)
+
+    async def set_tab_model(
+        self,
+        tab_id: str,
+        *,
+        model: str | None = None,
+        display_name: str | None = None,
+        effort: EffortLevel | None = None,
+        orchestrator: dict[str, str | None] | None = None,
+    ) -> None:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        if tab.status != "running":
+            raise RuntimeError("terminal has exited; restart tab to continue")
+        async with tab.model_switch_lock:
+            await switch_terminal_model(
+                provider=tab.provider,
+                write_fn=tab.backend.write,
+                read_lines_fn=lambda: tab.chat_middleware.screen.snapshot_lines()[1],
+                model=model,
+                display_name=display_name,
+                effort=effort,
+                orchestrator=orchestrator,
+            )
+        self._schedule_chat_emit(tab)
 
     def resize(self, tab_id: str, cols: int, rows: int) -> None:
         tab = self._tabs.get(tab_id)

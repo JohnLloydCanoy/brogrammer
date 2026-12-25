@@ -205,9 +205,21 @@ export function fetchContextMap(
 
 export function fetchModels(
   qr: PairingQR,
-  options?: { refresh?: boolean; timeoutMs?: number; fetchFn?: typeof fetch },
+  options?: {
+    provider?: "agy" | "claude" | "codex";
+    refresh?: boolean;
+    timeoutMs?: number;
+    fetchFn?: typeof fetch;
+  },
 ): Promise<ModelsResponse> {
-  const path = options?.refresh ? "/models?refresh=true" : "/models";
+  const params: string[] = [];
+  if (options?.provider) {
+    params.push(`provider=${encodeURIComponent(options.provider)}`);
+  }
+  if (options?.refresh) {
+    params.push("refresh=true");
+  }
+  const path = params.length > 0 ? `/models?${params.join("&")}` : "/models";
   return requestJson<ModelsResponse>(
     qr,
     path,

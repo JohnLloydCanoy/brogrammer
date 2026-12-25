@@ -23,10 +23,16 @@ import { XtermView } from "../components/chat/XtermView";
 import { ConfirmActionModal } from "../components/modals/ConfirmActionModal";
 import { EndSessionModal } from "../components/modals/EndSessionModal";
 import { FileTreeModal } from "../components/modals/FileTreeModal";
+import { ModelPickerModal } from "../components/modals/ModelPickerModal";
 import { PlanDrawerModal } from "../components/modals/PlanDrawerModal";
 import { SideNavDrawer } from "../components/modals/SideNavDrawer";
 import { SlashCommandsModal } from "../components/modals/SlashCommandsModal";
 import { FailureModal } from "../components/ui";
+import {
+  DEFAULT_MODEL_SELECTION,
+  formatHeaderModelEffortLabel,
+  groupModelOptions,
+} from "../services/session/models";
 import {
   applySlashCommandToDraft,
   mergeSlashCommands,
@@ -47,6 +53,7 @@ type ActiveModal =
   | { type: "none" }
   | { type: "settings" }
   | { type: "sessions" }
+  | { type: "models" }
   | { type: "fileTree" }
   | { type: "plans" }
   | { type: "slash" }
@@ -156,6 +163,34 @@ export function ChatScreen({
     session.loadCommandsForProvider,
   ]);
 
+  useEffect(() => {
+    if (
+      session.status === "connected" &&
+      activeProvider !== "shell" &&
+      !session.modelsByProvider[activeProvider] &&
+      !session.modelsLoadingByProvider[activeProvider]
+    ) {
+      void session.loadModelsForProvider(activeProvider);
+    }
+  }, [
+    session.status,
+    activeProvider,
+    session.modelsByProvider,
+    session.modelsLoadingByProvider,
+    session.loadModelsForProvider,
+  ]);
+
+  const activeTabModelSelection = activeTabId
+    ? (session.modelSelectionByTab[activeTabId] ?? DEFAULT_MODEL_SELECTION)
+    : DEFAULT_MODEL_SELECTION;
+  const activeProviderModels =
+    activeProvider === "shell" ? [] : (session.modelsByProvider[activeProvider] ?? []);
+  const activeModelFamilies = useMemo(
+    () => groupModelOptions(activeProviderModels),
+    [activeProviderModels],
+  );
+  const activeHeaderModelLabel = formatHeaderModelEffortLabel(activeTabModelSelection);
+
   function sendTextToActiveTerminal(raw: string): boolean {
     const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
     if (!clean || !session.activeTabId || session.activeTab?.status !== "running") {
@@ -189,7 +224,7 @@ export function ChatScreen({
   }
 
   function handleOpenCliModelPicker() {
-    session.openActiveTabModelPicker();
+    openModal({ type: "models" });
   }
 
   const handleTerminalInput = useCallback(
@@ -325,6 +360,10 @@ export function ChatScreen({
       openModal({ type: "fileTree" });
       return;
     }
+    if (modal === "models" && activeProvider !== "shell") {
+      openModal({ type: "models" });
+      return;
+    }
     if (modal === "settings" || modal === "sessions") {
       openModal({ type: modal });
     }
@@ -357,6 +396,10 @@ export function ChatScreen({
       void session.refreshMetadata();
     } else if (next.type === "fileTree") {
       void session.refreshMetadata();
+    } else if (next.type === "models" && activeProvider !== "shell") {
+      if (!session.modelsByProvider[activeProvider]) {
+        void session.loadModelsForProvider(activeProvider);
+      }
     }
     setActiveModal(next);
   }
@@ -482,6 +525,7 @@ export function ChatScreen({
         topInset={safeArea.paddingTop}
         projectName={paired.host.project_name}
         activeProvider={activeProvider}
+        activeModelLabel={activeHeaderModelLabel}
         connectionStatus={session.status}
         viewMode={session.activeTab ? activeViewMode : undefined}
         onChangeViewMode={session.activeTab ? handleChangeViewMode : undefined}
@@ -703,6 +747,33 @@ export function ChatScreen({
         }}
         onDisregardPlan={(plan) => {
           session.setPlanStatus(plan.id, "disregarded");
+        }}
+        onClose={closeModal}
+      />
+
+      <ModelPickerModal
+        visible={activeModal.type === "models"}
+        families={activeModelFamilies}
+        selection={activeTabModelSelection}
+        loading={
+          activeProvider === "shell"
+            ? false
+            : Boolean(session.modelsLoadingByProvider[activeProvider])
+        }
+        error={
+          activeProvider === "shell"
+            ? null
+            : (session.modelsErrorByProvider[activeProvider] ?? null)
+        }
+        onSelect={(next) => {
+          if (activeTabId) {
+            session.applyTabModelSelection(activeTabId, next);
+          }
+        }}
+        onRefresh={() => {
+          if (activeProvider !== "shell") {
+            void session.loadModelsForProvider(activeProvider, true);
+          }
         }}
         onClose={closeModal}
       />

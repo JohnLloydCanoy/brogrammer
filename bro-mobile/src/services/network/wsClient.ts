@@ -6,6 +6,7 @@ import type {
   HealthResponse,
   OrchestratorConfig,
   PairingQR,
+  TerminalSetModelMessage,
   WsClientMessage,
   WsServerMessage,
 } from "../../types/protocol";
@@ -225,6 +226,21 @@ export class BrogrammerWsClient {
       text,
       ...(sensitive ? { sensitive: true } : {}),
     });
+  }
+
+  sendTerminalSetModel(
+    tabId: string,
+    fields: Omit<TerminalSetModelMessage, "type" | "tab_id">,
+  ): boolean {
+    const payload: TerminalSetModelMessage = {
+      type: "terminal_set_model",
+      tab_id: tabId,
+      ...(fields.model !== undefined ? { model: fields.model } : {}),
+      ...(fields.display_name !== undefined ? { display_name: fields.display_name } : {}),
+      ...(fields.effort !== undefined ? { effort: fields.effort } : {}),
+      ...(fields.orchestrator !== undefined ? { orchestrator: fields.orchestrator } : {}),
+    };
+    return this.send(payload);
   }
 
   sendClientLog(msg: ClientLogMessage): boolean {

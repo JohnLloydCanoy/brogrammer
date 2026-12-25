@@ -30,6 +30,7 @@ from bro_cli.api.schemas import (
     TerminalChatSubmitMessage,
     TerminalInputMessage,
     TerminalResizeMessage,
+    TerminalSetModelMessage,
 )
 from bro_cli.services.activity_log import ActivityLog, preview_text
 
@@ -240,6 +241,9 @@ class WsSessionManager:
         if isinstance(msg, TerminalChatSubmitMessage):
             await self._handle_terminal_chat_submit(msg)
             return True
+        if isinstance(msg, TerminalSetModelMessage):
+            await self._handle_terminal_set_model(msg)
+            return True
         await self._handle_end_session()
         return False
 
@@ -423,6 +427,30 @@ class WsSessionManager:
                 msg.tab_id,
                 msg.text,
                 sensitive=msg.sensitive,
+            )
+        except (KeyError, RuntimeError, OSError) as exc:
+            await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
+
+    async def _handle_terminal_set_model(self, msg: TerminalSetModelMessage) -> None:
+        if self._terminal_manager is None:
+            await self.emit(
+                {"type": "error", "tab_id": msg.tab_id, "message": "terminal manager not configured"}
+            )
+            return
+        model_label = msg.display_name or msg.model or "Auto"
+        self._activity_log.log("IN", f"[model] ({msg.tab_id}) {preview_text(model_label)}")
+        orch_cfg = (
+            {"planner": msg.orchestrator.planner, "executor": msg.orchestrator.executor}
+            if msg.orchestrator is not None
+            else None
+        )
+        try:
+            await self._terminal_manager.set_tab_model(
+                msg.tab_id,
+                model=msg.model,
+                display_name=msg.display_name,
+                effort=msg.effort,
+                orchestrator=orch_cfg,
             )
         except (KeyError, RuntimeError, OSError) as exc:
             await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})

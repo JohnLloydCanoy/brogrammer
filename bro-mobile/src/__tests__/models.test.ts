@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_SELECTION,
+  formatHeaderModelEffortLabel,
   formatModelSelectionLabel,
   formatQuotaPill,
   formatQuotaReset,
@@ -125,5 +126,70 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
     });
     expect(formatQuotaReset(null, 100)).toBe("Full");
     expect(pickDefaultEffortOption(getEligibleOrchestratorModels(groupModelOptions(SAMPLE_MODELS), "planner")[0], "xhigh").effort).toBe("xhigh");
+  });
+
+  it("groups Claude and Codex @effort models and formats compact header model+effort labels", () => {
+    const providerModels: ModelOption[] = [
+      { id: "claude-opus@low", display_name: "Claude Opus (Low)" },
+      { id: "claude-opus@high", display_name: "Claude Opus (High)" },
+      { id: "gpt-5.1-codex-max@medium", display_name: "GPT-5.1 Codex Max (Medium)" },
+      { id: "gpt-5.1-codex-max@high", display_name: "GPT-5.1 Codex Max (High)" },
+    ];
+    const families = groupModelOptions(providerModels);
+    expect(families.map((f) => f.familyLabel)).toEqual(["Claude Opus", "GPT-5.1 Codex Max"]);
+    expect(families[0].kind === "standard" ? families[0].options.map((o) => o.effort) : []).toEqual([
+      "low",
+      "high",
+    ]);
+    expect(families[1].kind === "standard" ? families[1].options.map((o) => o.effort) : []).toEqual([
+      "medium",
+      "high",
+    ]);
+
+    expect(formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION)).toBe("Auto · Default");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "standard",
+        familyKey: "gemini 4 neon",
+        familyLabel: "Gemini 4 Neon",
+        modelId: "gemini-4-neon-high",
+        effort: "high",
+        displayName: "Gemini 4 Neon (High)",
+      }),
+    ).toBe("Neon · High");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "standard",
+        familyKey: "claude opus",
+        familyLabel: "Claude Opus",
+        modelId: "claude-opus@medium",
+        effort: "medium",
+        displayName: "Claude Opus (Medium)",
+      }),
+    ).toBe("Opus · Medium");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "standard",
+        familyKey: "gpt-5.4",
+        familyLabel: "GPT-5.4",
+        modelId: "gpt-5.4@high",
+        effort: "high",
+        displayName: "GPT-5.4 (High)",
+      }),
+    ).toBe("GPT-5.4 · High");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "orchestrator",
+        modelId: "gemini-pro-orchestrator",
+        plannerFamilyKey: "gemini 4 neon",
+        plannerLabel: "Gemini 4 Neon",
+        plannerEffort: "high",
+        plannerDisplayName: "Gemini 4 Neon (High)",
+        executorFamilyKey: "gemini 4 hydrogen",
+        executorLabel: "Gemini 4 Hydrogen",
+        executorEffort: "medium",
+        executorDisplayName: "Gemini 4 Hydrogen (Medium)",
+      }),
+    ).toBe("Orch · Neon (High)/Hydrogen (Med)");
   });
 });

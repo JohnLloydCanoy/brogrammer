@@ -123,6 +123,15 @@ class TerminalChatSubmitMessage(_StrictModel):
     sensitive: bool = False
 
 
+class TerminalSetModelMessage(_StrictModel):
+    type: Literal["terminal_set_model"]
+    tab_id: str = Field(min_length=1, max_length=64)
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    display_name: str | None = Field(default=None, min_length=1, max_length=160)
+    effort: EffortLevel | None = None
+    orchestrator: OrchestratorConfig | None = None
+
+
 ClientMessage = Annotated[
     Union[
         CommandMessage,
@@ -138,6 +147,7 @@ ClientMessage = Annotated[
         TerminalInputMessage,
         TerminalResizeMessage,
         TerminalChatSubmitMessage,
+        TerminalSetModelMessage,
     ],
     Field(discriminator="type"),
 ]

@@ -15,7 +15,8 @@
     { "$ref": "#/$defs/CloseTerminalMessage" },
     { "$ref": "#/$defs/TerminalInputMessage" },
     { "$ref": "#/$defs/TerminalResizeMessage" },
-    { "$ref": "#/$defs/TerminalChatSubmitMessage" }
+    { "$ref": "#/$defs/TerminalChatSubmitMessage" },
+    { "$ref": "#/$defs/TerminalSetModelMessage" }
   ],
   "$defs": {
     "CommandMessage": {
@@ -170,6 +171,22 @@
         "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
         "sensitive": { "type": "boolean" }
+      }
+    },
+    "TerminalSetModelMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id"],
+      "properties": {
+        "type": { "const": "terminal_set_model" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "effort": {
+          "type": "string",
+          "enum": ["none", "low", "medium", "high", "xhigh", "max"]
+        },
+        "orchestrator": { "$ref": "#/$defs/OrchestratorConfig" }
       }
     }
   }

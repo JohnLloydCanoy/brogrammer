@@ -11,6 +11,7 @@ from bro_cli.api.auth import verify_bearer_token
 from bro_cli.api.schemas import CreateSkillBody, PairExchangeBody
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
+from bro_cli.services.cli_models import get_provider_models
 from bro_cli.services.context_map import generate_context_map
 from bro_cli.services.skills import CommandProvider, SkillScope, create_skill, discover_slash_commands
 from bro_cli.services.state import (
@@ -154,8 +155,13 @@ def build_rest_router(state: ServerState) -> APIRouter:
         return json.loads(path.read_text(encoding="utf-8"))
 
     @router.get("/models")
-    async def models(refresh: bool = False) -> dict[str, Any]:
-        return await _query_agy_info(state, "models", state.agy_info.get_models(refresh=refresh))
+    async def models(
+        provider: CommandProvider = Query(default="agy"),
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        if provider == "agy":
+            return await _query_agy_info(state, "models", state.agy_info.get_models(refresh=refresh))
+        return await get_provider_models(provider, state.agy_info, refresh=refresh)
 
     @router.get("/usage")
     async def usage() -> dict[str, Any]:

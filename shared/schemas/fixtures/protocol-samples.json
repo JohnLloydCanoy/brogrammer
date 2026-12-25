@@ -352,6 +352,13 @@
         "tab_id": "tab-1",
         "text": "s3cr3t",
         "sensitive": true
+      },
+      {
+        "type": "terminal_set_model",
+        "tab_id": "tab-1",
+        "model": "claude-opus@high",
+        "display_name": "Claude Opus (High)",
+        "effort": "high"
       }
     ],
     "invalid": [

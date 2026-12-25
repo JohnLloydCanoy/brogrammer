@@ -248,6 +248,15 @@ export interface TerminalChatSubmitMessage {
   sensitive?: boolean;
 }
 
+export interface TerminalSetModelMessage {
+  type: "terminal_set_model";
+  tab_id: string;
+  model?: string;
+  display_name?: string;
+  effort?: EffortLevel;
+  orchestrator?: OrchestratorConfig;
+}
+
 export type WsClientMessage =
   | CommandMessage
   | ConfirmResponseMessage
@@ -261,7 +270,8 @@ export type WsClientMessage =
   | CloseTerminalMessage
   | TerminalInputMessage
   | TerminalResizeMessage
-  | TerminalChatSubmitMessage;
+  | TerminalChatSubmitMessage
+  | TerminalSetModelMessage;
 
 export interface EditedFile {
   path: string;

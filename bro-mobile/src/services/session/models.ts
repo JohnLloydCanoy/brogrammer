@@ -285,6 +285,22 @@ export function formatModelSelectionLabel(selection: ModelSelection): string {
   return `Orchestrator: ${planner} -> ${executor}`;
 }
 
+export function formatHeaderModelEffortLabel(selection: ModelSelection): string {
+  if (selection.kind === "default") {
+    return "Auto · Default";
+  }
+  if (selection.kind === "standard") {
+    const modelName = selection.familyLabel
+      .replace(/^Gemini\s+(?:\d+(?:\.\d+)*\s+)?/i, "")
+      .replace(/^Claude\s+/i, "")
+      .trim();
+    return `${modelName || selection.familyLabel} · ${EFFORT_LABELS[selection.effort]}`;
+  }
+  const planner = `${shortenFamilyName(selection.plannerLabel)} (${EFFORT_SHORT_LABELS[selection.plannerEffort]})`;
+  const executor = `${shortenFamilyName(selection.executorLabel)} (${EFFORT_SHORT_LABELS[selection.executorEffort]})`;
+  return `Orch · ${planner}/${executor}`;
+}
+
 export function selectQuotaBucketForSelection(
   selection: ModelSelection,
   usage: UsageResponse | null,

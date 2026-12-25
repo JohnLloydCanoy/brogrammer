@@ -53,6 +53,7 @@ export function ModelPickerModal({
   loading,
   error,
   onSelect,
+  onRefresh,
   onClose,
 }: ModelPickerModalProps) {
   const { safeArea } = useBottomInset();
@@ -145,7 +146,21 @@ export function ModelPickerModal({
           style={[styles.dropdownCard, { marginTop: safeArea.paddingTop + 48 }]}
           onPress={() => {}}
         >
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+            {error ? (
+              <View style={styles.errorRow}>
+                <Text style={[styles.errorText, styles.rowTextWrap]}>{error}</Text>
+                {onRefresh ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry loading models"
+                    onPress={onRefresh}
+                    style={styles.retryBtn}
+                  >
+                    <Text style={styles.retryText}>Retry</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
 
             {orchestratorOpen && orchestratorFamily && activePlanner && activeExecutor ? (
               <>
@@ -432,11 +447,27 @@ const styles = StyleSheet.create({
     maxWidth: 320,
     alignSelf: "center",
   },
+  errorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 4,
+  },
   errorText: {
     color: COLORS.dangerSoft,
     fontSize: 12,
-    paddingHorizontal: 14,
-    paddingBottom: 4,
+  },
+  retryBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.surface,
+  },
+  retryText: {
+    color: COLORS.accent,
+    fontSize: 11,
+    fontWeight: "600",
   },
   loadingRow: {
     flexDirection: "row",
