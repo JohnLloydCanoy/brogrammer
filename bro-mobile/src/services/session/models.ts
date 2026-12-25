@@ -1,5 +1,6 @@
 import { COLORS } from "../../theme";
 import type {
+  ChatMeta,
   EffortLevel,
   ModelOption,
   OrchestratorConfig,
@@ -299,6 +300,30 @@ export function formatHeaderModelEffortLabel(selection: ModelSelection): string 
   const planner = `${shortenFamilyName(selection.plannerLabel)} (${EFFORT_SHORT_LABELS[selection.plannerEffort]})`;
   const executor = `${shortenFamilyName(selection.executorLabel)} (${EFFORT_SHORT_LABELS[selection.executorEffort]})`;
   return `Orch · ${planner}/${executor}`;
+}
+
+export function formatHeaderLabelFromMeta(
+  meta: ChatMeta | null | undefined,
+  fallbackSelection: ModelSelection,
+): string {
+  const rawModel = meta?.model?.trim();
+  if (!rawModel) {
+    return formatHeaderModelEffortLabel(fallbackSelection);
+  }
+  const compactModel =
+    rawModel
+      .replace(/^Gemini\s+(?:\d+(?:\.\d+)*\s+)?/i, "")
+      .replace(/^Claude\s+/i, "")
+      .trim() || rawModel;
+  const rawEffort = meta?.effort?.trim();
+  if (!rawEffort) {
+    return compactModel;
+  }
+  const normalizedEffort = normalizeEffortToken(rawEffort);
+  const shortEffort = normalizedEffort
+    ? EFFORT_SHORT_LABELS[normalizedEffort]
+    : rawEffort.charAt(0).toUpperCase() + rawEffort.slice(1);
+  return `${compactModel} · ${shortEffort}`;
 }
 
 export function selectQuotaBucketForSelection(

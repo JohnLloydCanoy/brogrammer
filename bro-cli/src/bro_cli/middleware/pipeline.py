@@ -5,12 +5,18 @@ import uuid
 from typing import Any
 
 from bro_cli.api.schemas import TerminalProvider
-from bro_cli.middleware.adapters.agy import is_cli_launch_prompt, parse_agy_state
+from bro_cli.middleware.adapters.agy import (
+    is_cli_launch_prompt,
+    is_silent_system_prompt,
+    parse_agy_state,
+)
+from bro_cli.middleware.adapters.ai_processing import extract_cli_meta
 from bro_cli.middleware.adapters.common import TrackedTurn
 from bro_cli.middleware.adapters.generic_cli import parse_generic_cli_state
 from bro_cli.middleware.adapters.shell import parse_shell_state, resolve_shell_next_start_line
 from bro_cli.middleware.screen import VirtualTerminalScreen
 from bro_cli.middleware.types import (
+    ChatMeta,
     ChatRawFallbackBlock,
     TerminalChatStatePayload,
 )
@@ -72,6 +78,9 @@ class TabChatMiddleware:
         clean = text.strip()
         if not clean:
             return
+        # Meta-only CLI commands (`/model`, `/effort`) update ChatMeta, not chat history.
+        if self.provider != "shell" and is_silent_system_prompt(clean):
+            return
         base_line, plain_lines, _total = self.screen.snapshot_lines()
         start_line = resolve_shell_next_start_line(base_line, plain_lines)
         self._turn_seq += 1
@@ -110,10 +119,21 @@ class TabChatMiddleware:
             entries = []
             interaction = ChatRawFallbackBlock(text=fallback_text, reason=f"adapter_error: {exc}")
 
+        if self.provider == "shell":
+            meta = ChatMeta(
+                provider="shell",
+                is_alternate_buffer=self.screen.is_alternate_buffer,
+            )
+        else:
+            meta = extract_cli_meta(
+                plain_lines,
+                self.provider,
+                is_alternate_buffer=self.screen.is_alternate_buffer,
+            )
+
         return TerminalChatStatePayload(
             tab_id=self.tab_id,
-            provider=self.provider,
-            is_alternate_buffer=self.screen.is_alternate_buffer,
+            meta=meta,
             leading_block=leading,
             turns=entries,
             active_interaction=interaction,

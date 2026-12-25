@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
 from jsonschema import Draft202012Validator
 
@@ -40,21 +41,21 @@ def test_shell_adapter_handles_output_terminal_typed_clear_password_and_yes_no()
     frame = mw.build_state_frame()
     _validate_state_frame(frame)
     assert len(state.turns) == 1
-    assert state.turns[0].prompt == "git status"
-    assert state.turns[0].block is not None
-    assert state.turns[0].block.kind == "output"
-    assert state.turns[0].block.text == "On branch main"
+    assert state.turns[0].input == "git status"
+    assert state.turns[0].output is not None
+    assert state.turns[0].output.kind == "output"
+    assert state.turns[0].output.text == "On branch main"
 
     # Terminal-typed command also appears.
     mw.feed_output("ls\r\nREADME.md\r\n> ")
     state2 = mw.build_state()
-    assert any(t.prompt == "ls" for t in state2.turns)
+    assert any(t.input == "ls" for t in state2.turns)
 
     # Clear preserves prior chat history.
     mw.feed_output("\x1b[2J\x1b[H> ")
     state3 = mw.build_state()
-    assert state3.turns[0].block is not None
-    assert state3.turns[0].block.text == "On branch main"
+    assert state3.turns[0].output is not None
+    assert state3.turns[0].output.text == "On branch main"
 
     # Sensitive password submission is never cached in history.
     mw.feed_output("sudo password: ")
@@ -111,13 +112,13 @@ def test_agy_adapter_handles_startup_loading_reply_and_switch_model() -> None:
     )
     loading_state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    assert loading_state.turns[0].block is not None
-    assert loading_state.turns[0].block.text == "On branch main"
-    assert loading_state.turns[1].block is not None
-    assert loading_state.turns[1].block.kind == "startup"
-    assert loading_state.turns[2].block is not None
-    assert loading_state.turns[2].block.kind == "loading"
-    assert loading_state.turns[2].block.activity == "Running command..."
+    assert loading_state.turns[0].output is not None
+    assert loading_state.turns[0].output.text == "On branch main"
+    assert loading_state.turns[1].output is not None
+    assert loading_state.turns[1].output.kind == "startup"
+    assert loading_state.turns[2].output is not None
+    assert loading_state.turns[2].output.kind == "loading"
+    assert loading_state.turns[2].output.activity == "Running command..."
 
     # Once final reply arrives, loading disappears and only clean markdown remains.
     mw.feed_output(
@@ -132,7 +133,7 @@ def test_agy_adapter_handles_startup_loading_reply_and_switch_model() -> None:
     )
     done_state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    reply_block = done_state.turns[2].block
+    reply_block = done_state.turns[2].output
     assert reply_block is not None
     assert reply_block.kind == "output"
     assert reply_block.format == "markdown"
@@ -309,7 +310,7 @@ def test_agy_wrapped_grill_me_question_dialog_and_bullets() -> None:
     _validate_state_frame(mw.build_state_frame())
 
     assert len(state.turns) == 1
-    reply = state.turns[0].block
+    reply = state.turns[0].output
     assert reply is not None
     assert reply.kind == "output"
     assert reply.thought_meta == "Thought for 3s, 426 tokens"
@@ -360,13 +361,13 @@ def test_agy_processing_leak_regression_matches_screenshots() -> None:
     mid_state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
 
-    startup_block = mid_state.turns[0].block
+    startup_block = mid_state.turns[0].output
     assert startup_block is not None
     assert startup_block.kind == "startup"
     assert "> agy" not in startup_block.text
     assert "Antigravity CLI 1.6.3" in startup_block.text
 
-    processing_block = mid_state.turns[1].block
+    processing_block = mid_state.turns[1].output
     assert processing_block is not None
     assert processing_block.kind == "loading"
     assert processing_block.activity == "Running command..."
@@ -382,7 +383,7 @@ def test_agy_processing_leak_regression_matches_screenshots() -> None:
     )
     thought_only_state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    thought_block = thought_only_state.turns[1].block
+    thought_block = thought_only_state.turns[1].output
     assert thought_block is not None
     assert thought_block.kind == "loading"
 
@@ -407,7 +408,7 @@ def test_agy_processing_leak_regression_matches_screenshots() -> None:
     )
     final_state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    reply = final_state.turns[1].block
+    reply = final_state.turns[1].output
     assert reply is not None
     assert reply.kind == "output"
     assert reply.thought_meta == "Thought for 23.6s"
@@ -433,9 +434,9 @@ def test_claude_code_tool_processing_filtered_cleanly() -> None:
     )
     loading_state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    assert loading_state.turns[0].block is not None
-    assert loading_state.turns[0].block.kind == "loading"
-    assert loading_state.turns[0].block.activity == "Thinking…"
+    assert loading_state.turns[0].output is not None
+    assert loading_state.turns[0].output.kind == "loading"
+    assert loading_state.turns[0].output.activity == "Thinking…"
 
     mw.feed_output(
         "\x1b[2J\x1b[H"
@@ -448,7 +449,7 @@ def test_claude_code_tool_processing_filtered_cleanly() -> None:
     )
     done_state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    reply = done_state.turns[0].block
+    reply = done_state.turns[0].output
     assert reply is not None
     assert reply.kind == "output"
     assert reply.text == "app.py looks clean and all tests pass."
@@ -470,7 +471,7 @@ def test_codex_cli_tool_processing_filtered_cleanly() -> None:
     )
     state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    reply = state.turns[0].block
+    reply = state.turns[0].output
     assert reply is not None
     assert reply.kind == "output"
     assert reply.text == "Updated app.py with minimal changes."
@@ -487,12 +488,14 @@ def test_processing_filter_preserves_prose_and_slash_confirmations() -> None:
     )
     state = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    reply = state.turns[0].block
+    reply = state.turns[0].output
     assert reply is not None
     assert reply.kind == "output"
     assert "Running the server requires Python 3.11." in reply.text
     assert "Read the README before deploying." in reply.text
-    assert "Model set to Gemini Neon" in reply.text
+    assert "Model set to Gemini Neon" not in reply.text
+    assert state.meta.model == "Gemini Neon"
+    assert state.meta.notice == "Model set to Gemini Neon"
 
 
 def test_agy_launch_does_not_duplicate_turn_or_leak_callout_box() -> None:
@@ -525,9 +528,9 @@ def test_agy_launch_does_not_duplicate_turn_or_leak_callout_box() -> None:
     _validate_state_frame(mw.build_state_frame())
 
     assert len(state.turns) == 2
-    assert state.turns[0].prompt == "git status"
-    assert state.turns[1].prompt == "agy"
-    startup = state.turns[1].block
+    assert state.turns[0].input == "git status"
+    assert state.turns[1].input == "agy"
+    startup = state.turns[1].output
     assert startup is not None
     assert startup.kind == "startup"
     assert "Antigravity CLI 1.6.3" in startup.text
@@ -572,7 +575,13 @@ def test_agy_exit_back_to_shell_preserves_ai_history_and_resumes_shell() -> None
         "? for shortcuts\r\n"
     )
     mw.record_chat_submit("/model")
-    mw.build_state()
+    agy_after_model = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+    assert agy_after_model.meta.provider == "agy"
+    assert agy_after_model.meta.model == "Gemini Helium"
+    assert agy_after_model.meta.effort == "medium"
+    assert agy_after_model.meta.notice == "Model set to Gemini Helium (Medium)"
+    assert all(t.input != "/model" for t in agy_after_model.turns)
 
     mw.record_chat_submit("/exit")
     mw.feed_output(
@@ -586,58 +595,50 @@ def test_agy_exit_back_to_shell_preserves_ai_history_and_resumes_shell() -> None
     _validate_state_frame(mw.build_state_frame())
 
     assert state.leading_block is None
-    assert [t.prompt for t in state.turns] == [
+    assert state.meta.provider == "shell"
+    assert [t.input for t in state.turns] == [
         "git status",
         "agy",
         "summarize",
-        "/model",
         "/exit",
     ]
 
-    assert state.turns[0].block is not None
-    assert state.turns[0].block.kind == "output"
-    assert state.turns[0].block.format == "plain"
-    assert state.turns[0].block.text == "On branch main"
+    assert state.turns[0].output is not None
+    assert state.turns[0].output.kind == "output"
+    assert state.turns[0].output.format == "plain"
+    assert state.turns[0].output.text == "On branch main"
 
-    assert state.turns[1].block is not None
-    assert state.turns[1].block.kind == "startup"
-    assert "Antigravity CLI 1.6.3" in state.turns[1].block.text
+    assert state.turns[1].output is not None
+    assert state.turns[1].output.kind == "startup"
+    assert "Antigravity CLI 1.6.3" in state.turns[1].output.text
 
-    assert state.turns[2].block is not None
-    assert state.turns[2].block.kind == "output"
-    assert state.turns[2].block.format == "markdown"
-    assert state.turns[2].block.thought_meta == "Thought for 5s"
-    assert state.turns[2].block.text == "Project uses **FastAPI**."
+    assert state.turns[2].output is not None
+    assert state.turns[2].output.kind == "output"
+    assert state.turns[2].output.format == "markdown"
+    assert state.turns[2].output.thought_meta == "Thought for 5s"
+    assert state.turns[2].output.text == "Project uses **FastAPI**."
 
-    assert state.turns[3].block is not None
-    assert state.turns[3].block.kind == "output"
-    assert state.turns[3].block.format == "markdown"
-    assert state.turns[3].block.text == "Model set to Gemini Helium (Medium)"
-    assert "____" not in state.turns[3].block.text
-    assert "└" not in state.turns[3].block.text
-
-    assert state.turns[4].block is not None
-    assert state.turns[4].block.kind == "output"
-    assert state.turns[4].block.format == "plain"
-    assert "Resume with -c" in state.turns[4].block.text
+    assert state.turns[3].output is not None
+    assert state.turns[3].output.kind == "output"
+    assert state.turns[3].output.format == "plain"
+    assert "Resume with -c" in state.turns[3].output.text
 
     # Running a new shell command after /exit works cleanly without disturbing frozen AI history.
     mw.record_chat_submit("pwd")
     mw.feed_output("pwd\r\nC:\\repo\r\n> ")
     state_after_pwd = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    assert [t.prompt for t in state_after_pwd.turns] == [
+    assert [t.input for t in state_after_pwd.turns] == [
         "git status",
         "agy",
         "summarize",
-        "/model",
         "/exit",
         "pwd",
     ]
-    assert state_after_pwd.turns[5].block is not None
-    assert state_after_pwd.turns[5].block.text == "C:\\repo"
-    assert state_after_pwd.turns[2].block is not None
-    assert state_after_pwd.turns[2].block.format == "markdown"
+    assert state_after_pwd.turns[4].output is not None
+    assert state_after_pwd.turns[4].output.text == "C:\\repo"
+    assert state_after_pwd.turns[2].output is not None
+    assert state_after_pwd.turns[2].output.format == "markdown"
 
     # Re-launching agy preserves previous agy startup and markdown turns in pre_launch.
     mw.record_chat_submit("agy")
@@ -651,11 +652,77 @@ def test_agy_exit_back_to_shell_preserves_ai_history_and_resumes_shell() -> None
     )
     relaunch = mw.build_state()
     _validate_state_frame(mw.build_state_frame())
-    assert relaunch.turns[1].block is not None
-    assert relaunch.turns[1].block.kind == "startup"
-    assert relaunch.turns[2].block is not None
-    assert relaunch.turns[2].block.kind == "output"
-    assert relaunch.turns[2].block.format == "markdown"
-    assert relaunch.turns[3].block is not None
-    assert relaunch.turns[3].block.format == "markdown"
+    assert relaunch.turns[1].output is not None
+    assert relaunch.turns[1].output.kind == "startup"
+    assert relaunch.turns[2].output is not None
+    assert relaunch.turns[2].output.kind == "output"
+    assert relaunch.turns[2].output.format == "markdown"
+    assert relaunch.turns[3].output is not None
+    assert relaunch.turns[3].output.format == "plain"
+
+
+def test_strict_json_strips_mid_session_promos_and_repeated_model_leaks() -> None:
+    mw = TabChatMiddleware("tab-strict", cols=80, rows=30, provider="agy")
+    mw.record_chat_submit("explain auth")
+    mw.feed_output(
+        "\x1b[2J\x1b[H"
+        "> explain auth\r\n"
+        "Auth uses Bearer tokens.\r\n"
+        "╭────────────────────────────────────────────────────────╮\r\n"
+        "│ Introducing Gemini Helium, the next evolution of       │\r\n"
+        "│ Gemini models for fast coding workflows.               │\r\n"
+        "╰────────────────────────────────────────────────────────╯\r\n"
+        "> /model\r\n"
+        "└ Model set to Gemini Hydrogen (Medium)\r\n"
+        "> /model\r\n"
+        "└ Model set to Gemini Helium (High)\r\n"
+        "auto · Gemini Helium · high\r\n"
+    )
+    state = mw.build_state()
+    _validate_state_frame(mw.build_state_frame())
+
+    assert state.meta.provider == "agy"
+    assert state.meta.mode == "auto"
+    assert state.meta.model == "Gemini Helium"
+    assert state.meta.effort == "high"
+    assert state.meta.notice == "Model set to Gemini Helium (High)"
+
+    assert [t.input for t in state.turns] == ["explain auth"]
+    reply = state.turns[0].output
+    assert reply is not None and reply.kind == "output"
+    assert reply.text == "Auth uses Bearer tokens."
+    assert "Introducing" not in reply.text
+    assert "/model" not in reply.text
+    assert "Model set to" not in reply.text
+
+
+def test_startup_banner_exemption_for_agy_claude_and_codex_strips_promos() -> None:
+    cases: tuple[tuple[Literal["agy", "claude", "codex"], str, str], ...] = (
+        ("agy", "agy", "Antigravity CLI 1.6.4"),
+        ("claude", "claude", "Claude Code v2.1.0"),
+        ("codex", "codex", "OpenAI Codex CLI 0.12.0"),
+    )
+    for provider, launch_cmd, banner_line in cases:
+        mw = TabChatMiddleware(f"tab-{provider}", cols=80, rows=24, provider="shell")
+        mw.record_chat_submit(launch_cmd)
+        mw.set_provider(provider)
+        mw.feed_output(
+            "\x1b[2J\x1b[H"
+            f"  {banner_line}\r\n"
+            "  ~/Desktop/Projects/brogrammer\r\n"
+            "╭──────────────────────────────────────────╮\r\n"
+            "│ Introducing Gemini Helium, fast coding!  │\r\n"
+            "│ esc to dismiss                           │\r\n"
+            "╰──────────────────────────────────────────╯\r\n"
+            "____________________________________\r\n"
+            "? for shortcuts\r\n"
+        )
+        state = mw.build_state()
+        _validate_state_frame(mw.build_state_frame())
+        assert state.meta.provider == provider
+        assert len(state.turns) == 1
+        startup = state.turns[0].output
+        assert startup is not None and startup.kind == "startup"
+        assert banner_line in startup.text
+        assert "Introducing" not in startup.text
 

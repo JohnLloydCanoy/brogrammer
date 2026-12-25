@@ -223,7 +223,7 @@ export function TerminalChatOverlay({
 
   const isExited = activeTab.status === "exited";
   const exitCodeLabel = activeTab.exit_code ?? 0;
-  const activeProvider = chatState?.provider ?? activeTab.provider;
+  const activeProvider = chatState?.meta.provider ?? activeTab.provider;
 
   const suggestionResolution = useMemo(() => {
     if (isExited) {
@@ -338,20 +338,20 @@ export function TerminalChatOverlay({
                   <View style={styles.userRow}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Reuse ${turn.prompt}`}
-                      onPress={() => onChangeDraft(turn.prompt)}
+                      accessibilityLabel={`Reuse ${turn.input}`}
+                      onPress={() => onChangeDraft(turn.input)}
                       style={({ pressed }) => [
                         styles.userBubble,
                         pressed ? styles.pressed : undefined,
                       ]}
                     >
                       <Text selectable style={styles.userText}>
-                        {turn.prompt}
+                        {turn.input}
                       </Text>
                     </Pressable>
                   </View>
 
-                  {renderTurnBlock(turn.block, setSelectedUrl, onOpenInTerminal)}
+                  {renderTurnBlock(turn.output, setSelectedUrl, onOpenInTerminal)}
                 </View>
               ))}
 

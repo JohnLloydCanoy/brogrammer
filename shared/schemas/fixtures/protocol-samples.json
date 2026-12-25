@@ -552,8 +552,14 @@
         "type": "terminal_chat_state",
         "seq": 14,
         "tab_id": "tab-1",
-        "provider": "agy",
-        "is_alternate_buffer": false,
+        "meta": {
+          "provider": "agy",
+          "is_alternate_buffer": false,
+          "model": "Gemini Hydrogen",
+          "effort": "medium",
+          "mode": "auto",
+          "notice": "Model set to Gemini Hydrogen (Medium)"
+        },
         "leading_block": {
           "kind": "startup",
           "text": "Antigravity CLI 1.6.3"
@@ -561,8 +567,8 @@
         "turns": [
           {
             "id": "turn-1",
-            "prompt": "how are you",
-            "block": {
+            "input": "how are you",
+            "output": {
               "kind": "output",
               "format": "markdown",
               "text": "Doing **great**!",
@@ -571,8 +577,8 @@
           },
           {
             "id": "turn-2",
-            "prompt": "check repo",
-            "block": {
+            "input": "check repo",
+            "output": {
               "kind": "loading",
               "activity": "Reading files..."
             }
@@ -584,8 +590,10 @@
         "type": "terminal_chat_state",
         "seq": 15,
         "tab_id": "tab-1",
-        "provider": "agy",
-        "is_alternate_buffer": false,
+        "meta": {
+          "provider": "agy",
+          "is_alternate_buffer": false
+        },
         "turns": [],
         "active_interaction": {
           "kind": "recurring_choice",
@@ -612,8 +620,10 @@
         "type": "terminal_chat_state",
         "seq": 16,
         "tab_id": "tab-1",
-        "provider": "claude",
-        "is_alternate_buffer": false,
+        "meta": {
+          "provider": "claude",
+          "is_alternate_buffer": false
+        },
         "turns": [],
         "active_interaction": {
           "kind": "multi_choice",
@@ -630,8 +640,10 @@
         "type": "terminal_chat_state",
         "seq": 17,
         "tab_id": "tab-1",
-        "provider": "shell",
-        "is_alternate_buffer": false,
+        "meta": {
+          "provider": "shell",
+          "is_alternate_buffer": false
+        },
         "turns": [],
         "active_interaction": {
           "kind": "write_in",
@@ -645,8 +657,10 @@
         "type": "terminal_chat_state",
         "seq": 18,
         "tab_id": "tab-1",
-        "provider": "codex",
-        "is_alternate_buffer": false,
+        "meta": {
+          "provider": "codex",
+          "is_alternate_buffer": false
+        },
         "turns": [],
         "active_interaction": {
           "kind": "raw_fallback",
@@ -704,13 +718,15 @@
         "type": "terminal_chat_state",
         "seq": 19,
         "tab_id": "tab-1",
-        "provider": "agy",
-        "is_alternate_buffer": false,
+        "meta": {
+          "provider": "agy",
+          "is_alternate_buffer": false
+        },
         "turns": [
           {
             "id": "t1",
-            "prompt": "hi",
-            "block": { "kind": "unknown_kind", "text": "bad" }
+            "input": "hi",
+            "output": { "kind": "unknown_kind", "text": "bad" }
           }
         ]
       }

@@ -407,10 +407,19 @@ export type ChatTurnBlock =
   | ChatStartupBlock
   | ChatRawFallbackBlock;
 
+export interface ChatMeta {
+  provider: TerminalProvider;
+  is_alternate_buffer: boolean;
+  model?: string | null;
+  effort?: string | null;
+  mode?: string | null;
+  notice?: string | null;
+}
+
 export interface ChatTurnEntry {
   id: string;
-  prompt: string;
-  block: ChatTurnBlock | null;
+  input: string;
+  output: ChatTurnBlock | null;
 }
 
 export interface ChatChoiceOption {
@@ -486,8 +495,7 @@ export type ChatInteraction =
 
 export interface TerminalChatState {
   tab_id: string;
-  provider: TerminalProvider;
-  is_alternate_buffer: boolean;
+  meta: ChatMeta;
   leading_block?: ChatTurnBlock | null;
   turns: ChatTurnEntry[];
   active_interaction?: ChatInteraction | null;

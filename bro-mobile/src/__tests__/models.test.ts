@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_SELECTION,
+  formatHeaderLabelFromMeta,
   formatHeaderModelEffortLabel,
   formatModelSelectionLabel,
   formatQuotaPill,
@@ -191,5 +192,46 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
         executorDisplayName: "Gemini 4 Hydrogen (Medium)",
       }),
     ).toBe("Orch · Neon (High)/Hydrogen (Med)");
+  });
+
+  it("auto-syncs header label from live ChatMeta and falls back when absent", () => {
+    expect(
+      formatHeaderLabelFromMeta(
+        {
+          provider: "agy",
+          is_alternate_buffer: false,
+          model: "Gemini Hydrogen",
+          effort: "medium",
+          mode: "auto",
+          notice: "Model set to Gemini Hydrogen (Medium)",
+        },
+        DEFAULT_MODEL_SELECTION,
+      ),
+    ).toBe("Hydrogen · Med");
+    expect(
+      formatHeaderLabelFromMeta(
+        {
+          provider: "claude",
+          is_alternate_buffer: false,
+          model: "Claude Opus",
+          effort: "high",
+        },
+        DEFAULT_MODEL_SELECTION,
+      ),
+    ).toBe("Opus · High");
+    expect(
+      formatHeaderLabelFromMeta(
+        { provider: "agy", is_alternate_buffer: false },
+        {
+          kind: "standard",
+          familyKey: "gemini 4 neon",
+          familyLabel: "Gemini 4 Neon",
+          modelId: "gemini-4-neon-high",
+          effort: "high",
+          displayName: "Gemini 4 Neon (High)",
+        },
+      ),
+    ).toBe("Neon · High");
+    expect(formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION)).toBe("Auto · Default");
   });
 });
