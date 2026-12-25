@@ -55,13 +55,13 @@ def test_protocol_samples_match_shared_schemas() -> None:
             server_validator.validate(msg)
 
 
-def test_command_text_max_length_is_4000_chars() -> None:
+def test_command_text_max_length_is_16000_chars() -> None:
     client_schema = json.loads((SCHEMAS_DIR / "ws-client.schema.json").read_text(encoding="utf-8"))
     validator = Draft202012Validator(client_schema)
     base = {"type": "command", "task_id": "limit", "mode": "agent", "agent_mode": "safe"}
-    validator.validate({**base, "text": "x" * 4000})
+    validator.validate({**base, "text": "x" * 16000})
     with pytest.raises(ValidationError):
-        validator.validate({**base, "text": "x" * 4001})
+        validator.validate({**base, "text": "x" * 16001})
 
 
 def test_command_model_effort_and_orchestrator_constraints() -> None:

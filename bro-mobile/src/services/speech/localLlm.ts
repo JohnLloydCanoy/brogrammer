@@ -21,10 +21,13 @@ import {
   type ParseVoiceConfirmationResult,
 } from "../voice/voiceAgentParser";
 import {
+  LIVE_POLISH_SYSTEM_PROMPT,
   LIVE_VOICE_GBNF,
   LIVE_VOICE_SYSTEM_PROMPT,
   computeLiveVoiceMaxTokens,
+  formatLivePolishUserMessage,
   formatLiveVoiceUserMessage,
+  parseLivePolishResponse,
   parseLiveVoiceResponse,
   type LiveVoicePromptInput,
   type ParseLiveVoiceResult,
@@ -36,6 +39,8 @@ export const LOCAL_LLM_UNAVAILABLE_MESSAGE =
 export const DEFAULT_LLM_N_CTX = 1536;
 export const DEFAULT_LLM_KV_CACHE_TYPE = "q8_0" as const;
 export const DEFAULT_LLM_N_GPU_LAYERS = 0;
+export const DEFAULT_LLM_N_THREADS = 4;
+export const DEFAULT_LLM_N_BATCH = 256;
 export const DEFAULT_LLM_TEMPERATURE = 0.1;
 export const DEFAULT_ACTION_MAX_TOKENS = 256;
 export const DEFAULT_CONFIRM_MAX_TOKENS = 24;
@@ -50,6 +55,8 @@ export type LocalLlmStatus = "unloaded" | "loading" | "ready" | "error";
 export interface LlamaInitParams {
   model: string;
   n_ctx?: number;
+  n_threads?: number;
+  n_batch?: number;
   cache_type_k?: "f16" | "q8_0" | "q4_0";
   cache_type_v?: "f16" | "q8_0" | "q4_0";
   n_gpu_layers?: number;
@@ -70,6 +77,7 @@ export interface LlamaCompletionResult {
 
 export interface LlamaLikeContext {
   completion(params: LlamaCompletionParams): Promise<LlamaCompletionResult>;
+  stopCompletion?: () => Promise<void>;
   release(): Promise<void>;
 }
 
@@ -77,6 +85,8 @@ export interface LocalLlmDeps {
   initLlama?: (params: LlamaInitParams) => Promise<LlamaLikeContext>;
   isNativeAvailable?: () => boolean;
   nCtx?: number;
+  nThreads?: number;
+  nBatch?: number;
   kvCacheType?: "f16" | "q8_0" | "q4_0";
   nGpuLayers?: number;
 }
@@ -160,6 +170,8 @@ export class LocalLlmEngine {
     const pending = initFn({
       model: fileUri,
       n_ctx: this.deps.nCtx ?? DEFAULT_LLM_N_CTX,
+      n_threads: this.deps.nThreads ?? DEFAULT_LLM_N_THREADS,
+      n_batch: this.deps.nBatch ?? DEFAULT_LLM_N_BATCH,
       cache_type_k: kvType,
       cache_type_v: kvType,
       n_gpu_layers: this.deps.nGpuLayers ?? DEFAULT_LLM_N_GPU_LAYERS,
@@ -214,12 +226,23 @@ export class LocalLlmEngine {
     }
   }
 
+  async cancelActive(): Promise<void> {
+    if (typeof this.context?.stopCompletion === "function") {
+      try {
+        await this.context.stopCompletion();
+      } catch {
+        // Ignore if no completion is currently running.
+      }
+    }
+  }
+
   async complete(params: {
     systemPrompt: string;
     userMessage: string;
     grammar?: string;
     nPredict?: number;
     temperature?: number;
+    extraStop?: readonly string[];
   }): Promise<string> {
     const run = this.inferenceQueue.then(async () => {
       if (this.context === null || this.loadedModel === null || this.status !== "ready") {
@@ -230,12 +253,15 @@ export class LocalLlmEngine {
         params.systemPrompt,
         params.userMessage,
       );
+      const stop = params.extraStop
+        ? [...this.loadedModel.stopTokens, ...params.extraStop]
+        : [...this.loadedModel.stopTokens];
       const result = await this.context.completion({
         prompt,
         grammar: params.grammar,
         n_predict: params.nPredict ?? DEFAULT_ACTION_MAX_TOKENS,
         temperature: params.temperature ?? DEFAULT_LLM_TEMPERATURE,
-        stop: [...this.loadedModel.stopTokens],
+        stop,
       });
       return result.text;
     });
@@ -287,5 +313,18 @@ export class LocalLlmEngine {
       temperature: 0,
     });
     return parseLiveVoiceResponse(text);
+  }
+
+  /** Fast grammar-free plain-text phonetic/grammar polish for live voice transcripts. */
+  async polishLiveTranscript(params: LiveVoicePromptInput): Promise<ParseLiveVoiceResult> {
+    const combined = [params.draft, params.input].filter(Boolean).join(" ").trim();
+    const text = await this.complete({
+      systemPrompt: LIVE_POLISH_SYSTEM_PROMPT,
+      userMessage: formatLivePolishUserMessage(params),
+      nPredict: computeLiveVoiceMaxTokens(combined),
+      temperature: 0,
+      extraStop: ["\n"],
+    });
+    return parseLivePolishResponse(text, combined);
   }
 }

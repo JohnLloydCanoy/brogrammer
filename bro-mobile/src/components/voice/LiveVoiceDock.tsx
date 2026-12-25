@@ -123,7 +123,11 @@ export function LiveVoiceDock({
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Active live voice session. Tap to end live mode."
+          accessibilityLabel={
+            isSpeaking
+              ? "Assistant speaking. Tap to interrupt and listen."
+              : "Active live voice session. Tap to end live mode."
+          }
           onPress={onPressOrb}
           style={({ pressed }) => [
             styles.orb,
@@ -139,7 +143,9 @@ export function LiveVoiceDock({
         </Pressable>
       </View>
 
-      <Text style={styles.hintText}>Tap to end live</Text>
+      <Text style={styles.hintText}>
+        {isSpeaking ? "Tap orb to interrupt" : "Tap to end live"}
+      </Text>
     </View>
   );
 }

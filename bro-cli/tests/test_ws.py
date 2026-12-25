@@ -227,34 +227,34 @@ def test_ws_command_length_limits_are_mode_aware(tmp_path: Path) -> None:
     client = TestClient(app)
 
     with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
-        # Agent mode allows up to 4000 characters.
+        # Agent mode allows up to 16000 characters.
         ws.send_json(
             {
                 "type": "command",
                 "task_id": "t-agent-ok",
                 "mode": "agent",
                 "agent_mode": "safe",
-                "text": "x" * 4000,
+                "text": "x" * 16000,
             }
         )
         assert _assert_valid_server_frame(ws.receive_json())["type"] == "ack"
         assert _assert_valid_server_frame(ws.receive_json())["type"] == "done"
 
-        # Agent mode rejects 4001 characters.
+        # Agent mode rejects 16001 characters.
         ws.send_json(
             {
                 "type": "command",
                 "task_id": "t-agent-over",
                 "mode": "agent",
                 "agent_mode": "safe",
-                "text": "x" * 4001,
+                "text": "x" * 16001,
             }
         )
         agent_err = _assert_valid_server_frame(ws.receive_json())
         assert agent_err["type"] == "error"
         assert agent_err["task_id"] == "t-agent-over"
 
-        # Shell mode allows up to SHELL_MAX_CHARS (4000) characters.
+        # Shell mode allows up to SHELL_MAX_CHARS (16000) characters.
         ws.send_json(
             {
                 "type": "command",

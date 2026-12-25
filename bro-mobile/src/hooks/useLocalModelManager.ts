@@ -89,6 +89,10 @@ export function useLocalModelManager(
   const engineRef = useRef<LocalLlmEngine | null>(null);
   if (engineRef.current === null) {
     engineRef.current = deps.engine ?? new LocalLlmEngine();
+  } else if (!deps.engine && !(engineRef.current instanceof LocalLlmEngine)) {
+    // Recreate stale Fast Refresh instances that lack newly added methods.
+    void (engineRef.current as Partial<LocalLlmEngine>).unload?.();
+    engineRef.current = new LocalLlmEngine();
   }
   const stopVoiceRef = useRef(deps.onStopVoiceLoop);
   stopVoiceRef.current = deps.onStopVoiceLoop;

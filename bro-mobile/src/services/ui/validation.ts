@@ -1,7 +1,7 @@
 import type { CommandMode } from "../../types/protocol";
 
-export const MAX_SHELL_COMMAND_CHARS = 4000;
-export const MAX_AGENT_COMMAND_CHARS = 4000;
+export const MAX_SHELL_COMMAND_CHARS = 16000;
+export const MAX_AGENT_COMMAND_CHARS = 16000;
 
 export function getMaxCommandChars(mode: CommandMode): number {
   return mode === "agent" ? MAX_AGENT_COMMAND_CHARS : MAX_SHELL_COMMAND_CHARS;

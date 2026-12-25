@@ -1,14 +1,19 @@
 import {
   LIVE_HIGH_CONFIDENCE_THRESHOLD,
+  LIVE_POLISH_HARD_TIMEOUT_MS,
   LIVE_SILENCE_AUTO_SEND_MS,
+  LIVE_SPECULATIVE_POLISH_DELAY_MS,
+  MAX_LIVE_POLISH_INPUT_CHARS,
   TTS_ECHO_TAIL_MS,
   buildLiveDraftPreview,
   cleanSpokenTranscript,
   computeLiveVoiceMaxTokens,
+  formatLivePolishUserMessage,
   formatLiveVoiceUserMessage,
   isLikelyTtsEcho,
   isPureLiveControlIntent,
   needsLiveLlmPolish,
+  parseLivePolishResponse,
   parseLiveVoiceResponse,
   resolveDeterministicLiveVoice,
   shouldArmLiveSilenceTimer,
@@ -216,20 +221,72 @@ describe("speechCleaner", () => {
     ).toBe(true);
   });
 
-  it("bounds dynamic live-voice max tokens between 40 and 128", () => {
-    expect(computeLiveVoiceMaxTokens("hi")).toBe(40);
-    expect(computeLiveVoiceMaxTokens("a".repeat(120))).toBe(60);
-    expect(computeLiveVoiceMaxTokens("a".repeat(500))).toBe(128);
+  it("bounds dynamic live-voice max tokens between 24 and 112", () => {
+    expect(computeLiveVoiceMaxTokens("hi")).toBe(24);
+    expect(computeLiveVoiceMaxTokens("a".repeat(120))).toBe(52);
+    expect(computeLiveVoiceMaxTokens("a".repeat(500))).toBe(112);
   });
 
-  it("skips llama.rn polish for clean high-confidence transcripts and routes complex cases", () => {
+  it("formats and parses plain-text phonetic polish responses with length guard", () => {
+    expect(LIVE_SPECULATIVE_POLISH_DELAY_MS).toBe(700);
+    expect(LIVE_POLISH_HARD_TIMEOUT_MS).toBe(2200);
+
+    expect(
+      formatLivePolishUserMessage({
+        input: "fix ChatScreen",
+        draft: "",
+        provider: "agy",
+        contextFiles: ["bro-mobile/src/screens/ChatScreen.tsx"],
+      }),
+    ).toBe('Provider: agy\nFiles: ChatScreen.tsx\nText: "fix ChatScreen"');
+    expect(
+      formatLivePolishUserMessage({
+        input: "git status",
+        draft: "",
+        provider: "shell",
+      }),
+    ).toBe('Provider: shell\nText: "git status"');
+
+    expect(
+      parseLivePolishResponse(
+        'Corrected: "In short explanation, easy to understand, what is the project all about?"',
+        "Insured explanation and easy to understand. Is the projects old about?",
+      ),
+    ).toEqual({
+      ok: true,
+      result: {
+        intent: "send",
+        output: "In short explanation, easy to understand, what is the project all about?",
+      },
+    });
+    expect(parseLivePolishResponse("NOOP", "background chatter")).toEqual({
+      ok: true,
+      result: { intent: "no_op", output: "" },
+    });
+    expect(parseLivePolishResponse("   ", "fix bug").ok).toBe(false);
+    expect(
+      parseLivePolishResponse("This is a very long hallucinated answer. ".repeat(8), "what is this?").ok,
+    ).toBe(false);
+  });
+
+  it("skips llama.rn polish for short clean commands and polishes multi-word prose", () => {
     expect(LIVE_HIGH_CONFIDENCE_THRESHOLD).toBe(0.78);
-    expect(TTS_ECHO_TAIL_MS).toBe(800);
+    expect(MAX_LIVE_POLISH_INPUT_CHARS).toBe(450);
+    expect(TTS_ECHO_TAIL_MS).toBe(1800);
+
+    // Long prompts bypass small-model polish so they are never truncated.
+    expect(
+      needsLiveLlmPolish({
+        text: "please fix this ".repeat(40).trim(),
+        minConfidence: 0.5,
+        provider: "agy",
+      }),
+    ).toBe(false);
 
     // Clean fast-path cases (0ms)
     expect(
       needsLiveLlmPolish({
-        text: "fix the overlap bug in ChatScreen.tsx",
+        text: "fix the bug",
         minConfidence: 0.92,
         provider: "agy",
       }),
@@ -245,13 +302,31 @@ describe("speechCleaner", () => {
       needsLiveLlmPolish({ text: "yes", minConfidence: 0.9, provider: "agy" }),
     ).toBe(false);
     expect(
-      needsLiveLlmPolish({ text: "/plan", minConfidence: 0.85, provider: "agy" }),
+      needsLiveLlmPolish({
+        text: "/plan live voice polish",
+        minConfidence: 0.85,
+        provider: "agy",
+      }),
     ).toBe(false);
 
-    // LLM polish triggers
+    // LLM polish triggers (speculative at 0.7s)
     expect(
       needsLiveLlmPolish({
-        text: "fix the overlap bug",
+        text: "Insured explanation and easy to understand. Is the projects old about?",
+        minConfidence: 0.95,
+        provider: "agy",
+      }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({
+        text: "fix the overlap bug in ChatScreen.tsx",
+        minConfidence: 0.92,
+        provider: "agy",
+      }),
+    ).toBe(true);
+    expect(
+      needsLiveLlmPolish({
+        text: "fix the bug",
         minConfidence: 0.65,
         provider: "agy",
       }),
@@ -282,13 +357,6 @@ describe("speechCleaner", () => {
     ).toBe(true);
     expect(
       needsLiveLlmPolish({
-        text: "please check the logs and then update the parser and then rerun all tests right now",
-        minConfidence: 0.95,
-        provider: "agy",
-      }),
-    ).toBe(true);
-    expect(
-      needsLiveLlmPolish({
         text: "show me all running processes",
         minConfidence: 0.95,
         provider: "shell",
@@ -300,6 +368,7 @@ describe("speechCleaner", () => {
     const spoken = "All twelve tests passed cleanly and the server is ready.";
     expect(isLikelyTtsEcho("tests passed cleanly", spoken)).toBe(true);
     expect(isLikelyTtsEcho("all twelve tests passed", spoken)).toBe(true);
+    expect(isLikelyTtsEcho("tests cleanly alpha beta", spoken)).toBe(true);
     expect(isLikelyTtsEcho("fix the login screen now", spoken)).toBe(false);
     expect(isLikelyTtsEcho("", spoken)).toBe(false);
 

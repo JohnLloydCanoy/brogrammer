@@ -1,8 +1,11 @@
 import type { TerminalProvider } from "../../types/protocol";
 
 export const LIVE_SILENCE_AUTO_SEND_MS = 2000;
+export const LIVE_SPECULATIVE_POLISH_DELAY_MS = 700;
+export const LIVE_POLISH_HARD_TIMEOUT_MS = 2200;
 export const LIVE_HIGH_CONFIDENCE_THRESHOLD = 0.78;
-export const TTS_ECHO_TAIL_MS = 800;
+export const MAX_LIVE_POLISH_INPUT_CHARS = 450;
+export const TTS_ECHO_TAIL_MS = 1800;
 
 export const LIVE_VOICE_INTENTS = [
   "draft",
@@ -61,13 +64,21 @@ export const LIVE_VOICE_SYSTEM_PROMPT = [
   "Use intent='no_op', output='' ONLY for pure background noise or meaningless chatter.",
 ].join("\n");
 
+export const LIVE_POLISH_SYSTEM_PROMPT = [
+  "Rewrite the speech-to-text coding prompt by fixing phonetic errors, spelling, fillers, and grammar.",
+  "Keep the exact meaning. Do not answer the prompt. Reply with ONLY the single corrected line, or NOOP if pure noise.",
+  "Examples:",
+  '"Insured explanation and easy to understand. Is the projects old about?" -> In short explanation, easy to understand, what is the project all about?',
+  '"open chat screen dot tsx and like fix the bug" -> Open ChatScreen.tsx and fix the bug.',
+].join("\n");
+
 export const LIVE_VOICE_GBNF = String.raw`root ::= "{\"intent\":\"" intent "\",\"output\":" string "}"
 intent ::= "draft" | "send" | "cancel" | "clear" | "stop_live" | "no_op"
 string ::= "\"" char* "\""
 char ::= [^"\\\x00-\x1f] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])`;
 
 const MAX_LIVE_CONTEXT_FILES = 5;
-const MAX_LIVE_DRAFT_CHARS = 800;
+const MAX_LIVE_DRAFT_CHARS = 2000;
 
 const ALLOWED_SINGLE_WORDS = new Set([
   "yes",
@@ -471,15 +482,67 @@ export function shouldArmLiveSilenceTimer(state: LiveSilenceTimerState): boolean
   );
 }
 
+/** Format a compact plain-text user message for grammar-free phonetic polishing. */
+export function formatLivePolishUserMessage(params: LiveVoicePromptInput): string {
+  const files = selectRelevantFiles(params.input, params.draft, params.contextFiles);
+  const raw = appendDraft(params.draft, params.input);
+  if (files.length > 0) {
+    return `Provider: ${params.provider}\nFiles: ${files.join(", ")}\nText: "${raw}"`;
+  }
+  return `Provider: ${params.provider}\nText: "${raw}"`;
+}
+
+/** Parse plain-text polish output with prefix/quote cleanup and anti-hallucination length guard. */
+export function parseLivePolishResponse(
+  raw: string,
+  fallbackText: string,
+): ParseLiveVoiceResult {
+  const stripped = stripJsonFences(raw);
+  const firstLine =
+    stripped
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+
+  let cleaned = firstLine
+    .replace(/^(?:output|fixed|corrected|rewritten|result|text)\s*:\s*/i, "")
+    .trim();
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+
+  if (!cleaned) {
+    return { ok: false, error: "Local polish model returned empty output." };
+  }
+  if (/^no[\s_-]*op[.!?]*$/i.test(cleaned)) {
+    return { ok: true, result: { intent: "no_op", output: "" } };
+  }
+
+  const origLen = fallbackText.trim().length;
+  const maxAllowed = Math.max(Math.ceil(origLen * 2.2), origLen + 80);
+  if (origLen > 0 && cleaned.length > maxAllowed) {
+    return {
+      ok: false,
+      error: "Local polish output expanded beyond expected rewrite length.",
+    };
+  }
+
+  return { ok: true, result: { intent: "send", output: cleaned } };
+}
+
 /** Bound live-voice LLM generation length for responsive ~1s mobile restructuring. */
 export function computeLiveVoiceMaxTokens(text: string): number {
-  return Math.min(128, Math.max(40, Math.ceil(text.trim().length / 3) + 20));
+  return Math.min(112, Math.max(24, Math.ceil(text.trim().length / 3) + 12));
 }
 
 /** Return true when a cleaned draft likely benefits from local llama.rn restructuring. */
 export function needsLiveLlmPolish(params: LivePolishCheckInput): boolean {
   const trimmed = params.text.trim();
-  if (!trimmed) {
+  if (!trimmed || trimmed.length > MAX_LIVE_POLISH_INPUT_CHARS) {
     return false;
   }
   if (params.minConfidence >= 0 && params.minConfidence < LIVE_HIGH_CONFIDENCE_THRESHOLD) {
@@ -505,18 +568,19 @@ export function needsLiveLlmPolish(params: LivePolishCheckInput): boolean {
   if (REPEATED_BIGRAM_RE.test(trimmed)) {
     return true;
   }
-  if (words.length >= 14 && !/[,.?!:;-]/.test(trimmed)) {
-    return true;
+  if (trimmed.startsWith("/")) {
+    return false;
   }
-  if (params.provider === "shell" && words.length >= 5) {
+  if (params.provider === "shell") {
     const head = words[0].toLowerCase();
     const isCliHead =
       CLI_COMMAND_HEADS.has(head) || head.startsWith("./") || head.startsWith("/");
-    if (!isCliHead) {
-      return true;
+    if (isCliHead) {
+      return false;
     }
+    return words.length >= 4;
   }
-  return false;
+  return words.length >= 4;
 }
 
 function tokenizeForEcho(text: string): string[] {
@@ -546,7 +610,7 @@ export function isLikelyTtsEcho(transcript: string, spokenText: string): boolean
       matches += 1;
     }
   }
-  return matches / tTokens.length >= 0.55;
+  return matches / tTokens.length >= 0.45;
 }
 
 /** Return true when live interim speech is a real human interruption, not TTS echo. */

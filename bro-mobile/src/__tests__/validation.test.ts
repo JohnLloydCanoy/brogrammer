@@ -14,22 +14,22 @@ import {
 } from "../services/ui/validation";
 
 describe("mode-aware command validation", () => {
-  it("enforces non-empty and mode-specific limits (4000 shell / 4000 agent)", () => {
+  it("enforces non-empty and mode-specific limits (16000 shell / 16000 agent)", () => {
     expect(getMaxCommandChars("shell")).toBe(MAX_SHELL_COMMAND_CHARS);
     expect(getMaxCommandChars("agent")).toBe(MAX_AGENT_COMMAND_CHARS);
-    expect(MAX_SHELL_COMMAND_CHARS).toBe(4000);
-    expect(MAX_AGENT_COMMAND_CHARS).toBe(4000);
+    expect(MAX_SHELL_COMMAND_CHARS).toBe(16000);
+    expect(MAX_AGENT_COMMAND_CHARS).toBe(16000);
 
     expect(validateCommand("   ", "shell").valid).toBe(false);
     expect(validateCommand("   ", "agent").valid).toBe(false);
 
-    const exact4000 = "a".repeat(MAX_SHELL_COMMAND_CHARS);
-    const over4000 = "a".repeat(MAX_SHELL_COMMAND_CHARS + 1);
+    const exact16000 = "a".repeat(MAX_SHELL_COMMAND_CHARS);
+    const over16000 = "a".repeat(MAX_SHELL_COMMAND_CHARS + 1);
 
-    expect(validateCommand(exact4000, "shell").valid).toBe(true);
-    expect(validateCommand(over4000, "shell").valid).toBe(false);
-    expect(validateCommand(exact4000, "agent").valid).toBe(true);
-    expect(validateCommand(over4000, "agent").valid).toBe(false);
+    expect(validateCommand(exact16000, "shell").valid).toBe(true);
+    expect(validateCommand(over16000, "shell").valid).toBe(false);
+    expect(validateCommand(exact16000, "agent").valid).toBe(true);
+    expect(validateCommand(over16000, "agent").valid).toBe(false);
   });
 
   it("checks control chars without stateful /g regex bugs and allows freeform terminal prompts", () => {

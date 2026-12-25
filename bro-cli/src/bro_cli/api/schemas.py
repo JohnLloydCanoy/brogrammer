@@ -4,10 +4,10 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-SHELL_MAX_CHARS = 4000
-AGENT_MAX_CHARS = 4000
+SHELL_MAX_CHARS = 16000
+AGENT_MAX_CHARS = 16000
 CLIENT_LOG_MAX_CHARS = 500
-TERMINAL_INPUT_MAX_CHARS = 4000
+TERMINAL_INPUT_MAX_CHARS = 16000
 
 EffortLevel = Literal["none", "low", "medium", "high", "xhigh", "max"]
 ClientLogLevel = Literal["info", "warn", "error"]

@@ -580,7 +580,13 @@ export function ChatScreen({
       isProcessing={liveIsProcessing}
       isSpeaking={voice.speaking}
       bottomInset={bottomInset}
-      onPressOrb={() => openModal({ type: "liveConfirm", mode: "end" })}
+      onPressOrb={() => {
+        if (voice.speaking) {
+          voice.handleInterruptTalkback();
+        } else {
+          openModal({ type: "liveConfirm", mode: "end" });
+        }
+      }}
     />
   ) : null;
 

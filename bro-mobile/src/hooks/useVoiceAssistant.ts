@@ -13,15 +13,17 @@ import {
   speakCompletedTerminalTurn,
 } from "../services/voice/replyReadback";
 import {
+  LIVE_POLISH_HARD_TIMEOUT_MS,
   LIVE_SILENCE_AUTO_SEND_MS,
+  LIVE_SPECULATIVE_POLISH_DELAY_MS,
   TTS_ECHO_TAIL_MS,
   cleanSpokenTranscript,
   isLikelyTtsEcho,
   needsLiveLlmPolish,
   resolveDeterministicLiveVoice,
   shouldArmLiveSilenceTimer,
-  shouldBargeInOnInterim,
   type LiveVoiceResult,
+  type ParseLiveVoiceResult,
 } from "../services/voice/speechCleaner";
 import type { AppSettings } from "../services/core/settings";
 import { EchoGuardedSpeaker } from "../services/voice/speechCue";
@@ -110,6 +112,7 @@ export interface UseVoiceAssistantResult {
   handleInstallOfflineSpeechPack: () => Promise<OfflinePackInstallResult>;
   handleReadAloudEntry: (entry: FeedEntry) => void;
   handleStopReadAloud: () => void;
+  handleInterruptTalkback: () => void;
   loadPromptIntoDraft: (text: string, targetMode: CommandMode) => void;
   prepareStartPlanDraft: () => void;
   resetAfterCommandSend: () => void;
@@ -179,7 +182,27 @@ export function useVoiceAssistant({
     endedAt: 0,
   });
   const draftMinConfidenceRef = useRef<number>(-1);
+  const speculativePolishRef = useRef<{
+    draft: string;
+    promise: Promise<ParseLiveVoiceResult | null>;
+    settled: boolean;
+    result: ParseLiveVoiceResult | null;
+  } | null>(null);
   const autoStartedRef = useRef(false);
+
+  const cancelSpeculativePolish = useCallback(() => {
+    const active = speculativePolishRef.current;
+    if (!active) {
+      return;
+    }
+    speculativePolishRef.current = null;
+    if (!active.settled) {
+      const engine = localModelsRef.current.llmEngine;
+      if (typeof engine.cancelActive === "function") {
+        void engine.cancelActive();
+      }
+    }
+  }, []);
   const mountedRef = useRef(true);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
   const spokenTurnsByTabRef = useRef<Record<string, Set<string>>>({});
@@ -220,6 +243,7 @@ export function useVoiceAssistant({
       }
       isRestructuringRef.current = false;
       setIsRestructuring(false);
+      cancelSpeculativePolish();
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
       setDraft(nextDraft);
@@ -230,7 +254,7 @@ export function useVoiceAssistant({
         confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
-    [setDraft],
+    [cancelSpeculativePolish, setDraft],
   );
 
   const handleModeChange = useCallback(
@@ -288,6 +312,7 @@ export function useVoiceAssistant({
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
+    cancelSpeculativePolish();
     draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
@@ -295,7 +320,7 @@ export function useVoiceAssistant({
     setVoiceNotice(null);
     void speakerRef.current?.interrupt();
     void recorderRef.current.stop();
-  }, []);
+  }, [cancelSpeculativePolish]);
 
   const flushLiveDraftForSend = useCallback(
     async (candidateDraft: string) => {
@@ -311,6 +336,7 @@ export function useVoiceAssistant({
           provider: activeProviderRef.current,
         })
       ) {
+        cancelSpeculativePolish();
         reportClientLog("info", "voice", "Live voice fast-send (0ms)");
         const sent = onSendToActiveTabRef.current(pending);
         if (sent) {
@@ -327,6 +353,47 @@ export function useVoiceAssistant({
         return;
       }
 
+      const claimedSpec =
+        speculativePolishRef.current?.draft === pending
+          ? speculativePolishRef.current
+          : null;
+      speculativePolishRef.current = null;
+
+      if (claimedSpec?.settled && claimedSpec.result?.ok) {
+        const specResult = claimedSpec.result.result;
+        reportClientLog("info", "llm", "Live voice speculative polish hit (0ms)");
+        if (specResult.intent === "no_op") {
+          setDraft("");
+          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+          draftMinConfidenceRef.current = -1;
+          setFailedAutoSendDraft(null);
+          setVoiceNotice("Ignored background speech.");
+          return;
+        }
+        const finalText = (specResult.output || pending).trim();
+        if (!finalText) {
+          setDraft("");
+          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+          draftMinConfidenceRef.current = -1;
+          setFailedAutoSendDraft(null);
+          return;
+        }
+        setDraft(finalText);
+        const sent = onSendToActiveTabRef.current(finalText);
+        if (sent) {
+          setDraft("");
+          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+          draftMinConfidenceRef.current = -1;
+          setFailedAutoSendDraft(null);
+          setVoiceNotice("Sent to active session.");
+        } else {
+          setVoiceFlow((prev) => ({ ...prev, draft: finalText }));
+          setFailedAutoSendDraft(finalText);
+          setVoiceNotice("Could not send — check connection or active tab.");
+        }
+        return;
+      }
+
       const epoch = ++flushEpochRef.current;
       isRestructuringRef.current = true;
       setIsRestructuring(true);
@@ -338,25 +405,17 @@ export function useVoiceAssistant({
         let liveResult: LiveVoiceResult = { intent: "send", output: pending };
 
         if (
-          localModelsRef.current.nativeAvailable &&
-          localModelsRef.current.activeModelId
+          claimedSpec ||
+          (localModelsRef.current.nativeAvailable &&
+            localModelsRef.current.activeModelId)
         ) {
+          let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
           try {
-            await localModelsRef.current.ensureRuntimeLoaded();
-            if (
-              !mountedRef.current ||
-              !liveSessionActiveRef.current ||
-              flushEpochRef.current !== epoch
-            ) {
-              return;
-            }
-            if (localModelsRef.current.llmEngine.getStatus() === "ready") {
-              const parsed = await localModelsRef.current.llmEngine.inferLiveVoice({
-                input: pending,
-                draft: "",
-                provider: activeProviderRef.current,
-                contextFiles: sessionRef.current.contextFiles,
-              });
+            let polishPromise: Promise<ParseLiveVoiceResult | null> | null = null;
+            if (claimedSpec) {
+              polishPromise = claimedSpec.promise;
+            } else {
+              await localModelsRef.current.ensureRuntimeLoaded();
               if (
                 !mountedRef.current ||
                 !liveSessionActiveRef.current ||
@@ -364,23 +423,73 @@ export function useVoiceAssistant({
               ) {
                 return;
               }
-              if (parsed.ok) {
-                liveResult = parsed.result;
-                reportClientLog(
-                  "info",
-                  "llm",
-                  `Live voice polish (${Date.now() - startedAt}ms): ${parsed.result.intent}`,
-                );
-              } else {
+              if (localModelsRef.current.llmEngine.getStatus() === "ready") {
+                const engine = localModelsRef.current.llmEngine;
+                const runPolish =
+                  typeof engine.polishLiveTranscript === "function"
+                    ? engine.polishLiveTranscript.bind(engine)
+                    : engine.inferLiveVoice.bind(engine);
+                polishPromise = runPolish({
+                  input: pending,
+                  draft: "",
+                  provider: activeProviderRef.current,
+                  contextFiles: sessionRef.current.contextFiles,
+                }).catch((err) => {
+                  reportClientError("llm", "polishLiveTranscript", err, "warn");
+                  return null;
+                });
+              }
+            }
+
+            if (polishPromise) {
+              const timeoutSentinel = Symbol("polish_timeout");
+              const raced = await Promise.race([
+                polishPromise,
+                new Promise<typeof timeoutSentinel>((resolve) => {
+                  timeoutTimer = setTimeout(
+                    () => resolve(timeoutSentinel),
+                    LIVE_POLISH_HARD_TIMEOUT_MS,
+                  );
+                }),
+              ]);
+              if (
+                !mountedRef.current ||
+                !liveSessionActiveRef.current ||
+                flushEpochRef.current !== epoch
+              ) {
+                return;
+              }
+              if (raced === timeoutSentinel) {
                 reportClientLog(
                   "warn",
                   "llm",
-                  `Live voice parse fallback: ${parsed.error}`,
+                  "Live voice polish timed out — sending cleaned draft",
+                );
+                const engine = localModelsRef.current.llmEngine;
+                if (typeof engine.cancelActive === "function") {
+                  void engine.cancelActive();
+                }
+              } else if (raced && raced.ok) {
+                liveResult = raced.result;
+                reportClientLog(
+                  "info",
+                  "llm",
+                  `Live voice polish (${Date.now() - startedAt}ms): ${raced.result.intent}`,
+                );
+              } else if (raced && !raced.ok) {
+                reportClientLog(
+                  "warn",
+                  "llm",
+                  `Live voice parse fallback: ${raced.error}`,
                 );
               }
             }
           } catch (err) {
-            reportClientError("llm", "inferLiveVoice", err, "warn");
+            reportClientError("llm", "polishLiveTranscript", err, "warn");
+          } finally {
+            if (timeoutTimer !== null) {
+              clearTimeout(timeoutTimer);
+            }
           }
         }
 
@@ -464,7 +573,7 @@ export function useVoiceAssistant({
         }
       }
     },
-    [endLiveSession, setDraft],
+    [cancelSpeculativePolish, endLiveSession, setDraft],
   );
 
   const handleVoiceUtterance = useCallback(
@@ -571,11 +680,13 @@ export function useVoiceAssistant({
           return;
         case "stop_live":
           flushEpochRef.current += 1;
+          cancelSpeculativePolish();
           endLiveSession();
           setVoiceNotice("Live voice ended.");
           return;
         case "cancel": {
           flushEpochRef.current += 1;
+          cancelSpeculativePolish();
           draftMinConfidenceRef.current = -1;
           const ok = onCancelActiveTabRef.current();
           setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
@@ -583,6 +694,7 @@ export function useVoiceAssistant({
         }
         case "clear":
           flushEpochRef.current += 1;
+          cancelSpeculativePolish();
           setDraft("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
@@ -607,6 +719,7 @@ export function useVoiceAssistant({
     },
     [
       applyConfirmEffects,
+      cancelSpeculativePolish,
       endLiveSession,
       flushLiveDraftForSend,
       getActiveOrRecentSpokenText,
@@ -640,20 +753,100 @@ export function useVoiceAssistant({
       : recorder.interimTranscript;
 
   useEffect(() => {
-    if (!liveSessionActive || !speaking || !recorder.interimTranscript.trim()) {
+    if (
+      !shouldArmLiveSilenceTimer({
+        liveSessionActive,
+        draft,
+        isSpeechActive: recorder.isSpeechActive,
+        interimTranscript: visibleInterimTranscript,
+        isRestructuring,
+        speaking,
+        flowState: voiceFlow.flowState,
+        failedAutoSendDraft,
+      })
+    ) {
+      if (!isRestructuring) {
+        cancelSpeculativePolish();
+      }
       return;
     }
-    const spoken =
-      speakerRef.current?.currentSpokenText || lastSpokenRef.current.text;
-    if (shouldBargeInOnInterim(recorder.interimTranscript, spoken)) {
-      reportClientLog(
-        "info",
-        "voice",
-        "Barge-in detected during talkback — interrupting TTS",
-      );
-      void speakerRef.current?.interrupt();
+
+    const trimmed = draft.trim();
+    if (
+      !needsLiveLlmPolish({
+        text: trimmed,
+        minConfidence: draftMinConfidenceRef.current,
+        provider: activeProvider,
+      })
+    ) {
+      return;
     }
-  }, [liveSessionActive, speaking, recorder.interimTranscript]);
+    const lm = localModelsRef.current;
+    if (!lm.nativeAvailable || !lm.activeModelId || lm.llmEngine.getStatus() !== "ready") {
+      return;
+    }
+    if (speculativePolishRef.current?.draft === trimmed) {
+      return;
+    }
+    cancelSpeculativePolish();
+
+    const timer = setTimeout(() => {
+      if (
+        !mountedRef.current ||
+        !liveSessionActiveRef.current ||
+        isRestructuringRef.current ||
+        draftRef.current.trim() !== trimmed ||
+        recorderRef.current.isSpeechActive
+      ) {
+        return;
+      }
+      const entry: {
+        draft: string;
+        promise: Promise<ParseLiveVoiceResult | null>;
+        settled: boolean;
+        result: ParseLiveVoiceResult | null;
+      } = {
+        draft: trimmed,
+        promise: Promise.resolve(null),
+        settled: false,
+        result: null,
+      };
+      const engine = localModelsRef.current.llmEngine;
+      const runPolish =
+        typeof engine.polishLiveTranscript === "function"
+          ? engine.polishLiveTranscript.bind(engine)
+          : engine.inferLiveVoice.bind(engine);
+      const promise = runPolish({
+        input: trimmed,
+        draft: "",
+        provider: activeProviderRef.current,
+        contextFiles: sessionRef.current.contextFiles,
+      })
+        .catch((err) => {
+          reportClientError("llm", "speculativePolish", err, "warn");
+          return null;
+        })
+        .then((res) => {
+          entry.settled = true;
+          entry.result = res;
+          return res;
+        });
+      entry.promise = promise;
+      speculativePolishRef.current = entry;
+    }, LIVE_SPECULATIVE_POLISH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [
+    liveSessionActive,
+    draft,
+    recorder.isSpeechActive,
+    visibleInterimTranscript,
+    isRestructuring,
+    speaking,
+    voiceFlow.flowState,
+    failedAutoSendDraft,
+    activeProvider,
+    cancelSpeculativePolish,
+  ]);
 
   useEffect(() => {
     if (
@@ -686,7 +879,9 @@ export function useVoiceAssistant({
     flushLiveDraftForSend,
   ]);
 
-  if (!speakerRef.current) {
+  if (!speakerRef.current || !(speakerRef.current instanceof EchoGuardedSpeaker)) {
+    // Recreate stale Fast Refresh instances that lack newly added getters/methods.
+    void (speakerRef.current as Partial<EchoGuardedSpeaker> | null)?.dispose?.();
     speakerRef.current = new EchoGuardedSpeaker({
       setMicMutedForTts: (muted) => recorderRef.current.setMutedForTts(muted),
       onSpeakingChange: (nextSpeaking) => {
@@ -738,7 +933,6 @@ export function useVoiceAssistant({
       spokenReadback: settingsRef.current.spokenReadback,
       speaker: speakerRef.current,
       llmEngine: localModelsRef.current.llmEngine,
-      allowBargeIn: liveSessionActiveRef.current,
       isStillActive: () =>
         mountedRef.current &&
         settingsRef.current.spokenReadback &&
@@ -800,7 +994,6 @@ export function useVoiceAssistant({
         spokenReadback: settingsRef.current.spokenReadback,
         speaker: speakerRef.current,
         llmEngine: localModelsRef.current.llmEngine,
-        allowBargeIn: true,
         isStillActive: () =>
           mountedRef.current &&
           liveSessionActiveRef.current &&
@@ -1061,6 +1254,11 @@ export function useVoiceAssistant({
     void speakerRef.current?.interrupt();
   }, []);
 
+  const handleInterruptTalkback = useCallback(() => {
+    setSpeakingEntryId(null);
+    void speakerRef.current?.interrupt();
+  }, []);
+
   const loadPromptIntoDraft = useCallback(
     (text: string, targetMode: CommandMode) => {
       if (targetMode !== mode) {
@@ -1094,6 +1292,7 @@ export function useVoiceAssistant({
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
+    cancelSpeculativePolish();
     draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     setVoiceNotice(null);
@@ -1103,19 +1302,20 @@ export function useVoiceAssistant({
       flowState: prev.flowState === "confirm_send" ? "normal" : prev.flowState,
       confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
     }));
-  }, []);
+  }, [cancelSpeculativePolish]);
 
   const stopVoiceResources = useCallback(() => {
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
+    cancelSpeculativePolish();
     draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
     setLiveSessionActive(false);
     void speakerRef.current?.dispose();
     void recorderRef.current.stop();
-  }, []);
+  }, [cancelSpeculativePolish]);
 
   const remainingSec =
     voiceFlow.confirmExpiresAt !== null
@@ -1158,6 +1358,7 @@ export function useVoiceAssistant({
     handleInstallOfflineSpeechPack,
     handleReadAloudEntry,
     handleStopReadAloud,
+    handleInterruptTalkback,
     loadPromptIntoDraft,
     prepareStartPlanDraft,
     resetAfterCommandSend,

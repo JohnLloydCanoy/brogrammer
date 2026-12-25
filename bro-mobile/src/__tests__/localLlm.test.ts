@@ -7,8 +7,10 @@ import { getLocalModelById } from "../constants/localModels";
 import { buildVoiceLiveStateSnapshot } from "../constants/voiceAgentRules";
 import {
   DEFAULT_LLM_KV_CACHE_TYPE,
+  DEFAULT_LLM_N_BATCH,
   DEFAULT_LLM_N_CTX,
   DEFAULT_LLM_N_GPU_LAYERS,
+  DEFAULT_LLM_N_THREADS,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   LocalLlmEngine,
   isNativeLlmAvailable,
@@ -79,6 +81,8 @@ describe("localLlm", () => {
     expect(initCalls[0]).toEqual({
       model: "file:///lfm.gguf",
       n_ctx: DEFAULT_LLM_N_CTX,
+      n_threads: DEFAULT_LLM_N_THREADS,
+      n_batch: DEFAULT_LLM_N_BATCH,
       cache_type_k: DEFAULT_LLM_KV_CACHE_TYPE,
       cache_type_v: DEFAULT_LLM_KV_CACHE_TYPE,
       n_gpu_layers: DEFAULT_LLM_N_GPU_LAYERS,
@@ -179,7 +183,7 @@ describe("localLlm", () => {
       ok: true,
       result: { intent: "send", output: "Fix ChatScreen.tsx overlap." },
     });
-    expect(completion.mock.calls[0][0].n_predict).toBe(40);
+    expect(completion.mock.calls[0][0].n_predict).toBe(24);
     expect(completion.mock.calls[0][0].temperature).toBe(0);
 
     const longInput = "a".repeat(500);
@@ -192,7 +196,59 @@ describe("localLlm", () => {
       ok: true,
       result: { intent: "no_op", output: "" },
     });
-    expect(completion.mock.calls[1][0].n_predict).toBe(128);
+    expect(completion.mock.calls[1][0].n_predict).toBe(112);
     expect(completion.mock.calls[1][0].temperature).toBe(0);
+  });
+
+  it("runs grammar-free plain-text polishLiveTranscript and forwards cancelActive to stopCompletion", async () => {
+    const stopCompletion = jest.fn(async () => undefined);
+    const completion = jest
+      .fn()
+      .mockResolvedValueOnce({
+        text: "In short explanation, what is the project all about?",
+      })
+      .mockResolvedValueOnce({
+        text: "NOOP",
+      });
+
+    const engine = new LocalLlmEngine({
+      isNativeAvailable: () => true,
+      initLlama: async () => ({
+        completion,
+        stopCompletion,
+        release: async () => undefined,
+      }),
+    });
+
+    await engine.ensureLoaded(defaultModel, "file:///lfm.gguf");
+
+    const polished = await engine.polishLiveTranscript({
+      input: "Insured explanation and easy to understand. Is the projects old about?",
+      draft: "",
+      provider: "agy",
+    });
+    expect(polished).toEqual({
+      ok: true,
+      result: {
+        intent: "send",
+        output: "In short explanation, what is the project all about?",
+      },
+    });
+    expect(completion.mock.calls[0][0].grammar).toBeUndefined();
+    expect(completion.mock.calls[0][0].temperature).toBe(0);
+    expect(completion.mock.calls[0][0].stop).toContain("\n");
+
+    const noise = await engine.polishLiveTranscript({
+      input: "cough tv noise",
+      draft: "",
+      provider: "agy",
+    });
+    expect(noise).toEqual({
+      ok: true,
+      result: { intent: "no_op", output: "" },
+    });
+
+    await engine.cancelActive();
+    expect(stopCompletion).toHaveBeenCalledTimes(1);
   });
 });
