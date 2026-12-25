@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, RADII } from "../../theme";
 
@@ -75,15 +75,19 @@ export function SuggestionTray({
       {items.length === 0 && emptyText ? (
         <Text style={styles.emptyText}>{emptyText}</Text>
       ) : (
-        <ScrollView
+        <FlatList
+          data={items}
+          keyExtractor={(item) => item.key}
           style={{ maxHeight }}
+          nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {items.map((item) => (
+          showsVerticalScrollIndicator
+          initialNumToRender={12}
+          maxToRenderPerBatch={16}
+          windowSize={5}
+          renderItem={({ item }) => (
             <Pressable
-              key={item.key}
-              style={styles.row}
+              style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : undefined]}
               accessibilityRole="button"
               accessibilityLabel={item.accessibilityLabel ?? `Insert ${item.label}`}
               onPress={item.onPress}
@@ -98,8 +102,8 @@ export function SuggestionTray({
               ) : null}
               {item.meta ? <Text style={styles.meta}>{item.meta}</Text> : null}
             </Pressable>
-          ))}
-        </ScrollView>
+          )}
+        />
       )}
 
       {errorText ? (
@@ -139,6 +143,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 7,
     gap: 8,
+    borderRadius: RADII.sm,
+  },
+  rowPressed: {
+    backgroundColor: COLORS.surfaceAlt,
   },
   label: {
     color: COLORS.textPrimary,

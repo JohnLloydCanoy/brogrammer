@@ -291,7 +291,7 @@ export const DEFAULT_BANG_SUGGESTIONS: readonly BangSuggestion[] = [
   { command: "!pytest", description: "Run Python tests" },
 ];
 
-const DEFAULT_SUGGESTION_LIMIT = 6;
+export const DEFAULT_SUGGESTION_LIMIT = 100;
 const TRAILING_AT_RE = /(?:^|\s)@([^\s]*)$/;
 const LEADING_BANG_RE = /^!([^\r\n]*)$/;
 

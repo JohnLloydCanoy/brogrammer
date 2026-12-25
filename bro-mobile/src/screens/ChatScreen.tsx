@@ -516,6 +516,12 @@ export function ChatScreen({
           micSlot={micSlot}
           noticeSlot={noticeSlot}
           focusSignal={focusSignal}
+          commandsByProvider={session.commandsByProvider}
+          commandsError={activeProvider === "agy" ? session.commandsError : null}
+          contextFiles={session.contextFiles}
+          recentBangCommands={recentBangCommands}
+          onOpenSlashCommandsModal={() => openModal({ type: "slash" })}
+          onOpenFileTreeModal={() => openModal({ type: "fileTree" })}
         />
 
         {showChatOverlay && session.activeTab ? (
@@ -642,8 +648,13 @@ export function ChatScreen({
         loadError={session.commandsError}
         onRefresh={() => void session.refreshCommands()}
         onSelectCommand={(trigger) => {
-          setDraft((prev) => applySlashCommandToDraft(prev, trigger));
           closeModal();
+          if (activeViewMode === "chat") {
+            setDraft((prev) => applySlashCommandToDraft(prev, trigger));
+            return;
+          }
+          sendTextToActiveTerminal(`${trigger} `);
+          setFocusSignal((prev) => prev + 1);
         }}
         onCreateSkill={session.createSkill}
         onClose={closeModal}
