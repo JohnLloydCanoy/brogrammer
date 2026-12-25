@@ -1,9 +1,9 @@
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { SideDrawer } from "../ui";
+import { Button, SideDrawer } from "../ui";
 import type { SavedConversationSummary } from "../../services/session/chatCache";
 import type { SavedProjectRecord } from "../../services/session/projects";
-import type { TerminalTabInfo } from "../../types/protocol";
+import type { TerminalTabInfo, UsageResponse, UsageWindow } from "../../types/protocol";
 import { COLORS, RADII } from "../../theme";
 
 export interface SideNavDrawerProps {
@@ -18,6 +18,11 @@ export interface SideNavDrawerProps {
   connectingProjectId?: string | null;
   activeTabs?: readonly TerminalTabInfo[];
   activeTabId?: string | null;
+  usage?: UsageResponse | null;
+  usageLoading?: boolean;
+  usageError?: string | null;
+  onRefreshUsage?: () => void;
+  onRequestEndSession?: () => void;
   onSelectProject?: (projectId: string) => void;
   onRemoveProject?: (projectId: string) => void;
   onSelectTab?: (tabId: string) => void;
@@ -31,6 +36,35 @@ export interface SideNavDrawerProps {
   onSelectConversation?: (conversation: SavedConversationSummary) => void;
 }
 
+function quotaColor(percent: number): string {
+  if (percent < 10) {
+    return COLORS.dangerLight;
+  }
+  if (percent < 25) {
+    return COLORS.warningBright;
+  }
+  return COLORS.success;
+}
+
+function CompactQuotaBar({ label, win }: { label: string; win: UsageWindow | null }) {
+  if (!win) {
+    return null;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(win.remaining_percent)));
+  const color = quotaColor(pct);
+  return (
+    <View style={styles.quotaBarCol}>
+      <View style={styles.quotaBarHeader}>
+        <Text style={styles.quotaBarLabel}>{label}</Text>
+        <Text style={[styles.quotaBarPct, { color }]}>{pct}%</Text>
+      </View>
+      <View style={styles.quotaTrack}>
+        <View style={[styles.quotaFill, { width: `${pct}%`, backgroundColor: color }]} />
+      </View>
+    </View>
+  );
+}
+
 export function SideNavDrawer({
   visible,
   displayName,
@@ -40,6 +74,11 @@ export function SideNavDrawer({
   activeProjectId = null,
   activeProjectName = null,
   connectingProjectId = null,
+  usage = null,
+  usageLoading = false,
+  usageError = null,
+  onRefreshUsage,
+  onRequestEndSession,
   onSelectProject,
   onRemoveProject,
   onCreateTerminal,
@@ -47,6 +86,7 @@ export function SideNavDrawer({
 }: SideNavDrawerProps) {
   const isConnecting = connectingProjectId !== null || connectingConversationId !== null;
   const profileLabel = displayName.trim() || "Profile & Settings";
+  const showSessionControls = Boolean(onRequestEndSession || onRefreshUsage || usage);
 
   return (
     <SideDrawer
@@ -55,31 +95,95 @@ export function SideNavDrawer({
       disabled={isConnecting}
       onClose={onClose}
       footer={
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open profile and settings"
-          disabled={isConnecting}
-          onPress={() => {
-            onClose();
-            onOpenSettings();
-          }}
-          style={({ pressed }) => [
-            styles.profileRow,
-            pressed && !isConnecting ? styles.rowPressed : undefined,
-            isConnecting ? styles.rowDisabled : undefined,
-          ]}
-        >
-          <Ionicons name="person-circle-outline" size={24} color={COLORS.textSecondary} />
-          <View style={styles.profileCopy}>
-            <Text style={styles.profileTitle} numberOfLines={1}>
-              {profileLabel}
-            </Text>
-            {displayName.trim() ? (
-              <Text style={styles.profileSubtitle}>Settings & preferences</Text>
-            ) : null}
-          </View>
-          <Ionicons name="settings-outline" size={18} color={COLORS.textMuted} />
-        </Pressable>
+        <View style={styles.footerStack}>
+          {showSessionControls ? (
+            <View style={styles.sessionFooterBlock}>
+              {onRefreshUsage || usage || usageError ? (
+                <View style={styles.quotaCompactCard}>
+                  <View style={styles.quotaHeaderRow}>
+                    <Text style={styles.quotaTitle}>Account Quota</Text>
+                    {onRefreshUsage ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Refresh account quota"
+                        hitSlop={6}
+                        disabled={usageLoading}
+                        onPress={onRefreshUsage}
+                      >
+                        <Ionicons
+                          name="refresh"
+                          size={14}
+                          color={usageLoading ? COLORS.textSubtle : COLORS.textMuted}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {usageError ? (
+                    <Text style={styles.quotaHint} numberOfLines={1}>
+                      {usageError}
+                    </Text>
+                  ) : !usage || usage.buckets.length === 0 ? (
+                    <Text style={styles.quotaHint}>
+                      {usageLoading ? "Checking quota..." : "No quota data yet."}
+                    </Text>
+                  ) : (
+                    usage.buckets.map((bucket) => (
+                      <View key={bucket.group} style={styles.quotaBucket}>
+                        <Text style={styles.quotaBucketName} numberOfLines={1}>
+                          {bucket.group}
+                        </Text>
+                        <View style={styles.quotaBarRow}>
+                          <CompactQuotaBar label="5h" win={bucket.five_hour} />
+                          <CompactQuotaBar label="Wk" win={bucket.weekly} />
+                        </View>
+                      </View>
+                    ))
+                  )}
+                </View>
+              ) : null}
+
+              {onRequestEndSession ? (
+                <Button
+                  label="End Session"
+                  variant="danger"
+                  size="sm"
+                  fullWidth
+                  disabled={isConnecting}
+                  onPress={() => {
+                    onClose();
+                    onRequestEndSession();
+                  }}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open profile and settings"
+            disabled={isConnecting}
+            onPress={() => {
+              onClose();
+              onOpenSettings();
+            }}
+            style={({ pressed }) => [
+              styles.profileRow,
+              pressed && !isConnecting ? styles.rowPressed : undefined,
+              isConnecting ? styles.rowDisabled : undefined,
+            ]}
+          >
+            <Ionicons name="person-circle-outline" size={24} color={COLORS.textSecondary} />
+            <View style={styles.profileCopy}>
+              <Text style={styles.profileTitle} numberOfLines={1}>
+                {profileLabel}
+              </Text>
+              {displayName.trim() ? (
+                <Text style={styles.profileSubtitle}>Settings & preferences</Text>
+              ) : null}
+            </View>
+            <Ionicons name="settings-outline" size={18} color={COLORS.textMuted} />
+          </Pressable>
+        </View>
       }
     >
       {onCreateTerminal ? (
@@ -244,6 +348,72 @@ const styles = StyleSheet.create({
   removeBtn: {
     padding: 6,
     borderRadius: RADII.sm,
+  },
+  footerStack: {
+    gap: 10,
+  },
+  sessionFooterBlock: {
+    gap: 8,
+  },
+  quotaCompactCard: {
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.bgCode,
+  },
+  quotaHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  quotaTitle: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  quotaHint: {
+    color: COLORS.textSubtle,
+    fontSize: 11,
+  },
+  quotaBucket: {
+    gap: 3,
+  },
+  quotaBucketName: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "500",
+  },
+  quotaBarRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  quotaBarCol: {
+    flex: 1,
+    gap: 2,
+  },
+  quotaBarHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  quotaBarLabel: {
+    color: COLORS.textSubtle,
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  quotaBarPct: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  quotaTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: COLORS.bg,
+    overflow: "hidden",
+  },
+  quotaFill: {
+    height: "100%",
+    borderRadius: 2,
   },
   profileRow: {
     flexDirection: "row",

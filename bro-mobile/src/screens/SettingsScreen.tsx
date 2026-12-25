@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,14 +13,12 @@ import { SURFACE_THEMES } from "../constants/surfaceThemes";
 import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/speech/localLlm";
-import { formatQuotaReset } from "../services/session/models";
 import {
   DEFAULT_CONVERSATION_RETENTION_HOURS,
   parseRetentionHoursInput,
   type AppSettings,
 } from "../services/core/settings";
 import { COLORS, COMMON_UI, RADII } from "../theme";
-import type { UsageResponse, UsageWindow } from "../types/protocol";
 
 export interface SettingsDrawerSessionContext {
   hostAddress: string;
@@ -29,11 +26,6 @@ export interface SettingsDrawerSessionContext {
   statusColor: string;
   speakerMuted: boolean;
   onToggleSpeaker: () => void;
-  usage: UsageResponse | null;
-  usageLoading: boolean;
-  usageError: string | null;
-  onRefreshUsage: () => void;
-  onRequestEndSession: () => void;
   taskRunning: boolean;
 }
 
@@ -47,16 +39,6 @@ export interface SettingsScreenProps {
   onClearSavedHistory?: () => Promise<void> | void;
   onSave: (next: AppSettings) => Promise<void>;
   onClose: () => void;
-}
-
-function quotaBarColor(percent: number): string {
-  if (percent < 10) {
-    return COLORS.dangerLight;
-  }
-  if (percent < 25) {
-    return COLORS.warningBright;
-  }
-  return COLORS.success;
 }
 
 function ToggleRow({
@@ -86,78 +68,10 @@ function ToggleRow({
   );
 }
 
-function QuotaWindowRow({ label, win }: { label: string; win: UsageWindow | null }) {
-  if (!win) {
-    return null;
-  }
-  const pct = Math.max(0, Math.min(100, Math.round(win.remaining_percent)));
-  const reset = formatQuotaReset(win.reset_at);
-  return (
-    <View style={styles.quotaWindowBlock}>
-      <View style={styles.quotaWindowHeader}>
-        <Text style={styles.quotaWindowLabel}>
-          {label}
-          {reset ? ` (${reset})` : ""}
-        </Text>
-        <Text style={[styles.quotaWindowPct, { color: quotaBarColor(pct) }]}>{pct}%</Text>
-      </View>
-      <View style={styles.quotaTrack}>
-        <View style={[styles.quotaFill, { width: `${pct}%`, backgroundColor: quotaBarColor(pct) }]} />
-      </View>
-    </View>
-  );
-}
-
-function QuotaSection({
-  usage,
-  loading,
-  error,
-  onRefresh,
-}: {
-  usage: UsageResponse | null;
-  loading: boolean;
-  error: string | null;
-  onRefresh: () => void;
-}) {
-  return (
-    <View style={styles.sessionSubCard}>
-      <View style={styles.labelRow}>
-        <Text style={COMMON_UI.fieldLabel}>Account Quota</Text>
-        <Button
-          label={loading ? "Loading..." : "Refresh"}
-          variant="ghost"
-          size="sm"
-          disabled={loading}
-          onPress={onRefresh}
-        />
-      </View>
-      {error ? <Text style={COMMON_UI.errorText}>{error}</Text> : null}
-      {!usage && loading ? (
-        <View style={styles.quotaLoadingRow}>
-          <ActivityIndicator size="small" color={COLORS.accent} />
-          <Text style={COMMON_UI.helperText}>Checking agy quota...</Text>
-        </View>
-      ) : !usage || usage.buckets.length === 0 ? (
-        <Text style={COMMON_UI.helperText}>No quota details available yet.</Text>
-      ) : (
-        usage.buckets.map((bucket) => (
-          <View key={bucket.group} style={styles.quotaBucket}>
-            <Text style={styles.quotaBucketTitle}>{bucket.group}</Text>
-            <QuotaWindowRow label="5-Hour Remaining" win={bucket.five_hour} />
-            <QuotaWindowRow label="Weekly Remaining" win={bucket.weekly} />
-          </View>
-        ))
-      )}
-    </View>
-  );
-}
-
 function PairedSessionSection({
   session,
-  onClose,
 }: {
   session: SettingsDrawerSessionContext;
-  onClose: () => void;
 }) {
   return (
     <View style={[COMMON_UI.card, styles.sessionCard]}>
@@ -175,23 +89,6 @@ function PairedSessionSection({
         helper="Toggle spoken voice feedback and reply readback."
         value={!session.speakerMuted}
         onValueChange={session.onToggleSpeaker}
-      />
-
-      <QuotaSection
-        usage={session.usage}
-        loading={session.usageLoading}
-        error={session.usageError}
-        onRefresh={session.onRefreshUsage}
-      />
-
-      <Button
-        label="End Session"
-        variant="danger"
-        fullWidth
-        onPress={() => {
-          onClose();
-          session.onRequestEndSession();
-        }}
       />
     </View>
   );
@@ -437,7 +334,7 @@ export function SettingsScreen({
         showsVerticalScrollIndicator={false}
       >
         {pairedSession ? (
-          <PairedSessionSection session={pairedSession} onClose={onClose} />
+          <PairedSessionSection session={pairedSession} />
         ) : null}
 
         {pairedSession ? <Text style={COMMON_UI.sectionTitle}>App Settings</Text> : null}
@@ -631,12 +528,6 @@ const styles = StyleSheet.create({
   sessionCard: {
     gap: 10,
   },
-  sessionSubCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 10,
-    padding: 10,
-    gap: 8,
-  },
   connectionRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -652,26 +543,6 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: "600",
-  },
-  quotaLoadingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 4,
-  },
-  quotaBucket: {
-    gap: 6,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.surfaceAlt,
-  },
-  quotaBucketTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  quotaWindowBlock: {
-    gap: 4,
   },
   quotaWindowHeader: {
     flexDirection: "row",

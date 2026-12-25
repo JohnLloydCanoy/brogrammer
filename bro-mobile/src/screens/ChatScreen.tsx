@@ -415,7 +415,7 @@ export function ChatScreen({
   const closeModal = () => setActiveModal({ type: "none" });
 
   function openModal(next: ActiveModal) {
-    if (next.type === "settings") {
+    if (next.type === "settings" || next.type === "sessions") {
       void session.refreshUsage();
       void session.refreshMetadata();
     } else if (next.type === "fileTree") {
@@ -694,6 +694,11 @@ export function ChatScreen({
         activeTabs={session.terminalTabs}
         activeTabId={session.activeTabId}
         displayName={settings.displayName}
+        usage={session.usage}
+        usageLoading={session.usageLoading}
+        usageError={session.usageError}
+        onRefreshUsage={() => void session.refreshUsage()}
+        onRequestEndSession={() => openModal({ type: "endSession" })}
         onSelectProject={(projectId) => {
           if (projectId === activeProjectId) {
             closeModal();
@@ -738,11 +743,6 @@ export function ChatScreen({
           statusColor,
           speakerMuted: voice.speakerMuted,
           onToggleSpeaker: voice.handleToggleMute,
-          usage: session.usage,
-          usageLoading: session.usageLoading,
-          usageError: session.usageError,
-          onRefreshUsage: () => void session.refreshUsage(),
-          onRequestEndSession: () => openModal({ type: "endSession" }),
           taskRunning,
         }}
         onSave={onSaveSettings}
