@@ -114,6 +114,220 @@ BUILTIN_AGY_COMMANDS: tuple[dict[str, Any], ...] = (
     },
 )
 
+BUILTIN_CLAUDE_COMMANDS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "init",
+        "trigger": "/init",
+        "description": "Scan the project and generate a starter CLAUDE.md.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "plan",
+        "trigger": "/plan",
+        "description": "Enter Plan Mode to map out changes before editing.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "compact",
+        "trigger": "/compact",
+        "description": "Summarize conversation history to free up context.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "clear",
+        "trigger": "/clear",
+        "description": "Clear the conversation and start fresh.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "context",
+        "trigger": "/context",
+        "description": "Inspect token usage and what fills the context window.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "memory",
+        "trigger": "/memory",
+        "description": "View or edit project memory files (CLAUDE.md).",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "model",
+        "trigger": "/model",
+        "description": "Switch the active Claude model.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "mcp",
+        "trigger": "/mcp",
+        "description": "Manage MCP server connections.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "resume",
+        "trigger": "/resume",
+        "description": "Pick or resume an earlier conversation.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "rewind",
+        "trigger": "/rewind",
+        "description": "Roll back code changes, conversation history, or both.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "exit",
+        "trigger": "/exit",
+        "description": "Exit Claude Code.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+)
+
+BUILTIN_CODEX_COMMANDS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "clear",
+        "trigger": "/clear",
+        "description": "Clear conversation history and start fresh.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "new",
+        "trigger": "/new",
+        "description": "Start a new session.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "compact",
+        "trigger": "/compact",
+        "description": "Summarize context to save tokens.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "status",
+        "trigger": "/status",
+        "description": "Show session stats, tokens used, and settings.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "model",
+        "trigger": "/model",
+        "description": "Inspect or switch the active model.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "permissions",
+        "trigger": "/permissions",
+        "description": "Control what Codex can run automatically.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "personality",
+        "trigger": "/personality",
+        "description": "Adjust response tone (friendly, pragmatic, none).",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "fast",
+        "trigger": "/fast",
+        "description": "Toggle fast mode (on, off, status).",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "init",
+        "trigger": "/init",
+        "description": "Initialize project configuration.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "review",
+        "trigger": "/review",
+        "description": "Code review recent changes.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "diff",
+        "trigger": "/diff",
+        "description": "View current git or proposed diffs.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "side",
+        "trigger": "/side",
+        "description": "Ask a temporary side question without altering the thread.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "goal",
+        "trigger": "/goal",
+        "description": "Attach a tracked objective with verification.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "mcp",
+        "trigger": "/mcp",
+        "description": "Inspect MCP servers, tools, and resources.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+    {
+        "name": "ide",
+        "trigger": "/ide",
+        "description": "Pull open files and cursor selection from your IDE.",
+        "source": "builtin",
+        "kind": "command",
+        "editable": False,
+    },
+)
+
 _WORKSPACE_SKILL_DIRS: tuple[tuple[str, str], ...] = (
     (".agents", "skills"),
     (".agent", "skills"),
@@ -128,6 +342,7 @@ _WORKSPACE_PLUGIN_DIRS: tuple[tuple[str, str], ...] = (
 _BLOCK_SCALAR_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
 
 SkillScope = Literal["workspace", "user"]
+CommandProvider = Literal["agy", "claude", "codex"]
 
 
 def _unquote_yaml_scalar(value: str) -> str:
@@ -207,6 +422,78 @@ def _default_user_config_dir() -> Path:
 
 def _default_builtin_skills_dir() -> Path:
     return Path.home() / ".gemini" / "antigravity-cli" / "builtin" / "skills"
+
+
+def _default_claude_user_dir() -> Path:
+    return Path.home() / ".claude"
+
+
+def _default_codex_user_dir() -> Path:
+    return Path.home() / ".codex"
+
+
+def _extract_markdown_description(raw: str) -> str:
+    _, description = parse_skill_frontmatter(raw)
+    if description:
+        return description
+    lines = raw.splitlines()
+    start_idx = 0
+    if lines and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                start_idx = idx + 1
+                break
+    for line in lines[start_idx:]:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        cleaned = stripped.lstrip("#").strip()
+        if cleaned:
+            return cleaned[:MAX_DESCRIPTION_CHARS]
+    return ""
+
+
+def _scan_markdown_commands_dir(
+    commands_root: Path,
+    *,
+    source: Literal["workspace", "user"],
+    recursive: bool = True,
+) -> list[dict[str, Any]]:
+    if not commands_root.is_dir():
+        return []
+    try:
+        candidates = list(commands_root.rglob("*.md") if recursive else commands_root.iterdir())
+    except OSError as exc:
+        logger.warning("Failed to list commands directory %s: %s", commands_root, exc)
+        return []
+
+    md_files = [p for p in candidates if p.is_file() and p.suffix.lower() == ".md"]
+    md_files.sort(key=lambda p: p.relative_to(commands_root).as_posix().lower())
+
+    items: list[dict[str, Any]] = []
+    for md_path in md_files:
+        try:
+            raw = md_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            logger.warning("Failed to read %s: %s", md_path, exc)
+            continue
+        fm_name, _ = parse_skill_frontmatter(raw)
+        rel_no_ext = md_path.relative_to(commands_root).with_suffix("")
+        default_name = ":".join(rel_no_ext.parts)
+        name = (fm_name or default_name).strip()
+        if not TRIGGER_NAME_RE.fullmatch(name):
+            continue
+        items.append(
+            {
+                "name": name,
+                "trigger": f"/{name}",
+                "description": _extract_markdown_description(raw),
+                "source": source,
+                "kind": "command",
+                "editable": False,
+            }
+        )
+    return items
 
 
 def _load_json_dict(path: Path) -> dict[str, Any] | None:
@@ -358,18 +645,60 @@ def _scan_plugins_dir(
     return items
 
 
+def _dedupe_commands(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for item in candidates:
+        key = item["name"].lower()
+        if key in seen_names:
+            continue
+        seen_names.add(key)
+        deduped.append(item)
+    return deduped
+
+
 def discover_slash_commands(
     project_root: Path,
     *,
+    provider: CommandProvider = "agy",
     user_config_dir: Path | None = None,
     builtin_skills_dir: Path | None = None,
+    claude_user_dir: Path | None = None,
+    codex_user_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Discover workspace, user, plugin, and built-in agy slash commands."""
+    """Discover slash commands and skills for the requested CLI provider."""
     resolved_root = project_root.resolve()
+    candidates: list[dict[str, Any]] = []
+
+    if provider == "claude":
+        user_dir = (claude_user_dir or _default_claude_user_dir()).resolve()
+        candidates.extend(
+            _scan_markdown_commands_dir(resolved_root / ".claude" / "commands", source="workspace")
+        )
+        candidates.extend(
+            _scan_skills_dir(resolved_root / ".claude" / "skills", source="workspace")
+        )
+        candidates.extend(_scan_markdown_commands_dir(user_dir / "commands", source="user"))
+        candidates.extend(_scan_skills_dir(user_dir / "skills", source="user"))
+        candidates.extend(dict(cmd) for cmd in BUILTIN_CLAUDE_COMMANDS)
+        return _dedupe_commands(candidates)
+
+    if provider == "codex":
+        user_dir = (codex_user_dir or _default_codex_user_dir()).resolve()
+        candidates.extend(
+            _scan_markdown_commands_dir(resolved_root / ".codex" / "prompts", source="workspace")
+        )
+        candidates.extend(
+            _scan_skills_dir(resolved_root / ".codex" / "skills", source="workspace")
+        )
+        candidates.extend(_scan_markdown_commands_dir(user_dir / "prompts", source="user"))
+        candidates.extend(_scan_skills_dir(user_dir / "skills", source="user"))
+        candidates.extend(dict(cmd) for cmd in BUILTIN_CODEX_COMMANDS)
+        return _dedupe_commands(candidates)
+
     config_dir = (user_config_dir or _default_user_config_dir()).resolve()
     overrides = _load_plugin_enabled_overrides(config_dir)
 
-    candidates: list[dict[str, Any]] = []
     for root_dir, sub_dir in _WORKSPACE_SKILL_DIRS:
         candidates.extend(_scan_skills_dir(resolved_root / root_dir / sub_dir, source="workspace"))
     for root_dir, sub_dir in _WORKSPACE_PLUGIN_DIRS:
@@ -387,15 +716,7 @@ def discover_slash_commands(
     if resolved_builtin_dir is not None:
         candidates.extend(_scan_skills_dir(resolved_builtin_dir.resolve(), source="builtin"))
 
-    deduped: list[dict[str, Any]] = []
-    seen_names: set[str] = set()
-    for item in candidates:
-        key = item["name"].lower()
-        if key in seen_names:
-            continue
-        seen_names.add(key)
-        deduped.append(item)
-    return deduped
+    return _dedupe_commands(candidates)
 
 
 def create_skill(

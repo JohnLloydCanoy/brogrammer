@@ -58,6 +58,7 @@ import {
   createInitialTerminalTabsState,
   type TerminalTabsState,
 } from "../services/session/terminalTabs";
+import type { AiCliProvider } from "../services/session/chatSuggestions";
 import type {
   AgentMode,
   CommandMode,
@@ -95,6 +96,7 @@ export interface UseBrogrammerSessionResult {
   modelsLoading: boolean;
   modelsError: string | null;
   commands: SlashCommandItem[];
+  commandsByProvider: Partial<Record<AiCliProvider, SlashCommandItem[]>>;
   commandsLoading: boolean;
   commandsError: string | null;
   usage: UsageResponse | null;
@@ -111,6 +113,7 @@ export interface UseBrogrammerSessionResult {
   disconnectLocally: () => void;
   refreshMetadata: () => Promise<void>;
   refreshCommands: () => Promise<SlashCommandItem[]>;
+  loadCommandsForProvider: (provider: AiCliProvider) => Promise<SlashCommandItem[]>;
   createSkill: (payload: CreateSkillRequest) => Promise<CreateSkillResponse>;
   refreshModels: (refresh?: boolean) => Promise<ModelOption[]>;
   refreshUsage: () => Promise<UsageResponse | null>;
@@ -210,6 +213,10 @@ export function useBrogrammerSession(
     },
     fallbackError: "Could not load slash commands.",
   });
+  const [commandsByProvider, setCommandsByProvider] = useState<
+    Partial<Record<AiCliProvider, SlashCommandItem[]>>
+  >({});
+  const fetchedProvidersRef = useRef<Set<AiCliProvider>>(new Set());
   const usageResource = useAsyncResource<UsageResponse | null>({
     initialValue: null,
     fetcher: () => fetchUsage(qr),
@@ -225,6 +232,38 @@ export function useBrogrammerSession(
   const refreshCommands = commandsResource.refresh;
   const refreshModels = modelsResource.refresh;
   const refreshUsage = usageResource.refresh;
+
+  useEffect(() => {
+    setCommandsByProvider((prev) => {
+      if (prev.agy === commandsResource.data) {
+        return prev;
+      }
+      return { ...prev, agy: commandsResource.data };
+    });
+  }, [commandsResource.data]);
+
+  const loadCommandsForProvider = useCallback(
+    async (provider: AiCliProvider): Promise<SlashCommandItem[]> => {
+      if (provider === "agy") {
+        const loaded = await refreshCommands();
+        setCommandsByProvider((prev) => ({ ...prev, agy: loaded }));
+        return loaded;
+      }
+      if (fetchedProvidersRef.current.has(provider)) {
+        return commandsByProvider[provider] ?? EMPTY_COMMANDS;
+      }
+      fetchedProvidersRef.current.add(provider);
+      try {
+        const res = await fetchCommands(qr, 4000, fetch, provider);
+        setCommandsByProvider((prev) => ({ ...prev, [provider]: res.commands }));
+        return res.commands;
+      } catch (err) {
+        reportClientError("network", `fetchCommands:${provider}`, err, "warn");
+        return commandsByProvider[provider] ?? EMPTY_COMMANDS;
+      }
+    },
+    [qr, refreshCommands, commandsByProvider],
+  );
 
   const createSkill = useCallback(
     async (payload: CreateSkillRequest): Promise<CreateSkillResponse> => {
@@ -785,6 +824,7 @@ export function useBrogrammerSession(
     modelsLoading: modelsResource.loading,
     modelsError: modelsResource.error,
     commands: commandsResource.data,
+    commandsByProvider,
     commandsLoading: commandsResource.loading,
     commandsError: commandsResource.error,
     usage: usageResource.data,
@@ -801,6 +841,7 @@ export function useBrogrammerSession(
     disconnectLocally,
     refreshMetadata,
     refreshCommands,
+    loadCommandsForProvider,
     createSkill,
     refreshModels,
     refreshUsage,

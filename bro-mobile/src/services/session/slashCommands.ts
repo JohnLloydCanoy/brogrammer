@@ -1,4 +1,8 @@
-import type { SlashCommandItem, SlashCommandSource } from "../../types/protocol";
+import type {
+  SlashCommandItem,
+  SlashCommandSource,
+  TerminalProvider,
+} from "../../types/protocol";
 
 export type LocalSlashAction = "new_chat" | "open_models" | "open_usage";
 export type SlashSourceFilter = "all" | SlashCommandSource;
@@ -224,7 +228,10 @@ export function applySlashCommandToDraft(draft: string, trigger: string): string
 }
 
 /** Format a compact source label for UI badges. */
-export function formatSlashSourceLabel(item: SlashCommandItem): string {
+export function formatSlashSourceLabel(
+  item: SlashCommandItem,
+  provider: TerminalProvider = "agy",
+): string {
   if (item.source === "workspace") {
     return "Project";
   }
@@ -234,7 +241,7 @@ export function formatSlashSourceLabel(item: SlashCommandItem): string {
   if (item.source === "plugin") {
     return item.plugin ? `Plugin · ${item.plugin}` : "Plugin";
   }
-  return "agy";
+  return provider === "shell" ? "agy" : provider;
 }
 
 /** Normalize raw skill name input into a valid lowercase hyphenated slug. */

@@ -12,7 +12,7 @@ from bro_cli.api.schemas import CreateSkillBody, PairExchangeBody
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
 from bro_cli.services.context_map import generate_context_map
-from bro_cli.services.skills import SkillScope, create_skill, discover_slash_commands
+from bro_cli.services.skills import CommandProvider, SkillScope, create_skill, discover_slash_commands
 from bro_cli.services.state import (
     DEFAULT_SESSION_RETENTION_HOURS,
     MAX_SESSION_RETENTION_HOURS,
@@ -162,10 +162,13 @@ def build_rest_router(state: ServerState) -> APIRouter:
         return await _query_agy_info(state, "usage", state.agy_info.get_usage())
 
     @router.get("/commands")
-    async def commands() -> dict[str, Any]:
+    async def commands(
+        provider: CommandProvider = Query(default="agy"),
+    ) -> dict[str, Any]:
         discovered = await asyncio.to_thread(
             discover_slash_commands,
             state.project_root,
+            provider=provider,
             user_config_dir=state.user_config_dir,
         )
         return {"fetched_at": utc_now_iso(), "commands": discovered}
