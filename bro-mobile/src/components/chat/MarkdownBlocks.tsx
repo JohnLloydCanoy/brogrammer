@@ -60,11 +60,13 @@ function renderInlineSpans(
         );
       }
       return (
-        <View key={key} style={chipStyle}>
-          <Text style={textStyle} selectable={allowNativeSelect}>
-            {span.text}
-          </Text>
-        </View>
+        <Text
+          key={key}
+          style={span.isFilePath ? styles.fileInlinePlain : styles.codeInlinePlain}
+          selectable={allowNativeSelect}
+        >
+          {span.text}
+        </Text>
       );
     }
     if (span.type === "link") {
@@ -318,6 +320,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 16,
   },
+  codeInlinePlain: {
+    backgroundColor: CHAT_COLORS.inlineCodeBg,
+    color: CHAT_COLORS.inlineCodeText,
+    fontFamily: "monospace",
+    fontSize: 13,
+  },
   fileInlineChip: {
     backgroundColor: CHAT_COLORS.fileChipBg,
     borderRadius: 5,
@@ -330,6 +338,12 @@ const styles = StyleSheet.create({
     fontFamily: "monospace",
     fontSize: 13,
     lineHeight: 16,
+  },
+  fileInlinePlain: {
+    backgroundColor: CHAT_COLORS.fileChipBg,
+    color: CHAT_COLORS.fileChipText,
+    fontFamily: "monospace",
+    fontSize: 13,
   },
   linkText: {
     color: CHAT_COLORS.link,
