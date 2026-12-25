@@ -44,6 +44,7 @@ export interface TerminalChatOverlayProps {
   onRestartTab: (tabId: string) => void;
   micSlot?: ReactNode;
   noticeSlot?: ReactNode;
+  liveDockSlot?: ReactNode;
   bottomInset?: number;
   commandsByProvider?: Partial<Record<AiCliProvider, readonly SlashCommandItem[]>>;
   commandsError?: string | null;
@@ -209,6 +210,7 @@ export function TerminalChatOverlay({
   onRestartTab,
   micSlot,
   noticeSlot,
+  liveDockSlot,
   bottomInset = 0,
   commandsByProvider,
   commandsError = null,
@@ -377,65 +379,69 @@ export function TerminalChatOverlay({
 
       {noticeSlot}
 
-      <View
-        style={[
-          styles.composerArea,
-          bottomInset > 0 ? { paddingBottom: 8 + bottomInset } : undefined,
-        ]}
-      >
-        <View style={styles.quickActionRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Stop command (Ctrl+C)"
-            disabled={isExited}
-            onPress={() => onSendRawInput("\x03")}
-            style={({ pressed }) => [
-              styles.stopChip,
-              isExited ? styles.disabled : undefined,
-              pressed && !isExited ? styles.pressed : undefined,
-            ]}
-          >
-            <Ionicons name="stop-circle-outline" size={13} color={COLORS.dangerTint} />
-            <Text style={styles.stopChipText}>Ctrl+C</Text>
-          </Pressable>
-        </View>
+      {liveDockSlot ? (
+        liveDockSlot
+      ) : (
+        <View
+          style={[
+            styles.composerArea,
+            bottomInset > 0 ? { paddingBottom: 8 + bottomInset } : undefined,
+          ]}
+        >
+          <View style={styles.quickActionRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Stop command (Ctrl+C)"
+              disabled={isExited}
+              onPress={() => onSendRawInput("\x03")}
+              style={({ pressed }) => [
+                styles.stopChip,
+                isExited ? styles.disabled : undefined,
+                pressed && !isExited ? styles.pressed : undefined,
+              ]}
+            >
+              <Ionicons name="stop-circle-outline" size={13} color={COLORS.dangerTint} />
+              <Text style={styles.stopChipText}>Ctrl+C</Text>
+            </Pressable>
+          </View>
 
-        {suggestionResolution ? (
-          <SuggestionTray
-            items={suggestionResolution.items.map((item) => ({
-              key: item.key,
-              label: item.label,
-              description: item.description,
-              meta: item.meta,
-              accessibilityLabel:
-                item.action === "submit" ? item.label : `Insert ${item.label}`,
-              onPress: () => {
-                if (item.action === "submit") {
-                  onSubmitPrompt(item.value);
-                  return;
-                }
-                onChangeDraft(item.value);
-              },
-            }))}
-            highlightQuery={suggestionResolution.query}
-            highlightPrefix={suggestionResolution.highlightPrefix}
-            emptyText={suggestionResolution.emptyText}
-            errorText={suggestionResolution.errorText}
-            footerAction={suggestionFooter}
-            maxHeight={180}
+          {suggestionResolution ? (
+            <SuggestionTray
+              items={suggestionResolution.items.map((item) => ({
+                key: item.key,
+                label: item.label,
+                description: item.description,
+                meta: item.meta,
+                accessibilityLabel:
+                  item.action === "submit" ? item.label : `Insert ${item.label}`,
+                onPress: () => {
+                  if (item.action === "submit") {
+                    onSubmitPrompt(item.value);
+                    return;
+                  }
+                  onChangeDraft(item.value);
+                },
+              }))}
+              highlightQuery={suggestionResolution.query}
+              highlightPrefix={suggestionResolution.highlightPrefix}
+              emptyText={suggestionResolution.emptyText}
+              errorText={suggestionResolution.errorText}
+              footerAction={suggestionFooter}
+              maxHeight={180}
+            />
+          ) : null}
+
+          <InputPill
+            value={draft}
+            onChangeText={onChangeDraft}
+            placeholder={isExited ? "Terminal exited — tap Restart" : "Type command or prompt..."}
+            leftSlot={micSlot}
+            sendDisabled={isExited}
+            sendAccessibilityLabel="Send command or prompt"
+            onSend={() => onSubmitPrompt(draft)}
           />
-        ) : null}
-
-        <InputPill
-          value={draft}
-          onChangeText={onChangeDraft}
-          placeholder={isExited ? "Terminal exited — tap Restart" : "Type command or prompt..."}
-          leftSlot={micSlot}
-          sendDisabled={isExited}
-          sendAccessibilityLabel="Send command or prompt"
-          onSend={() => onSubmitPrompt(draft)}
-        />
-      </View>
+        </View>
+      )}
     </View>
   );
 }

@@ -128,6 +128,9 @@ export interface UseBrogrammerSessionResult {
   activeTab: TerminalTabInfo | null;
   terminalBuffers: Record<string, string>;
   terminalChatStates: Record<string, TerminalChatState>;
+  terminalErrorsByTab: Record<string, string>;
+  globalError: string | null;
+  clearTerminalError: (tabId?: string) => void;
   selectTerminalTab: (tabId: string) => void;
   createTerminalTab: (cols?: number, rows?: number) => boolean;
   restartTerminalTab: (tabId: string, cols?: number, rows?: number) => boolean;
@@ -162,6 +165,8 @@ export function useBrogrammerSession(
     createInitialTerminalTabsState(),
   );
   const [terminalChatStates, setTerminalChatStates] = useState<Record<string, TerminalChatState>>({});
+  const [terminalErrorsByTab, setTerminalErrorsByTab] = useState<Record<string, string>>({});
+  const [globalError, setGlobalError] = useState<string | null>(null);
   const terminalStateRef = useRef<TerminalTabsState>(terminalState);
   terminalStateRef.current = terminalState;
   const autoCreatedTerminalRef = useRef(false);
@@ -234,6 +239,14 @@ export function useBrogrammerSession(
   >({});
   const [modelSelectionByTab, setModelSelectionByTab] = useState<
     Record<string, ModelSelection>
+  >({});
+  const modelSelectionByTabRef = useRef<Record<string, ModelSelection>>(modelSelectionByTab);
+  modelSelectionByTabRef.current = modelSelectionByTab;
+  const pendingModelRollbackRef = useRef<
+    Record<
+      string,
+      { prev: ModelSelection | undefined; hadPrev: boolean; targetHint: string | null }
+    >
   >({});
   const fetchedModelProvidersRef = useRef<Set<AiCliProvider>>(new Set());
   const usageResource = useAsyncResource<UsageResponse | null>({
@@ -478,10 +491,29 @@ export function useBrogrammerSession(
           delete next[msg.tab_id];
           return next;
         });
+        setTerminalErrorsByTab((prev) => {
+          if (!(msg.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[msg.tab_id];
+          return next;
+        });
+        delete pendingModelRollbackRef.current[msg.tab_id];
         return;
       }
       if (msg.type === "terminal_chat_state") {
         const { type: _type, seq: _seq, ...state } = msg;
+        const pending = pendingModelRollbackRef.current[state.tab_id];
+        if (pending && state.meta?.model) {
+          const observed = state.meta.model.toLowerCase();
+          if (
+            !pending.targetHint ||
+            observed.includes(pending.targetHint.toLowerCase())
+          ) {
+            delete pendingModelRollbackRef.current[state.tab_id];
+          }
+        }
         setTerminalChatStates((prev) => ({ ...prev, [state.tab_id]: state }));
         return;
       }
@@ -557,6 +589,25 @@ export function useBrogrammerSession(
           entriesRef.current = nextEntries;
           setEntries(nextEntries);
           persistEntriesFor(activeConversationIdRef.current, nextEntries);
+        } else if (msg.tab_id) {
+          const tabId = msg.tab_id;
+          setTerminalErrorsByTab((prev) => ({ ...prev, [tabId]: msg.message }));
+          const pending = pendingModelRollbackRef.current[tabId];
+          if (pending) {
+            delete pendingModelRollbackRef.current[tabId];
+            setModelSelectionByTab((prev) => {
+              const next = { ...prev };
+              if (pending.hadPrev && pending.prev) {
+                next[tabId] = pending.prev;
+              } else {
+                delete next[tabId];
+              }
+              return next;
+            });
+            setModelSelection(pending.prev ?? DEFAULT_MODEL_SELECTION);
+          }
+        } else {
+          setGlobalError(msg.message);
         }
         return;
       }
@@ -567,6 +618,9 @@ export function useBrogrammerSession(
         const resetTabs = createInitialTerminalTabsState();
         terminalStateRef.current = resetTabs;
         setTerminalState(resetTabs);
+        setTerminalErrorsByTab({});
+        setGlobalError(null);
+        pendingModelRollbackRef.current = {};
         entriesRef.current = [];
         setEntries([]);
         setPlansByConversation({});
@@ -847,6 +901,15 @@ export function useBrogrammerSession(
           delete next[tabId];
           return next;
         });
+        setTerminalErrorsByTab((prev) => {
+          if (!(tabId in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[tabId];
+          return next;
+        });
+        delete pendingModelRollbackRef.current[tabId];
       }
       return sent;
     },
@@ -898,9 +961,42 @@ export function useBrogrammerSession(
     return sent;
   }, []);
 
+  const clearTerminalError = useCallback((tabId?: string) => {
+    if (!tabId) {
+      setGlobalError(null);
+      return;
+    }
+    setTerminalErrorsByTab((prev) => {
+      if (!(tabId in prev)) {
+        setGlobalError(null);
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+  }, []);
+
   const applyTabModelSelection = useCallback(
     (tabId: string, next: ModelSelection): boolean => {
-      setModelSelectionByTab((prev) => ({ ...prev, [tabId]: next }));
+      const hadPrev = tabId in modelSelectionByTabRef.current;
+      const prev = modelSelectionByTabRef.current[tabId];
+      const targetHint =
+        next.kind === "default"
+          ? null
+          : next.kind === "standard"
+            ? next.displayName
+            : "Orchestrator";
+      pendingModelRollbackRef.current[tabId] = { prev, hadPrev, targetHint };
+      setTerminalErrorsByTab((cur) => {
+        if (!(tabId in cur)) {
+          return cur;
+        }
+        const copy = { ...cur };
+        delete copy[tabId];
+        return copy;
+      });
+      setModelSelectionByTab((cur) => ({ ...cur, [tabId]: next }));
       setModelSelection(next);
       const fields =
         next.kind === "default"
@@ -919,7 +1015,25 @@ export function useBrogrammerSession(
                   executor: next.executorDisplayName,
                 },
               };
-      return clientRef.current?.sendTerminalSetModel(tabId, fields) ?? false;
+      const sent = clientRef.current?.sendTerminalSetModel(tabId, fields) ?? false;
+      if (!sent) {
+        delete pendingModelRollbackRef.current[tabId];
+        setModelSelectionByTab((cur) => {
+          const copy = { ...cur };
+          if (hadPrev && prev) {
+            copy[tabId] = prev;
+          } else {
+            delete copy[tabId];
+          }
+          return copy;
+        });
+        setModelSelection(prev ?? DEFAULT_MODEL_SELECTION);
+        setTerminalErrorsByTab((cur) => ({
+          ...cur,
+          [tabId]: "Not connected to host — could not switch model.",
+        }));
+      }
+      return sent;
     },
     [],
   );
@@ -982,6 +1096,9 @@ export function useBrogrammerSession(
     activeTab,
     terminalBuffers: terminalState.buffers,
     terminalChatStates,
+    terminalErrorsByTab,
+    globalError,
+    clearTerminalError,
     selectTerminalTab,
     createTerminalTab,
     restartTerminalTab,

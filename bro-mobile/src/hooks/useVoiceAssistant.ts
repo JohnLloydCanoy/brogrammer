@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  buildVoiceLiveStateSnapshot,
   type VoiceActiveModal,
-  type VoiceAgentAction,
   type VoiceConfirmTarget,
   type VoiceConfirmationDecision,
   type VoiceModalTarget,
@@ -10,8 +8,16 @@ import {
 import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/speech/localLlm";
 import {
   buildDirectReadAloudText,
+  buildTerminalTurnSummaryInput,
   speakCompletedEntry,
+  speakCompletedTerminalTurn,
 } from "../services/voice/replyReadback";
+import {
+  cleanSpokenTranscript,
+  isPureLiveControlIntent,
+  resolveDeterministicLiveVoice,
+  type LiveVoiceResult,
+} from "../services/voice/speechCleaner";
 import type { AppSettings } from "../services/core/settings";
 import { EchoGuardedSpeaker } from "../services/voice/speechCue";
 import {
@@ -21,33 +27,29 @@ import {
   type SttTranscriptionResult,
 } from "../services/speech/stt";
 import { validateCommand } from "../services/ui/validation";
-import { executeVoiceActions } from "../services/voice/voiceAgentExecutor";
-import { createVoiceAppActions } from "../services/voice/voiceAppActions";
 import {
   ACTION_BANNER_AUTO_CLEAR_MS,
   resolveMicTapDecision,
 } from "../services/voice/voiceMicGate";
 import { reportClientError, reportClientLog } from "../services/core/clientLogger";
-import {
-  formatActionLogSummary,
-  sanitizeLlmVoiceActions,
-  tryFastRouteConfirmation,
-  tryFastRouteVoiceActions,
-} from "../services/voice/voiceFastRouter";
+import { tryFastRouteConfirmation } from "../services/voice/voiceFastRouter";
 import {
   VOICE_CUES,
   applyConfirmationDecision,
-  armVoiceConfirmation,
   confirmSendManually,
   createVoiceState,
   expireVoiceConfirmation,
   formatPairingGreeting,
   getMicStatusPill,
   type VoiceConfirmEffect,
-  type VoiceFlowState,
   type VoiceStateSnapshot,
 } from "../services/voice/voiceSignals";
-import type { AgentMode, CommandMode } from "../types/protocol";
+import type {
+  AgentMode,
+  CommandMode,
+  TerminalChatState,
+  TerminalProvider,
+} from "../types/protocol";
 import type { FeedEntry, UseBrogrammerSessionResult } from "./useBrogrammerSession";
 import type { UseLocalModelManagerResult } from "./useLocalModelManager";
 import { useVoiceRecorder, type RecorderStatus } from "./useVoiceRecorder";
@@ -68,10 +70,19 @@ export interface UseVoiceAssistantOptions {
   onOpenModal: (modal: VoiceModalTarget) => void;
   onCloseModal: () => void;
   onEndSession: () => void;
+  activeTabId: string | null;
+  activeProvider: TerminalProvider;
+  activeChatState: TerminalChatState | null;
+  onSendToActiveTab: (text: string) => boolean;
+  onCancelActiveTab: () => boolean;
 }
 
 export interface UseVoiceAssistantResult {
   voiceFlow: VoiceStateSnapshot;
+  liveSessionActive: boolean;
+  isListening: boolean;
+  isSpeechActive: boolean;
+  interimTranscript: string;
   speakerMuted: boolean;
   speaking: boolean;
   speakingEntryId: string | null;
@@ -86,6 +97,8 @@ export interface UseVoiceAssistantResult {
   handleManualDraftChange: (nextDraft: string) => void;
   handleModeChange: (nextMode: CommandMode) => void;
   handleToggleMic: () => void;
+  startLiveSession: () => void;
+  endLiveSession: () => void;
   handleCancelConfirmation: () => void;
   handleToggleMute: () => void;
   handleInstallOfflineSpeechPack: () => Promise<OfflinePackInstallResult>;
@@ -106,18 +119,21 @@ export function useVoiceAssistant({
   settings,
   autoStartListening,
   localModels,
-  activeModal,
   mode,
   setMode,
   agentMode,
-  setAgentMode,
   draft,
   setDraft,
   onOpenModal,
-  onCloseModal,
   onEndSession,
+  activeTabId,
+  activeProvider,
+  activeChatState,
+  onSendToActiveTab,
+  onCancelActiveTab,
 }: UseVoiceAssistantOptions): UseVoiceAssistantResult {
   const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("shell"));
+  const [liveSessionActive, setLiveSessionActive] = useState(false);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [speakingEntryId, setSpeakingEntryId] = useState<string | null>(null);
@@ -127,23 +143,31 @@ export function useVoiceAssistant({
 
   const voiceFlowRef = useRef(voiceFlow);
   voiceFlowRef.current = voiceFlow;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const liveSessionActiveRef = useRef(liveSessionActive);
+  liveSessionActiveRef.current = liveSessionActive;
   const agentModeRef = useRef(agentMode);
   agentModeRef.current = agentMode;
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const activeModalRef = useRef(activeModal);
-  activeModalRef.current = activeModal;
   const localModelsRef = useRef(localModels);
   localModelsRef.current = localModels;
-  const speakerMutedRef = useRef(speakerMuted);
-  speakerMutedRef.current = speakerMuted;
+  const activeProviderRef = useRef(activeProvider);
+  activeProviderRef.current = activeProvider;
+  const onSendToActiveTabRef = useRef(onSendToActiveTab);
+  onSendToActiveTabRef.current = onSendToActiveTab;
+  const onCancelActiveTabRef = useRef(onCancelActiveTab);
+  onCancelActiveTabRef.current = onCancelActiveTab;
 
   const speakerRef = useRef<EchoGuardedSpeaker | null>(null);
   const autoStartedRef = useRef(false);
   const mountedRef = useRef(true);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
+  const spokenTurnsByTabRef = useRef<Record<string, Set<string>>>({});
+  const seededTabsRef = useRef<Set<string>>(new Set());
 
   const handleManualDraftChange = useCallback(
     (nextDraft: string) => {
@@ -171,24 +195,6 @@ export function useVoiceAssistant({
       }));
     },
     [setMode],
-  );
-
-  const speakConfirmationCue = useCallback(
-    (cue: string, expectedFlow: VoiceFlowState) => {
-      void speakerRef.current?.speak(cue, {
-        onFinished: () => {
-          if (!mountedRef.current || voiceFlowRef.current.flowState !== expectedFlow) {
-            return;
-          }
-          const armedAt = Date.now();
-          setNowMs(armedAt);
-          setVoiceFlow((prev) =>
-            prev.flowState === expectedFlow ? armVoiceConfirmation(prev, armedAt) : prev,
-          );
-        },
-      });
-    },
-    [],
   );
 
   const applyConfirmEffects = useCallback(
@@ -231,72 +237,13 @@ export function useVoiceAssistant({
     [onEndSession, setDraft],
   );
 
-  const voiceAppActions = useMemo(
-    () =>
-      createVoiceAppActions({
-        setDraft: (nextText) => {
-          setDraft(nextText);
-          setVoiceFlow((prev) => ({ ...prev, draft: nextText }));
-        },
-        polishDraft: (nextText) => {
-          setDraft(nextText);
-          setVoiceFlow((prev) => ({ ...prev, draft: nextText }));
-        },
-        clearDraft: () => {
-          setDraft("");
-          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
-        },
-        switchMode: (nextMode) => {
-          setMode(nextMode);
-          setVoiceFlow((prev) => ({ ...prev, mode: nextMode }));
-        },
-        switchAgentMode: (nextAgentMode) => {
-          setAgentMode(nextAgentMode);
-        },
-        openModal: (modal) => {
-          onOpenModal(modal);
-        },
-        closeModal: () => {
-          onCloseModal();
-        },
-        newChat: () => {
-          setDraft("");
-          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
-          sessionRef.current.startNewChat();
-        },
-        sendMessage: (nextDraft, nextMode) =>
-          sessionRef.current.sendCommand(nextDraft, nextMode, agentModeRef.current),
-        requestConfirmation: (target, nextDraft) => {
-          const nextFlow: VoiceFlowState =
-            target === "end_session" ? "confirm_end_session" : "confirm_send";
-          setVoiceFlow((prev) => ({
-            ...prev,
-            flowState: nextFlow,
-            draft: nextDraft,
-            confirmExpiresAt: null,
-          }));
-        },
-        cancelTask: () => {
-          sessionRef.current.cancelActiveTask();
-        },
-        endSession: () => {
-          onEndSession();
-        },
-        stopListening: () => {
-          void recorderRef.current.pause();
-        },
-        toggleSpeaker: (muted) => {
-          const nextMuted = muted ?? !speakerMutedRef.current;
-          setSpeakerMuted(nextMuted);
-          void speakerRef.current?.setMuted(nextMuted);
-        },
-        stopSpeaking: () => {
-          setSpeakingEntryId(null);
-          void speakerRef.current?.interrupt();
-        },
-      }),
-    [onCloseModal, onEndSession, onOpenModal, setAgentMode, setDraft, setMode],
-  );
+  const endLiveSession = useCallback(() => {
+    liveSessionActiveRef.current = false;
+    setLiveSessionActive(false);
+    setVoiceNotice(null);
+    void speakerRef.current?.interrupt();
+    void recorderRef.current.stop();
+  }, []);
 
   const handleVoiceUtterance = useCallback(
     async (result: SttTranscriptionResult) => {
@@ -368,89 +315,108 @@ export function useVoiceAssistant({
           return;
         }
 
-        const fastMatch = tryFastRouteVoiceActions({
-          transcript: result.text,
-          mode: current.mode,
-          draft: current.draft,
-          activeModal: activeModalRef.current,
-          taskRunning: sessionRef.current.activeTaskId !== null,
-        });
+        const cleaned = cleanSpokenTranscript(
+          result.text,
+          sessionRef.current.contextFiles,
+        );
+        if (!cleaned) {
+          return;
+        }
 
-        let actions: VoiceAgentAction[];
-        if (fastMatch !== null) {
-          actions = fastMatch.actions;
-          reportClientLog(
-            "info",
-            "llm",
-            `Fast-route [${fastMatch.reason}] (${Date.now() - startedAt}ms): ${formatActionLogSummary(actions)}`,
-          );
-        } else if (current.mode === "shell") {
-          // Literal dictation in terminal/PTY mode: skip local-LLM shell translation
-          // and keep the existing confirmation flow before sending.
-          const literal = result.text.trim();
-          actions = literal ? [{ type: "set_draft", text: literal }] : [];
+        const activeDraft = draftRef.current;
+        const deterministic = resolveDeterministicLiveVoice(cleaned, activeDraft);
+        let liveResult: LiveVoiceResult = deterministic;
+
+        if (isPureLiveControlIntent(deterministic.intent, cleaned)) {
           reportClientLog(
             "info",
             "voice",
-            `Literal terminal dictation (${Date.now() - startedAt}ms)`,
+            `Live control fast-path (${Date.now() - startedAt}ms): ${deterministic.intent}`,
           );
-        } else {
-          await localModelsRef.current.ensureRuntimeLoaded();
-          const snapshot = buildVoiceLiveStateSnapshot({
-            mode: current.mode,
-            agentMode: agentModeRef.current,
-            draft: current.draft,
-            activeModal: activeModalRef.current,
-            speakerMuted: speakerMutedRef.current,
-            taskRunning: sessionRef.current.activeTaskId !== null,
-            awaitingConfirm: "none",
-            contextFiles: sessionRef.current.contextFiles,
-            transcript: result.text,
-          });
-
-          const parsed = await localModelsRef.current.llmEngine.inferActions(
-            snapshot,
-            result.text,
-          );
-          if (!mountedRef.current) {
-            return;
+        } else if (
+          localModelsRef.current.nativeAvailable &&
+          localModelsRef.current.activeModelId
+        ) {
+          try {
+            await localModelsRef.current.ensureRuntimeLoaded();
+            if (
+              mountedRef.current &&
+              localModelsRef.current.llmEngine.getStatus() === "ready"
+            ) {
+              const parsed = await localModelsRef.current.llmEngine.inferLiveVoice({
+                input: cleaned,
+                draft: activeDraft,
+                provider: activeProviderRef.current,
+                contextFiles: sessionRef.current.contextFiles,
+              });
+              if (!mountedRef.current) {
+                return;
+              }
+              if (parsed.ok) {
+                liveResult = parsed.result;
+                reportClientLog(
+                  "info",
+                  "llm",
+                  `Live voice LLM (${Date.now() - startedAt}ms): ${parsed.result.intent}`,
+                );
+              } else {
+                reportClientLog(
+                  "warn",
+                  "llm",
+                  `Live voice parse fallback: ${parsed.error}`,
+                );
+              }
+            }
+          } catch (err) {
+            reportClientError("llm", "inferLiveVoice", err, "warn");
           }
-          if (!parsed.ok) {
-            reportClientLog("warn", "llm", `Action parse failed: ${parsed.error}`);
-            setVoiceNotice(parsed.error);
-            return;
-          }
-          actions = sanitizeLlmVoiceActions(parsed.actions, result.text);
-          reportClientLog(
-            "info",
-            "llm",
-            `LLM actions (${Date.now() - startedAt}ms): ${formatActionLogSummary(actions)}`,
-          );
         }
 
-        const summary = executeVoiceActions(
-          actions,
-          {
-            mode: current.mode,
-            agentMode: agentModeRef.current,
-            draft: current.draft,
-            taskRunning: sessionRef.current.activeTaskId !== null,
-            sttConfidence: result.confidence,
-          },
-          voiceAppActions,
-        );
-        stoppedListening = summary.stoppedListening;
+        if (!mountedRef.current) {
+          return;
+        }
 
-        if (!summary.silent) {
-          setVoiceNotice(summary.statusBanner);
-          if (summary.spokenCue) {
-            if (summary.pendingConfirmation === "send_message") {
-              speakConfirmationCue(summary.spokenCue, "confirm_send");
-            } else if (summary.pendingConfirmation === "end_session") {
-              speakConfirmationCue(summary.spokenCue, "confirm_end_session");
-            } else {
-              void speakerRef.current?.speak(summary.spokenCue);
+        switch (liveResult.intent) {
+          case "no_op":
+            return;
+          case "draft": {
+            setDraft(liveResult.output);
+            setVoiceFlow((prev) => ({ ...prev, draft: liveResult.output }));
+            setVoiceNotice('Draft updated — say "send" to submit.');
+            return;
+          }
+          case "send": {
+            const textToSend = (liveResult.output || activeDraft).trim();
+            if (!textToSend) {
+              setVoiceNotice("Nothing to send yet.");
+              return;
             }
+            const sent = onSendToActiveTabRef.current(textToSend);
+            if (sent) {
+              setDraft("");
+              setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+              setVoiceNotice("Sent to active session.");
+            } else {
+              setVoiceNotice("Could not send — check connection or active tab.");
+            }
+            return;
+          }
+          case "cancel": {
+            const ok = onCancelActiveTabRef.current();
+            setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
+            return;
+          }
+          case "clear": {
+            setDraft("");
+            setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+            setVoiceNotice("Draft cleared.");
+            return;
+          }
+          case "stop_live": {
+            stoppedListening = true;
+            endLiveSession();
+            setVoiceNotice("Live voice ended.");
+            return;
           }
         }
       } catch (err) {
@@ -461,12 +427,12 @@ export function useVoiceAssistant({
           );
         }
       } finally {
-        if (!stoppedListening) {
+        if (!stoppedListening && liveSessionActiveRef.current) {
           recorderRef.current.setPausedForProcessing(false);
         }
       }
     },
-    [applyConfirmEffects, speakConfirmationCue, voiceAppActions],
+    [applyConfirmEffects, endLiveSession, setDraft],
   );
 
   const recorder = useVoiceRecorder(
@@ -530,6 +496,70 @@ export function useVoiceAssistant({
       isStillActive: () => mountedRef.current && settingsRef.current.spokenReadback,
     });
   }, [session.entries]);
+
+  // Seed historical turns per tab so switching tabs never replays old replies.
+  useEffect(() => {
+    if (!activeTabId) {
+      return;
+    }
+    const turns = activeChatState?.turns ?? [];
+    if (!spokenTurnsByTabRef.current[activeTabId]) {
+      spokenTurnsByTabRef.current[activeTabId] = new Set<string>();
+    }
+    if (!seededTabsRef.current.has(activeTabId)) {
+      if (activeChatState) {
+        for (const turn of turns) {
+          spokenTurnsByTabRef.current[activeTabId].add(turn.id);
+        }
+        seededTabsRef.current.add(activeTabId);
+      }
+      return;
+    }
+    if (!liveSessionActive || !settings.spokenReadback || turns.length === 0) {
+      return;
+    }
+    const spokenSet = spokenTurnsByTabRef.current[activeTabId];
+    let candidate = null;
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const turn = turns[i];
+      if (spokenSet.has(turn.id)) {
+        continue;
+      }
+      if (buildTerminalTurnSummaryInput(turn, activeProvider)) {
+        candidate = turn;
+        break;
+      }
+    }
+    if (!candidate) {
+      return;
+    }
+    const targetTurn = candidate;
+    const timer = setTimeout(() => {
+      if (!mountedRef.current || !liveSessionActiveRef.current) {
+        return;
+      }
+      if (spokenSet.has(targetTurn.id) || !speakerRef.current || speakerRef.current.isMuted) {
+        return;
+      }
+      spokenSet.add(targetTurn.id);
+      void speakCompletedTerminalTurn({
+        turn: targetTurn,
+        provider: activeProviderRef.current,
+        spokenReadback: settingsRef.current.spokenReadback,
+        speaker: speakerRef.current,
+        llmEngine: localModelsRef.current.llmEngine,
+        isStillActive: () => mountedRef.current && liveSessionActiveRef.current,
+      });
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [activeTabId, activeChatState, activeProvider, liveSessionActive, settings.spokenReadback]);
+
+  useEffect(() => {
+    if (recorder.error !== null && recorder.status === "idle" && liveSessionActiveRef.current) {
+      liveSessionActiveRef.current = false;
+      setLiveSessionActive(false);
+    }
+  }, [recorder.error, recorder.status]);
 
   useEffect(() => {
     if (!autoStartListening || autoStartedRef.current) {
@@ -609,7 +639,7 @@ export function useVoiceAssistant({
     return () => clearTimeout(timer);
   }, [voiceNotice, voiceFlow.flowState, modelLoadError, recorder.offlinePackMissing]);
 
-  const handleToggleMic = useCallback(() => {
+  const startLiveSession = useCallback(() => {
     const lm = localModelsRef.current;
     const decision = resolveMicTapDecision({
       flowState: voiceFlowRef.current.flowState,
@@ -651,7 +681,7 @@ export function useVoiceAssistant({
         return;
       }
       case "pause":
-        void recorder.pause();
+        endLiveSession();
         return;
       case "open_model_settings":
         setModelLoadError(null);
@@ -667,16 +697,31 @@ export function useVoiceAssistant({
               return;
             }
             if (ok) {
-              await lm.ensureRuntimeLoaded();
+              if (lm.nativeAvailable && lm.activeModelId) {
+                try {
+                  await lm.ensureRuntimeLoaded();
+                } catch (err) {
+                  reportClientError("voice", "startLiveSession.recheckLlm", err, "warn");
+                  if (mountedRef.current) {
+                    setModelLoadError(
+                      err instanceof Error ? err.message : "Could not load local AI model.",
+                    );
+                  }
+                }
+              }
+              liveSessionActiveRef.current = true;
+              setLiveSessionActive(true);
               await recorder.start();
             } else {
               setVoiceNotice(decision.message);
             }
           } catch (err) {
-            reportClientError("voice", "handleToggleMic.recheckOfflinePack", err);
+            reportClientError("voice", "startLiveSession.recheckOfflinePack", err);
             if (mountedRef.current) {
-              setModelLoadError(
-                err instanceof Error ? err.message : "Could not load local AI model.",
+              liveSessionActiveRef.current = false;
+              setLiveSessionActive(false);
+              setVoiceNotice(
+                err instanceof Error ? err.message : "Could not start live voice.",
               );
             }
           }
@@ -689,27 +734,50 @@ export function useVoiceAssistant({
       case "start": {
         const isResume = decision.action === "resume";
         setModelLoadError(null);
-        setVoiceNotice(null);
+        setVoiceNotice(decision.notice ?? null);
+        liveSessionActiveRef.current = true;
+        setLiveSessionActive(true);
         void (async () => {
+          if (lm.nativeAvailable && lm.activeModelId) {
+            try {
+              await lm.ensureRuntimeLoaded();
+            } catch (err) {
+              reportClientError("voice", "startLiveSession.ensureLlm", err, "warn");
+              if (mountedRef.current) {
+                setModelLoadError(
+                  err instanceof Error ? err.message : "Could not load local AI model.",
+                );
+              }
+            }
+          }
           try {
-            await lm.ensureRuntimeLoaded();
             if (isResume) {
               await recorder.resume();
             } else {
               await recorder.start();
             }
           } catch (err) {
-            reportClientError("voice", "handleToggleMic.start", err);
+            reportClientError("voice", "startLiveSession.start", err);
             if (mountedRef.current) {
-              setModelLoadError(
-                err instanceof Error ? err.message : "Could not load local AI model.",
+              liveSessionActiveRef.current = false;
+              setLiveSessionActive(false);
+              setVoiceNotice(
+                err instanceof Error ? err.message : "Could not start live voice.",
               );
             }
           }
         })();
       }
     }
-  }, [recorder, applyConfirmEffects, onOpenModal]);
+  }, [recorder, applyConfirmEffects, endLiveSession, onOpenModal]);
+
+  const handleToggleMic = useCallback(() => {
+    if (liveSessionActiveRef.current) {
+      endLiveSession();
+      return;
+    }
+    startLiveSession();
+  }, [endLiveSession, startLiveSession]);
 
   const handleCancelConfirmation = useCallback(() => {
     const cancelled = applyConfirmationDecision(
@@ -797,6 +865,8 @@ export function useVoiceAssistant({
   }, []);
 
   const stopVoiceResources = useCallback(() => {
+    liveSessionActiveRef.current = false;
+    setLiveSessionActive(false);
     void speakerRef.current?.dispose();
     void recorderRef.current.stop();
   }, []);
@@ -816,6 +886,10 @@ export function useVoiceAssistant({
 
   return {
     voiceFlow,
+    liveSessionActive,
+    isListening: recorder.isListening,
+    isSpeechActive: recorder.isSpeechActive,
+    interimTranscript: recorder.interimTranscript,
     speakerMuted,
     speaking,
     speakingEntryId,
@@ -830,6 +904,8 @@ export function useVoiceAssistant({
     handleManualDraftChange,
     handleModeChange,
     handleToggleMic,
+    startLiveSession,
+    endLiveSession,
     handleCancelConfirmation,
     handleToggleMute,
     handleInstallOfflineSpeechPack,

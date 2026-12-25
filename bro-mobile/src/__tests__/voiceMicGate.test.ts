@@ -1,9 +1,8 @@
 import { OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE } from "../constants/voiceAgentRules";
 import {
-  EXPO_GO_LLM_NOTICE,
   EXPO_GO_STT_NOTICE,
+  LIVE_VOICE_NO_LLM_HINT,
   MODEL_DOWNLOADING_NOTICE,
-  NO_MODEL_DOWNLOADED_NOTICE,
   OFFLINE_PACK_MISSING_NOTICE,
   resolveComposerBanner,
   resolveMicTapDecision,
@@ -49,7 +48,7 @@ describe("voiceMicGate", () => {
     ).toEqual({ action: "pause" });
   });
 
-  it("surfaces Expo Go notices before opening model Settings", () => {
+  it("surfaces Expo Go STT notice and starts non-blockingly when no local LLM is ready", () => {
     expect(
       resolveMicTapDecision(
         makeTapInput({ nativeSttAvailable: false, activeModelId: null }),
@@ -65,13 +64,12 @@ describe("voiceMicGate", () => {
         makeTapInput({ nativeLlmAvailable: false, activeModelId: null }),
       ),
     ).toEqual({
-      action: "notice",
-      tone: "error",
-      message: EXPO_GO_LLM_NOTICE,
+      action: "start",
+      notice: LIVE_VOICE_NO_LLM_HINT,
     });
   });
 
-  it("guides missing offline speech pack, active downloads, and first-time Settings open", () => {
+  it("guides missing offline speech pack, active downloads, and fallback LLM hint", () => {
     expect(
       resolveMicTapDecision(makeTapInput({ offlinePackMissing: true })),
     ).toEqual({
@@ -93,9 +91,17 @@ describe("voiceMicGate", () => {
     expect(
       resolveMicTapDecision(makeTapInput({ activeModelId: null })),
     ).toEqual({
-      action: "open_model_settings",
-      tone: "info",
-      message: NO_MODEL_DOWNLOADED_NOTICE,
+      action: "start",
+      notice: LIVE_VOICE_NO_LLM_HINT,
+    });
+
+    expect(
+      resolveMicTapDecision(
+        makeTapInput({ activeModelId: null, recorderStatus: "paused" }),
+      ),
+    ).toEqual({
+      action: "resume",
+      notice: LIVE_VOICE_NO_LLM_HINT,
     });
 
     expect(
@@ -120,6 +126,7 @@ describe("voiceMicGate", () => {
     expect(
       resolveComposerBanner({
         validationError: "Prompt too long",
+        terminalError: "Model switch failed",
         voiceError: "Mic error",
         modelLoadError: "Load failed",
         offlinePackMissing: true,
@@ -127,6 +134,23 @@ describe("voiceMicGate", () => {
         flowState: "confirm_send",
       }),
     ).toEqual({ tone: "error", message: "Prompt too long" });
+
+    expect(
+      resolveComposerBanner({
+        validationError: null,
+        terminalError: "Model switch failed",
+        voiceError: "Mic error",
+        modelLoadError: "Load failed",
+        offlinePackMissing: true,
+        voiceNotice: "Draft updated",
+        flowState: "normal",
+      }),
+    ).toEqual({
+      tone: "error",
+      message: "Model switch failed",
+      actionLabel: "Dismiss",
+      actionKind: "dismiss_terminal_error",
+    });
 
     expect(
       resolveComposerBanner({

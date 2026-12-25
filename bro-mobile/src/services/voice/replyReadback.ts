@@ -1,4 +1,5 @@
 import type { FeedEntry } from "../../hooks/useBrogrammerSession";
+import type { ChatTurnEntry, TerminalProvider } from "../../types/protocol";
 import type { LocalLlmEngine } from "../speech/localLlm";
 import { extractAgentToolActivity } from "../session/planMarkdown";
 import type { EchoGuardedSpeaker } from "./speechCue";
@@ -181,4 +182,52 @@ export async function speakCompletedEntry(params: {
     await params.speaker.speak(summary.text);
   }
   return summary;
+}
+
+/**
+ * Convert a completed PTY chat turn into a `ReplySummaryInput`, returning null
+ * for loading, startup, or empty blocks.
+ */
+export function buildTerminalTurnSummaryInput(
+  turn: ChatTurnEntry,
+  provider: TerminalProvider,
+): ReplySummaryInput | null {
+  const block = turn.output;
+  if (!block || block.kind === "loading" || block.kind === "startup") {
+    return null;
+  }
+  const text = block.text.trim();
+  if (!text) {
+    return null;
+  }
+  return {
+    mode: provider === "shell" ? "shell" : "agent",
+    commandText: turn.input,
+    segments: [{ stream: provider === "shell" ? "stdout" : "agent", data: text }],
+    editSummary: undefined,
+    planDocument: undefined,
+    exitCode: 0,
+    error: undefined,
+  };
+}
+
+export async function speakCompletedTerminalTurn(params: {
+  turn: ChatTurnEntry;
+  provider: TerminalProvider;
+  spokenReadback: boolean;
+  speaker: Pick<EchoGuardedSpeaker, "isMuted" | "speak">;
+  llmEngine?: LocalSummaryLlm | null;
+  isStillActive?: () => boolean;
+}): Promise<ReplySummaryResult | null> {
+  const entry = buildTerminalTurnSummaryInput(params.turn, params.provider);
+  if (!entry) {
+    return null;
+  }
+  return speakCompletedEntry({
+    entry,
+    spokenReadback: params.spokenReadback,
+    speaker: params.speaker,
+    llmEngine: params.llmEngine,
+    isStillActive: params.isStillActive,
+  });
 }

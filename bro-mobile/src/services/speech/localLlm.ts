@@ -20,6 +20,14 @@ import {
   type ParseVoiceActionsResult,
   type ParseVoiceConfirmationResult,
 } from "../voice/voiceAgentParser";
+import {
+  LIVE_VOICE_GBNF,
+  LIVE_VOICE_SYSTEM_PROMPT,
+  formatLiveVoiceUserMessage,
+  parseLiveVoiceResponse,
+  type LiveVoicePromptInput,
+  type ParseLiveVoiceResult,
+} from "../voice/speechCleaner";
 
 export const LOCAL_LLM_UNAVAILABLE_MESSAGE =
   "On-device AI voice requires a Development Build APK (llama.rn is unavailable in Expo Go). You can continue typing below.";
@@ -266,5 +274,16 @@ export class LocalLlmEngine {
       temperature: DEFAULT_LLM_TEMPERATURE,
     });
     return parseVoiceConfirmationResponse(text);
+  }
+
+  async inferLiveVoice(params: LiveVoicePromptInput): Promise<ParseLiveVoiceResult> {
+    const text = await this.complete({
+      systemPrompt: LIVE_VOICE_SYSTEM_PROMPT,
+      userMessage: formatLiveVoiceUserMessage(params),
+      grammar: LIVE_VOICE_GBNF,
+      nPredict: 128,
+      temperature: DEFAULT_LLM_TEMPERATURE,
+    });
+    return parseLiveVoiceResponse(text);
   }
 }
