@@ -294,7 +294,7 @@ export function formatHeaderModelEffortLabel(selection: ModelSelection): string 
       .replace(/^Gemini\s+(?:\d+(?:\.\d+)*\s+)?/i, "")
       .replace(/^Claude\s+/i, "")
       .trim();
-    return `${modelName || selection.familyLabel} · ${EFFORT_LABELS[selection.effort]}`;
+    return `${modelName || selection.familyLabel} · ${EFFORT_SHORT_LABELS[selection.effort]}`;
   }
   const planner = `${shortenFamilyName(selection.plannerLabel)} (${EFFORT_SHORT_LABELS[selection.plannerEffort]})`;
   const executor = `${shortenFamilyName(selection.executorLabel)} (${EFFORT_SHORT_LABELS[selection.executorEffort]})`;

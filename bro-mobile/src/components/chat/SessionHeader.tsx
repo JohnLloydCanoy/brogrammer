@@ -264,8 +264,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.borderSubtle,
-    flexShrink: 1,
-    maxWidth: 185,
+    flexShrink: 0,
+    maxWidth: 190,
   },
   modelEffortLabel: {
     color: COLORS.textBody,

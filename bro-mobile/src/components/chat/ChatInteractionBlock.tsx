@@ -165,7 +165,12 @@ export function ChatInteractionBlock({
               accessibilityRole="button"
               accessibilityLabel={opt.label}
               disabled={busy}
-              onPress={() => runWithLock(() => onSendSequences(opt.sequences))}
+              onPress={() => {
+              if (opt.sequences.length === 0) {
+                return;
+              }
+              runWithLock(() => onSendSequences(opt.sequences));
+            }}
               style={({ pressed }) => [
                 styles.optionRow,
                 opt.selected ? styles.optionRowHighlighted : undefined,
@@ -291,7 +296,12 @@ export function ChatInteractionBlock({
             accessibilityRole="button"
             accessibilityLabel={opt.current ? `${opt.label}, current` : opt.label}
             disabled={busy}
-            onPress={() => runWithLock(() => onSendSequences(opt.sequences))}
+            onPress={() => {
+              if (opt.sequences.length === 0) {
+                return;
+              }
+              runWithLock(() => onSendSequences(opt.sequences));
+            }}
             style={({ pressed }) => [
               styles.optionRow,
               opt.highlighted ? styles.optionRowHighlighted : undefined,
