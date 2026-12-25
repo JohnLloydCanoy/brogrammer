@@ -13,9 +13,10 @@ import {
   speakCompletedTerminalTurn,
 } from "../services/voice/replyReadback";
 import {
+  LIVE_SILENCE_AUTO_SEND_MS,
   cleanSpokenTranscript,
-  isPureLiveControlIntent,
   resolveDeterministicLiveVoice,
+  shouldArmLiveSilenceTimer,
   type LiveVoiceResult,
 } from "../services/voice/speechCleaner";
 import type { AppSettings } from "../services/core/settings";
@@ -82,6 +83,7 @@ export interface UseVoiceAssistantResult {
   liveSessionActive: boolean;
   isListening: boolean;
   isSpeechActive: boolean;
+  isRestructuring: boolean;
   interimTranscript: string;
   speakerMuted: boolean;
   speaking: boolean;
@@ -134,6 +136,8 @@ export function useVoiceAssistant({
 }: UseVoiceAssistantOptions): UseVoiceAssistantResult {
   const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("shell"));
   const [liveSessionActive, setLiveSessionActive] = useState(false);
+  const [isRestructuring, setIsRestructuring] = useState(false);
+  const [failedAutoSendDraft, setFailedAutoSendDraft] = useState<string | null>(null);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [speakingEntryId, setSpeakingEntryId] = useState<string | null>(null);
@@ -147,6 +151,9 @@ export function useVoiceAssistant({
   draftRef.current = draft;
   const liveSessionActiveRef = useRef(liveSessionActive);
   liveSessionActiveRef.current = liveSessionActive;
+  const isRestructuringRef = useRef(isRestructuring);
+  isRestructuringRef.current = isRestructuring;
+  const flushEpochRef = useRef(0);
   const agentModeRef = useRef(agentMode);
   agentModeRef.current = agentMode;
   const sessionRef = useRef(session);
@@ -175,6 +182,9 @@ export function useVoiceAssistant({
       if (!cleared && recorderRef.current?.isListening) {
         void recorderRef.current.pause();
       }
+      isRestructuringRef.current = false;
+      setIsRestructuring(false);
+      setFailedAutoSendDraft(null);
       setDraft(nextDraft);
       setVoiceFlow((prev) => ({
         ...prev,
@@ -238,6 +248,10 @@ export function useVoiceAssistant({
   );
 
   const endLiveSession = useCallback(() => {
+    flushEpochRef.current += 1;
+    isRestructuringRef.current = false;
+    setIsRestructuring(false);
+    setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
     setLiveSessionActive(false);
     setVoiceNotice(null);
@@ -245,19 +259,158 @@ export function useVoiceAssistant({
     void recorderRef.current.stop();
   }, []);
 
-  const handleVoiceUtterance = useCallback(
-    async (result: SttTranscriptionResult) => {
-      const current = voiceFlowRef.current;
+  const flushLiveDraftForSend = useCallback(
+    async (candidateDraft: string) => {
+      const pending = candidateDraft.trim();
+      if (!pending || !liveSessionActiveRef.current || isRestructuringRef.current) {
+        return;
+      }
+      const epoch = ++flushEpochRef.current;
+      isRestructuringRef.current = true;
+      setIsRestructuring(true);
       let stoppedListening = false;
       recorderRef.current.setPausedForProcessing(true);
 
       try {
         const startedAt = Date.now();
+        let liveResult: LiveVoiceResult = { intent: "send", output: pending };
 
         if (
-          current.flowState === "confirm_send" ||
-          current.flowState === "confirm_end_session"
+          localModelsRef.current.nativeAvailable &&
+          localModelsRef.current.activeModelId
         ) {
+          try {
+            await localModelsRef.current.ensureRuntimeLoaded();
+            if (
+              !mountedRef.current ||
+              !liveSessionActiveRef.current ||
+              flushEpochRef.current !== epoch
+            ) {
+              return;
+            }
+            if (localModelsRef.current.llmEngine.getStatus() === "ready") {
+              const parsed = await localModelsRef.current.llmEngine.inferLiveVoice({
+                input: pending,
+                draft: "",
+                provider: activeProviderRef.current,
+                contextFiles: sessionRef.current.contextFiles,
+              });
+              if (
+                !mountedRef.current ||
+                !liveSessionActiveRef.current ||
+                flushEpochRef.current !== epoch
+              ) {
+                return;
+              }
+              if (parsed.ok) {
+                liveResult = parsed.result;
+                reportClientLog(
+                  "info",
+                  "llm",
+                  `Live voice polish (${Date.now() - startedAt}ms): ${parsed.result.intent}`,
+                );
+              } else {
+                reportClientLog(
+                  "warn",
+                  "llm",
+                  `Live voice parse fallback: ${parsed.error}`,
+                );
+              }
+            }
+          } catch (err) {
+            reportClientError("llm", "inferLiveVoice", err, "warn");
+          }
+        }
+
+        if (
+          !mountedRef.current ||
+          !liveSessionActiveRef.current ||
+          flushEpochRef.current !== epoch
+        ) {
+          return;
+        }
+
+        switch (liveResult.intent) {
+          case "no_op":
+            setDraft("");
+            setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+            setFailedAutoSendDraft(null);
+            setVoiceNotice("Ignored background speech.");
+            return;
+          case "clear":
+            setDraft("");
+            setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+            setFailedAutoSendDraft(null);
+            setVoiceNotice("Draft cleared.");
+            return;
+          case "cancel": {
+            setDraft("");
+            setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+            setFailedAutoSendDraft(null);
+            const ok = onCancelActiveTabRef.current();
+            setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
+            return;
+          }
+          case "stop_live":
+            stoppedListening = true;
+            endLiveSession();
+            setVoiceNotice("Live voice ended.");
+            return;
+          case "send":
+          case "draft": {
+            const finalText = (liveResult.output || pending).trim();
+            if (!finalText) {
+              setDraft("");
+              setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+              setFailedAutoSendDraft(null);
+              return;
+            }
+            setDraft(finalText);
+            const sent = onSendToActiveTabRef.current(finalText);
+            if (sent) {
+              setDraft("");
+              setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+              setFailedAutoSendDraft(null);
+              setVoiceNotice("Sent to active session.");
+            } else {
+              setVoiceFlow((prev) => ({ ...prev, draft: finalText }));
+              setFailedAutoSendDraft(finalText);
+              setVoiceNotice("Could not send — check connection or active tab.");
+            }
+            return;
+          }
+        }
+      } catch (err) {
+        reportClientError("llm", "flushLiveDraftForSend", err);
+        if (mountedRef.current && flushEpochRef.current === epoch) {
+          setVoiceNotice(
+            err instanceof Error ? err.message : "Local voice inference failed.",
+          );
+        }
+      } finally {
+        if (flushEpochRef.current === epoch) {
+          isRestructuringRef.current = false;
+          setIsRestructuring(false);
+        }
+        if (!stoppedListening && liveSessionActiveRef.current && mountedRef.current) {
+          recorderRef.current.setPausedForProcessing(false);
+        }
+      }
+    },
+    [endLiveSession, setDraft],
+  );
+
+  const handleVoiceUtterance = useCallback(
+    async (result: SttTranscriptionResult) => {
+      const current = voiceFlowRef.current;
+
+      if (
+        current.flowState === "confirm_send" ||
+        current.flowState === "confirm_end_session"
+      ) {
+        recorderRef.current.setPausedForProcessing(true);
+        try {
+          const startedAt = Date.now();
           let decision: VoiceConfirmationDecision | null = tryFastRouteConfirmation(
             result.text,
           );
@@ -312,127 +465,62 @@ export function useVoiceAssistant({
           if (transition.spokenCue) {
             void speakerRef.current?.speak(transition.spokenCue);
           }
+        } catch (err) {
+          reportClientError("llm", "handleVoiceUtterance", err);
+          if (mountedRef.current) {
+            setVoiceNotice(
+              err instanceof Error ? err.message : "Local voice inference failed.",
+            );
+          }
+        } finally {
+          if (liveSessionActiveRef.current && mountedRef.current) {
+            recorderRef.current.setPausedForProcessing(false);
+          }
+        }
+        return;
+      }
+
+      const cleaned = cleanSpokenTranscript(
+        result.text,
+        sessionRef.current.contextFiles,
+      );
+      if (!cleaned) {
+        return;
+      }
+
+      const deterministic = resolveDeterministicLiveVoice(cleaned, draftRef.current);
+      switch (deterministic.intent) {
+        case "no_op":
+          return;
+        case "stop_live":
+          flushEpochRef.current += 1;
+          endLiveSession();
+          setVoiceNotice("Live voice ended.");
+          return;
+        case "cancel": {
+          flushEpochRef.current += 1;
+          const ok = onCancelActiveTabRef.current();
+          setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
           return;
         }
-
-        const cleaned = cleanSpokenTranscript(
-          result.text,
-          sessionRef.current.contextFiles,
-        );
-        if (!cleaned) {
+        case "clear":
+          flushEpochRef.current += 1;
+          setDraft("");
+          setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+          setFailedAutoSendDraft(null);
+          setVoiceNotice("Draft cleared.");
           return;
-        }
-
-        const activeDraft = draftRef.current;
-        const deterministic = resolveDeterministicLiveVoice(cleaned, activeDraft);
-        let liveResult: LiveVoiceResult = deterministic;
-
-        if (isPureLiveControlIntent(deterministic.intent, cleaned)) {
-          reportClientLog(
-            "info",
-            "voice",
-            `Live control fast-path (${Date.now() - startedAt}ms): ${deterministic.intent}`,
-          );
-        } else if (
-          localModelsRef.current.nativeAvailable &&
-          localModelsRef.current.activeModelId
-        ) {
-          try {
-            await localModelsRef.current.ensureRuntimeLoaded();
-            if (
-              mountedRef.current &&
-              localModelsRef.current.llmEngine.getStatus() === "ready"
-            ) {
-              const parsed = await localModelsRef.current.llmEngine.inferLiveVoice({
-                input: cleaned,
-                draft: activeDraft,
-                provider: activeProviderRef.current,
-                contextFiles: sessionRef.current.contextFiles,
-              });
-              if (!mountedRef.current) {
-                return;
-              }
-              if (parsed.ok) {
-                liveResult = parsed.result;
-                reportClientLog(
-                  "info",
-                  "llm",
-                  `Live voice LLM (${Date.now() - startedAt}ms): ${parsed.result.intent}`,
-                );
-              } else {
-                reportClientLog(
-                  "warn",
-                  "llm",
-                  `Live voice parse fallback: ${parsed.error}`,
-                );
-              }
-            }
-          } catch (err) {
-            reportClientError("llm", "inferLiveVoice", err, "warn");
-          }
-        }
-
-        if (!mountedRef.current) {
+        case "send":
+          void flushLiveDraftForSend(deterministic.output);
           return;
-        }
-
-        switch (liveResult.intent) {
-          case "no_op":
-            return;
-          case "draft": {
-            setDraft(liveResult.output);
-            setVoiceFlow((prev) => ({ ...prev, draft: liveResult.output }));
-            setVoiceNotice('Draft updated — say "send" to submit.');
-            return;
-          }
-          case "send": {
-            const textToSend = (liveResult.output || activeDraft).trim();
-            if (!textToSend) {
-              setVoiceNotice("Nothing to send yet.");
-              return;
-            }
-            const sent = onSendToActiveTabRef.current(textToSend);
-            if (sent) {
-              setDraft("");
-              setVoiceFlow((prev) => ({ ...prev, draft: "" }));
-              setVoiceNotice("Sent to active session.");
-            } else {
-              setVoiceNotice("Could not send — check connection or active tab.");
-            }
-            return;
-          }
-          case "cancel": {
-            const ok = onCancelActiveTabRef.current();
-            setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
-            return;
-          }
-          case "clear": {
-            setDraft("");
-            setVoiceFlow((prev) => ({ ...prev, draft: "" }));
-            setVoiceNotice("Draft cleared.");
-            return;
-          }
-          case "stop_live": {
-            stoppedListening = true;
-            endLiveSession();
-            setVoiceNotice("Live voice ended.");
-            return;
-          }
-        }
-      } catch (err) {
-        reportClientError("llm", "handleVoiceUtterance", err);
-        if (mountedRef.current) {
-          setVoiceNotice(
-            err instanceof Error ? err.message : "Local voice inference failed.",
-          );
-        }
-      } finally {
-        if (!stoppedListening && liveSessionActiveRef.current) {
-          recorderRef.current.setPausedForProcessing(false);
-        }
+        case "draft":
+          setDraft(deterministic.output);
+          setVoiceFlow((prev) => ({ ...prev, draft: deterministic.output }));
+          setFailedAutoSendDraft(null);
+          return;
       }
     },
-    [applyConfirmEffects, endLiveSession, setDraft],
+    [applyConfirmEffects, endLiveSession, flushLiveDraftForSend, setDraft],
   );
 
   const recorder = useVoiceRecorder(
@@ -451,6 +539,37 @@ export function useVoiceAssistant({
   );
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
+
+  useEffect(() => {
+    if (
+      !shouldArmLiveSilenceTimer({
+        liveSessionActive,
+        draft,
+        isSpeechActive: recorder.isSpeechActive,
+        interimTranscript: recorder.interimTranscript,
+        isRestructuring,
+        speaking,
+        flowState: voiceFlow.flowState,
+        failedAutoSendDraft,
+      })
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void flushLiveDraftForSend(draftRef.current);
+    }, LIVE_SILENCE_AUTO_SEND_MS);
+    return () => clearTimeout(timer);
+  }, [
+    liveSessionActive,
+    draft,
+    recorder.isSpeechActive,
+    recorder.interimTranscript,
+    isRestructuring,
+    speaking,
+    voiceFlow.flowState,
+    failedAutoSendDraft,
+    flushLiveDraftForSend,
+  ]);
 
   if (!speakerRef.current) {
     speakerRef.current = new EchoGuardedSpeaker({
@@ -855,6 +974,10 @@ export function useVoiceAssistant({
   }, [mode, setDraft, setMode]);
 
   const resetAfterCommandSend = useCallback(() => {
+    flushEpochRef.current += 1;
+    isRestructuringRef.current = false;
+    setIsRestructuring(false);
+    setFailedAutoSendDraft(null);
     setVoiceNotice(null);
     setVoiceFlow((prev) => ({
       ...prev,
@@ -865,6 +988,10 @@ export function useVoiceAssistant({
   }, []);
 
   const stopVoiceResources = useCallback(() => {
+    flushEpochRef.current += 1;
+    isRestructuringRef.current = false;
+    setIsRestructuring(false);
+    setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
     setLiveSessionActive(false);
     void speakerRef.current?.dispose();
@@ -889,6 +1016,7 @@ export function useVoiceAssistant({
     liveSessionActive,
     isListening: recorder.isListening,
     isSpeechActive: recorder.isSpeechActive,
+    isRestructuring,
     interimTranscript: recorder.interimTranscript,
     speakerMuted,
     speaking,

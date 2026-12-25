@@ -7,6 +7,7 @@ import { resolveSurfaceBg } from "../constants/surfaceThemes";
 import type { VoiceModalTarget } from "../constants/voiceAgentRules";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { mapChatModalToVoiceModal } from "../services/voice/voiceAppActions";
+import { buildLiveDraftPreview } from "../services/voice/speechCleaner";
 import {
   resolveComposerBanner,
   type ComposerBannerActionKind,
@@ -554,19 +555,29 @@ export function ChatScreen({
     </Pressable>
   );
 
+  const livePreview = voice.liveSessionActive
+    ? buildLiveDraftPreview(draft, voice.interimTranscript, session.contextFiles)
+    : null;
+  const liveIsProcessing =
+    voice.isRestructuring || voice.recorderStatus === "transcribing";
+  const liveStatusLabel = voice.speaking
+    ? "Speaking reply…"
+    : liveIsProcessing
+      ? "Polishing & sending…"
+      : Boolean(livePreview?.committed) &&
+          !voice.isSpeechActive &&
+          !livePreview?.interim
+        ? "Sending after pause…"
+        : "Listening… pause 2s to send";
+
   const liveDockSlot = voice.liveSessionActive ? (
     <LiveVoiceDock
-      statusLabel={
-        voice.speaking
-          ? "Speaking reply…"
-          : voice.recorderStatus === "transcribing"
-            ? "Cleaning speech…"
-            : 'Listening… say "send" to submit'
-      }
-      draftPreview={draft.trim() || voice.interimTranscript.trim()}
+      statusLabel={liveStatusLabel}
+      committedDraft={livePreview?.committed ?? ""}
+      liveInterim={livePreview?.interim ?? ""}
       isListening={voice.isListening}
       isSpeechActive={voice.isSpeechActive}
-      isProcessing={voice.recorderStatus === "transcribing"}
+      isProcessing={liveIsProcessing}
       isSpeaking={voice.speaking}
       bottomInset={bottomInset}
       onPressOrb={() => openModal({ type: "liveConfirm", mode: "end" })}

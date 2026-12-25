@@ -1,5 +1,7 @@
 import type { TerminalProvider } from "../../types/protocol";
 
+export const LIVE_SILENCE_AUTO_SEND_MS = 2000;
+
 export const LIVE_VOICE_INTENTS = [
   "draft",
   "send",
@@ -27,19 +29,36 @@ export interface LiveVoicePromptInput {
   contextFiles?: readonly string[];
 }
 
+export interface LiveDraftPreview {
+  committed: string;
+  interim: string;
+  full: string;
+}
+
+export interface LiveSilenceTimerState {
+  liveSessionActive: boolean;
+  draft: string;
+  isSpeechActive: boolean;
+  interimTranscript: string;
+  isRestructuring: boolean;
+  speaking: boolean;
+  flowState: string;
+  failedAutoSendDraft: string | null;
+}
+
 export const LIVE_VOICE_SYSTEM_PROMPT = [
-  "You are a fast live speech cleaner for a coding terminal.",
+  "You are a fast live speech restructurer for a coding terminal.",
   "Input JSON has: provider, draft, input, files.",
   "Return ONLY JSON: {\"intent\":\"...\",\"output\":\"...\"}.",
   "Allowed intents: draft, send, cancel, clear, stop_live, no_op.",
   "Rules:",
-  "- Clean fillers, stutters, and STT mishearings into concise prompt/command text.",
-  "- If the user asks to send/submit/run the prompt (optionally adding final words before 'send'), set intent='send' and output the full text to send.",
-  "- If the user says cancel, abort, stop running, or ctrl c: intent='cancel', output=''.",
-  "- If the user says clear, scratch that, or start over: intent='clear', output=''.",
-  "- If the user says stop live, end live, stop listening, or turn off mic: intent='stop_live', output=''.",
-  "- If input is pure filler or noise: intent='no_op', output=''.",
-  "- Otherwise merge input cleanly into draft and return intent='draft'.",
+  "- Restructure the full spoken utterance (input, merged with draft if non-empty) for spelling, grammar, punctuation, context-based fillers/self-corrections, and coding terms matching provider and files.",
+  "- Preserve the user's meaning strictly without inventing extra tasks.",
+  "- Return intent='send' with the cleaned prompt/command in output for valid requests.",
+  "- Return intent='no_op', output='' ONLY when the entire input is pure background chatter, noise, or meaningless fragments.",
+  "- If the user clearly asks to cancel/abort/ctrl c: intent='cancel', output=''.",
+  "- If the user clearly asks to clear/scratch that/start over: intent='clear', output=''.",
+  "- If the user clearly asks to stop live/end live/stop listening/turn off mic: intent='stop_live', output=''.",
 ].join("\n");
 
 export const LIVE_VOICE_GBNF = String.raw`root ::= "{\"intent\":\"" intent "\",\"output\":" string "}"
@@ -50,7 +69,8 @@ char ::= [^"\\\x00-\x1f] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a
 const MAX_LIVE_CONTEXT_FILES = 15;
 const MAX_LIVE_DRAFT_CHARS = 800;
 
-const FILLER_PHRASE_RE = /\b(?:u+m+|u+h+m*|e+r+m*|h+m+|you\s+know|i\s+mean)\b/gi;
+const FILLER_PHRASE_RE =
+  /\b(?:u+h-huh|m+m-hm+|u+m+|u+h+m*|e+r+m*|h+m+|m{2,}|a+h+|you\s+know|i\s+mean)\b/gi;
 const HYPHEN_STUTTER_RE = /\b([a-zA-Z]{1,2})(?:-\1)+-([a-zA-Z]+)\b/g;
 const SINGLE_LETTER_STUTTER_RE = /\b([b-hj-zB-HJ-Z])\s+\1([a-zA-Z]{2,})\b/g;
 const DUPLICATE_WORD_RE = /\b(\w+)(?:[\s,]+\1)+\b/gi;
@@ -342,4 +362,36 @@ export function resolveDeterministicLiveVoice(
     return combined ? { intent: "send", output: combined } : { intent: "no_op", output: "" };
   }
   return { intent: "draft", output: appendDraft(currentDraft, text) };
+}
+
+/** Combine the committed live draft with cleaned in-progress interim speech. */
+export function buildLiveDraftPreview(
+  draft: string,
+  interimTranscript: string,
+  contextFiles?: readonly string[],
+): LiveDraftPreview {
+  const committed = draft.trim();
+  const interim = cleanSpokenTranscript(interimTranscript, contextFiles);
+  const full = appendDraft(committed, interim);
+  return { committed, interim, full };
+}
+
+/** Return true only when live mode is quiet with a sendable draft that has not already failed. */
+export function shouldArmLiveSilenceTimer(state: LiveSilenceTimerState): boolean {
+  const trimmedDraft = state.draft.trim();
+  return (
+    state.liveSessionActive &&
+    trimmedDraft.length > 0 &&
+    !state.isSpeechActive &&
+    state.interimTranscript.trim().length === 0 &&
+    !state.isRestructuring &&
+    !state.speaking &&
+    state.flowState === "normal" &&
+    trimmedDraft !== state.failedAutoSendDraft
+  );
+}
+
+/** Bound live-voice LLM generation length for responsive ~1s mobile restructuring. */
+export function computeLiveVoiceMaxTokens(text: string): number {
+  return Math.min(160, Math.max(64, Math.ceil(text.trim().length / 2) + 32));
 }

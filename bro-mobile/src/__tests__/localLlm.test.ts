@@ -148,4 +148,49 @@ describe("localLlm", () => {
     const badRes = await engine.inferActions(snapshot, "broken");
     expect(badRes.ok).toBe(false);
   });
+
+  it("runs inferLiveVoice with dynamic bounded n_predict and parses send/no_op responses", async () => {
+    const completion = jest
+      .fn()
+      .mockResolvedValueOnce({
+        text: '{"intent":"send","output":"Fix ChatScreen.tsx overlap."}',
+      })
+      .mockResolvedValueOnce({
+        text: '{"intent":"no_op","output":""}',
+      });
+
+    const engine = new LocalLlmEngine({
+      isNativeAvailable: () => true,
+      initLlama: async () => ({
+        completion,
+        release: async () => undefined,
+      }),
+    });
+
+    await engine.ensureLoaded(defaultModel, "file:///lfm.gguf");
+
+    const shortRes = await engine.inferLiveVoice({
+      input: "fix chat screen overlap",
+      draft: "",
+      provider: "agy",
+      contextFiles: ["bro-mobile/src/screens/ChatScreen.tsx"],
+    });
+    expect(shortRes).toEqual({
+      ok: true,
+      result: { intent: "send", output: "Fix ChatScreen.tsx overlap." },
+    });
+    expect(completion.mock.calls[0][0].n_predict).toBe(64);
+
+    const longInput = "a".repeat(500);
+    const noiseRes = await engine.inferLiveVoice({
+      input: longInput,
+      draft: "",
+      provider: "shell",
+    });
+    expect(noiseRes).toEqual({
+      ok: true,
+      result: { intent: "no_op", output: "" },
+    });
+    expect(completion.mock.calls[1][0].n_predict).toBe(160);
+  });
 });

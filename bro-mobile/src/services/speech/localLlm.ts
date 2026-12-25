@@ -23,6 +23,7 @@ import {
 import {
   LIVE_VOICE_GBNF,
   LIVE_VOICE_SYSTEM_PROMPT,
+  computeLiveVoiceMaxTokens,
   formatLiveVoiceUserMessage,
   parseLiveVoiceResponse,
   type LiveVoicePromptInput,
@@ -277,11 +278,12 @@ export class LocalLlmEngine {
   }
 
   async inferLiveVoice(params: LiveVoicePromptInput): Promise<ParseLiveVoiceResult> {
+    const combined = [params.draft, params.input].filter(Boolean).join(" ");
     const text = await this.complete({
       systemPrompt: LIVE_VOICE_SYSTEM_PROMPT,
       userMessage: formatLiveVoiceUserMessage(params),
       grammar: LIVE_VOICE_GBNF,
-      nPredict: 128,
+      nPredict: computeLiveVoiceMaxTokens(combined),
       temperature: DEFAULT_LLM_TEMPERATURE,
     });
     return parseLiveVoiceResponse(text);

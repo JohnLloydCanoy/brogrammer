@@ -1,9 +1,13 @@
 import {
+  LIVE_SILENCE_AUTO_SEND_MS,
+  buildLiveDraftPreview,
   cleanSpokenTranscript,
+  computeLiveVoiceMaxTokens,
   formatLiveVoiceUserMessage,
   isPureLiveControlIntent,
   parseLiveVoiceResponse,
   resolveDeterministicLiveVoice,
+  shouldArmLiveSilenceTimer,
 } from "../services/voice/speechCleaner";
 
 describe("speechCleaner", () => {
@@ -119,5 +123,73 @@ describe("speechCleaner", () => {
     expect(isPureLiveControlIntent("send", "send it")).toBe(true);
     expect(isPureLiveControlIntent("send", "fix the bug send")).toBe(false);
     expect(isPureLiveControlIntent("cancel", "cancel")).toBe(true);
+  });
+
+  it("strips expanded unambiguous vocal fillers without touching normal words", () => {
+    expect(cleanSpokenTranscript("uh-huh mm-hmm mm ah run tests")).toBe("run tests");
+    expect(cleanSpokenTranscript("I am testing a feature like my login flow")).toBe(
+      "I am testing a feature like my login flow",
+    );
+    expect(cleanSpokenTranscript("mm-hmm uh-huh ah")).toBe("");
+  });
+
+  it("composes live draft previews with cleaned interim words and filenames", () => {
+    const files = ["bro-mobile/src/screens/ChatScreen.tsx"];
+    expect(buildLiveDraftPreview("", "", files)).toEqual({
+      committed: "",
+      interim: "",
+      full: "",
+    });
+    expect(buildLiveDraftPreview("fix", "", files)).toEqual({
+      committed: "fix",
+      interim: "",
+      full: "fix",
+    });
+    expect(buildLiveDraftPreview("", "um open chat screen dot tsx", files)).toEqual({
+      committed: "",
+      interim: "open ChatScreen.tsx",
+      full: "open ChatScreen.tsx",
+    });
+    expect(
+      buildLiveDraftPreview("fix the bug in", "uh chat screen dot tsx", files),
+    ).toEqual({
+      committed: "fix the bug in",
+      interim: "ChatScreen.tsx",
+      full: "fix the bug in ChatScreen.tsx",
+    });
+  });
+
+  it("gates the 2s silence auto-send timer and prevents failed-draft retry loops", () => {
+    expect(LIVE_SILENCE_AUTO_SEND_MS).toBe(2000);
+    const base = {
+      liveSessionActive: true,
+      draft: "run pytest",
+      isSpeechActive: false,
+      interimTranscript: "",
+      isRestructuring: false,
+      speaking: false,
+      flowState: "normal",
+      failedAutoSendDraft: null as string | null,
+    };
+    expect(shouldArmLiveSilenceTimer(base)).toBe(true);
+    expect(shouldArmLiveSilenceTimer({ ...base, liveSessionActive: false })).toBe(false);
+    expect(shouldArmLiveSilenceTimer({ ...base, draft: "   " })).toBe(false);
+    expect(shouldArmLiveSilenceTimer({ ...base, isSpeechActive: true })).toBe(false);
+    expect(shouldArmLiveSilenceTimer({ ...base, interimTranscript: "now" })).toBe(false);
+    expect(shouldArmLiveSilenceTimer({ ...base, isRestructuring: true })).toBe(false);
+    expect(shouldArmLiveSilenceTimer({ ...base, speaking: true })).toBe(false);
+    expect(shouldArmLiveSilenceTimer({ ...base, flowState: "confirm_send" })).toBe(false);
+    expect(
+      shouldArmLiveSilenceTimer({ ...base, failedAutoSendDraft: "run pytest" }),
+    ).toBe(false);
+    expect(
+      shouldArmLiveSilenceTimer({ ...base, failedAutoSendDraft: "old failed draft" }),
+    ).toBe(true);
+  });
+
+  it("bounds dynamic live-voice max tokens between 64 and 160", () => {
+    expect(computeLiveVoiceMaxTokens("hi")).toBe(64);
+    expect(computeLiveVoiceMaxTokens("a".repeat(100))).toBe(82);
+    expect(computeLiveVoiceMaxTokens("a".repeat(500))).toBe(160);
   });
 });

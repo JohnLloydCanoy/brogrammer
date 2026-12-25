@@ -1,11 +1,12 @@
-import { useEffect, useRef } from "react";
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, type ComponentRef } from "react";
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS } from "../../theme";
 
 export interface LiveVoiceDockProps {
   statusLabel: string;
-  draftPreview: string;
+  committedDraft: string;
+  liveInterim: string;
   isListening: boolean;
   isSpeechActive: boolean;
   isProcessing: boolean;
@@ -18,7 +19,8 @@ const ORB_SIZE = 72;
 
 export function LiveVoiceDock({
   statusLabel,
-  draftPreview,
+  committedDraft,
+  liveInterim,
   isListening,
   isSpeechActive,
   isProcessing,
@@ -27,6 +29,7 @@ export function LiveVoiceDock({
   onPressOrb,
 }: LiveVoiceDockProps) {
   const pulseAnim = useRef(new Animated.Value(0)).current;
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const shouldPulse = isListening || isSpeechActive || isSpeaking;
 
   useEffect(() => {
@@ -66,7 +69,10 @@ export function LiveVoiceDock({
       ? "ellipsis-horizontal"
       : "mic";
 
-  const previewText = draftPreview.trim() || statusLabel;
+  const committedText = committedDraft.trim();
+  const interimText = liveInterim.trim();
+  const hasPromptText = committedText.length > 0 || interimText.length > 0;
+  const showLiveCaret = (isSpeechActive || interimText.length > 0) && !isProcessing;
 
   return (
     <View
@@ -75,15 +81,32 @@ export function LiveVoiceDock({
         bottomInset > 0 ? { paddingBottom: 14 + bottomInset } : undefined,
       ]}
     >
-      <Text
-        numberOfLines={2}
-        ellipsizeMode="tail"
-        style={[
-          styles.previewText,
-          draftPreview.trim() ? styles.previewDraft : styles.previewStatus,
-        ]}
-      >
-        {previewText}
+      <View style={styles.promptBox}>
+        <ScrollView
+          ref={scrollRef}
+          style={styles.promptScroll}
+          contentContainerStyle={styles.promptScrollContent}
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          onContentSizeChange={() => {
+            scrollRef.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {hasPromptText ? (
+            <Text style={styles.promptText}>
+              {committedText}
+              {committedText && interimText ? " " : null}
+              {interimText ? <Text style={styles.interimText}>{interimText}</Text> : null}
+              {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
+            </Text>
+          ) : (
+            <Text style={styles.placeholderText}>Speak your prompt or command…</Text>
+          )}
+        </ScrollView>
+      </View>
+
+      <Text numberOfLines={1} style={styles.statusText}>
+        {statusLabel}
       </Text>
 
       <View style={styles.orbWrap}>
@@ -133,18 +156,50 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.borderSubtle,
   },
-  previewText: {
-    textAlign: "center",
-    fontSize: 13,
-    lineHeight: 18,
-    maxWidth: "92%",
+  promptBox: {
+    width: "100%",
+    minHeight: 46,
+    maxHeight: 92,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    justifyContent: "center",
   },
-  previewDraft: {
+  promptScroll: {
+    maxHeight: 76,
+  },
+  promptScrollContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+  },
+  promptText: {
     color: COLORS.textPrimary,
+    fontSize: 13.5,
+    lineHeight: 19,
     fontWeight: "500",
   },
-  previewStatus: {
+  interimText: {
+    color: COLORS.accent,
+  },
+  liveCaret: {
+    color: COLORS.accent,
+    fontWeight: "700",
+  },
+  placeholderText: {
+    color: COLORS.textSubtle,
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+  statusText: {
+    textAlign: "center",
     color: COLORS.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "500",
   },
   orbWrap: {
     width: ORB_SIZE + 36,
