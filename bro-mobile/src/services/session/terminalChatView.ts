@@ -3,6 +3,28 @@ import type { TerminalProvider } from "../../types/protocol";
 
 export type TabViewMode = "chat" | "terminal";
 
+export const TERMINAL_RESIZE_DEBOUNCE_MS = 220;
+export const TERMINAL_MIN_CONTAINER_DELTA_PX = 2;
+
+export function hasSignificantContainerResize(
+  prevWidth: number,
+  prevHeight: number,
+  nextWidth: number,
+  nextHeight: number,
+  minDeltaPx = TERMINAL_MIN_CONTAINER_DELTA_PX,
+): boolean {
+  if (nextWidth <= 0 || nextHeight <= 0) {
+    return false;
+  }
+  if (prevWidth <= 0 || prevHeight <= 0) {
+    return true;
+  }
+  return (
+    Math.abs(nextWidth - prevWidth) >= minDeltaPx ||
+    Math.abs(nextHeight - prevHeight) >= minDeltaPx
+  );
+}
+
 export function shouldAutoSwitchToTerminalOnAlternate(provider: TerminalProvider): boolean {
   return provider === "shell";
 }

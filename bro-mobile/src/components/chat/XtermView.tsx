@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ComponentType, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from "../../assets/xtermAssets";
@@ -21,7 +21,11 @@ import {
   URL_TAP_COL_MARGIN,
   normalizeTerminalUrl,
 } from "../../services/session/terminalUrls";
-import { shouldForwardTerminalResize } from "../../services/session/terminalChatView";
+import {
+  TERMINAL_MIN_CONTAINER_DELTA_PX,
+  TERMINAL_RESIZE_DEBOUNCE_MS,
+  shouldForwardTerminalResize,
+} from "../../services/session/terminalChatView";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
 import { SuggestionTray, type SuggestionTrayFooterAction } from "../ui";
 import {
@@ -32,7 +36,7 @@ import {
   applyTerminalInputChunk,
   buildTerminalReplacementPayload,
 } from "../../services/session/terminalInputDraft";
-import { COLORS, TYPOGRAPHY } from "../../theme";
+import { COLORS, RADII, TYPOGRAPHY } from "../../theme";
 import type { SlashCommandItem, TerminalTabInfo } from "../../types/protocol";
 
 interface WebViewMessageEvent {
@@ -340,7 +344,11 @@ html, body, #terminal {
   var directKeys = true;
   var lastCols = 0;
   var lastRows = 0;
+  var lastContainerW = 0;
+  var lastContainerH = 0;
   var resizeTimer = null;
+  var RESIZE_DEBOUNCE_MS = ${TERMINAL_RESIZE_DEBOUNCE_MS};
+  var MIN_CONTAINER_DELTA_PX = ${TERMINAL_MIN_CONTAINER_DELTA_PX};
 
   function syncTextareaMode() {
     var ta = term.textarea || container.querySelector(".xterm-helper-textarea");
@@ -370,14 +378,32 @@ html, body, #terminal {
     });
   }
 
-  function reportSize() {
+  function reportSize(force) {
     if (!fitAddon) return;
     var cRect = container.getBoundingClientRect();
     if (!cRect || cRect.width <= 0 || cRect.height <= 0) return;
+    var w = Math.round(cRect.width);
+    var h = Math.round(cRect.height);
+    if (
+      !force &&
+      lastContainerW > 0 &&
+      lastContainerH > 0 &&
+      Math.abs(w - lastContainerW) < MIN_CONTAINER_DELTA_PX &&
+      Math.abs(h - lastContainerH) < MIN_CONTAINER_DELTA_PX
+    ) {
+      return;
+    }
+    lastContainerW = w;
+    lastContainerH = h;
+    var buf = term.buffer && term.buffer.active;
+    var wasAtBottom = !buf || buf.viewportY >= buf.baseY;
     try {
       fitAddon.fit();
     } catch (e) {
       return;
+    }
+    if (wasAtBottom && term.scrollToBottom) {
+      term.scrollToBottom();
     }
     var cols = Math.max(10, Math.min(500, term.cols || 80));
     var rows = Math.max(2, Math.min(200, term.rows || 24));
@@ -389,8 +415,22 @@ html, body, #terminal {
   }
 
   function scheduleResize() {
+    var cRect = container.getBoundingClientRect();
+    if (!cRect || cRect.width <= 0 || cRect.height <= 0) return;
+    var w = Math.round(cRect.width);
+    var h = Math.round(cRect.height);
+    if (
+      lastContainerW > 0 &&
+      lastContainerH > 0 &&
+      Math.abs(w - lastContainerW) < MIN_CONTAINER_DELTA_PX &&
+      Math.abs(h - lastContainerH) < MIN_CONTAINER_DELTA_PX
+    ) {
+      return;
+    }
     if (resizeTimer) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(reportSize, 60);
+    resizeTimer = setTimeout(function () {
+      reportSize(false);
+    }, RESIZE_DEBOUNCE_MS);
   }
 
   if (typeof ResizeObserver !== "undefined") {
@@ -647,7 +687,7 @@ html, body, #terminal {
   };
 
   setTimeout(function () {
-    reportSize();
+    reportSize(true);
     post({ type: "ready" });
   }, 30);
 })();
@@ -716,6 +756,7 @@ export function XtermView({
   const [tappedUrl, setTappedUrl] = useState<string | null>(null);
   const [terminalDraft, setTerminalDraft] = useState("");
   const terminalDraftRef = useRef("");
+  const draftScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
   const tabId = activeTab?.tab_id ?? null;
   const activeCols = activeTab?.cols ?? null;
@@ -1064,6 +1105,45 @@ export function XtermView({
             </Text>
           </ScrollView>
         )}
+        {suggestionResolution ? (
+          <View style={styles.suggestionOverlay}>
+            <SuggestionTray
+              items={suggestionResolution.items.map((item) => ({
+                key: item.key,
+                label: item.label,
+                description: item.description,
+                meta: item.meta,
+                accessibilityLabel:
+                  item.action === "submit" ? item.label : `Insert ${item.label}`,
+                onPress: () => handleSelectSuggestion(item.action, item.value),
+              }))}
+              highlightQuery={suggestionResolution.query}
+              highlightPrefix={suggestionResolution.highlightPrefix}
+              emptyText={suggestionResolution.emptyText}
+              errorText={suggestionResolution.errorText}
+              footerAction={suggestionFooter}
+              maxHeight={150}
+            />
+            {terminalDraft.length > 0 ? (
+              <ScrollView
+                ref={draftScrollRef}
+                style={styles.draftScroll}
+                contentContainerStyle={styles.draftScrollContent}
+                nestedScrollEnabled
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator
+                onContentSizeChange={() => {
+                  draftScrollRef.current?.scrollToEnd({ animated: false });
+                }}
+              >
+                <Text style={styles.draftText}>
+                  <Text style={styles.draftPrompt}>{"> "}</Text>
+                  {terminalDraft}
+                </Text>
+              </ScrollView>
+            ) : null}
+          </View>
+        ) : null}
         <TerminalUrlPopup
           url={tappedUrl}
           hostIp={hostIp}
@@ -1072,28 +1152,6 @@ export function XtermView({
       </View>
 
       {noticeSlot}
-
-      {suggestionResolution ? (
-        <View style={styles.suggestionTrayWrap}>
-          <SuggestionTray
-            items={suggestionResolution.items.map((item) => ({
-              key: item.key,
-              label: item.label,
-              description: item.description,
-              meta: item.meta,
-              accessibilityLabel:
-                item.action === "submit" ? item.label : `Insert ${item.label}`,
-              onPress: () => handleSelectSuggestion(item.action, item.value),
-            }))}
-            highlightQuery={suggestionResolution.query}
-            highlightPrefix={suggestionResolution.highlightPrefix}
-            emptyText={suggestionResolution.emptyText}
-            errorText={suggestionResolution.errorText}
-            footerAction={suggestionFooter}
-            maxHeight={180}
-          />
-        </View>
-      ) : null}
 
       <View style={[styles.quickKeyBar, bottomInset > 0 ? { paddingBottom: 6 + bottomInset } : undefined]}>
         <ScrollView
@@ -1211,10 +1269,10 @@ const styles = StyleSheet.create({
   },
   terminalSurface: {
     flex: 1,
-    // 0.5% per side = 1% horizontal; 5% top + 1% bottom.
-    marginHorizontal: "0.5%",
-    marginTop: "5%",
-    marginBottom: "1%",
+    position: "relative",
+    marginHorizontal: 2,
+    marginTop: 6,
+    marginBottom: 4,
     backgroundColor: COLORS.bgCode,
   },
   webView: {
@@ -1234,10 +1292,35 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
-  suggestionTrayWrap: {
+  suggestionOverlay: {
+    position: "absolute",
+    top: 6,
+    left: 6,
+    right: 6,
+    zIndex: 20,
+    elevation: 4,
+    gap: 6,
+  },
+  draftScroll: {
+    maxHeight: 96,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  draftScrollContent: {
     paddingHorizontal: 10,
-    paddingBottom: 6,
-    backgroundColor: COLORS.bgDeep,
+    paddingVertical: 7,
+  },
+  draftPrompt: {
+    color: COLORS.accent,
+    fontWeight: "700",
+  },
+  draftText: {
+    color: COLORS.textPrimary,
+    fontFamily: TYPOGRAPHY.mono,
+    fontSize: 13,
+    lineHeight: 18,
   },
   quickKeyBar: {
     flexDirection: "row",

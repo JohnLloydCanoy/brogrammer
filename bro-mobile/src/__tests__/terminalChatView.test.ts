@@ -1,5 +1,8 @@
 import {
+  TERMINAL_MIN_CONTAINER_DELTA_PX,
+  TERMINAL_RESIZE_DEBOUNCE_MS,
   extractUrlsFromText,
+  hasSignificantContainerResize,
   shouldAutoSwitchToTerminalOnAlternate,
   shouldForwardTerminalResize,
 } from "../services/session/terminalChatView";
@@ -27,5 +30,18 @@ describe("terminalChatView helpers", () => {
     expect(shouldAutoSwitchToTerminalOnAlternate("agy")).toBe(false);
     expect(shouldAutoSwitchToTerminalOnAlternate("claude")).toBe(false);
     expect(shouldAutoSwitchToTerminalOnAlternate("codex")).toBe(false);
+  });
+
+  it("exposes settled resize constants and ignores sub-threshold container jitter", () => {
+    expect(TERMINAL_RESIZE_DEBOUNCE_MS).toBeGreaterThanOrEqual(200);
+    expect(TERMINAL_MIN_CONTAINER_DELTA_PX).toBe(2);
+
+    expect(hasSignificantContainerResize(360, 420, 0, 420)).toBe(false);
+    expect(hasSignificantContainerResize(360, 420, 360, 0)).toBe(false);
+    expect(hasSignificantContainerResize(0, 0, 360, 420)).toBe(true);
+    expect(hasSignificantContainerResize(360, 0, 360, 420)).toBe(true);
+    expect(hasSignificantContainerResize(360, 420, 361, 421)).toBe(false);
+    expect(hasSignificantContainerResize(360, 420, 362, 420)).toBe(true);
+    expect(hasSignificantContainerResize(360, 420, 360, 418)).toBe(true);
   });
 });
