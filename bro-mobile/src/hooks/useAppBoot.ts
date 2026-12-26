@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { PairingError, probePairingHostWithFallback } from "../services/network/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PairingError, fetchHealth, probePairingHostWithFallback } from "../services/network/api";
 import { reportClientError } from "../services/core/clientLogger";
 import { shouldAutoStartListening } from "../services/network/pairingFlow";
 import {
@@ -14,6 +14,7 @@ import {
   LEGACY_PROJECT_PREFIX,
   applyVerifiedBeaconIpUpdate,
   makeProjectKey,
+  probeOnlineProjectIds,
   removeSavedProjectRecord,
   upsertSavedProjectRecord,
   type SavedProjectRecord,
@@ -97,6 +98,7 @@ export interface UseAppBootResult {
     verifiedQr: PairingQR,
   ) => Promise<void>;
   markDiscoveredProjectIds: (projectIds: readonly string[]) => void;
+  refreshOnlineProjects: () => Promise<void>;
   handleClearSavedHistory: () => Promise<void>;
 }
 
@@ -191,6 +193,37 @@ export function useAppBoot(): UseAppBootResult {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [onlineProjectIds, setOnlineProjectIds] = useState<ReadonlySet<string>>(() => new Set());
   const [connectingProjectId, setConnectingProjectId] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const probeInFlightRef = useRef(false);
+  const savedProjectsRef = useRef<SavedProjectRecord[]>(savedProjects);
+  savedProjectsRef.current = savedProjects;
+  const activeProjectIdRef = useRef<string | null>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshOnlineProjects = useCallback(async () => {
+    if (probeInFlightRef.current) {
+      return;
+    }
+    probeInFlightRef.current = true;
+    try {
+      const nextOnline = await probeOnlineProjectIds(savedProjectsRef.current, {
+        activeProjectId: activeProjectIdRef.current,
+        probeHealth: fetchHealth,
+      });
+      if (mountedRef.current) {
+        setOnlineProjectIds(nextOnline);
+      }
+    } finally {
+      probeInFlightRef.current = false;
+    }
+  }, []);
 
   const syncSavedConversations = useCallback(
     (projectName: string, sessions: readonly SessionRecord[]) => {
@@ -663,6 +696,7 @@ export function useAppBoot(): UseAppBootResult {
     getHostKeyByHostId,
     applyVerifiedBeaconUpdate,
     markDiscoveredProjectIds,
+    refreshOnlineProjects,
     handleClearSavedHistory,
   };
 }

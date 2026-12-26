@@ -13,6 +13,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Button, ModalSheet, SearchInput } from "../ui";
 import { COLORS, COMMON_UI, RADII, SPACING } from "../../theme";
 import { useBottomInset } from "../../hooks/useKeyboardVisible";
+import type { AiCliProvider } from "../../services/session/chatSuggestions";
 import {
   formatSlashSourceLabel,
   searchSlashCommandsModal,
@@ -31,6 +32,7 @@ export type SlashModalTab = "browse" | "create";
 
 interface SlashCommandsModalProps {
   visible: boolean;
+  provider?: AiCliProvider;
   commands: readonly SlashCommandItem[];
   loading: boolean;
   loadError: string | null;
@@ -41,16 +43,9 @@ interface SlashCommandsModalProps {
   onClose: () => void;
 }
 
-const SOURCE_FILTERS: ReadonlyArray<{ id: SlashSourceFilter; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "workspace", label: "Project" },
-  { id: "user", label: "User" },
-  { id: "builtin", label: "agy" },
-  { id: "plugin", label: "Plugins" },
-];
-
 export function SlashCommandsModal({
   visible,
+  provider = "agy",
   commands,
   loading,
   loadError,
@@ -60,7 +55,8 @@ export function SlashCommandsModal({
   onCreateSkill,
   onClose,
 }: SlashCommandsModalProps) {
-  const [tab, setTab] = useState<SlashModalTab>(initialTab);
+  const canCreateSkill = provider === "agy";
+  const [tab, setTab] = useState<SlashModalTab>(canCreateSkill ? initialTab : "browse");
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<SlashSourceFilter>("all");
 
@@ -73,16 +69,27 @@ export function SlashCommandsModal({
 
   const { bottomInset } = useBottomInset();
 
+  const sourceFilters = useMemo<ReadonlyArray<{ id: SlashSourceFilter; label: string }>>(
+    () => [
+      { id: "all", label: "All" },
+      { id: "workspace", label: "Project" },
+      { id: "user", label: "User" },
+      { id: "builtin", label: provider },
+      { id: "plugin", label: "Plugins" },
+    ],
+    [provider],
+  );
+
   useEffect(() => {
     if (visible) {
-      setTab(initialTab);
+      setTab(canCreateSkill ? initialTab : "browse");
       setCreateError(null);
       return;
     }
     setQuery("");
     setSourceFilter("all");
     setCreateError(null);
-  }, [visible, initialTab]);
+  }, [visible, initialTab, canCreateSkill]);
 
   const filtered = useMemo(
     () => searchSlashCommandsModal(commands, query, sourceFilter),
@@ -127,12 +134,12 @@ export function SlashCommandsModal({
       variant="sheet"
       animationType="slide"
       avoidKeyboard
-      title="Slash Commands & Skills"
+      title={canCreateSkill ? "Slash Commands & Skills" : `Slash Commands (${provider})`}
       backgroundColor={COLORS.bg}
       maxHeight="86%"
       contentStyle={[styles.sheetOverride, { paddingBottom: Math.max(16, bottomInset) }]}
       headerActions={
-        tab === "browse" ? (
+        !canCreateSkill || tab === "browse" ? (
           <Pressable
             style={styles.iconBtn}
             accessibilityRole="button"
@@ -148,30 +155,32 @@ export function SlashCommandsModal({
       onClose={onClose}
     >
 
-          <View style={styles.tabRow}>
-            <Pressable
-              style={[styles.tabBtn, tab === "browse" ? styles.tabBtnActive : undefined]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === "browse" }}
-              onPress={() => setTab("browse")}
-            >
-              <Text style={[styles.tabText, tab === "browse" ? styles.tabTextActive : undefined]}>
-                Browse ({commands.length})
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.tabBtn, tab === "create" ? styles.tabBtnActive : undefined]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === "create" }}
-              onPress={() => setTab("create")}
-            >
-              <Text style={[styles.tabText, tab === "create" ? styles.tabTextActive : undefined]}>
-                + New Skill
-              </Text>
-            </Pressable>
-          </View>
+          {canCreateSkill ? (
+            <View style={styles.tabRow}>
+              <Pressable
+                style={[styles.tabBtn, tab === "browse" ? styles.tabBtnActive : undefined]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === "browse" }}
+                onPress={() => setTab("browse")}
+              >
+                <Text style={[styles.tabText, tab === "browse" ? styles.tabTextActive : undefined]}>
+                  Browse ({commands.length})
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[styles.tabBtn, tab === "create" ? styles.tabBtnActive : undefined]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === "create" }}
+                onPress={() => setTab("create")}
+              >
+                <Text style={[styles.tabText, tab === "create" ? styles.tabTextActive : undefined]}>
+                  + New Skill
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
 
-          {tab === "browse" ? (
+          {!canCreateSkill || tab === "browse" ? (
             <>
               <SearchInput
                 value={query}
@@ -185,7 +194,7 @@ export function SlashCommandsModal({
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.filterRow}
               >
-                {SOURCE_FILTERS.map((chip) => {
+                {sourceFilters.map((chip) => {
                   const active = sourceFilter === chip.id;
                   return (
                     <Pressable
@@ -233,7 +242,7 @@ export function SlashCommandsModal({
                       <Text style={styles.cmdTrigger}>{item.trigger}</Text>
                       <View style={styles.sourceBadge}>
                         <Text style={styles.sourceBadgeText}>
-                          {formatSlashSourceLabel(item)}
+                          {formatSlashSourceLabel(item, provider)}
                         </Text>
                       </View>
                     </View>

@@ -50,6 +50,7 @@ function AppContent() {
     getHostKeyByHostId,
     applyVerifiedBeaconUpdate,
     markDiscoveredProjectIds,
+    refreshOnlineProjects,
     handleClearSavedHistory,
   } = useAppBoot();
   const localModels = useLocalModelManager();
@@ -135,7 +136,10 @@ function AppContent() {
               discoveryPairing.clearError();
               setNearbyOpen(true);
             }}
-            onOpenDrawer={() => setDrawerOpen(true)}
+            onOpenDrawer={() => {
+              void refreshOnlineProjects();
+              setDrawerOpen(true);
+            }}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
@@ -207,6 +211,7 @@ function AppContent() {
       connectingProjectId={connectingProjectId}
       onSelectProject={connectToProject}
       onRemoveProject={removeProject}
+      onRefreshOnlineProjects={() => void refreshOnlineProjects()}
       onClearSavedHistory={handleClearSavedHistory}
       onUnpair={() => {
         setUnpairedView("home");

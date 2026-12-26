@@ -37,9 +37,10 @@ import {
   groupModelOptions,
 } from "../services/session/models";
 import {
-  applySlashCommandToDraft,
-  mergeSlashCommands,
-} from "../services/session/slashCommands";
+  getSlashCommandsForProvider,
+  type AiCliProvider,
+} from "../services/session/chatSuggestions";
+import { applySlashCommandToDraft } from "../services/session/slashCommands";
 import type { ConnectConversationResult, PairedState } from "../hooks/useAppBoot";
 import { useBrogrammerSession } from "../hooks/useBrogrammerSession";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
@@ -75,6 +76,7 @@ export interface ChatScreenProps {
   connectingProjectId: string | null;
   onSelectProject: (projectId: string) => Promise<ConnectConversationResult>;
   onRemoveProject: (projectId: string) => Promise<void>;
+  onRefreshOnlineProjects?: () => void;
   onClearSavedHistory: () => Promise<void>;
   onUnpair: () => void;
   onSaveSettings: (next: AppSettings) => Promise<void>;
@@ -93,6 +95,7 @@ export function ChatScreen({
   connectingProjectId,
   onSelectProject,
   onRemoveProject,
+  onRefreshOnlineProjects,
   onClearSavedHistory,
   onUnpair,
   onSaveSettings,
@@ -147,16 +150,19 @@ export function ChatScreen({
   const activeViewMode: TabViewMode = activeTabId ? (tabViewModes[activeTabId] ?? "chat") : "chat";
   const showChatOverlay = Boolean(session.activeTab && activeViewMode === "chat");
 
-  const mergedAgyCommands = useMemo(
-    () => mergeSlashCommands(session.commands),
-    [session.commands],
+  const activeSlashProvider: AiCliProvider = isAiCliTab ? activeProvider : "agy";
+  const activeSlashCommands = useMemo(
+    () => getSlashCommandsForProvider(activeSlashProvider, session.commandsByProvider),
+    [activeSlashProvider, session.commandsByProvider],
   );
 
   useEffect(() => {
     if (
       session.status === "connected" &&
       (activeProvider === "claude" || activeProvider === "codex") &&
-      !session.commandsByProvider[activeProvider]
+      !session.commandsByProvider[activeProvider] &&
+      !session.commandsLoadingByProvider[activeProvider] &&
+      !session.commandsErrorByProvider[activeProvider]
     ) {
       void session.loadCommandsForProvider(activeProvider);
     }
@@ -164,6 +170,8 @@ export function ChatScreen({
     session.status,
     activeProvider,
     session.commandsByProvider,
+    session.commandsLoadingByProvider,
+    session.commandsErrorByProvider,
     session.loadCommandsForProvider,
   ]);
 
@@ -457,8 +465,21 @@ export function ChatScreen({
       if (next.type === "settings" || next.type === "sessions") {
         void session.refreshUsage();
         void session.refreshMetadata();
+        if (next.type === "sessions") {
+          onRefreshOnlineProjects?.();
+        }
       } else if (next.type === "fileTree") {
         void session.refreshMetadata();
+      } else if (next.type === "slash" && activeProvider !== "shell") {
+        if (
+          !session.commandsByProvider[activeProvider] &&
+          !session.commandsLoadingByProvider[activeProvider]
+        ) {
+          void session.loadCommandsForProvider(
+            activeProvider,
+            Boolean(session.commandsErrorByProvider[activeProvider]),
+          );
+        }
       } else if (next.type === "models" && activeProvider !== "shell") {
         if (!session.modelsByProvider[activeProvider]) {
           void session.loadModelsForProvider(activeProvider);
@@ -468,8 +489,13 @@ export function ChatScreen({
     },
     [
       activeProvider,
+      onRefreshOnlineProjects,
       session.refreshUsage,
       session.refreshMetadata,
+      session.commandsByProvider,
+      session.commandsLoadingByProvider,
+      session.commandsErrorByProvider,
+      session.loadCommandsForProvider,
       session.modelsByProvider,
       session.loadModelsForProvider,
     ],
@@ -667,6 +693,7 @@ export function ChatScreen({
         onChangeViewMode={session.activeTab ? handleChangeViewMode : undefined}
         onOpenMenu={() => openModal({ type: "sessions" })}
         onOpenFileTree={() => openModal({ type: "fileTree" })}
+        onOpenSlashCommands={isAiCliTab ? handleOpenSlashCommandsModal : undefined}
         onOpenPlans={() => openModal({ type: "plans" })}
         planCount={session.activePlans.length}
         onOpenCliModelPicker={handleOpenCliModelPicker}
@@ -700,7 +727,9 @@ export function ChatScreen({
           liveVoiceActive={voice.liveSessionActive}
           focusSignal={focusSignal}
           commandsByProvider={session.commandsByProvider}
-          commandsError={activeProvider === "agy" ? session.commandsError : null}
+          commandsError={
+            isAiCliTab ? (session.commandsErrorByProvider[activeProvider] ?? null) : null
+          }
           contextFiles={session.contextFiles}
           recentBangCommands={recentBangCommands}
           onOpenSlashCommandsModal={handleOpenSlashCommandsModal}
@@ -727,7 +756,9 @@ export function ChatScreen({
             liveDockSlot={liveDockSlot}
             bottomInset={bottomInset}
             commandsByProvider={session.commandsByProvider}
-            commandsError={activeProvider === "agy" ? session.commandsError : null}
+            commandsError={
+              isAiCliTab ? (session.commandsErrorByProvider[activeProvider] ?? null) : null
+            }
             contextFiles={session.contextFiles}
             recentBangCommands={recentBangCommands}
             onOpenSlashCommandsModal={handleOpenSlashCommandsModal}
@@ -827,10 +858,11 @@ export function ChatScreen({
 
       <SlashCommandsModal
         visible={activeModal.type === "slash"}
-        commands={mergedAgyCommands}
-        loading={session.commandsLoading}
-        loadError={session.commandsError}
-        onRefresh={() => void session.refreshCommands()}
+        provider={activeSlashProvider}
+        commands={activeSlashCommands}
+        loading={Boolean(session.commandsLoadingByProvider[activeSlashProvider])}
+        loadError={session.commandsErrorByProvider[activeSlashProvider] ?? null}
+        onRefresh={() => void session.loadCommandsForProvider(activeSlashProvider, true)}
         onSelectCommand={(trigger) => {
           closeModal();
           if (activeViewMode === "chat") {

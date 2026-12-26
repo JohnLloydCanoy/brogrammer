@@ -7,8 +7,10 @@ jest.mock("expo-secure-store", () => ({
 import {
   LEGACY_PROJECT_PREFIX,
   applyVerifiedBeaconIpUpdate,
+  isProjectOnline,
   makeProjectKey,
   migrateLegacyProjectPairings,
+  probeOnlineProjectIds,
   removeSavedProjectRecord,
   sortProjectsNewestFirst,
   upsertSavedProjectRecord,
@@ -152,5 +154,43 @@ describe("projects helpers", () => {
       key: KEY_B,
     });
     expect(matched.records[0].qr.ip).toBe("192.168.1.99");
+  });
+
+  it("reports online status from activeProjectId or onlineProjectIds set", () => {
+    const online = new Set(["proj-online"]);
+    expect(isProjectOnline("proj-active", "proj-active", new Set())).toBe(true);
+    expect(isProjectOnline("proj-online", "proj-active", online)).toBe(true);
+    expect(isProjectOnline("proj-offline", "proj-active", online)).toBe(false);
+    expect(isProjectOnline("proj-offline", null, undefined)).toBe(false);
+  });
+
+  it("probes non-active projects in parallel and skips activeProjectId", async () => {
+    const active = makeRecord({ projectId: "proj-active", qr: QR_A });
+    const onlineProj = makeRecord({ projectId: "proj-up", qr: QR_B });
+    const offlineProj = makeRecord({
+      projectId: "proj-down",
+      qr: { ip: "192.168.1.30", port: 8767, key: KEY_A },
+    });
+    const probeHealth = jest.fn(async (qr: PairingQR) => {
+      if (qr.ip === QR_B.ip) {
+        return { status: "ok" };
+      }
+      throw new Error("unreachable");
+    });
+
+    const result = await probeOnlineProjectIds([active, onlineProj, offlineProj], {
+      activeProjectId: "proj-active",
+      timeoutMs: 1200,
+      probeHealth,
+    });
+
+    expect(probeHealth).toHaveBeenCalledTimes(2);
+    expect(probeHealth).toHaveBeenCalledWith(QR_B, 1200);
+    expect(probeHealth).toHaveBeenCalledWith(offlineProj.qr, 1200);
+    expect(Array.from(result).sort()).toEqual(["proj-active", "proj-up"]);
+
+    const empty = await probeOnlineProjectIds([], { probeHealth });
+    expect(empty.size).toBe(0);
+    expect(probeHealth).toHaveBeenCalledTimes(2);
   });
 });

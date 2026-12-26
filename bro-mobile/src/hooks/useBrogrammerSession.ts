@@ -111,6 +111,8 @@ export interface UseBrogrammerSessionResult {
   modelSelectionByTab: Record<string, ModelSelection>;
   commands: SlashCommandItem[];
   commandsByProvider: Partial<Record<AiCliProvider, SlashCommandItem[]>>;
+  commandsLoadingByProvider: Partial<Record<AiCliProvider, boolean>>;
+  commandsErrorByProvider: Partial<Record<AiCliProvider, string | null>>;
   commandsLoading: boolean;
   commandsError: string | null;
   usage: UsageResponse | null;
@@ -127,7 +129,10 @@ export interface UseBrogrammerSessionResult {
   disconnectLocally: () => void;
   refreshMetadata: () => Promise<void>;
   refreshCommands: () => Promise<SlashCommandItem[]>;
-  loadCommandsForProvider: (provider: AiCliProvider) => Promise<SlashCommandItem[]>;
+  loadCommandsForProvider: (
+    provider: AiCliProvider,
+    refresh?: boolean,
+  ) => Promise<SlashCommandItem[]>;
   createSkill: (payload: CreateSkillRequest) => Promise<CreateSkillResponse>;
   refreshModels: (refresh?: boolean) => Promise<ModelOption[]>;
   loadModelsForProvider: (provider: AiCliProvider, refresh?: boolean) => Promise<ModelOption[]>;
@@ -261,6 +266,12 @@ export function useBrogrammerSession(
   const [commandsByProvider, setCommandsByProvider] = useState<
     Partial<Record<AiCliProvider, SlashCommandItem[]>>
   >({});
+  const [commandsLoadingByProvider, setCommandsLoadingByProvider] = useState<
+    Partial<Record<AiCliProvider, boolean>>
+  >({});
+  const [commandsErrorByProvider, setCommandsErrorByProvider] = useState<
+    Partial<Record<AiCliProvider, string | null>>
+  >({});
   const fetchedProvidersRef = useRef<Set<AiCliProvider>>(new Set());
   const [modelsByProvider, setModelsByProvider] = useState<
     Partial<Record<AiCliProvider, ModelOption[]>>
@@ -307,6 +318,24 @@ export function useBrogrammerSession(
       return { ...prev, agy: commandsResource.data };
     });
   }, [commandsResource.data]);
+
+  useEffect(() => {
+    setCommandsLoadingByProvider((prev) => {
+      if (prev.agy === commandsResource.loading) {
+        return prev;
+      }
+      return { ...prev, agy: commandsResource.loading };
+    });
+  }, [commandsResource.loading]);
+
+  useEffect(() => {
+    setCommandsErrorByProvider((prev) => {
+      if (prev.agy === commandsResource.error) {
+        return prev;
+      }
+      return { ...prev, agy: commandsResource.error };
+    });
+  }, [commandsResource.error]);
 
   useEffect(() => {
     setModelsByProvider((prev) => {
@@ -366,23 +395,30 @@ export function useBrogrammerSession(
   );
 
   const loadCommandsForProvider = useCallback(
-    async (provider: AiCliProvider): Promise<SlashCommandItem[]> => {
+    async (provider: AiCliProvider, refresh = false): Promise<SlashCommandItem[]> => {
       if (provider === "agy") {
         const loaded = await refreshCommands();
         setCommandsByProvider((prev) => ({ ...prev, agy: loaded }));
         return loaded;
       }
-      if (fetchedProvidersRef.current.has(provider)) {
+      if (!refresh && fetchedProvidersRef.current.has(provider)) {
         return commandsByProvider[provider] ?? EMPTY_COMMANDS;
       }
       fetchedProvidersRef.current.add(provider);
+      setCommandsLoadingByProvider((prev) => ({ ...prev, [provider]: true }));
+      setCommandsErrorByProvider((prev) => ({ ...prev, [provider]: null }));
       try {
         const res = await fetchCommands(qr, 4000, fetch, provider);
         setCommandsByProvider((prev) => ({ ...prev, [provider]: res.commands }));
         return res.commands;
       } catch (err) {
+        const message = err instanceof Error ? err.message : "Could not load slash commands.";
+        fetchedProvidersRef.current.delete(provider);
+        setCommandsErrorByProvider((prev) => ({ ...prev, [provider]: message }));
         reportClientError("network", `fetchCommands:${provider}`, err, "warn");
         return commandsByProvider[provider] ?? EMPTY_COMMANDS;
+      } finally {
+        setCommandsLoadingByProvider((prev) => ({ ...prev, [provider]: false }));
       }
     },
     [qr, refreshCommands, commandsByProvider],
@@ -1179,6 +1215,8 @@ export function useBrogrammerSession(
     modelSelectionByTab,
     commands: commandsResource.data,
     commandsByProvider,
+    commandsLoadingByProvider,
+    commandsErrorByProvider,
     commandsLoading: commandsResource.loading,
     commandsError: commandsResource.error,
     usage: usageResource.data,

@@ -1,15 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
-  ActionMenu,
   Button,
   CopyButton,
   InputPill,
   ModalSheet,
   SideDrawer,
-  type ActionMenuAnchor,
-  type ActionMenuItem,
 } from "../ui";
 import { COLORS, COMMON_UI, RADII } from "../../theme";
 import { useBottomInset } from "../../hooks/useKeyboardVisible";
@@ -69,16 +66,12 @@ export function PlanDrawerModal({
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
-  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [plusAnchor, setPlusAnchor] = useState<ActionMenuAnchor | null>(null);
-  const commentPillRef = useRef<ComponentRef<typeof View> | null>(null);
 
   const { bottomInset } = useBottomInset();
 
   useEffect(() => {
     if (!visible) {
       setPlanListOpen(false);
-      setPlusMenuOpen(false);
       setViewMode("preview");
       setCommentOpen(false);
       setCommentDraft("");
@@ -156,27 +149,6 @@ export function PlanDrawerModal({
     onDisregardPlan(selectedPlan);
     setCommentOpen(false);
     setActionError(null);
-  }
-
-  const commentPlusItems: ActionMenuItem[] = [
-    { id: "image", label: "Image", icon: "image-outline", onPress: () => {} },
-    { id: "file", label: "File", icon: "document-outline", onPress: () => {} },
-  ];
-
-  function handleToggleCommentPlusMenu() {
-    if (plusMenuOpen) {
-      setPlusMenuOpen(false);
-      return;
-    }
-    if (commentPillRef.current) {
-      commentPillRef.current.measureInWindow((x, y, width, height) => {
-        setPlusAnchor({ x, y, width, height });
-        setPlusMenuOpen(true);
-      });
-      return;
-    }
-    setPlusAnchor(null);
-    setPlusMenuOpen(true);
   }
 
   const micView = micPill
@@ -309,7 +281,6 @@ export function PlanDrawerModal({
                   accessibilityLabel="Close revision input"
                   hitSlop={6}
                   onPress={() => {
-                    setPlusMenuOpen(false);
                     setCommentOpen(false);
                     setCommentDraft("");
                     setActionError(null);
@@ -319,7 +290,6 @@ export function PlanDrawerModal({
                   <Ionicons name="chevron-back" size={20} color={COLORS.textMuted} />
                 </Pressable>
                 <InputPill
-                  containerRef={commentPillRef}
                   style={styles.commentPill}
                   value={commentDraft}
                   onChangeText={(text) => {
@@ -332,17 +302,6 @@ export function PlanDrawerModal({
                     setCommentDraft("");
                     setActionError(null);
                   }}
-                  leftSlot={
-                    <Pressable
-                      style={styles.commentPlusBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel="Open composer actions"
-                      accessibilityState={{ expanded: plusMenuOpen }}
-                      onPress={handleToggleCommentPlusMenu}
-                    >
-                      <Ionicons name="add" size={24} color={COLORS.textPrimary} />
-                    </Pressable>
-                  }
                   sendDisabled={taskRunning}
                   sendAccessibilityLabel="Send plan revision"
                   onSend={handleSubmitRevision}
@@ -366,13 +325,6 @@ export function PlanDrawerModal({
                       </Pressable>
                     )
                   }
-                />
-                <ActionMenu
-                  visible={plusMenuOpen}
-                  items={commentPlusItems}
-                  anchor={plusAnchor}
-                  placement="top-left"
-                  onClose={() => setPlusMenuOpen(false)}
                 />
               </View>
             ) : (
@@ -613,13 +565,6 @@ const styles = StyleSheet.create({
   },
   commentPill: {
     flex: 1,
-  },
-  commentPlusBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
   },
   commentBackBtn: {
     width: 34,

@@ -2,7 +2,10 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { Ionicons } from "@expo/vector-icons";
 import { Button, SideDrawer } from "../ui";
 import type { SavedConversationSummary } from "../../services/session/chatCache";
-import type { SavedProjectRecord } from "../../services/session/projects";
+import {
+  isProjectOnline,
+  type SavedProjectRecord,
+} from "../../services/session/projects";
 import type { TerminalTabInfo, UsageResponse, UsageWindow } from "../../types/protocol";
 import { COLORS, RADII } from "../../theme";
 
@@ -73,6 +76,7 @@ export function SideNavDrawer({
   projects = [],
   activeProjectId = null,
   activeProjectName = null,
+  onlineProjectIds,
   connectingProjectId = null,
   usage = null,
   usageLoading = false,
@@ -218,6 +222,11 @@ export function SideNavDrawer({
               (activeProjectId === null &&
                 activeProjectName !== null &&
                 project.projectName === activeProjectName);
+            const isOnline = isProjectOnline(
+              project.projectId,
+              activeProjectId,
+              onlineProjectIds,
+            );
             const isItemConnecting = connectingProjectId === project.projectId;
 
             return (
@@ -225,7 +234,7 @@ export function SideNavDrawer({
                 <View style={[styles.projectRow, isActive ? styles.projectRowActive : undefined]}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={project.projectName}
+                    accessibilityLabel={`${project.projectName}, ${isOnline ? "online" : "offline"}`}
                     disabled={isConnecting}
                     onPress={() => onSelectProject?.(project.projectId)}
                     style={({ pressed }) => [
@@ -234,6 +243,12 @@ export function SideNavDrawer({
                       isConnecting && !isItemConnecting ? styles.rowDisabled : undefined,
                     ]}
                   >
+                    <View
+                      style={[
+                        styles.projectStatusDot,
+                        isOnline ? styles.projectStatusDotOnline : styles.projectStatusDotOffline,
+                      ]}
+                    />
                     <View style={styles.projectCopy}>
                       <Text
                         style={[
@@ -331,6 +346,18 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 10,
     paddingVertical: 9,
+  },
+  projectStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  projectStatusDotOnline: {
+    backgroundColor: COLORS.success,
+  },
+  projectStatusDotOffline: {
+    backgroundColor: COLORS.textSubtle,
   },
   projectCopy: {
     flex: 1,

@@ -113,7 +113,7 @@ describe("chatSuggestions service", () => {
       providerCommands: { claude: SAMPLE_CLAUDE_HOST_COMMANDS },
       contextFiles: SAMPLE_FILES,
     });
-    expect(claudeRes?.footerKind).toBeNull();
+    expect(claudeRes?.footerKind).toBe("commands");
     expect(claudeRes?.items.some((item) => item.label === "/ship" && item.meta === "Project")).toBe(
       true,
     );
@@ -127,7 +127,7 @@ describe("chatSuggestions service", () => {
       providerCommands: { codex: SAMPLE_CODEX_HOST_COMMANDS },
       contextFiles: SAMPLE_FILES,
     });
-    expect(codexRes?.footerKind).toBeNull();
+    expect(codexRes?.footerKind).toBe("commands");
     expect(codexRes?.items[0]).toMatchObject({
       label: "/audit",
       meta: "Project",

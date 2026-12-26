@@ -14,6 +14,7 @@ export interface SessionHeaderProps {
   connectionStatus: WsConnectionStatus;
   onOpenMenu: () => void;
   onOpenFileTree: () => void;
+  onOpenSlashCommands?: () => void;
   onOpenPlans?: () => void;
   planCount?: number;
   onDisconnectLocally: () => void;
@@ -61,6 +62,7 @@ export function SessionHeader({
   connectionStatus,
   onOpenMenu,
   onOpenFileTree,
+  onOpenSlashCommands,
   onOpenPlans,
   planCount = 0,
   onDisconnectLocally,
@@ -93,26 +95,17 @@ export function SessionHeader({
         onPress: onOpenPlans,
       });
     }
-    items.push(
-      {
-        id: "image",
-        label: "Image",
-        icon: "image-outline",
-        disabled: true,
-        accessibilityLabel: "Attach image (not yet available)",
-        onPress: () => {},
-      },
-      {
-        id: "file",
-        label: "File",
-        icon: "document-outline",
-        disabled: true,
-        accessibilityLabel: "Attach document (not yet available)",
-        onPress: () => {},
-      },
-    );
+    if (activeProvider !== "shell" && onOpenSlashCommands) {
+      items.push({
+        id: "slash",
+        label: "Slash Commands",
+        icon: "terminal-outline",
+        accessibilityLabel: "Open slash commands",
+        onPress: onOpenSlashCommands,
+      });
+    }
     return items;
-  }, [onOpenFileTree, onOpenPlans, planCount, projectName]);
+  }, [activeProvider, onOpenFileTree, onOpenPlans, onOpenSlashCommands, planCount, projectName]);
 
   function handleToggleMenu() {
     if (menuOpen) {

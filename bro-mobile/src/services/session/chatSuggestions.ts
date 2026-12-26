@@ -585,7 +585,7 @@ export function resolveChatSuggestions(
       })),
       emptyText: "No matching commands",
       errorText: commandsError,
-      footerKind: provider === "agy" ? "commands" : null,
+      footerKind: "commands",
     };
   }
 

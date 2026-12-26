@@ -2,6 +2,44 @@ import type { DiscoveryBeacon, PairingQR } from "../../types/protocol";
 
 export const LEGACY_PROJECT_PREFIX = "legacy:";
 export const DEFAULT_MAX_SAVED_PROJECTS = 20;
+export const DEFAULT_PROJECT_PROBE_TIMEOUT_MS = 1500;
+
+export function isProjectOnline(
+  projectId: string,
+  activeProjectId: string | null,
+  onlineProjectIds?: ReadonlySet<string>,
+): boolean {
+  return projectId === activeProjectId || Boolean(onlineProjectIds?.has(projectId));
+}
+
+export async function probeOnlineProjectIds(
+  projects: readonly SavedProjectRecord[],
+  options: {
+    activeProjectId?: string | null;
+    timeoutMs?: number;
+    probeHealth: (qr: PairingQR, timeoutMs: number) => Promise<unknown>;
+  },
+): Promise<Set<string>> {
+  const activeId = options.activeProjectId?.trim() || null;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PROJECT_PROBE_TIMEOUT_MS;
+  const online = new Set<string>();
+  if (activeId) {
+    online.add(activeId);
+  }
+  const toProbe = projects.filter((project) => project.projectId !== activeId);
+  if (toProbe.length === 0) {
+    return online;
+  }
+  const settled = await Promise.allSettled(
+    toProbe.map((project) => options.probeHealth(project.qr, timeoutMs)),
+  );
+  for (let i = 0; i < settled.length; i += 1) {
+    if (settled[i].status === "fulfilled") {
+      online.add(toProbe[i].projectId);
+    }
+  }
+  return online;
+}
 
 export interface SavedProjectRecord {
   projectId: string;
