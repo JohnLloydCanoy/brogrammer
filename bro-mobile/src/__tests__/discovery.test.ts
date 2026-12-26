@@ -9,6 +9,7 @@ import {
   DISCOVERY_UDP_PORT,
   computeBeaconAuthTag,
   createLanDiscoveryClient,
+  findVerifiedBeaconProjectUpdates,
   isDiscoveryAvailable,
   isPrivateLanIp,
   parseDiscoveryBeacon,
@@ -16,6 +17,7 @@ import {
   type LanDiscoverySocket,
 } from "../services/network/discovery";
 import { PairingError, exchangePairingPin, fetchTerminals } from "../services/network/api";
+import type { SavedProjectRecord } from "../services/session/projects";
 import type { DiscoveryBeacon } from "../types/protocol";
 
 const TEST_KEY = "a".repeat(64);
@@ -264,5 +266,45 @@ describe("exchangePairingPin and fetchTerminals", () => {
     const res = await fetchTerminals({ ip: "192.168.1.42", port: 8765, key: TEST_KEY }, 1000, mockFetch);
     expect(seenAuth).toBe(`Bearer ${TEST_KEY}`);
     expect(res).toEqual({ terminals: [] });
+  });
+
+  it("finds only HMAC-verified endpoint updates for matching saved projects", () => {
+    const tlsFp = "f".repeat(64);
+    const saved: SavedProjectRecord[] = [
+      {
+        projectId: "proj-456",
+        hostId: "host-123",
+        projectName: "brogrammer",
+        qr: { ip: "192.168.1.42", port: 8765, key: TEST_KEY, tls_fp: tlsFp },
+        updatedAt: "2026-12-26T00:00:00Z",
+      },
+    ];
+
+    const unchanged = makeBeacon({ ip: "192.168.1.42", port: 8765, tls_fp: tlsFp });
+    const changed = makeBeacon({ ip: "192.168.1.99", ips: ["10.0.0.8"], port: 8765 });
+    const spoofed = makeBeacon({
+      ip: "192.168.1.111",
+      port: 8765,
+      auth_tag: "0".repeat(64),
+    });
+    const wrongHost = makeBeacon({ host_id: "other-host", ip: "192.168.1.77", port: 8765 });
+
+    const updates = findVerifiedBeaconProjectUpdates(
+      [unchanged, changed, spoofed, wrongHost],
+      saved,
+      1766400000,
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0].beacon).toEqual(changed);
+    expect(updates[0].updatedQr).toEqual({
+      ip: "192.168.1.99",
+      ips: ["10.0.0.8"],
+      port: 8765,
+      key: TEST_KEY,
+      tls_fp: tlsFp,
+    });
+
+    // Expired beacon must be rejected.
+    expect(findVerifiedBeaconProjectUpdates([changed], saved, 1766400099)).toEqual([]);
   });
 });
