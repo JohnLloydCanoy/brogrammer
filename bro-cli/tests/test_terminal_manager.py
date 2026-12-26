@@ -331,3 +331,142 @@ def test_terminal_manager_chat_dirty_emits_trailing_burst_and_syncs_get_chat_sta
 
     asyncio.run(run())
 
+
+def test_pty_ws_guardrails_git_revert_and_plan_capture(tmp_path: Path) -> None:
+    import subprocess
+    from fastapi.testclient import TestClient
+    from bro_cli.app import create_app
+    from bro_cli.runners.guardrails import ConfirmationManager
+    from bro_cli.services.git_revert import TurnChangeTracker
+    from bro_cli.services.pairing import generate_api_key
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True, capture_output=True)
+    target = repo / "app.py"
+    target.write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    brain_dir = tmp_path / "brain"
+    brain_dir.mkdir()
+    created_backends: list[FakeBackend] = []
+    detected: dict[int, str] = {}
+
+    def factory(argv: list[str], cwd: Path, cols: int, rows: int) -> FakeBackend:
+        b = FakeBackend(argv, cwd, cols, rows, pid=3000 + len(created_backends))
+        created_backends.append(b)
+        return b
+
+    confirm_mgr = ConfirmationManager(timeout_sec=2.0)
+    tracker = TurnChangeTracker(repo)
+    manager = TerminalManager(
+        repo,
+        backend_factory=factory,
+        provider_detector=lambda pid: detected.get(pid or -1, "shell"),  # type: ignore[return-value]
+        shell_resolver=lambda: ["pwsh.exe"],
+        provider_poll_sec=0.05,
+        confirm_manager=confirm_mgr,
+        change_tracker=tracker,
+        agy_brain_dir=brain_dir,
+    )
+
+    async def _revert(msg: Any, emit: Any) -> None:
+        await emit(tracker.revert(msg.task_id))
+
+    key = generate_api_key()
+    client = TestClient(
+        create_app(
+            repo,
+            api_key=key,
+            terminal_manager=manager,
+            confirm_handler=confirm_mgr.resolve,
+            revert_handler=_revert,
+        )
+    )
+
+    def _recv_type(ws: Any, wanted: str, max_frames: int = 20) -> dict[str, Any]:
+        for _ in range(max_frames):
+            frame = ws.receive_json()
+            _WS_SERVER_VALIDATOR.validate(frame)
+            if frame["type"] == wanted:
+                return frame
+        raise AssertionError(f"Did not receive frame type {wanted!r} within {max_frames} frames")
+
+    with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
+        ws.send_json({"type": "create_terminal", "title": "sh", "cols": 80, "rows": 24})
+        list_frame = _recv_type(ws, "terminal_list")
+        tab_id = list_frame["terminals"][0]["tab_id"]
+        backend = created_backends[0]
+        backend.push("> ")
+
+        # 1. Chat View hard block & confirm-deny & confirm-approve.
+        ws.send_json({"type": "terminal_chat_submit", "tab_id": tab_id, "text": "cat /etc/passwd"})
+        err = _recv_type(ws, "error")
+        assert "escapes project root" in err["message"]
+        assert backend.written == []
+
+        ws.send_json({"type": "terminal_chat_submit", "tab_id": tab_id, "text": "rm old.txt"})
+        req = _recv_type(ws, "confirm_request")
+        assert req["tab_id"] == tab_id
+        ws.send_json({"type": "confirm_response", "action_id": req["action_id"], "approved": False})
+        denied = _recv_type(ws, "error")
+        assert "denied" in denied["message"]
+        assert backend.written == []
+
+        ws.send_json({"type": "terminal_chat_submit", "tab_id": tab_id, "text": "rm old.txt"})
+        req2 = _recv_type(ws, "confirm_request")
+        ws.send_json({"type": "confirm_response", "action_id": req2["action_id"], "approved": True})
+        import time
+        deadline = time.monotonic() + 1.0
+        while not backend.written and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert backend.written == ["rm old.txt\r"]
+
+        # 2. Term View keystroke + Enter guardrail sends Ctrl+C on block.
+        ws.send_json({"type": "terminal_input", "tab_id": tab_id, "data": "cat /etc/passwd"})
+        ws.send_json({"type": "terminal_input", "tab_id": tab_id, "data": "\r"})
+        err2 = _recv_type(ws, "error")
+        assert "escapes project root" in err2["message"]
+        assert backend.written[-1] == "\x03"
+
+        # 3. Direct PTY Git revert flow: edit file during turn -> edit_summary -> revert_changes.
+        backend.push("\x1b[2J\x1b[H> ")
+        ws.send_json({"type": "terminal_chat_submit", "tab_id": tab_id, "text": "echo update"})
+        deadline = time.monotonic() + 1.0
+        while "echo update\r" not in backend.written and time.monotonic() < deadline:
+            time.sleep(0.02)
+        target.write_text("v2\n", encoding="utf-8")
+        backend.push("echo update\r\nupdated\r\n> ")
+        summary = _recv_type(ws, "edit_summary", max_frames=30)
+        assert summary["tab_id"] == tab_id
+        assert summary["files"] == [{"path": "app.py", "status": "modified"}]
+
+        ws.send_json({"type": "revert_changes", "task_id": summary["task_id"]})
+        rev = _recv_type(ws, "revert_result")
+        assert rev["reverted"] is True and rev["tab_id"] == tab_id
+        assert target.read_text(encoding="utf-8") == "v1\n"
+
+        # 4. Switch tab to agy: /plan captures artifact from brain dir AND skips shell guardrails.
+        detected[backend.pid or -1] = "agy"
+        _recv_type(ws, "terminal_provider_changed")
+        ws.send_json({"type": "terminal_chat_submit", "tab_id": tab_id, "text": "/plan fix auth"})
+        time.sleep(0.05)
+        conv_dir = brain_dir / "conv-123"
+        conv_dir.mkdir()
+        (conv_dir / "implementation_plan.md").write_text("# Auth Fix\n\n- Step 1\n", encoding="utf-8")
+        backend.push(
+            "\x1b[2J\x1b[H"
+            "> /plan fix auth\r\n"
+            "Created implementation plan.\r\n"
+            "____________________________________\r\n"
+            "? for shortcuts\r\n"
+        )
+        plan_frame = _recv_type(ws, "terminal_plan_document", max_frames=30)
+        assert plan_frame["source"] == "artifact"
+        assert "Auth Fix" in plan_frame["markdown"]
+        assert len(manager.get_tab_plans(tab_id)) == 1
+
+

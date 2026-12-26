@@ -240,6 +240,8 @@ class WsSessionManager:
                 )
             chat_state = self._terminal_manager.get_chat_state(tab_id)
             await self.emit(chat_state)
+            for plan_frame in self._terminal_manager.get_tab_plans(tab_id):
+                await self.emit(plan_frame)
 
     def detach(self, websocket: WebSocket) -> None:
         if self._conn is not None and self._conn.websocket is websocket:
@@ -611,7 +613,7 @@ class WsSessionManager:
             )
             return
         try:
-            await asyncio.to_thread(self._terminal_manager.send_input, msg.tab_id, msg.data)
+            await self._terminal_manager.send_input_guarded(msg.tab_id, msg.data)
         except (KeyError, RuntimeError, OSError) as exc:
             await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
 
@@ -637,8 +639,7 @@ class WsSessionManager:
         if not msg.sensitive:
             self._activity_log.log("IN", f"[chat] ({msg.tab_id}) {preview_text(msg.text)}")
         try:
-            await asyncio.to_thread(
-                self._terminal_manager.submit_chat_prompt,
+            await self._terminal_manager.submit_chat_prompt_guarded(
                 msg.tab_id,
                 msg.text,
                 sensitive=msg.sensitive,

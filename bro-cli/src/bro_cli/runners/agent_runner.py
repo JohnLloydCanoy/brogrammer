@@ -130,6 +130,61 @@ def is_plan_revision_prompt(text: str) -> bool:
     return bool(_PLAN_REVISION_RE.search(text.strip()))
 
 
+def find_recent_plan_artifact(
+    brain_dir: Path,
+    since: float,
+    conversation_id: str | None = None,
+) -> Path | None:
+    """Locate the newest plan markdown artifact updated since ``since``."""
+    if not brain_dir.is_dir():
+        return None
+    if conversation_id is not None:
+        if _SAFE_CONVERSATION_ID.fullmatch(conversation_id) is None:
+            return None
+        conv_dirs = [brain_dir / conversation_id]
+    else:
+        try:
+            conv_dirs = [
+                entry
+                for entry in brain_dir.iterdir()
+                if entry.is_dir() and _SAFE_CONVERSATION_ID.fullmatch(entry.name) is not None
+            ]
+        except OSError as exc:
+            logger.warning("Failed to scan brain dir %s: %s", brain_dir, exc)
+            return None
+
+    candidates: list[tuple[float, Path]] = []
+    for conv_dir in conv_dirs:
+        if not conv_dir.is_dir():
+            continue
+        try:
+            entries = list(conv_dir.iterdir())
+        except OSError as exc:
+            logger.warning("Failed to list artifact dir %s: %s", conv_dir, exc)
+            continue
+        for entry in entries:
+            if (
+                not entry.is_file()
+                or entry.suffix.lower() != ".md"
+                or entry.name.lower() in _IGNORED_PLAN_ARTIFACTS
+            ):
+                continue
+            try:
+                mtime = entry.stat().st_mtime
+            except OSError as exc:
+                logger.warning("Failed to stat artifact %s: %s", entry, exc)
+                continue
+            if mtime >= since - _PLAN_MTIME_TOLERANCE_SEC:
+                candidates.append((mtime, entry))
+
+    if not candidates:
+        return None
+    named_plans = [item for item in candidates if item[1].name.lower() == PLAN_ARTIFACT_NAME]
+    if named_plans:
+        return max(named_plans, key=lambda item: item[0])[1]
+    return max(candidates, key=lambda item: item[0])[1]
+
+
 def compute_missing_response_tail(
     streamed_last: str, full_response: str, streamed_all: str = ""
 ) -> str | None:
@@ -363,34 +418,9 @@ class AgentRunner:
 
     def _find_plan_artifact(self, conversation_id: str | None, since: float) -> Path | None:
         """Locate the plan markdown artifact updated during the current turn."""
-        if not conversation_id or _SAFE_CONVERSATION_ID.fullmatch(conversation_id) is None:
+        if not conversation_id:
             return None
-        conv_dir = self._agy_brain_dir / conversation_id
-        if not conv_dir.is_dir():
-            return None
-
-        candidates: list[tuple[float, Path]] = []
-        for entry in conv_dir.iterdir():
-            if (
-                not entry.is_file()
-                or entry.suffix.lower() != ".md"
-                or entry.name.lower() in _IGNORED_PLAN_ARTIFACTS
-            ):
-                continue
-            try:
-                mtime = entry.stat().st_mtime
-            except OSError as exc:
-                logger.warning("Failed to stat artifact %s: %s", entry, exc)
-                continue
-            if mtime >= since - _PLAN_MTIME_TOLERANCE_SEC:
-                candidates.append((mtime, entry))
-
-        if not candidates:
-            return None
-        for _, path in candidates:
-            if path.name.lower() == PLAN_ARTIFACT_NAME:
-                return path
-        return max(candidates, key=lambda item: item[0])[1]
+        return find_recent_plan_artifact(self._agy_brain_dir, since, conversation_id=conversation_id)
 
     def _resolve_plan_document(
         self, msg: CommandMessage, turn_result: AgentTurnResult, since: float

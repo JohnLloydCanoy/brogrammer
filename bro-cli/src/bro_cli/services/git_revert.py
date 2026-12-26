@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ class TurnRecord:
     staged_created_files: list[str]
     tracked_to_restore: list[str]
     pre_dirty_skipped: list[str]
+    tab_id: str | None = None
     reverted: bool = False
 
 
@@ -42,6 +44,11 @@ def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
 
 
 def _hash_file(path: Path) -> str | None:
+    if path.is_symlink():
+        target = os.readlink(path)
+        return hashlib.sha256(
+            b"symlink:" + target.encode("utf-8", errors="surrogateescape")
+        ).hexdigest()
     if not path.is_file():
         return None
     digest = hashlib.sha256()
@@ -110,7 +117,17 @@ class TurnChangeTracker:
         self._pre_snapshots[task_id] = snap
         return snap
 
-    def finish_turn(self, task_id: str, conversation_id: str, response: str) -> dict[str, Any]:
+    def discard_turn(self, task_id: str) -> None:
+        self._pre_snapshots.pop(task_id, None)
+
+    def finish_turn(
+        self,
+        task_id: str,
+        conversation_id: str,
+        response: str,
+        *,
+        tab_id: str | None = None,
+    ) -> dict[str, Any]:
         pre = self._pre_snapshots.pop(task_id, GitSnapshot(is_git_repo=False))
         post = snapshot_git_state(self.project_root) if pre.is_git_repo else GitSnapshot(False)
 
@@ -142,6 +159,7 @@ class TurnChangeTracker:
             staged_created_files=staged_created,
             tracked_to_restore=tracked_restore,
             pre_dirty_skipped=pre_dirty_skipped,
+            tab_id=tab_id,
         )
         self._turns[task_id] = record
         while len(self._turns) > MAX_TRACKED_TURNS:
@@ -154,6 +172,8 @@ class TurnChangeTracker:
             "files": files,
             "summary": _build_summary_text(response, files),
         }
+        if tab_id is not None:
+            frame["tab_id"] = tab_id
         if pre_dirty_skipped:
             listed = ", ".join(pre_dirty_skipped)
             frame["pre_dirty_warning"] = (
@@ -172,12 +192,15 @@ class TurnChangeTracker:
                 "message": f"No recorded changes for task {task_id}.",
             }
         if record.reverted:
-            return {
+            res: dict[str, Any] = {
                 "type": "revert_result",
                 "task_id": task_id,
                 "reverted": False,
                 "message": f"Changes for task {task_id} were already reverted.",
             }
+            if record.tab_id is not None:
+                res["tab_id"] = record.tab_id
+            return res
         if not record.tracked_to_restore and not record.created_files:
             msg = "No safely revertible files for this turn."
             if record.pre_dirty_skipped:
@@ -185,12 +208,15 @@ class TurnChangeTracker:
                     "Skipped pre-dirty files to protect prior uncommitted work: "
                     + ", ".join(record.pre_dirty_skipped)
                 )
-            return {
+            res = {
                 "type": "revert_result",
                 "task_id": task_id,
                 "reverted": False,
                 "message": msg,
             }
+            if record.tab_id is not None:
+                res["tab_id"] = record.tab_id
+            return res
 
         reverted_count = 0
         if record.tracked_to_restore:
@@ -200,19 +226,33 @@ class TurnChangeTracker:
             )
             if proc.returncode != 0:
                 err = proc.stderr.decode("utf-8", errors="replace").strip()
-                return {
+                res = {
                     "type": "revert_result",
                     "task_id": task_id,
                     "reverted": False,
                     "message": f"git restore failed: {err or 'unknown error'}",
                 }
+                if record.tab_id is not None:
+                    res["tab_id"] = record.tab_id
+                return res
             reverted_count += len(record.tracked_to_restore)
 
         if record.staged_created_files:
             _run_git(["reset", "-q", "HEAD", "--", *record.staged_created_files], self.project_root)
 
         for rel in record.created_files:
-            target = (self.project_root / rel).resolve()
+            rel_path = Path(rel)
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                continue
+            raw_target = self.project_root / rel_path
+            if not raw_target.parent.resolve().is_relative_to(self.project_root):
+                continue
+            # Unlink symlinks directly without resolving so targets are never deleted.
+            if raw_target.is_symlink():
+                raw_target.unlink()
+                reverted_count += 1
+                continue
+            target = raw_target.resolve()
             if not target.is_relative_to(self.project_root):
                 continue
             if target.exists() and target.is_file():
@@ -223,9 +263,12 @@ class TurnChangeTracker:
         message = f"Reverted {reverted_count} file(s)."
         if record.pre_dirty_skipped:
             message += " Preserved pre-dirty file(s): " + ", ".join(record.pre_dirty_skipped)
-        return {
+        res = {
             "type": "revert_result",
             "task_id": task_id,
             "reverted": True,
             "message": message,
         }
+        if record.tab_id is not None:
+            res["tab_id"] = record.tab_id
+        return res

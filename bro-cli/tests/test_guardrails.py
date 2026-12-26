@@ -166,3 +166,74 @@ def test_ws_confirm_approve_deny_timeout_and_block(tmp_path: Path) -> None:
         assert terminal["type"] == "done"
         assert terminal["exit_code"] == 0
         assert not victim.exists()
+
+
+def test_inspect_shell_command_blocks_newlines_flags_env_paths_and_flags_syntax_bypasses(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    # Newline / CRLF command injection must be blocked.
+    for injected in ("echo hi\nrm -rf .", "ls\r\ndel temp.txt", "echo hi\rdel x"):
+        assert inspect_shell_command(injected, tmp_path, tmp_path).action == "block"
+
+    # Flag-attached external paths and home/env expansions must be blocked.
+    for escape in (
+        "cat --file=/etc/passwd",
+        "cat ~/secret.txt",
+        "type $HOME/.ssh/id_rsa",
+        "type %USERPROFILE%\\secret.txt",
+        "Get-Content $env:USERPROFILE\\secret.txt",
+    ):
+        assert inspect_shell_command(escape, tmp_path, tmp_path).action == "block", escape
+
+    # Pipe, subshell, env-var prefix, PowerShell call operator, and extended destructive git -> confirm.
+    for risky in (
+        "echo y | rm -i a.txt",
+        "ls | head -n 5",
+        "(rm -rf .)",
+        "FOO=1 rm -rf .",
+        '& "rm" victim.txt',
+        "git -C . push --force origin main",
+        "git checkout -- .",
+        "git branch -D feature",
+    ):
+        decision = inspect_shell_command(risky, tmp_path, tmp_path)
+        assert decision.action == "confirm", f"Expected confirm for {risky!r}, got {decision}"
+
+    # Deterministic mocked symlink escape test (runs on unprivileged Windows CI too).
+    escape_link = tmp_path / "escape_link"
+    outside_target = tmp_path.parent / "outside_secret.txt"
+    orig_is_symlink = Path.is_symlink
+    orig_resolve = Path.resolve
+
+    def fake_is_symlink(self: Path) -> bool:
+        if self == escape_link:
+            return True
+        return orig_is_symlink(self)
+
+    def fake_resolve(self: Path, strict: bool = False) -> Path:
+        if self == escape_link or str(self).startswith(str(escape_link)):
+            return outside_target
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+    assert inspect_shell_command("cat escape_link", tmp_path, tmp_path).action == "block"
+    monkeypatch.undo()
+
+    # Real symlink escape test when OS grants symlink privileges.
+    real_outside = tmp_path.parent / f"bro_sym_outside_{time.time_ns()}.txt"
+    real_outside.write_text("secret\n", encoding="utf-8")
+    real_link = tmp_path / "real_escape"
+    try:
+        os.symlink(real_outside, real_link)
+    except OSError:
+        real_outside.unlink(missing_ok=True)
+        pytest.skip("OS does not allow creating symlinks without privilege")
+    try:
+        assert inspect_shell_command("cat real_escape", tmp_path, tmp_path).action == "block"
+    finally:
+        real_link.unlink(missing_ok=True)
+        real_outside.unlink(missing_ok=True)
+

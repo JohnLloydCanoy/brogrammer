@@ -72,15 +72,19 @@ class TabChatMiddleware:
         self._shell_resume_line = 0
         self._last_state = None
 
-    def record_chat_submit(self, text: str, *, sensitive: bool = False) -> None:
+    @property
+    def last_state(self) -> TerminalChatStatePayload | None:
+        return self._last_state
+
+    def record_chat_submit(self, text: str, *, sensitive: bool = False) -> TrackedTurn | None:
         if sensitive:
-            return
+            return None
         clean = text.strip()
         if not clean:
-            return
+            return None
         # Meta-only CLI commands (`/model`, `/effort`) update ChatMeta, not chat history.
         if self.provider != "shell" and is_silent_system_prompt(clean):
-            return
+            return None
         base_line, plain_lines, _total = self.screen.snapshot_lines()
         start_line = resolve_shell_next_start_line(base_line, plain_lines)
         self._turn_seq += 1
@@ -93,6 +97,7 @@ class TabChatMiddleware:
             is_startup=is_cli_launch_prompt(clean, self.provider),
         )
         self._turns.append(turn)
+        return turn
 
     def build_state(self) -> TerminalChatStatePayload:
         base_line, plain_lines, styled_lines, total_lines = self.screen.snapshot_styled_lines()

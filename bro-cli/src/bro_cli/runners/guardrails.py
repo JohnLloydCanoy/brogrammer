@@ -31,15 +31,22 @@ _DESTRUCTIVE_COMMANDS = {
     "su",
 }
 _DESTRUCTIVE_GIT_PATTERNS = (
-    (re.compile(r"\bgit\s+push\b.*(?:\s--force\b|\s-f\b|\s--force-with-lease\b)", re.I), "git push --force"),
-    (re.compile(r"\bgit\s+reset\b.*\s--hard\b", re.I), "git reset --hard"),
-    (re.compile(r"\bgit\s+clean\b.*\s-[a-z]*f", re.I), "git clean -f"),
+    (re.compile(r"\bgit\b(?:\s+(?:-\S+(?:\s+\S+)?))*?\s+push\b.*(?:\s--force\b|\s-f\b|\s--force-with-lease\b)", re.I), "git push --force"),
+    (re.compile(r"\bgit\b(?:\s+(?:-\S+(?:\s+\S+)?))*?\s+reset\b.*\s--hard\b", re.I), "git reset --hard"),
+    (re.compile(r"\bgit\b(?:\s+(?:-\S+(?:\s+\S+)?))*?\s+clean\b.*\s-[a-z]*f", re.I), "git clean -f"),
+    (re.compile(r"\bgit\b(?:\s+(?:-\S+(?:\s+\S+)?))*?\s+checkout\b.*\s--\s+\.(?:\s|$)", re.I), "git checkout -- ."),
+    (re.compile(r"\bgit\b(?:\s+(?:-\S+(?:\s+\S+)?))*?\s+branch\b.*\s-D\b", re.I), "git branch -D"),
 )
-_UNSAFE_SHELL_OP_RE = re.compile(r"(?:>>|>|&&|\|\||;|\$\(|`)")
+_UNSAFE_SHELL_OP_RE = re.compile(r"(?:>>|>|\|\||&&|\||;|\$\(|`|\(|\))")
 _TRAVERSAL_RE = re.compile(r"""(?:^|[\\/\s'"])\.\.(?:$|[\\/\s'"])""")
 _WIN_DRIVE_RE = re.compile(r"^[a-zA-Z]:[\\/]")
 _SINGLE_SLASH_FLAG_RE = re.compile(r"^/[a-zA-Z0-9?]$")
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+_HOME_OR_ENV_PATH_RE = re.compile(
+    r"^(?:~(?:[\\/]|$)|\$(?:\{?(?:HOME|USERPROFILE|TEMP|TMP|SYSTEMROOT|WINDIR)\}?|env:[A-Za-z0-9_]+)|%[A-Za-z0-9_]+%)",
+    re.I,
+)
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 
 
 @dataclass(frozen=True)
@@ -59,24 +66,67 @@ def _tokenize(command: str) -> list[str]:
         return command.split()
 
 
-def _find_external_absolute_path(tokens: list[str], project_root: Path) -> str | None:
+def _has_symlink_escape(candidate: str, resolved_root: Path, cwd: Path) -> bool:
+    if any(ch in candidate for ch in ("*", "?")):
+        return False
+    parts = Path(candidate).parts
+    if not parts:
+        return False
+    cur = cwd
+    saw_symlink = False
+    for part in parts:
+        if not part or part == ".":
+            continue
+        cur = cur / part
+        try:
+            if cur.is_symlink():
+                saw_symlink = True
+                break
+        except OSError:
+            break
+    if not saw_symlink:
+        return False
+    try:
+        return not (cwd / candidate).resolve().is_relative_to(resolved_root)
+    except OSError:
+        return True
+
+
+def _find_external_path(tokens: list[str], project_root: Path, cwd: Path) -> str | None:
     resolved_root = project_root.resolve()
+    candidates: list[str] = []
     for raw in tokens:
         token = raw.strip("\"'")
-        if not token or token.startswith("-") or "://" in token:
+        if not token:
             continue
+        if token.startswith("-"):
+            if "=" in token:
+                value = token.split("=", 1)[1].strip("\"'")
+                if value:
+                    candidates.append(value)
+            continue
+        candidates.append(token)
+
+    for candidate in candidates:
+        if not candidate or "://" in candidate:
+            continue
+        if _HOME_OR_ENV_PATH_RE.match(candidate):
+            return candidate
         is_abs = (
-            bool(_WIN_DRIVE_RE.match(token))
-            or token.startswith("\\\\")
-            or (token.startswith("/") and not _SINGLE_SLASH_FLAG_RE.match(token))
+            bool(_WIN_DRIVE_RE.match(candidate))
+            or candidate.startswith("\\\\")
+            or (candidate.startswith("/") and not _SINGLE_SLASH_FLAG_RE.match(candidate))
         )
-        if not is_abs:
-            continue
-        if os.name != "nt" and (_WIN_DRIVE_RE.match(token) or token.startswith("\\\\")):
-            return token
-        candidate = Path(token)
-        if not candidate.resolve().is_relative_to(resolved_root):
-            return token
+        if is_abs:
+            if os.name != "nt" and (_WIN_DRIVE_RE.match(candidate) or candidate.startswith("\\\\")):
+                return candidate
+            try:
+                if not Path(candidate).resolve().is_relative_to(resolved_root):
+                    return candidate
+            except OSError:
+                return candidate
+        elif _has_symlink_escape(candidate, resolved_root, cwd):
+            return candidate
     return None
 
 
@@ -89,7 +139,7 @@ def inspect_shell_command(
         return GuardrailDecision("block", "Command contains disallowed control characters.")
 
     tokens = _tokenize(command)
-    external_path = _find_external_absolute_path(tokens, project_root)
+    external_path = _find_external_path(tokens, project_root, cwd)
     if external_path is not None:
         return GuardrailDecision("block", f"Path escapes project root: {external_path}")
 
@@ -98,12 +148,19 @@ def inspect_shell_command(
         if pattern.search(command):
             return GuardrailDecision("confirm", f"Destructive command requires confirmation: {label}")
 
-    # Check destructive command verbs at command positions (start or after separators).
+    # Check destructive command verbs at command positions (start or after separators),
+    # skipping env-var assignments (`FOO=1 rm`) and PowerShell call operator (`& "rm"`).
     cmd_positions = [0]
     for idx, tok in enumerate(tokens[:-1]):
-        if tok in (";", "&&", "||", "|"):
+        if tok in (";", "&&", "||", "|", "&"):
             cmd_positions.append(idx + 1)
     for pos in cmd_positions:
+        while pos < len(tokens):
+            raw = tokens[pos].strip("\"'")
+            if raw == "&" or _ENV_ASSIGN_RE.match(raw):
+                pos += 1
+                continue
+            break
         verb = tokens[pos].strip("\"'").lower() if pos < len(tokens) else ""
         if verb in _DESTRUCTIVE_COMMANDS:
             return GuardrailDecision(
@@ -136,20 +193,23 @@ class ConfirmationManager:
         task_id: str,
         reason: str,
         emit: EmitFn,
+        *,
+        tab_id: str | None = None,
     ) -> tuple[bool, str]:
         action_id = str(uuid.uuid4())
         future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self._pending[action_id] = future
 
-        await emit(
-            {
-                "type": "confirm_request",
-                "task_id": task_id,
-                "action_id": action_id,
-                "reason": reason,
-                "expires_in_sec": max(1, int(math.ceil(self.timeout_sec))),
-            }
-        )
+        payload: dict[str, object] = {
+            "type": "confirm_request",
+            "task_id": task_id,
+            "action_id": action_id,
+            "reason": reason,
+            "expires_in_sec": max(1, int(math.ceil(self.timeout_sec))),
+        }
+        if tab_id is not None:
+            payload["tab_id"] = tab_id
+        await emit(payload)
         try:
             approved = await asyncio.wait_for(future, timeout=self.timeout_sec)
         except asyncio.TimeoutError:

@@ -182,3 +182,82 @@ for raw in sys.stdin:
 
     assert (repo / "keep.py").read_text(encoding="utf-8") == "v1\n"
     assert not (repo / "generated.txt").exists()
+
+
+def test_discard_turn_clears_pre_snapshot(tmp_path: Path) -> None:
+    _init_committed_repo(tmp_path)
+    tracker = TurnChangeTracker(tmp_path)
+    tracker.begin_turn("t-leak")
+    assert "t-leak" in tracker._pre_snapshots
+    tracker.discard_turn("t-leak")
+    assert "t-leak" not in tracker._pre_snapshots
+    tracker.discard_turn("missing")  # idempotent
+
+
+def test_symlink_revert_unlinks_symlink_without_deleting_target(tmp_path: Path, monkeypatch) -> None:
+    import os
+    import pytest
+    from bro_cli.services.git_revert import TurnRecord, _hash_file
+
+    _init_committed_repo(tmp_path)
+    keep = tmp_path / "keep.py"
+    tracker = TurnChangeTracker(tmp_path)
+
+    # Deterministic mocked test verifying unlink() runs on the unresolved symlink, never target.
+    sym_path = tmp_path / "link_to_keep.py"
+    unlinked: list[Path] = []
+    orig_is_symlink = Path.is_symlink
+    orig_unlink = Path.unlink
+    orig_readlink = os.readlink
+
+    def fake_is_symlink(self: Path) -> bool:
+        return True if self == sym_path else orig_is_symlink(self)
+
+    def fake_readlink(path: os.PathLike[str] | str) -> str:
+        if Path(path) == sym_path:
+            return str(keep)
+        return orig_readlink(path)
+
+    def fake_unlink(self: Path, missing_ok: bool = False) -> None:
+        unlinked.append(self)
+        if self == sym_path:
+            return
+        orig_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+    monkeypatch.setattr(os, "readlink", fake_readlink)
+    monkeypatch.setattr(Path, "unlink", fake_unlink)
+
+    assert _hash_file(sym_path) is not None
+    tracker._turns["t-sym"] = TurnRecord(
+        created_files=["link_to_keep.py"],
+        staged_created_files=[],
+        tracked_to_restore=[],
+        pre_dirty_skipped=[],
+        tab_id="tab-sym",
+    )
+    res = tracker.revert("t-sym")
+    assert res["reverted"] is True
+    assert res["tab_id"] == "tab-sym"
+    assert unlinked == [sym_path]
+    assert keep.exists() and keep.read_text(encoding="utf-8") == "v1\n"
+    monkeypatch.undo()
+
+    # Real symlink check when OS permits os.symlink.
+    real_link = tmp_path / "real_link.py"
+    try:
+        os.symlink(keep, real_link)
+    except OSError:
+        pytest.skip("OS does not allow creating symlinks without privilege")
+    tracker2 = TurnChangeTracker(tmp_path)
+    tracker2._turns["t-real-sym"] = TurnRecord(
+        created_files=["real_link.py"],
+        staged_created_files=[],
+        tracked_to_restore=[],
+        pre_dirty_skipped=[],
+    )
+    res2 = tracker2.revert("t-real-sym")
+    assert res2["reverted"] is True
+    assert not real_link.is_symlink()
+    assert keep.exists() and keep.read_text(encoding="utf-8") == "v1\n"
+

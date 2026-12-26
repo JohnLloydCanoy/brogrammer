@@ -181,6 +181,8 @@ class TurnDispatcher:
             turn_status = "error"
             raise
         finally:
+            if msg.mode == "agent":
+                self.change_tracker.discard_turn(msg.task_id)
             duration_ms = int((time.monotonic() - started) * 1000)
             await self._persist_turn_record(
                 msg,

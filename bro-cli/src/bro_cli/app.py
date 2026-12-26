@@ -91,7 +91,12 @@ def create_app(
     change_tracker = TurnChangeTracker(project_root=resolved_root)
     confirm_manager = ConfirmationManager(timeout_sec=confirm_timeout_sec)
     active_agent_runner = agent_runner or AgentRunner(project_root=resolved_root)
-    active_terminal_manager = terminal_manager or TerminalManager(project_root=resolved_root)
+    active_terminal_manager = terminal_manager or TerminalManager(
+        project_root=resolved_root,
+        confirm_manager=confirm_manager,
+        change_tracker=change_tracker,
+        activity_log=log,
+    )
 
     dispatcher = TurnDispatcher(
         project_root=resolved_root,

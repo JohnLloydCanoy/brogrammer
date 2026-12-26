@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 import subprocess
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -16,10 +18,27 @@ import psutil
 from bro_cli.api.schemas import EffortLevel, TerminalProvider
 from bro_cli.common import utc_now_iso
 from bro_cli.middleware import TabChatMiddleware
+from bro_cli.middleware.adapters.common import (
+    detect_write_in_prompt,
+    is_bare_prompt_line,
+    parse_prompt_and_command,
+)
+from bro_cli.middleware.types import ChatOutputBlock, TerminalChatStatePayload
+from bro_cli.runners.agent_runner import (
+    find_recent_plan_artifact,
+    is_plan_command,
+    is_plan_revision_prompt,
+)
+from bro_cli.runners.guardrails import ConfirmationManager, inspect_shell_command
 from bro_cli.runners.model_switcher import switch_terminal_model
+from bro_cli.services.activity_log import ActivityLog
 from bro_cli.services.daemon import terminate_process_tree
+from bro_cli.services.git_revert import TurnChangeTracker
 
 logger = logging.getLogger(__name__)
+
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_MAX_PENDING_LINE_CHARS = 16_000
 
 MAX_TABS = 6
 TAB_BUFFER_BYTES = 262_144
@@ -326,7 +345,13 @@ class _TerminalTab:
     reader_task: asyncio.Task[None] | None = field(default=None, repr=False)
     monitor_task: asyncio.Task[None] | None = field(default=None, repr=False)
     chat_emit_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    guard_task: asyncio.Task[None] | None = field(default=None, repr=False)
     chat_dirty: bool = False
+    pending_input_line: str = ""
+    active_git_turn_id: str | None = None
+    active_plan_turn: tuple[str, str, float] | None = None
+    plans: list[dict[str, Any]] = field(default_factory=list)
+    captured_plan_turns: set[str] = field(default_factory=set)
     model_switch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     def to_info(self) -> dict[str, Any]:
@@ -361,6 +386,20 @@ def _with_compact_prompt_args(argv: list[str], cwd: Path) -> list[str]:
     return [argv[0], "-NoExit", "-Command", script]
 
 
+def _update_pending_input_line(current: str, chunk: str) -> str:
+    """Track the current shell input line across raw keystrokes."""
+    cleaned = _ANSI_CSI_RE.sub("", chunk)
+    buf = current
+    for ch in cleaned:
+        if ch in ("\x03", "\x15"):
+            buf = ""
+        elif ch in ("\x7f", "\x08"):
+            buf = buf[:-1]
+        elif ch >= " " or ch == "\t":
+            buf += ch
+    return buf[-_MAX_PENDING_LINE_CHARS:]
+
+
 class TerminalManager:
     """Manage up to MAX_TABS persistent interactive PTY tabs bound to a project root."""
 
@@ -375,6 +414,10 @@ class TerminalManager:
         provider_detector: ProviderDetector | None = None,
         shell_resolver: ShellResolver | None = None,
         provider_poll_sec: float = PROVIDER_POLL_SEC,
+        confirm_manager: ConfirmationManager | None = None,
+        change_tracker: TurnChangeTracker | None = None,
+        activity_log: ActivityLog | None = None,
+        agy_brain_dir: Path | None = None,
     ) -> None:
         self.project_root = project_root.resolve()
         self._emit = emit
@@ -384,6 +427,10 @@ class TerminalManager:
         self._provider_detector = provider_detector or detect_terminal_provider
         self._shell_resolver = shell_resolver or resolve_default_shell
         self._provider_poll_sec = provider_poll_sec
+        self._confirm_manager = confirm_manager
+        self._change_tracker = change_tracker
+        self._activity_log = activity_log if activity_log is not None else ActivityLog(enabled=False)
+        self._agy_brain_dir = agy_brain_dir or (Path.home() / ".gemini" / "antigravity-cli" / "brain")
         self._tabs: dict[str, _TerminalTab] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -428,13 +475,133 @@ class TerminalManager:
                 frame = tab.chat_middleware.build_state_if_changed()
                 if frame is not None:
                     await self._safe_emit(frame)
+                state = tab.chat_middleware.last_state
+                if state is not None:
+                    await self._maybe_capture_plan(tab, state)
+                    await self._maybe_settle_git_turn(tab, state)
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Chat middleware emit failed for tab %s", tab.tab_id)
 
+    def _resolve_tab_cwd(self, tab: _TerminalTab) -> Path:
+        pid = tab.backend.pid
+        if pid is None:
+            return self.project_root
+        try:
+            return Path(psutil.Process(pid).cwd()).resolve()
+        except (psutil.Error, OSError):
+            return self.project_root
+
+    def _should_guard_shell_tab(self, tab: _TerminalTab) -> bool:
+        return tab.provider == "shell" and not tab.chat_middleware.screen.is_alternate_buffer
+
+    def _is_write_in_prompt_active(self, tab: _TerminalTab) -> bool:
+        _base, plain_lines, _total = tab.chat_middleware.screen.snapshot_lines()
+        return detect_write_in_prompt(plain_lines[-6:]) is not None
+
+    def _extract_active_shell_line(self, tab: _TerminalTab) -> str:
+        _base, plain_lines, _total = tab.chat_middleware.screen.snapshot_lines()
+        for line in reversed(plain_lines):
+            if line.strip():
+                parsed = parse_prompt_and_command(line)
+                if parsed:
+                    return parsed
+                break
+        return tab.pending_input_line.strip()
+
+    async def _maybe_capture_plan(
+        self, tab: _TerminalTab, state: TerminalChatStatePayload
+    ) -> None:
+        active = tab.active_plan_turn
+        if active is None:
+            return
+        turn_id, prompt, started_at = active
+        if turn_id in tab.captured_plan_turns:
+            tab.active_plan_turn = None
+            return
+        entry = next((t for t in state.turns if t.id == turn_id), None)
+        if entry is None or not isinstance(entry.output, ChatOutputBlock):
+            return
+        markdown = ""
+        source = "inline"
+        artifact = await asyncio.to_thread(
+            find_recent_plan_artifact, self._agy_brain_dir, started_at
+        )
+        if artifact is not None:
+            try:
+                content = await asyncio.to_thread(artifact.read_text, "utf-8")
+                if content.strip():
+                    markdown = content
+                    source = "artifact"
+            except OSError as exc:
+                logger.warning("Failed to read plan artifact %s: %s", artifact, exc)
+        if not markdown and is_plan_command(prompt) and entry.output.text.strip():
+            markdown = entry.output.text
+            source = "inline"
+        if not markdown:
+            return
+        tab.captured_plan_turns.add(turn_id)
+        tab.active_plan_turn = None
+        frame: dict[str, Any] = {
+            "type": "terminal_plan_document",
+            "tab_id": tab.tab_id,
+            "turn_id": turn_id,
+            "markdown": markdown,
+            "source": source,
+        }
+        tab.plans.append(frame)
+        await self._safe_emit(frame)
+
+    async def _maybe_settle_git_turn(
+        self, tab: _TerminalTab, state: TerminalChatStatePayload
+    ) -> None:
+        turn_id = tab.active_git_turn_id
+        if turn_id is None or self._change_tracker is None or state.active_interaction is not None:
+            return
+        entry = next((t for t in state.turns if t.id == turn_id), None)
+        if tab.provider != "shell":
+            if entry is not None and isinstance(entry.output, ChatOutputBlock):
+                await self._settle_git_turn(tab, entry.output.text)
+            return
+        _base, plain_lines, _total = tab.chat_middleware.screen.snapshot_lines()
+        last_line = next((line for line in reversed(plain_lines) if line.strip()), "")
+        if last_line and is_bare_prompt_line(last_line):
+            response = entry.output.text if entry and isinstance(entry.output, ChatOutputBlock) else ""
+            await self._settle_git_turn(tab, response)
+
+    async def _settle_git_turn(self, tab: _TerminalTab, response_text: str) -> None:
+        turn_id = tab.active_git_turn_id
+        if turn_id is None or self._change_tracker is None:
+            return
+        tab.active_git_turn_id = None
+        summary = await asyncio.to_thread(
+            self._change_tracker.finish_turn,
+            turn_id,
+            tab.tab_id,
+            response_text,
+            tab_id=tab.tab_id,
+        )
+        if summary["files"]:
+            await self._safe_emit(summary)
+
+    def _reset_tab_tracking(self, tab: _TerminalTab) -> None:
+        if tab.active_git_turn_id is not None and self._change_tracker is not None:
+            self._change_tracker.discard_turn(tab.active_git_turn_id)
+        tab.active_git_turn_id = None
+        tab.active_plan_turn = None
+        tab.plans.clear()
+        tab.captured_plan_turns.clear()
+        tab.pending_input_line = ""
+
     def list_tabs(self) -> list[dict[str, Any]]:
         return [tab.to_info() for tab in self._tabs.values()]
+
+    def get_tab_plans(self, tab_id: str) -> list[dict[str, Any]]:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        return list(tab.plans)
 
     def get_replay_data(self, tab_id: str) -> str:
         tab = self._tabs.get(tab_id)
@@ -461,12 +628,13 @@ class TerminalManager:
     async def _stop_tasks(self, tab: _TerminalTab) -> None:
         tasks = [
             t
-            for t in (tab.reader_task, tab.monitor_task, tab.chat_emit_task)
+            for t in (tab.reader_task, tab.monitor_task, tab.chat_emit_task, tab.guard_task)
             if t is not None and not t.done()
         ]
         tab.reader_task = None
         tab.monitor_task = None
         tab.chat_emit_task = None
+        tab.guard_task = None
         for task in tasks:
             task.cancel()
         if tasks:
@@ -524,6 +692,7 @@ class TerminalManager:
         tab.cols = next_cols
         tab.rows = next_rows
         tab.buffer.clear()
+        self._reset_tab_tracking(tab)
         tab.chat_middleware.set_provider("shell")
         tab.chat_middleware.reset(cols=next_cols, rows=next_rows)
         tab.backend = new_backend
@@ -539,8 +708,203 @@ class TerminalManager:
         if tab is None:
             return False
         await self._stop_tasks(tab)
+        self._reset_tab_tracking(tab)
         await asyncio.to_thread(tab.backend.close)
         return True
+
+    async def _confirm_and_run(
+        self,
+        tab: _TerminalTab,
+        reason: str,
+        *,
+        on_approved: Callable[[], Awaitable[None]],
+        on_denied: Callable[[], Awaitable[None]] | None,
+    ) -> None:
+        assert self._confirm_manager is not None
+        guard_task_id = f"pty-{tab.tab_id}-{uuid.uuid4().hex[:6]}"
+        self._activity_log.log(
+            "GUARD", f"Confirmation required ({tab.tab_id}): {reason}"
+        )
+        try:
+            approved, denial_reason = await self._confirm_manager.request_confirmation(
+                guard_task_id, reason, self._safe_emit, tab_id=tab.tab_id
+            )
+            if tab.tab_id not in self._tabs or tab.status != "running":
+                return
+            if not approved:
+                self._activity_log.log(
+                    "GUARD", f"Confirmation denied ({tab.tab_id}): {denial_reason}"
+                )
+                tab.pending_input_line = ""
+                if on_denied is not None:
+                    await on_denied()
+                await self._safe_emit(
+                    {"type": "error", "tab_id": tab.tab_id, "message": denial_reason}
+                )
+                return
+            self._activity_log.log("GUARD", f"Confirmation approved ({tab.tab_id})")
+            await on_approved()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("PTY confirmation task failed for tab %s", tab.tab_id)
+        finally:
+            if tab.guard_task is asyncio.current_task():
+                tab.guard_task = None
+
+    async def _write_input_and_clear(self, tab: _TerminalTab, data: str) -> None:
+        tab.pending_input_line = ""
+        await asyncio.to_thread(tab.backend.write, data)
+
+    async def _execute_chat_submit(
+        self, tab: _TerminalTab, text: str, *, sensitive: bool = False
+    ) -> None:
+        if tab.active_git_turn_id is not None:
+            await self._settle_git_turn(tab, "")
+        turn = tab.chat_middleware.record_chat_submit(text, sensitive=sensitive)
+        if turn is not None:
+            if self._change_tracker is not None:
+                await asyncio.to_thread(self._change_tracker.begin_turn, turn.id)
+                tab.active_git_turn_id = turn.id
+            if tab.provider != "shell" and (
+                is_plan_command(turn.prompt) or is_plan_revision_prompt(turn.prompt)
+            ):
+                tab.active_plan_turn = (turn.id, turn.prompt, time.time())
+        tab.pending_input_line = ""
+        await asyncio.to_thread(tab.backend.write, f"{text}\r")
+        if not sensitive:
+            self._schedule_chat_emit(tab)
+
+    async def send_input_guarded(self, tab_id: str, data: str) -> None:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        if tab.status != "running":
+            raise RuntimeError("terminal has exited; restart tab to continue")
+        if tab.guard_task is not None and not tab.guard_task.done():
+            await self._safe_emit(
+                {
+                    "type": "error",
+                    "tab_id": tab_id,
+                    "message": "confirmation already pending for this terminal",
+                }
+            )
+            return
+
+        if self._should_guard_shell_tab(tab) and not self._is_write_in_prompt_active(tab):
+            if "\r" in data or "\n" in data:
+                if data in ("\r", "\n", "\r\n"):
+                    cmd_to_check = self._extract_active_shell_line(tab)
+                    had_typed_prefix = bool(cmd_to_check)
+                else:
+                    stripped = data
+                    if stripped.endswith("\r\n"):
+                        stripped = stripped[:-2]
+                    elif stripped.endswith(("\r", "\n")):
+                        stripped = stripped[:-1]
+                    had_typed_prefix = bool(tab.pending_input_line)
+                    cmd_to_check = (tab.pending_input_line + stripped).strip()
+
+                if cmd_to_check:
+                    tab_cwd = await asyncio.to_thread(self._resolve_tab_cwd, tab)
+                    decision = inspect_shell_command(cmd_to_check, self.project_root, tab_cwd)
+
+                    async def _abort_line() -> None:
+                        await asyncio.to_thread(tab.backend.write, "\x03")
+
+                    abort_cb = _abort_line if had_typed_prefix else None
+                    if decision.action == "block":
+                        self._activity_log.log(
+                            "GUARD", f"Blocked PTY command ({tab_id}): {decision.reason}"
+                        )
+                        tab.pending_input_line = ""
+                        if abort_cb is not None:
+                            await abort_cb()
+                        await self._safe_emit(
+                            {"type": "error", "tab_id": tab_id, "message": decision.reason}
+                        )
+                        return
+                    if decision.action == "confirm":
+                        if self._confirm_manager is None:
+                            tab.pending_input_line = ""
+                            if abort_cb is not None:
+                                await abort_cb()
+                            await self._safe_emit(
+                                {
+                                    "type": "error",
+                                    "tab_id": tab_id,
+                                    "message": f"confirmation manager not configured: {decision.reason}",
+                                }
+                            )
+                            return
+                        tab.guard_task = asyncio.create_task(
+                            self._confirm_and_run(
+                                tab,
+                                decision.reason,
+                                on_approved=lambda: self._write_input_and_clear(tab, data),
+                                on_denied=abort_cb,
+                            )
+                        )
+                        return
+                await self._write_input_and_clear(tab, data)
+                return
+
+            tab.pending_input_line = _update_pending_input_line(tab.pending_input_line, data)
+            await asyncio.to_thread(tab.backend.write, data)
+            return
+
+        await asyncio.to_thread(tab.backend.write, data)
+
+    async def submit_chat_prompt_guarded(
+        self, tab_id: str, text: str, *, sensitive: bool = False
+    ) -> None:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        if tab.status != "running":
+            raise RuntimeError("terminal has exited; restart tab to continue")
+        if tab.guard_task is not None and not tab.guard_task.done():
+            await self._safe_emit(
+                {
+                    "type": "error",
+                    "tab_id": tab_id,
+                    "message": "confirmation already pending for this terminal",
+                }
+            )
+            return
+
+        if not sensitive and self._should_guard_shell_tab(tab):
+            tab_cwd = await asyncio.to_thread(self._resolve_tab_cwd, tab)
+            decision = inspect_shell_command(text, self.project_root, tab_cwd)
+            if decision.action == "block":
+                self._activity_log.log(
+                    "GUARD", f"Blocked chat command ({tab_id}): {decision.reason}"
+                )
+                await self._safe_emit(
+                    {"type": "error", "tab_id": tab_id, "message": decision.reason}
+                )
+                return
+            if decision.action == "confirm":
+                if self._confirm_manager is None:
+                    await self._safe_emit(
+                        {
+                            "type": "error",
+                            "tab_id": tab_id,
+                            "message": f"confirmation manager not configured: {decision.reason}",
+                        }
+                    )
+                    return
+                tab.guard_task = asyncio.create_task(
+                    self._confirm_and_run(
+                        tab,
+                        decision.reason,
+                        on_approved=lambda: self._execute_chat_submit(tab, text, sensitive=False),
+                        on_denied=None,
+                    )
+                )
+                return
+
+        await self._execute_chat_submit(tab, text, sensitive=sensitive)
 
     def send_input(self, tab_id: str, data: str) -> None:
         tab = self._tabs.get(tab_id)
@@ -605,6 +969,7 @@ class TerminalManager:
         self._tabs.clear()
         for tab in tabs:
             await self._stop_tasks(tab)
+            self._reset_tab_tracking(tab)
         for tab in tabs:
             await asyncio.to_thread(tab.backend.close)
 
