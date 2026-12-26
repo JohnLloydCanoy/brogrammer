@@ -41,6 +41,8 @@ dev = [
     "pytest>=8.3.0",
     "httpx>=0.28.0",
     "jsonschema>=4.23.0",
+    "ruff>=0.9.0",
+    "mypy>=1.14.0",
 ]
 release = [
     "build>=1.2.2",
@@ -57,3 +59,33 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "typer.Option",
+    "typer.Argument",
+    "fastapi.Depends",
+    "fastapi.Query",
+]
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "qrcode.*",
+    "psutil.*",
+    "winpty.*",
+]
+ignore_missing_imports = true
