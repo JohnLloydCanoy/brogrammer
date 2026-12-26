@@ -76,14 +76,38 @@ async function readHostKeyMap(
   return result;
 }
 
+function normalizeFallbackIps(primaryIp: string, rawIps: unknown): string[] | undefined {
+  if (rawIps === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(rawIps) || rawIps.length > 4) {
+    throw new Error("Stored pairing fallback IPs are corrupted.");
+  }
+  const deduped: string[] = [];
+  for (const entry of rawIps) {
+    if (typeof entry !== "string" || !entry.trim()) {
+      throw new Error("Stored pairing fallback IPs are corrupted.");
+    }
+    const trimmed = entry.trim();
+    if (trimmed !== primaryIp && !deduped.includes(trimmed)) {
+      deduped.push(trimmed);
+    }
+  }
+  return deduped.length > 0 ? deduped : undefined;
+}
+
 export async function savePairing(
   qr: PairingQR,
   adapter: PairingStoreAdapter = defaultAdapter,
 ): Promise<void> {
-  const endpointPayload: { ip: string; port: number; tls_fp?: string } = {
+  const ips = normalizeFallbackIps(qr.ip, qr.ips);
+  const endpointPayload: { ip: string; ips?: string[]; port: number; tls_fp?: string } = {
     ip: qr.ip,
     port: qr.port,
   };
+  if (ips) {
+    endpointPayload.ips = ips;
+  }
   if (qr.tls_fp) {
     endpointPayload.tls_fp = qr.tls_fp;
   }
@@ -113,13 +137,17 @@ export async function loadPairing(
   ) {
     throw new Error("Stored pairing metadata is corrupted.");
   }
+  const ip = (parsed as { ip: string }).ip;
+  const port = (parsed as { port: number }).port;
+  const ips = normalizeFallbackIps(ip, (parsed as { ips?: unknown }).ips);
   const tlsFpRaw = (parsed as { tls_fp?: unknown }).tls_fp;
   if (tlsFpRaw !== undefined && (typeof tlsFpRaw !== "string" || !/^[0-9a-fA-F]{64}$/.test(tlsFpRaw))) {
     throw new Error("Stored pairing TLS fingerprint is corrupted.");
   }
   return {
-    ip: (parsed as { ip: string }).ip,
-    port: (parsed as { port: number }).port,
+    ip,
+    ...(ips ? { ips } : {}),
+    port,
     key,
     ...(typeof tlsFpRaw === "string" ? { tls_fp: tlsFpRaw.toLowerCase() } : {}),
   };

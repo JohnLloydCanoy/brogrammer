@@ -39,7 +39,7 @@ import {
   type PlanStatus,
   type PlansByConversation,
 } from "../services/session/sessionState";
-import { saveActiveConversationId } from "../services/core/storage";
+import { saveActiveConversationId, savePairing } from "../services/core/storage";
 export type { FeedEntry, OutputSegment };
 import {
   attachClientLogSender,
@@ -790,6 +790,11 @@ export function useBrogrammerSession(
       onUnauthorized: (err) => {
         reportClientError("network", "wsReconnectUnauthorized", err, "warn");
       },
+      onHostIpChanged: (nextQr) => {
+        void savePairing(nextQr).catch((err) =>
+          reportClientError("storage", "savePairingOnFailover", err, "warn"),
+        );
+      },
       onDaemonRestarted: () => {
         if (terminalStateRef.current.tabs.length === 0) {
           autoCreatedTerminalRef.current = false;
@@ -808,8 +813,10 @@ export function useBrogrammerSession(
     void refreshUsage();
 
     const appStateSub = AppState.addEventListener("change", (next) => {
-      if (next === "active") {
-        client.reconnectNow();
+      if (next === "background") {
+        client.pauseReconnect();
+      } else if (next === "active") {
+        client.resumeReconnect();
       }
     });
 

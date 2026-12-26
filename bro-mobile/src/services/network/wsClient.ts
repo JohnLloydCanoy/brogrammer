@@ -10,7 +10,11 @@ import type {
   WsClientMessage,
   WsServerMessage,
 } from "../../types/protocol";
-import { PairingError, fetchHealth } from "./api";
+import {
+  DEFAULT_HEALTH_PROBE_TIMEOUT_MS,
+  PairingError,
+  probeHostHealthWithFallback,
+} from "./api";
 import { ensureTlsPinsForHost } from "./tlsPinning";
 
 export type WsConnectionStatus =
@@ -41,8 +45,21 @@ interface ReactNativeWebSocketCtor {
 }
 
 const WS_OPEN = 1;
-const BASE_RECONNECT_MS = 500;
-const MAX_RECONNECT_MS = 2000;
+export const BASE_RECONNECT_MS = 500;
+export const MAX_RECONNECT_MS = 30_000;
+export const RECONNECT_JITTER_RATIO = 0.2;
+
+export function computeReconnectDelay(
+  attempt: number,
+  randomFn: () => number = Math.random,
+): number {
+  const base = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * 2 ** Math.max(0, attempt));
+  if (attempt <= 0) {
+    return base;
+  }
+  const jitterFactor = 1 + (randomFn() * 2 - 1) * RECONNECT_JITTER_RATIO;
+  return Math.max(BASE_RECONNECT_MS, Math.round(base * jitterFactor));
+}
 
 export function isTerminalServerMessage(msg: WsServerMessage): boolean {
   return (
@@ -74,6 +91,7 @@ export interface WsClientCallbacks {
   onMessage: (msg: WsServerMessage) => void;
   onStatusChange: (status: WsConnectionStatus) => void;
   onDaemonRestarted?: (newBootId: string) => void;
+  onHostIpChanged?: (nextQr: PairingQR) => void;
   onProtocolError?: (error: Error) => void;
   onUnauthorized?: (error: PairingError) => void;
 }
@@ -81,18 +99,26 @@ export interface WsClientCallbacks {
 export interface WsClientDeps {
   wsFactory?: WsFactory;
   probeHealth?: (qr: PairingQR) => Promise<HealthResponse>;
+  probeHealthWithFallback?: (qr: PairingQR) => Promise<{ qr: PairingQR; health: HealthResponse }>;
+  randomFn?: () => number;
 }
 
 export class BrogrammerWsClient {
-  private readonly qr: PairingQR;
+  private qr: PairingQR;
   private readonly callbacks: WsClientCallbacks;
   private readonly wsFactory: WsFactory;
-  private readonly probeHealth: (qr: PairingQR) => Promise<HealthResponse>;
+  private readonly customProbeHealth: ((qr: PairingQR) => Promise<HealthResponse>) | null;
+  private readonly probeHealthWithFallback: (
+    qr: PairingQR,
+  ) => Promise<{ qr: PairingQR; health: HealthResponse }>;
+  private readonly randomFn: () => number;
 
   private socket: WsLike | null = null;
   private sessionBootId: string;
   private lastSeq = 0;
   private manualClose = false;
+  private paused = false;
+  private reconnectingInFlight = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -106,7 +132,15 @@ export class BrogrammerWsClient {
     this.sessionBootId = initialBootId;
     this.callbacks = callbacks;
     this.wsFactory = deps.wsFactory ?? defaultWsFactory;
-    this.probeHealth = deps.probeHealth ?? ((host) => fetchHealth(host, 5000));
+    this.customProbeHealth = deps.probeHealth ?? null;
+    this.probeHealthWithFallback =
+      deps.probeHealthWithFallback ??
+      ((host) =>
+        probeHostHealthWithFallback(host, {
+          timeoutMs: DEFAULT_HEALTH_PROBE_TIMEOUT_MS,
+          attempts: 1,
+        }));
+    this.randomFn = deps.randomFn ?? Math.random;
   }
 
   get currentSeq(): number {
@@ -119,6 +153,7 @@ export class BrogrammerWsClient {
 
   connect(): void {
     this.manualClose = false;
+    this.paused = false;
     this.clearReconnectTimer();
     this.callbacks.onStatusChange("connecting");
     this.openSocket(false);
@@ -126,6 +161,7 @@ export class BrogrammerWsClient {
 
   disconnect(): void {
     this.manualClose = true;
+    this.paused = false;
     this.clearReconnectTimer();
     if (this.socket) {
       const active = this.socket;
@@ -135,8 +171,24 @@ export class BrogrammerWsClient {
     this.callbacks.onStatusChange("disconnected");
   }
 
-  reconnectNow(): void {
+  pauseReconnect(): void {
+    this.paused = true;
+    this.clearReconnectTimer();
+  }
+
+  resumeReconnect(): void {
+    this.paused = false;
     if (this.manualClose) {
+      return;
+    }
+    if (this.socket && this.socket.readyState === WS_OPEN) {
+      return;
+    }
+    this.reconnectNow();
+  }
+
+  reconnectNow(): void {
+    if (this.manualClose || this.paused || this.reconnectingInFlight) {
       return;
     }
     if (this.socket && this.socket.readyState === WS_OPEN) {
@@ -325,8 +377,12 @@ export class BrogrammerWsClient {
   }
 
   private scheduleReconnect(): void {
+    if (this.manualClose || this.paused) {
+      this.clearReconnectTimer();
+      return;
+    }
     this.clearReconnectTimer();
-    const delay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * 2 ** this.reconnectAttempt);
+    const delay = computeReconnectDelay(this.reconnectAttempt, this.randomFn);
     this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       void this.attemptReconnect();
@@ -334,12 +390,23 @@ export class BrogrammerWsClient {
   }
 
   private async attemptReconnect(): Promise<void> {
-    if (this.manualClose) {
+    if (this.manualClose || this.paused || this.reconnectingInFlight) {
       return;
     }
+    this.reconnectingInFlight = true;
     try {
-      const health = await this.probeHealth(this.qr);
-      if (this.manualClose) {
+      let health: HealthResponse;
+      if (this.customProbeHealth) {
+        health = await this.customProbeHealth(this.qr);
+      } else {
+        const resolved = await this.probeHealthWithFallback(this.qr);
+        health = resolved.health;
+        if (resolved.qr.ip !== this.qr.ip) {
+          this.qr = resolved.qr;
+          this.callbacks.onHostIpChanged?.(resolved.qr);
+        }
+      }
+      if (this.manualClose || this.paused) {
         return;
       }
       if (health.session_boot_id === this.sessionBootId) {
@@ -358,9 +425,11 @@ export class BrogrammerWsClient {
         this.callbacks.onUnauthorized?.(err);
         return;
       }
-      if (!this.manualClose) {
+      if (!this.manualClose && !this.paused) {
         this.scheduleReconnect();
       }
+    } finally {
+      this.reconnectingInFlight = false;
     }
   }
 

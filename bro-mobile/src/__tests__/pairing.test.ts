@@ -14,6 +14,7 @@ import {
   parsePairingQR,
   probePairingHost,
   probePairingHostWithFallback,
+  rotatePairingQrPrimary,
   verifyPairing,
 } from "../services/network/api";
 import {
@@ -82,6 +83,25 @@ describe("storage roundtrip", () => {
     expect(await loadPairing(store)).toEqual(VALID_QR);
     await clearPairing(store);
     expect(await loadPairing(store)).toBeNull();
+  });
+
+  it("persists deduped fallback ips[] and rejects corrupted stored ips", async () => {
+    const store = createMemoryStore();
+    const withIps: PairingQR = {
+      ...VALID_QR,
+      ips: ["10.0.0.5", "192.168.1.53", "10.0.0.5", "10.0.0.6"],
+    };
+    await savePairing(withIps, store);
+    expect(await loadPairing(store)).toEqual({
+      ...VALID_QR,
+      ips: ["10.0.0.5", "10.0.0.6"],
+    });
+
+    await store.setItemAsync(
+      "brogrammer_host_endpoint",
+      JSON.stringify({ ip: "192.168.1.53", port: 8765, ips: ["bad", ""] }),
+    );
+    await expect(loadPairing(store)).rejects.toThrow(/fallback IPs/i);
   });
 });
 
@@ -325,6 +345,70 @@ describe("pairWithHost REST flow", () => {
       probePairingHostWithFallback(failoverQr, { fetchFn: unauthFetch, retryDelayMs: 0 }),
     ).rejects.toMatchObject({ code: "unauthorized" });
     expect(unauthCalls).toBe(1);
+  });
+
+  it("rotates primary IP and races fallback /health after stagger while aborting slow primary", async () => {
+    const rotated = rotatePairingQrPrimary(
+      {
+        ...VALID_QR,
+        ip: "172.20.10.1",
+        ips: ["192.168.1.53", "10.0.0.2", "10.0.0.3", "10.0.0.4"],
+        tls_fp: "f".repeat(64),
+      },
+      "192.168.1.53",
+    );
+    expect(rotated.ip).toBe("192.168.1.53");
+    expect(rotated.ips).toEqual(["172.20.10.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"]);
+    expect(rotated.tls_fp).toBe("f".repeat(64));
+
+    let primaryAborted = false;
+    const raceFetch: typeof fetch = (async (input, init) => {
+      const url = String(input);
+      if (url.includes("172.20.10.1")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            primaryAborted = true;
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      }
+      if (url.endsWith("/health")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "ok", session_boot_id: "boot-fast" }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ project_name: "bro", session_boot_id: "boot-fast", sessions: [] }),
+      } as Response;
+    }) as typeof fetch;
+
+    const resolved = await probePairingHostWithFallback(
+      { ...VALID_QR, ip: "172.20.10.1", ips: ["192.168.1.53"] },
+      { fetchFn: raceFetch, staggerMs: 10, retryDelayMs: 0 },
+    );
+    expect(primaryAborted).toBe(true);
+    expect(resolved.qr.ip).toBe("192.168.1.53");
+    expect(resolved.qr.ips).toEqual(["172.20.10.1"]);
+
+    let singleAttempts = 0;
+    const offlineFetch: typeof fetch = (async () => {
+      singleAttempts += 1;
+      throw new Error("EHOSTUNREACH");
+    }) as typeof fetch;
+    await expect(
+      probePairingHostWithFallback(VALID_QR, {
+        fetchFn: offlineFetch,
+        healthAttempts: 1,
+        retryDelayMs: 0,
+      }),
+    ).rejects.toMatchObject({ code: "unreachable" });
+    expect(singleAttempts).toBe(1);
   });
 });
 

@@ -78,16 +78,26 @@ function AppContent() {
       const existing = savedProjects.find(
         (p) => p.projectId === beacon.project_id && p.hostId === beacon.host_id,
       );
+      if (!existing) {
+        continue;
+      }
+      const nextTlsFp = beacon.tls_fp ?? existing.qr.tls_fp;
       if (
-        !existing ||
-        (existing.qr.ip === beacon.ip && existing.qr.port === beacon.port)
+        existing.qr.ip === beacon.ip &&
+        existing.qr.port === beacon.port &&
+        JSON.stringify(existing.qr.ips ?? []) === JSON.stringify(beacon.ips ?? []) &&
+        (existing.qr.tls_fp ?? undefined) === (nextTlsFp ?? undefined)
       ) {
         continue;
       }
       if (verifyBeaconHmac(beacon, existing.qr.key)) {
-        const updatedQr = beacon.ips?.length
-          ? { ip: beacon.ip, ips: beacon.ips, port: beacon.port, key: existing.qr.key }
-          : { ip: beacon.ip, port: beacon.port, key: existing.qr.key };
+        const updatedQr = {
+          ip: beacon.ip,
+          ...(beacon.ips?.length ? { ips: beacon.ips } : {}),
+          port: beacon.port,
+          key: existing.qr.key,
+          ...(nextTlsFp ? { tls_fp: nextTlsFp } : {}),
+        };
         void applyVerifiedBeaconUpdate(beacon, updatedQr);
       }
     }

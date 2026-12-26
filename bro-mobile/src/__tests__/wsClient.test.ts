@@ -6,12 +6,15 @@ jest.mock("expo-secure-store", () => ({
 
 import { PairingError } from "../services/network/api";
 import {
+  BASE_RECONNECT_MS,
   BrogrammerWsClient,
+  MAX_RECONNECT_MS,
+  computeReconnectDelay,
   isTerminalServerMessage,
   type WsConnectionStatus,
   type WsLike,
 } from "../services/network/wsClient";
-import type { PairingQR, WsServerMessage } from "../types/protocol";
+import type { HealthResponse, PairingQR, WsServerMessage } from "../types/protocol";
 
 const QR: PairingQR = {
   ip: "192.168.1.53",
@@ -402,6 +405,138 @@ describe("BrogrammerWsClient", () => {
     }
     expect(isTerminalServerMessage({ type: "session_ended", seq: 8 })).toBe(false);
     expect(received).toHaveLength(7);
+    client.disconnect();
+  });
+
+  it("caps reconnect backoff at 30s with deterministic attempt 0 and +/-20% jitter", () => {
+    expect(computeReconnectDelay(0, () => 0)).toBe(BASE_RECONNECT_MS);
+    expect(computeReconnectDelay(0, () => 1)).toBe(BASE_RECONNECT_MS);
+    expect(computeReconnectDelay(1, () => 0.5)).toBe(1000);
+    expect(computeReconnectDelay(1, () => 0)).toBe(800);
+    expect(computeReconnectDelay(1, () => 1)).toBe(1200);
+    expect(computeReconnectDelay(10, () => 0.5)).toBe(MAX_RECONNECT_MS);
+    expect(computeReconnectDelay(10, () => 1)).toBe(Math.round(MAX_RECONNECT_MS * 1.2));
+  });
+
+  it("pauses reconnect timers in background and resumes immediately on active", async () => {
+    jest.useFakeTimers();
+    const sockets: FakeWebSocket[] = [];
+    const probeHealth = jest.fn<Promise<HealthResponse>, [PairingQR]>(async () => ({
+      status: "ok",
+      session_boot_id: "boot-1",
+    }));
+
+    const client = new BrogrammerWsClient(
+      QR,
+      "boot-1",
+      { onMessage: jest.fn(), onStatusChange: jest.fn() },
+      {
+        wsFactory: (url, headers) => {
+          const s = new FakeWebSocket(url, headers);
+          sockets.push(s);
+          return s;
+        },
+        probeHealth,
+      },
+    );
+
+    client.connect();
+    sockets[0].open();
+    sockets[0].drop();
+    client.pauseReconnect();
+
+    jest.advanceTimersByTime(60_000);
+    await Promise.resolve();
+    expect(probeHealth).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(1);
+
+    client.resumeReconnect();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(probeHealth).toHaveBeenCalledTimes(1);
+    expect(sockets).toHaveLength(2);
+    client.disconnect();
+  });
+
+  it("deduplicates concurrent reconnectNow() calls while a probe is in flight", async () => {
+    const sockets: FakeWebSocket[] = [];
+    let resolveProbe: ((v: HealthResponse) => void) | null = null;
+    const probeHealth = jest.fn<Promise<HealthResponse>, [PairingQR]>(
+      () =>
+        new Promise<HealthResponse>((resolve) => {
+          resolveProbe = resolve;
+        }),
+    );
+
+    const client = new BrogrammerWsClient(
+      QR,
+      "boot-1",
+      { onMessage: jest.fn(), onStatusChange: jest.fn() },
+      {
+        wsFactory: (url, headers) => {
+          const s = new FakeWebSocket(url, headers);
+          sockets.push(s);
+          return s;
+        },
+        probeHealth,
+      },
+    );
+
+    client.connect();
+    sockets[0].open();
+    sockets[0].drop();
+
+    client.reconnectNow();
+    client.reconnectNow();
+    expect(probeHealth).toHaveBeenCalledTimes(1);
+
+    resolveProbe!({ status: "ok", session_boot_id: "boot-1" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sockets).toHaveLength(2);
+    client.disconnect();
+  });
+
+  it("fails over to a fallback IP during reconnect and notifies onHostIpChanged", async () => {
+    jest.useFakeTimers();
+    const sockets: FakeWebSocket[] = [];
+    const onHostIpChanged = jest.fn();
+    const multiQr: PairingQR = { ...QR, ips: ["10.0.0.9"] };
+    const rotatedQr: PairingQR = { ...QR, ip: "10.0.0.9", ips: [QR.ip] };
+
+    const client = new BrogrammerWsClient(
+      multiQr,
+      "boot-1",
+      {
+        onMessage: jest.fn(),
+        onStatusChange: jest.fn(),
+        onHostIpChanged,
+      },
+      {
+        wsFactory: (url, headers) => {
+          const s = new FakeWebSocket(url, headers);
+          sockets.push(s);
+          return s;
+        },
+        probeHealthWithFallback: async () => ({
+          qr: rotatedQr,
+          health: { status: "ok", session_boot_id: "boot-1" },
+        }),
+      },
+    );
+
+    client.connect();
+    expect(sockets[0].url).toBe("ws://192.168.1.53:8765/ws");
+    sockets[0].open();
+    sockets[0].drop();
+
+    jest.advanceTimersByTime(500);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onHostIpChanged).toHaveBeenCalledWith(rotatedQr);
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1].url).toBe("ws://10.0.0.9:8765/ws");
     client.disconnect();
   });
 });

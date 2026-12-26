@@ -81,9 +81,13 @@ export function usePairingFlow({
         if (!savedKey || !verifyBeaconHmac(beacon, savedKey)) {
           return { status: "pin_required" };
         }
-        const qr: PairingQR = beacon.ips?.length
-          ? { ip: beacon.ip, ips: beacon.ips, port: beacon.port, key: savedKey }
-          : { ip: beacon.ip, port: beacon.port, key: savedKey };
+        const qr: PairingQR = {
+          ip: beacon.ip,
+          ...(beacon.ips?.length ? { ips: beacon.ips } : {}),
+          port: beacon.port,
+          key: savedKey,
+          ...(beacon.tls_fp ? { tls_fp: beacon.tls_fp } : {}),
+        };
         const resolved = await probePairingHostWithFallback(qr, {
           maxAgeHours: retentionHours,
         });

@@ -277,8 +277,11 @@ export function useAppBoot(): UseAppBootResult {
         }
         const resolved = await probePairingHostWithFallback(stored, {
           maxAgeHours: retentionHours,
+          healthAttempts: 1,
         });
-        if (resolved.qr.ip !== stored.ip) {
+        const ipsChanged =
+          JSON.stringify(resolved.qr.ips ?? []) !== JSON.stringify(stored.ips ?? []);
+        if (resolved.qr.ip !== stored.ip || ipsChanged) {
           await savePairing(resolved.qr);
         }
         const record = buildProjectRecord(resolved.host, resolved.qr);

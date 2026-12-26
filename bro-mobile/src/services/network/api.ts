@@ -21,6 +21,32 @@ import { ensureTlsPinsForHost, isValidTlsFingerprint, normalizeTlsFingerprint } 
 const ALLOWED_QR_KEYS = new Set(["ip", "ips", "port", "key", "tls_fp"]);
 const PAIRING_TIMEOUT_MS = 5000;
 const PAIRING_RETRY_DELAY_MS = 400;
+export const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 2500;
+export const DEFAULT_FALLBACK_STAGGER_MS = 150;
+
+export function rotatePairingQrPrimary(qr: PairingQR, winningIp: string): PairingQR {
+  const target = winningIp.trim();
+  const seen = new Set<string>([target]);
+  const fallbacks: string[] = [];
+  for (const raw of [qr.ip, ...(qr.ips ?? [])]) {
+    const candidate = raw.trim();
+    if (!candidate || seen.has(candidate)) {
+      continue;
+    }
+    seen.add(candidate);
+    fallbacks.push(candidate);
+    if (fallbacks.length >= 4) {
+      break;
+    }
+  }
+  return {
+    ip: target,
+    ...(fallbacks.length > 0 ? { ips: fallbacks } : {}),
+    port: qr.port,
+    key: qr.key,
+    ...(qr.tls_fp ? { tls_fp: qr.tls_fp } : {}),
+  };
+}
 
 export class PairingError extends Error {
   readonly code: "invalid_qr" | "unreachable" | "unauthorized" | "http_error";
@@ -135,6 +161,7 @@ async function requestJson<T>(
   timeoutMs: number,
   fetchFn: typeof fetch = fetch,
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   ensureTlsPinsForHost(qr);
   const url = `${buildHostBaseUrl(qr)}${path}`;
@@ -151,6 +178,7 @@ async function requestJson<T>(
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     timeoutMs,
+    signal,
     fetchFn,
   });
 
@@ -176,8 +204,9 @@ export function fetchHealth(
   qr: PairingQR,
   timeoutMs = PAIRING_TIMEOUT_MS,
   fetchFn: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<HealthResponse> {
-  return requestJson<HealthResponse>(qr, "/health", "GET", timeoutMs, fetchFn);
+  return requestJson<HealthResponse>(qr, "/health", "GET", timeoutMs, fetchFn, undefined, signal);
 }
 
 export function verifyPairing(
@@ -294,7 +323,7 @@ export async function exchangePairingPin(
   ensureTlsPinsForHost(host);
   const scheme = host.tls_fp ? "https" : "http";
   const fetchFn = options?.fetchFn ?? fetch;
-  const timeoutMs = options?.timeoutMs ?? PAIRING_TIMEOUT_MS;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_HEALTH_PROBE_TIMEOUT_MS;
   const candidates = [host.ip, ...(host.ips ?? []).filter((ip) => ip !== host.ip)];
   const body: PairExchangeRequest = { pin: trimmedPin };
   const deviceName = options?.deviceName?.trim();
@@ -404,38 +433,130 @@ async function retryOnUnreachable<T>(
   throw lastErr;
 }
 
+export async function probeHostHealthWithFallback(
+  qr: PairingQR,
+  options?: {
+    fetchFn?: typeof fetch;
+    timeoutMs?: number;
+    attempts?: number;
+    retryDelayMs?: number;
+    staggerMs?: number;
+  },
+): Promise<{ qr: PairingQR; health: HealthResponse }> {
+  const fetchFn = options?.fetchFn ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_HEALTH_PROBE_TIMEOUT_MS;
+  const attempts = Math.max(1, options?.attempts ?? 2);
+  const retryDelayMs = options?.retryDelayMs ?? PAIRING_RETRY_DELAY_MS;
+  const staggerMs = options?.staggerMs ?? DEFAULT_FALLBACK_STAGGER_MS;
+  const candidates = [
+    qr.ip,
+    ...(qr.ips ?? []).map((ip) => ip.trim()).filter((ip) => ip && ip !== qr.ip),
+  ];
+
+  const raceHealthOnce = async (): Promise<{ qr: PairingQR; health: HealthResponse }> => {
+    if (candidates.length === 1) {
+      const health = await fetchHealth(qr, timeoutMs, fetchFn);
+      return { qr, health };
+    }
+
+    return new Promise<{ qr: PairingQR; health: HealthResponse }>((resolve, reject) => {
+      const controller = new AbortController();
+      let staggerTimer: ReturnType<typeof setTimeout> | null = null;
+      let fallbacksLaunched = false;
+      let settledCount = 0;
+      let done = false;
+      let lastUnreachable: unknown;
+
+      const cleanup = () => {
+        if (staggerTimer !== null) {
+          clearTimeout(staggerTimer);
+          staggerTimer = null;
+        }
+      };
+
+      const launchFallbacks = () => {
+        if (done || fallbacksLaunched) {
+          return;
+        }
+        fallbacksLaunched = true;
+        cleanup();
+        for (let i = 1; i < candidates.length; i += 1) {
+          launchCandidate(candidates[i]);
+        }
+      };
+
+      const launchCandidate = (candidateIp: string) => {
+        const candidateQr =
+          candidateIp === qr.ip ? qr : rotatePairingQrPrimary(qr, candidateIp);
+        fetchHealth(candidateQr, timeoutMs, fetchFn, controller.signal).then(
+          (health) => {
+            if (done) {
+              return;
+            }
+            done = true;
+            cleanup();
+            controller.abort();
+            resolve({ qr: candidateQr, health });
+          },
+          (err) => {
+            if (done) {
+              return;
+            }
+            if (err instanceof PairingError && err.code !== "unreachable") {
+              done = true;
+              cleanup();
+              controller.abort();
+              reject(err);
+              return;
+            }
+            lastUnreachable = err;
+            settledCount += 1;
+            if (candidateIp === candidates[0] && !fallbacksLaunched) {
+              launchFallbacks();
+            }
+            if (settledCount === candidates.length) {
+              done = true;
+              cleanup();
+              reject(lastUnreachable);
+            }
+          },
+        );
+      };
+
+      launchCandidate(candidates[0]);
+      staggerTimer = setTimeout(launchFallbacks, staggerMs);
+    });
+  };
+
+  return retryOnUnreachable(raceHealthOnce, attempts, retryDelayMs);
+}
+
 export async function probePairingHostWithFallback(
   qr: PairingQR,
-  deps?: { fetchFn?: typeof fetch; maxAgeHours?: number; retryDelayMs?: number },
+  deps?: {
+    fetchFn?: typeof fetch;
+    maxAgeHours?: number;
+    retryDelayMs?: number;
+    healthTimeoutMs?: number;
+    healthAttempts?: number;
+    staggerMs?: number;
+  },
 ): Promise<{ qr: PairingQR; host: PairVerifyResponse }> {
   const fetchFn = deps?.fetchFn ?? fetch;
   const retryDelayMs = deps?.retryDelayMs ?? PAIRING_RETRY_DELAY_MS;
-  const candidates = [qr.ip, ...(qr.ips ?? []).filter((candidate) => candidate !== qr.ip)];
-
-  let lastUnreachable: unknown;
-  for (const candidateIp of candidates) {
-    const candidateQr: PairingQR = candidateIp === qr.ip ? qr : { ...qr, ip: candidateIp };
-    try {
-      await retryOnUnreachable(
-        () => fetchHealth(candidateQr, PAIRING_TIMEOUT_MS, fetchFn),
-        2,
-        retryDelayMs,
-      );
-      const host = await retryOnUnreachable(
-        () => verifyPairing(candidateQr, PAIRING_TIMEOUT_MS, fetchFn, deps?.maxAgeHours),
-        2,
-        retryDelayMs,
-      );
-      return { qr: candidateQr, host };
-    } catch (err) {
-      if (err instanceof PairingError && err.code === "unreachable") {
-        lastUnreachable = err;
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastUnreachable;
+  const { qr: healthyQr } = await probeHostHealthWithFallback(qr, {
+    fetchFn,
+    timeoutMs: deps?.healthTimeoutMs,
+    attempts: deps?.healthAttempts,
+    retryDelayMs,
+    staggerMs: deps?.staggerMs,
+  });
+  const host = await retryOnUnreachable(
+    () => verifyPairing(healthyQr, PAIRING_TIMEOUT_MS, fetchFn, deps?.maxAgeHours),
+    2,
+    retryDelayMs,
+  );
+  return { qr: healthyQr, host };
 }
 
 export async function probePairingHost(
