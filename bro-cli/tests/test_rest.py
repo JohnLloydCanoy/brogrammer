@@ -183,6 +183,13 @@ def test_models_and_usage_rest_endpoints_schema_and_error_handling(
     )
     assert failing_client.get("/models", headers=headers).status_code == 503
     assert failing_client.get("/usage", headers=headers).status_code == 503
+    assert failing_client.get("/usage?provider=agy", headers=headers).status_code == 503
+    for non_agy in ("claude", "codex", "shell"):
+        empty_usage = failing_client.get(f"/usage?provider={non_agy}", headers=headers)
+        assert empty_usage.status_code == 200
+        body = empty_usage.json()
+        _validate_rest_def("UsageResponse", body)
+        assert body["buckets"] == []
 
 
 def test_sessions_and_pair_verify_prune_expired_conversations(

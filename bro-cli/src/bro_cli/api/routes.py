@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 
 from bro_cli.api.auth import verify_bearer_token
-from bro_cli.api.schemas import CreateSkillBody, PairExchangeBody
+from bro_cli.api.schemas import CreateSkillBody, PairExchangeBody, TerminalProvider
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
 from bro_cli.services.cli_models import get_provider_models
@@ -167,7 +167,11 @@ def build_rest_router(state: ServerState) -> APIRouter:
         )
 
     @router.get("/usage")
-    async def usage() -> dict[str, Any]:
+    async def usage(
+        provider: TerminalProvider = Query(default="agy"),
+    ) -> dict[str, Any]:
+        if provider != "agy":
+            return {"fetched_at": utc_now_iso(), "buckets": []}
         return await _query_agy_info(state, "usage", state.agy_info.get_usage())
 
     @router.get("/commands")

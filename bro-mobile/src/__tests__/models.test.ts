@@ -9,6 +9,7 @@ import {
   groupModelOptions,
   pickDefaultEffortOption,
   selectQuotaBucketForSelection,
+  shouldShowAccountQuota,
   toCommandModelFields,
 } from "../services/session/models";
 import type { ModelOption, UsageResponse } from "../types/protocol";
@@ -233,5 +234,43 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
       ),
     ).toBe("Neon · High");
     expect(formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION)).toBe("Model & Effort");
+  });
+
+  it("shows AGY quota only when an agy tab exists or prior usage buckets are present", () => {
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "claude",
+        tabs: [{ provider: "claude" }, { provider: "shell" }],
+        usage: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "codex",
+        tabs: [{ provider: "codex" }],
+        usage: { fetched_at: "2026-12-26T00:00:00Z", buckets: [] },
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "agy",
+        tabs: [{ provider: "agy" }],
+        usage: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "shell",
+        tabs: [{ provider: "shell" }, { provider: "agy" }],
+        usage: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "claude",
+        tabs: [{ provider: "claude" }],
+        usage: SAMPLE_USAGE,
+      }),
+    ).toBe(true);
   });
 });
