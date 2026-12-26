@@ -1,24 +1,32 @@
 import {
+  HOLD_RING_MIN_PROGRESS,
+  HOLD_RING_TARGET_CHARS,
   LIVE_BARGE_IN_MIN_CONFIDENCE,
   LIVE_HIGH_CONFIDENCE_THRESHOLD,
   LIVE_POLISH_HARD_TIMEOUT_MS,
   LIVE_SILENCE_AUTO_SEND_MS,
   LIVE_SPECULATIVE_POLISH_DELAY_MS,
   MAX_LIVE_POLISH_INPUT_CHARS,
+  POLISH_BATCH_MAX_CHARS,
+  POLISH_BATCH_MIN_CHARS,
   TERMINAL_READBACK_SETTLE_MS,
   TTS_ECHO_TAIL_MS,
   buildLiveDraftPreview,
   cleanSpokenTranscript,
+  computeCircularProgressAngles,
+  computeHoldTextProgress,
   computeLiveVoiceMaxTokens,
   computeRemainingPolishTimeoutMs,
   formatLivePolishUserMessage,
   formatLiveVoiceUserMessage,
   isLikelyTtsEcho,
   isPureLiveControlIntent,
+  mergePolishedDraft,
   needsLiveLlmPolish,
   parseLivePolishResponse,
   parseLiveVoiceResponse,
   resolveDeterministicLiveVoice,
+  selectNextPolishBatch,
   shouldArmLiveSilenceTimer,
   shouldBargeInOnInterim,
   shouldInterruptTtsOnVoice,
@@ -257,6 +265,60 @@ describe("speechCleaner", () => {
     expect(
       shouldArmLiveSilenceTimer({ ...base, autoSendEnabled: false }),
     ).toBe(false);
+    expect(
+      shouldArmLiveSilenceTimer({ ...base, isHoldRecording: true }),
+    ).toBe(false);
+  });
+
+  it("slices rolling polish batches on sentence/word boundaries and merges tails cleanly", () => {
+    expect(POLISH_BATCH_MIN_CHARS).toBe(13);
+    expect(POLISH_BATCH_MAX_CHARS).toBe(350);
+
+    expect(selectNextPolishBatch("too short", 0, { flush: false })).toBeNull();
+    expect(selectNextPolishBatch("too short", 0, { flush: true })).toEqual({
+      text: "too short",
+      nextConsumedLen: 9,
+    });
+    expect(selectNextPolishBatch("open ChatScreen", 0)).toEqual({
+      text: "open ChatScreen",
+      nextConsumedLen: 15,
+    });
+
+    const sentenceA = `${"alpha ".repeat(35).trim()}.`;
+    const sentenceB = "beta gamma delta epsilon zeta";
+    const full = `${sentenceA} ${sentenceB} ${"omega ".repeat(40).trim()}`;
+    const first = selectNextPolishBatch(full, 0, { maxChars: 350 });
+    expect(first).not.toBeNull();
+    expect(first!.text).toBe(sentenceA);
+    const second = selectNextPolishBatch(full, first!.nextConsumedLen, {
+      maxChars: 350,
+      flush: true,
+    });
+    expect(second).not.toBeNull();
+    expect(second!.text.startsWith("beta gamma")).toBe(true);
+    expect(full[second!.nextConsumedLen - 1]).not.toBe(" ");
+
+    const merged = mergePolishedDraft("Open ChatScreen.tsx.", full, first!.nextConsumedLen);
+    expect(merged.startsWith("Open ChatScreen.tsx. beta gamma")).toBe(true);
+  });
+
+  it("computes hold-to-talk ring progress and clockwise half-circle angles", () => {
+    expect(HOLD_RING_MIN_PROGRESS).toBe(0.06);
+    expect(HOLD_RING_TARGET_CHARS).toBe(1000);
+
+    expect(computeHoldTextProgress("")).toBe(HOLD_RING_MIN_PROGRESS);
+    expect(computeHoldTextProgress("hi")).toBe(HOLD_RING_MIN_PROGRESS);
+    expect(computeHoldTextProgress("a".repeat(500))).toBe(0.5);
+    expect(computeHoldTextProgress("a".repeat(1000))).toBe(1);
+    expect(computeHoldTextProgress("a".repeat(1800))).toBe(1);
+
+    expect(computeCircularProgressAngles(0)).toEqual({ rightDeg: -180, leftDeg: -180 });
+    expect(computeCircularProgressAngles(0.25)).toEqual({ rightDeg: -90, leftDeg: -180 });
+    expect(computeCircularProgressAngles(0.5)).toEqual({ rightDeg: 0, leftDeg: -180 });
+    expect(computeCircularProgressAngles(0.75)).toEqual({ rightDeg: 0, leftDeg: -90 });
+    expect(computeCircularProgressAngles(1)).toEqual({ rightDeg: 0, leftDeg: 0 });
+    expect(computeCircularProgressAngles(-0.5)).toEqual({ rightDeg: -180, leftDeg: -180 });
+    expect(computeCircularProgressAngles(2)).toEqual({ rightDeg: 0, leftDeg: 0 });
   });
 
   it("bounds dynamic live-voice max tokens between 24 and 112", () => {

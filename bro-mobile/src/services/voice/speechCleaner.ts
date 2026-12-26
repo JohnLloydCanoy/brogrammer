@@ -8,6 +8,10 @@ export const LIVE_HIGH_CONFIDENCE_THRESHOLD = 0.78;
 export const LIVE_BARGE_IN_MIN_CONFIDENCE = 0.72;
 export const MAX_LIVE_POLISH_INPUT_CHARS = 450;
 export const TTS_ECHO_TAIL_MS = 1800;
+export const POLISH_BATCH_MIN_CHARS = 13;
+export const POLISH_BATCH_MAX_CHARS = 350;
+export const HOLD_RING_MIN_PROGRESS = 0.06;
+export const HOLD_RING_TARGET_CHARS = 1000;
 
 export const LIVE_VOICE_INTENTS = [
   "draft",
@@ -53,6 +57,7 @@ export interface LiveSilenceTimerState {
   flowState: string;
   failedAutoSendDraft: string | null;
   autoSendEnabled?: boolean;
+  isHoldRecording?: boolean;
 }
 
 export interface LivePolishCheckInput {
@@ -447,6 +452,7 @@ export function shouldArmLiveSilenceTimer(state: LiveSilenceTimerState): boolean
   const trimmedDraft = state.draft.trim();
   return (
     (state.autoSendEnabled ?? true) &&
+    !state.isHoldRecording &&
     state.liveSessionActive &&
     trimmedDraft.length > 0 &&
     !state.isSpeechActive &&
@@ -456,6 +462,95 @@ export function shouldArmLiveSilenceTimer(state: LiveSilenceTimerState): boolean
     state.flowState === "normal" &&
     trimmedDraft !== state.failedAutoSendDraft
   );
+}
+
+export interface PolishBatchSlice {
+  text: string;
+  nextConsumedLen: number;
+}
+
+/** Pick the next unpolished draft batch (sentence/word-aligned) without cutting mid-word. */
+export function selectNextPolishBatch(
+  rawDraft: string,
+  consumedLen: number,
+  options?: { minChars?: number; maxChars?: number; flush?: boolean },
+): PolishBatchSlice | null {
+  const minChars = options?.minChars ?? POLISH_BATCH_MIN_CHARS;
+  const maxChars = Math.max(1, options?.maxChars ?? POLISH_BATCH_MAX_CHARS);
+  const flush = options?.flush === true;
+
+  let start = Math.max(0, Math.min(rawDraft.length, consumedLen));
+  while (start < rawDraft.length && /\s/.test(rawDraft[start])) {
+    start += 1;
+  }
+  const remaining = rawDraft.slice(start).trimEnd();
+  if (!remaining || (!flush && remaining.length < minChars)) {
+    return null;
+  }
+  if (remaining.length <= maxChars) {
+    return {
+      text: remaining,
+      nextConsumedLen: start + remaining.length,
+    };
+  }
+
+  const windowSlice = remaining.slice(0, maxChars);
+  const minSentenceIdx = Math.floor(maxChars * 0.4);
+  let breakIdx = -1;
+  const sentenceRe = /[.!?](?:\s|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = sentenceRe.exec(windowSlice)) !== null) {
+    const endIdx = match.index + 1;
+    if (endIdx >= minSentenceIdx) {
+      breakIdx = endIdx;
+    }
+  }
+  if (breakIdx <= 0) {
+    const lastSpace = windowSlice.lastIndexOf(" ");
+    breakIdx = lastSpace > 0 ? lastSpace : maxChars;
+  }
+
+  const text = remaining.slice(0, breakIdx).trimEnd();
+  if (!text) {
+    return null;
+  }
+  return {
+    text,
+    nextConsumedLen: start + breakIdx,
+  };
+}
+
+/** Combine polished prefix with any unpolished raw tail spoken after `consumedLen`. */
+export function mergePolishedDraft(
+  polishedPrefix: string,
+  rawDraft: string,
+  consumedLen: number,
+): string {
+  const clamped = Math.max(0, Math.min(rawDraft.length, consumedLen));
+  return appendDraft(polishedPrefix.trim(), rawDraft.slice(clamped).trim());
+}
+
+/** Normalize hold-to-talk prompt length into a visible outer progress ring ratio [0.06..1]. */
+export function computeHoldTextProgress(
+  text: string,
+  targetChars: number = HOLD_RING_TARGET_CHARS,
+): number {
+  if (targetChars <= 0) {
+    return 1;
+  }
+  return Math.min(1, Math.max(HOLD_RING_MIN_PROGRESS, text.trim().length / targetChars));
+}
+
+/** Compute clockwise half-circle rotation angles (deg) for a pure-RN circular progress ring. */
+export function computeCircularProgressAngles(progress: number): {
+  rightDeg: number;
+  leftDeg: number;
+} {
+  const clamped = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
+  return {
+    rightDeg: -180 + Math.min(clamped, 0.5) * 360,
+    leftDeg: -180 + Math.max(0, clamped - 0.5) * 360,
+  };
 }
 
 /** Format a compact plain-text user message for grammar-free phonetic polishing. */

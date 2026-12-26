@@ -3,6 +3,7 @@ import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, V
 import { Ionicons } from "@expo/vector-icons";
 import { CloseButton } from "../ui";
 import type { LiveSendMode } from "../../services/voice/speechCleaner";
+import { computeCircularProgressAngles } from "../../services/voice/speechCleaner";
 import type { LiveRightButtonMode } from "../../services/voice/voiceMicGate";
 import { COLORS } from "../../theme";
 
@@ -25,9 +26,17 @@ export interface LiveVoiceDockProps {
   onClearDraft?: () => void;
   rightButtonMode?: LiveRightButtonMode;
   onPressSend?: () => void;
+  isPaused?: boolean;
+  isHoldRecording?: boolean;
+  holdProgress?: number;
+  onLongPressOrb?: () => void;
+  onReleaseOrb?: () => void;
 }
 
 const ORB_SIZE = 72;
+const RING_STROKE = 4;
+const RING_SIZE = ORB_SIZE + 14;
+const RING_HALF = RING_SIZE / 2;
 
 export function LiveVoiceDock({
   statusLabel,
@@ -48,10 +57,16 @@ export function LiveVoiceDock({
   onClearDraft,
   rightButtonMode = "cancel",
   onPressSend,
+  isPaused = false,
+  isHoldRecording = false,
+  holdProgress = 0,
+  onLongPressOrb,
+  onReleaseOrb,
 }: LiveVoiceDockProps) {
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const shouldPulse = isListening || isSpeechActive || isSpeaking;
+  const shouldPulse =
+    !isPaused && !isHoldRecording && (isListening || isSpeechActive || isSpeaking);
 
   useEffect(() => {
     if (!shouldPulse) {
@@ -88,7 +103,10 @@ export function LiveVoiceDock({
     ? "volume-high"
     : isProcessing
       ? "ellipsis-horizontal"
-      : "mic";
+      : isPaused && !isHoldRecording
+        ? "pause"
+        : "mic";
+  const ringAngles = computeCircularProgressAngles(holdProgress);
 
   const committedText = committedDraft.trim();
   const interimText = liveInterim.trim();
@@ -203,36 +221,72 @@ export function LiveVoiceDock({
           </View>
         ) : null}
         <View style={styles.orbWrap}>
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.halo,
-              isSpeaking ? styles.haloSpeaking : styles.haloListening,
-              {
-                transform: [{ scale: haloScale }],
-                opacity: haloOpacity,
-              },
-            ]}
-          />
+          {isHoldRecording ? (
+            <View pointerEvents="none" style={styles.progressRingTrack}>
+              <View style={styles.ringHalfRight}>
+                <View
+                  style={[
+                    styles.ringHalfInnerRight,
+                    { transform: [{ rotateZ: `${ringAngles.rightDeg}deg` }] },
+                  ]}
+                />
+              </View>
+              <View style={styles.ringHalfLeft}>
+                <View
+                  style={[
+                    styles.ringHalfInnerLeft,
+                    { transform: [{ rotateZ: `${ringAngles.leftDeg}deg` }] },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.halo,
+                isSpeaking ? styles.haloSpeaking : styles.haloListening,
+                {
+                  transform: [{ scale: haloScale }],
+                  opacity: haloOpacity,
+                },
+              ]}
+            />
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
               isSpeaking
                 ? "Assistant speaking. Speak or tap to interrupt and listen."
-                : "Active live voice session. Tap to end live mode."
+                : isHoldRecording
+                  ? "Recording hold-to-talk prompt. Release to finish."
+                  : isPaused
+                    ? "Live voice paused. Tap to resume or hold to talk."
+                    : "Live voice listening. Tap to pause or hold to talk."
             }
+            delayLongPress={260}
             onPress={onPressOrb}
+            onLongPress={onLongPressOrb}
+            onPressOut={onReleaseOrb}
             style={({ pressed }) => [
               styles.orb,
-              isSpeaking
-                ? styles.orbSpeaking
-                : isSpeechActive
-                  ? styles.orbActiveSpeech
-                  : undefined,
+              isHoldRecording
+                ? styles.orbRecording
+                : isSpeaking
+                  ? styles.orbSpeaking
+                  : isPaused
+                    ? styles.orbPaused
+                    : isSpeechActive
+                      ? styles.orbActiveSpeech
+                      : undefined,
               pressed ? styles.orbPressed : undefined,
             ]}
           >
-            <Ionicons name={iconName} size={30} color={COLORS.textOnAccent} />
+            <Ionicons
+              name={iconName}
+              size={30}
+              color={isPaused && !isHoldRecording && !isSpeaking ? COLORS.textPrimary : COLORS.textOnAccent}
+            />
           </Pressable>
         </View>
         {showSideControls ? (
@@ -263,7 +317,15 @@ export function LiveVoiceDock({
       </View>
 
       <Text style={styles.hintText}>
-        {isSpeaking ? "Speak or tap orb to interrupt" : "Tap to end live"}
+        {isHoldRecording
+          ? isSafeMode
+            ? "Release to polish draft"
+            : "Release to polish & send"
+          : isSpeaking
+            ? "Speak or tap orb to interrupt"
+            : isPaused
+              ? "Tap to resume · Hold to talk"
+              : "Tap to pause · Hold to talk"}
       </Text>
     </View>
   );
@@ -394,6 +456,56 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  progressRingTrack: {
+    position: "absolute",
+    width: RING_SIZE,
+    height: RING_SIZE,
+    borderRadius: RING_HALF,
+    borderWidth: RING_STROKE,
+    borderColor: COLORS.surfaceAlt,
+  },
+  ringHalfRight: {
+    position: "absolute",
+    top: -RING_STROKE,
+    right: -RING_STROKE,
+    width: RING_HALF,
+    height: RING_SIZE,
+    overflow: "hidden",
+  },
+  ringHalfInnerRight: {
+    position: "absolute",
+    top: 0,
+    left: -RING_HALF,
+    width: RING_SIZE,
+    height: RING_SIZE,
+    borderRadius: RING_HALF,
+    borderWidth: RING_STROKE,
+    borderTopColor: COLORS.success,
+    borderRightColor: COLORS.success,
+    borderBottomColor: "transparent",
+    borderLeftColor: "transparent",
+  },
+  ringHalfLeft: {
+    position: "absolute",
+    top: -RING_STROKE,
+    left: -RING_STROKE,
+    width: RING_HALF,
+    height: RING_SIZE,
+    overflow: "hidden",
+  },
+  ringHalfInnerLeft: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    width: RING_SIZE,
+    height: RING_SIZE,
+    borderRadius: RING_HALF,
+    borderWidth: RING_STROKE,
+    borderTopColor: "transparent",
+    borderRightColor: "transparent",
+    borderBottomColor: COLORS.success,
+    borderLeftColor: COLORS.success,
+  },
   halo: {
     position: "absolute",
     width: ORB_SIZE,
@@ -419,6 +531,14 @@ const styles = StyleSheet.create({
   },
   orbSpeaking: {
     backgroundColor: COLORS.success,
+  },
+  orbRecording: {
+    backgroundColor: COLORS.success,
+  },
+  orbPaused: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderSubtle,
   },
   orbPressed: {
     opacity: 0.85,

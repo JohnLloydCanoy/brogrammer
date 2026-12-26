@@ -7,7 +7,10 @@ import { resolveSurfaceBg } from "../constants/surfaceThemes";
 import type { VoiceModalTarget } from "../constants/voiceAgentRules";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { mapChatModalToVoiceModal } from "../services/voice/voiceAppActions";
-import { buildLiveDraftPreview } from "../services/voice/speechCleaner";
+import {
+  buildLiveDraftPreview,
+  computeHoldTextProgress,
+} from "../services/voice/speechCleaner";
 import {
   getLiveCancelAccessibilityLabel,
   resolveComposerBanner,
@@ -695,21 +698,30 @@ export function ChatScreen({
   const livePreview = voice.liveSessionActive
     ? buildLiveDraftPreview(draft, voice.interimTranscript, session.contextFiles)
     : null;
+  const holdChars = livePreview?.full.length ?? 0;
   const liveIsProcessing =
     voice.isRestructuring || voice.recorderStatus === "transcribing";
   const liveStatusLabel = voice.speaking
     ? "Speaking reply…"
-    : liveIsProcessing
-      ? "Polishing & sending…"
-      : voice.liveSendMode === "safe"
-        ? Boolean(livePreview?.full)
-          ? "Safe mode · Edit or tap Send"
-          : "Safe mode · Speak or type your prompt"
-        : Boolean(livePreview?.committed) &&
-            !voice.isSpeechActive &&
-            !livePreview?.interim
-          ? "Sending after pause…"
-          : "Listening… pause 1.2s to send";
+    : voice.isHoldRecording
+      ? voice.liveSendMode === "safe"
+        ? `Recording… release to polish (${holdChars} chars)`
+        : `Recording… release to polish & send (${holdChars} chars)`
+      : liveIsProcessing
+        ? voice.liveSendMode === "safe"
+          ? "Polishing draft…"
+          : "Polishing & sending…"
+        : voice.isPaused
+          ? "Paused — tap orb to resume or hold to talk"
+          : voice.liveSendMode === "safe"
+            ? Boolean(livePreview?.full)
+              ? "Safe mode · Edit or tap Send"
+              : "Safe mode · Speak or type your prompt"
+            : Boolean(livePreview?.committed) &&
+                !voice.isSpeechActive &&
+                !livePreview?.interim
+              ? "Sending after pause…"
+              : "Listening… pause 1.2s to send";
 
   const liveDockSlot = voice.liveSessionActive ? (
     <LiveVoiceDock
@@ -720,6 +732,9 @@ export function ChatScreen({
       isSpeechActive={voice.isSpeechActive}
       isProcessing={liveIsProcessing}
       isSpeaking={voice.speaking}
+      isPaused={voice.isPaused}
+      isHoldRecording={voice.isHoldRecording}
+      holdProgress={computeHoldTextProgress(livePreview?.full ?? "")}
       bottomInset={bottomInset}
       sendMode={voice.liveSendMode}
       onToggleSendMode={voice.handleToggleLiveSendMode}
@@ -735,9 +750,11 @@ export function ChatScreen({
         if (voice.speaking) {
           voice.handleInterruptTalkback();
         } else {
-          voice.endLiveSession();
+          voice.handleToggleLivePause();
         }
       }}
+      onLongPressOrb={voice.handleStartHoldRecording}
+      onReleaseOrb={voice.handleReleaseHoldRecording}
       onPressCancel={voice.handleCancelLiveCommand}
       cancelAccessibilityLabel={getLiveCancelAccessibilityLabel(voice.liveCancelAction)}
     />

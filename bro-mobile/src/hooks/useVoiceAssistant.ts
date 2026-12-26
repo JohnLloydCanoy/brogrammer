@@ -15,14 +15,18 @@ import {
   LIVE_POLISH_HARD_TIMEOUT_MS,
   LIVE_SILENCE_AUTO_SEND_MS,
   LIVE_SPECULATIVE_POLISH_DELAY_MS,
+  POLISH_BATCH_MAX_CHARS,
+  POLISH_BATCH_MIN_CHARS,
   TERMINAL_READBACK_SETTLE_MS,
   TTS_ECHO_TAIL_MS,
   buildLiveDraftPreview,
   cleanSpokenTranscript,
   computeRemainingPolishTimeoutMs,
   isLikelyTtsEcho,
+  mergePolishedDraft,
   needsLiveLlmPolish,
   resolveDeterministicLiveVoice,
+  selectNextPolishBatch,
   shouldArmLiveSilenceTimer,
   shouldInterruptTtsOnVoice,
   type LiveSendMode,
@@ -97,6 +101,8 @@ export interface UseVoiceAssistantResult {
   voiceFlow: VoiceStateSnapshot;
   liveSessionActive: boolean;
   isListening: boolean;
+  isPaused: boolean;
+  isHoldRecording: boolean;
   isSpeechActive: boolean;
   isRestructuring: boolean;
   interimTranscript: string;
@@ -118,6 +124,9 @@ export interface UseVoiceAssistantResult {
   handleEditLiveDraft: (nextDraft: string) => void;
   handleSendLiveDraft: () => void;
   handleToggleLiveSendMode: () => void;
+  handleToggleLivePause: () => void;
+  handleStartHoldRecording: () => void;
+  handleReleaseHoldRecording: () => void;
   handleModeChange: (nextMode: CommandMode) => void;
   handleToggleMic: () => void;
   startLiveSession: () => void;
@@ -161,6 +170,7 @@ export function useVoiceAssistant({
   const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("shell"));
   const [liveSessionActive, setLiveSessionActive] = useState(false);
   const [liveSendMode, setLiveSendMode] = useState<LiveSendMode>(settings.liveSendMode);
+  const [isHoldRecording, setIsHoldRecording] = useState(false);
   const [isRestructuring, setIsRestructuring] = useState(false);
   const [failedAutoSendDraft, setFailedAutoSendDraft] = useState<string | null>(null);
   const [speakerMuted, setSpeakerMuted] = useState(false);
@@ -178,6 +188,25 @@ export function useVoiceAssistant({
   liveSessionActiveRef.current = liveSessionActive;
   const liveSendModeRef = useRef(liveSendMode);
   liveSendModeRef.current = liveSendMode;
+  const isHoldRecordingRef = useRef(isHoldRecording);
+  isHoldRecordingRef.current = isHoldRecording;
+  const wasPausedBeforeHoldRef = useRef(false);
+  const holdResumePromiseRef = useRef<Promise<void> | null>(null);
+  const polishWindowRef = useRef<{
+    rawDraft: string;
+    polishedPrefix: string;
+    consumedLen: number;
+    inFlight: boolean;
+    inFlightPromise: Promise<void> | null;
+    epoch: number;
+  }>({
+    rawDraft: "",
+    polishedPrefix: "",
+    consumedLen: 0,
+    inFlight: false,
+    inFlightPromise: null,
+    epoch: 0,
+  });
   const onSaveLiveSendModeRef = useRef(onSaveLiveSendMode);
   onSaveLiveSendModeRef.current = onSaveLiveSendMode;
   const isRestructuringRef = useRef(isRestructuring);
@@ -228,6 +257,126 @@ export function useVoiceAssistant({
       }
     }
   }, []);
+
+  const resetPolishWindow = useCallback(
+    (seedText = "") => {
+      const win = polishWindowRef.current;
+      win.epoch += 1;
+      const shouldCancelActive = win.inFlight;
+      win.rawDraft = seedText;
+      win.polishedPrefix = seedText;
+      win.consumedLen = seedText.length;
+      win.inFlight = false;
+      win.inFlightPromise = null;
+      if (shouldCancelActive) {
+        const engine = localModelsRef.current.llmEngine;
+        if (typeof engine.cancelActive === "function") {
+          void engine.cancelActive();
+        }
+      }
+      cancelSpeculativePolish();
+    },
+    [cancelSpeculativePolish],
+  );
+
+  const pumpRollingPolishBatch = useCallback(() => {
+    const win = polishWindowRef.current;
+    if (!mountedRef.current || !liveSessionActiveRef.current || win.inFlight) {
+      return;
+    }
+    if (recorderRef.current.isPaused && !isHoldRecordingRef.current) {
+      return;
+    }
+    if (liveSendModeRef.current === "safe" && !isHoldRecordingRef.current) {
+      return;
+    }
+    const lm = localModelsRef.current;
+    const engine = lm.llmEngine;
+    const engineReady =
+      lm.nativeAvailable && Boolean(lm.activeModelId) && engine.getStatus() === "ready";
+    const engineBusy = typeof engine.isBusy === "function" && engine.isBusy();
+    if (!engineReady || engineBusy) {
+      return;
+    }
+
+    const batch = selectNextPolishBatch(win.rawDraft, win.consumedLen, {
+      minChars: POLISH_BATCH_MIN_CHARS,
+      maxChars: POLISH_BATCH_MAX_CHARS,
+      flush: false,
+    });
+    if (!batch) {
+      return;
+    }
+
+    const batchEpoch = win.epoch;
+    win.inFlight = true;
+    const runPolish =
+      typeof engine.polishLiveTranscript === "function"
+        ? engine.polishLiveTranscript.bind(engine)
+        : engine.inferLiveVoice.bind(engine);
+
+    const task = (async () => {
+      let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        const timeoutSentinel = Symbol("batch_timeout");
+        const raced = await Promise.race([
+          runPolish({
+            input: batch.text,
+            draft: "",
+            provider: activeProviderRef.current,
+            contextFiles: sessionRef.current.contextFiles,
+          }).catch((err) => {
+            reportClientError("llm", "rollingPolishBatch", err, "warn");
+            return null;
+          }),
+          new Promise<typeof timeoutSentinel>((resolve) => {
+            timeoutTimer = setTimeout(
+              () => resolve(timeoutSentinel),
+              LIVE_POLISH_HARD_TIMEOUT_MS,
+            );
+          }),
+        ]);
+
+        if (!mountedRef.current || win.epoch !== batchEpoch) {
+          return;
+        }
+
+        let chunkText = batch.text;
+        if (raced === timeoutSentinel) {
+          if (typeof engine.cancelActive === "function") {
+            void engine.cancelActive();
+          }
+          reportClientLog("warn", "llm", "Rolling polish batch timed out — kept raw chunk");
+        } else if (raced && raced.ok) {
+          if (raced.result.intent === "no_op") {
+            const hasOtherText =
+              win.polishedPrefix.trim().length > 0 ||
+              win.rawDraft.slice(batch.nextConsumedLen).trim().length > 0;
+            chunkText = hasOtherText ? batch.text : "";
+          } else if (raced.result.output.trim()) {
+            chunkText = raced.result.output.trim();
+          }
+        }
+
+        win.polishedPrefix = mergePolishedDraft(win.polishedPrefix, chunkText, 0);
+        win.consumedLen = batch.nextConsumedLen;
+        const merged = mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen);
+        setDraft(merged);
+        setVoiceFlow((prev) => ({ ...prev, draft: merged }));
+      } finally {
+        if (timeoutTimer !== null) {
+          clearTimeout(timeoutTimer);
+        }
+        if (win.epoch === batchEpoch) {
+          win.inFlight = false;
+          win.inFlightPromise = null;
+          pumpRollingPolishBatch();
+        }
+      }
+    })();
+
+    win.inFlightPromise = task;
+  }, [setDraft]);
   const mountedRef = useRef(true);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
   const spokenTurnsByTabRef = useRef<Record<string, Set<string>>>({});
@@ -275,7 +424,7 @@ export function useVoiceAssistant({
       }
       isRestructuringRef.current = false;
       setIsRestructuring(false);
-      cancelSpeculativePolish();
+      resetPolishWindow(nextDraft);
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
       setDraft(nextDraft);
@@ -286,14 +435,14 @@ export function useVoiceAssistant({
         confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
-    [cancelSpeculativePolish, setDraft],
+    [resetPolishWindow, setDraft],
   );
 
   const handleEditLiveDraft = useCallback(
     (nextDraft: string) => {
       isRestructuringRef.current = false;
       setIsRestructuring(false);
-      cancelSpeculativePolish();
+      resetPolishWindow(nextDraft);
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
       setDraft(nextDraft);
@@ -304,7 +453,7 @@ export function useVoiceAssistant({
         confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
-    [cancelSpeculativePolish, setDraft],
+    [resetPolishWindow, setDraft],
   );
 
   const handleToggleLiveSendMode = useCallback(() => {
@@ -313,6 +462,8 @@ export function useVoiceAssistant({
     setLiveSendMode(next);
     if (next === "safe") {
       cancelSpeculativePolish();
+    } else {
+      pumpRollingPolishBatch();
     }
     onSaveLiveSendModeRef.current?.(next);
     setVoiceNotice(
@@ -320,7 +471,7 @@ export function useVoiceAssistant({
         ? "Safe mode — edit prompt or tap Send"
         : "Auto-send mode — sends after pause",
     );
-  }, [cancelSpeculativePolish]);
+  }, [cancelSpeculativePolish, pumpRollingPolishBatch]);
 
   const handleSendLiveDraft = useCallback(() => {
     const rawInterim = visibleInterimTranscriptRef.current;
@@ -334,11 +485,11 @@ export function useVoiceAssistant({
       return;
     }
     flushEpochRef.current += 1;
-    cancelSpeculativePolish();
     isRestructuringRef.current = false;
     setIsRestructuring(false);
     const sent = onSendToActiveTabRef.current(finalText);
     if (sent) {
+      resetPolishWindow("");
       setDraft("");
       setVoiceFlow((prev) => ({ ...prev, draft: "" }));
       draftMinConfidenceRef.current = -1;
@@ -349,12 +500,13 @@ export function useVoiceAssistant({
       }
       setVoiceNotice("Sent to active session.");
     } else {
+      resetPolishWindow(finalText);
       setDraft(finalText);
       setVoiceFlow((prev) => ({ ...prev, draft: finalText }));
       setFailedAutoSendDraft(finalText);
       setVoiceNotice("Could not send — check connection or active tab.");
     }
-  }, [cancelSpeculativePolish, setDraft]);
+  }, [resetPolishWindow, setDraft]);
 
   const handleModeChange = useCallback(
     (nextMode: CommandMode) => {
@@ -411,7 +563,11 @@ export function useVoiceAssistant({
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
-    cancelSpeculativePolish();
+    isHoldRecordingRef.current = false;
+    setIsHoldRecording(false);
+    wasPausedBeforeHoldRef.current = false;
+    holdResumePromiseRef.current = null;
+    resetPolishWindow("");
     draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
@@ -419,10 +575,15 @@ export function useVoiceAssistant({
     setVoiceNotice(null);
     void speakerRef.current?.interrupt();
     void recorderRef.current.stop();
-  }, [cancelSpeculativePolish]);
+  }, [resetPolishWindow]);
 
   const flushLiveDraftForSend = useCallback(
-    async (candidateDraft: string) => {
+    async (
+      candidateDraft: string,
+      options?: { forcePolish?: boolean; sendAfterPolish?: boolean },
+    ) => {
+      const forcePolish = options?.forcePolish === true;
+      const sendAfterPolish = options?.sendAfterPolish ?? true;
       const pending = candidateDraft.trim();
       if (!pending || !liveSessionActiveRef.current || isRestructuringRef.current) {
         return;
@@ -431,33 +592,91 @@ export function useVoiceAssistant({
       const sendDraftImmediately = (text: string) => {
         const sent = onSendToActiveTabRef.current(text);
         if (sent) {
+          resetPolishWindow("");
           setDraft("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
           setFailedAutoSendDraft(null);
           setVoiceNotice("Sent to active session.");
         } else {
+          resetPolishWindow(text);
+          setDraft(text);
           setVoiceFlow((prev) => ({ ...prev, draft: text }));
           setFailedAutoSendDraft(text);
           setVoiceNotice("Could not send — check connection or active tab.");
         }
       };
 
-      if (
-        !needsLiveLlmPolish({
-          text: pending,
-          minConfidence: draftMinConfidenceRef.current,
-          provider: activeProviderRef.current,
-        })
-      ) {
+      const finishWithoutSend = (text: string) => {
+        resetPolishWindow(text);
+        setDraft(text);
+        setVoiceFlow((prev) => ({ ...prev, draft: text }));
+        draftMinConfidenceRef.current = -1;
+        setFailedAutoSendDraft(null);
+        setVoiceNotice("Polished — edit or tap Send.");
+      };
+
+      const win = polishWindowRef.current;
+      if (win.inFlightPromise) {
+        let waitTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          await Promise.race([
+            win.inFlightPromise,
+            new Promise<void>((resolve) => {
+              waitTimer = setTimeout(() => {
+                const engine = localModelsRef.current.llmEngine;
+                if (typeof engine.cancelActive === "function") {
+                  void engine.cancelActive();
+                }
+                resolve();
+              }, LIVE_POLISH_HARD_TIMEOUT_MS);
+            }),
+          ]);
+        } finally {
+          if (waitTimer !== null) {
+            clearTimeout(waitTimer);
+          }
+        }
+        if (!mountedRef.current || !liveSessionActiveRef.current) {
+          return;
+        }
+      }
+
+      const hasRollingState = win.rawDraft.trim().length > 0;
+      const tailBatch = hasRollingState
+        ? selectNextPolishBatch(win.rawDraft, win.consumedLen, {
+            maxChars: POLISH_BATCH_MAX_CHARS,
+            flush: true,
+          })
+        : null;
+      const currentMerged = hasRollingState
+        ? mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen)
+        : pending;
+      const polishTarget = tailBatch ? tailBatch.text : currentMerged;
+
+      const shouldPolish =
+        Boolean(polishTarget) &&
+        (forcePolish
+          ? polishTarget.length <= POLISH_BATCH_MAX_CHARS
+          : needsLiveLlmPolish({
+              text: polishTarget,
+              minConfidence: draftMinConfidenceRef.current,
+              provider: activeProviderRef.current,
+            }));
+
+      if (!shouldPolish) {
         cancelSpeculativePolish();
         reportClientLog("info", "voice", "Live voice fast-send (0ms)");
-        sendDraftImmediately(pending);
+        if (sendAfterPolish) {
+          sendDraftImmediately(currentMerged);
+        } else {
+          finishWithoutSend(currentMerged);
+        }
         return;
       }
 
       const claimedSpec =
-        speculativePolishRef.current?.draft === pending
+        !hasRollingState && speculativePolishRef.current?.draft === polishTarget
           ? speculativePolishRef.current
           : null;
       speculativePolishRef.current = null;
@@ -466,6 +685,7 @@ export function useVoiceAssistant({
         const specResult = claimedSpec.result.result;
         reportClientLog("info", "llm", "Live voice speculative polish hit (0ms)");
         if (specResult.intent === "no_op") {
+          resetPolishWindow("");
           setDraft("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
@@ -473,16 +693,21 @@ export function useVoiceAssistant({
           setVoiceNotice("Ignored background speech.");
           return;
         }
-        const finalText = (specResult.output || pending).trim();
+        const finalText = (specResult.output || currentMerged).trim();
         if (!finalText) {
+          resetPolishWindow("");
           setDraft("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
           setFailedAutoSendDraft(null);
           return;
         }
-        setDraft(finalText);
-        sendDraftImmediately(finalText);
+        if (sendAfterPolish) {
+          setDraft(finalText);
+          sendDraftImmediately(finalText);
+        } else {
+          finishWithoutSend(finalText);
+        }
         return;
       }
 
@@ -503,7 +728,11 @@ export function useVoiceAssistant({
               ? "Live voice fast-send (LLM busy)"
               : "Live voice fast-send (LLM not ready)",
           );
-          sendDraftImmediately(pending);
+          if (sendAfterPolish) {
+            sendDraftImmediately(currentMerged);
+          } else {
+            finishWithoutSend(currentMerged);
+          }
           return;
         }
       }
@@ -522,7 +751,11 @@ export function useVoiceAssistant({
           "llm",
           "Live voice polish timed out — sending cleaned draft",
         );
-        sendDraftImmediately(pending);
+        if (sendAfterPolish) {
+          sendDraftImmediately(currentMerged);
+        } else {
+          finishWithoutSend(currentMerged);
+        }
         return;
       }
 
@@ -534,7 +767,7 @@ export function useVoiceAssistant({
 
       try {
         const startedAt = Date.now();
-        let liveResult: LiveVoiceResult = { intent: "send", output: pending };
+        let liveResult: LiveVoiceResult = { intent: "send", output: polishTarget };
 
         let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
         try {
@@ -547,7 +780,7 @@ export function useVoiceAssistant({
                 ? engine.polishLiveTranscript.bind(engine)
                 : engine.inferLiveVoice.bind(engine);
             polishPromise = runPolish({
-              input: pending,
+              input: polishTarget,
               draft: "",
               provider: activeProviderRef.current,
               contextFiles: sessionRef.current.contextFiles,
@@ -613,8 +846,26 @@ export function useVoiceAssistant({
           return;
         }
 
+        const combinePolished = (chunk: string): string => {
+          if (!hasRollingState || !tailBatch) {
+            return chunk.trim();
+          }
+          const nextPrefix = mergePolishedDraft(win.polishedPrefix, chunk, 0);
+          return mergePolishedDraft(nextPrefix, win.rawDraft, tailBatch.nextConsumedLen);
+        };
+
         switch (liveResult.intent) {
           case "no_op":
+            if (hasRollingState && win.polishedPrefix.trim().length > 0) {
+              const kept = combinePolished(polishTarget);
+              if (sendAfterPolish) {
+                sendDraftImmediately(kept);
+              } else {
+                finishWithoutSend(kept);
+              }
+              return;
+            }
+            resetPolishWindow("");
             setDraft("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
             draftMinConfidenceRef.current = -1;
@@ -622,6 +873,7 @@ export function useVoiceAssistant({
             setVoiceNotice("Ignored background speech.");
             return;
           case "clear":
+            resetPolishWindow("");
             setDraft("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
             draftMinConfidenceRef.current = -1;
@@ -629,6 +881,7 @@ export function useVoiceAssistant({
             setVoiceNotice("Draft cleared.");
             return;
           case "cancel": {
+            resetPolishWindow("");
             setDraft("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
             draftMinConfidenceRef.current = -1;
@@ -644,16 +897,21 @@ export function useVoiceAssistant({
             return;
           case "send":
           case "draft": {
-            const finalText = (liveResult.output || pending).trim();
+            const finalText = combinePolished(liveResult.output || polishTarget);
             if (!finalText) {
+              resetPolishWindow("");
               setDraft("");
               setVoiceFlow((prev) => ({ ...prev, draft: "" }));
               draftMinConfidenceRef.current = -1;
               setFailedAutoSendDraft(null);
               return;
             }
-            setDraft(finalText);
-            sendDraftImmediately(finalText);
+            if (sendAfterPolish) {
+              setDraft(finalText);
+              sendDraftImmediately(finalText);
+            } else {
+              finishWithoutSend(finalText);
+            }
             return;
           }
         }
@@ -669,13 +927,112 @@ export function useVoiceAssistant({
           isRestructuringRef.current = false;
           setIsRestructuring(false);
         }
-        if (!stoppedListening && liveSessionActiveRef.current && mountedRef.current) {
+        if (
+          !stoppedListening &&
+          liveSessionActiveRef.current &&
+          mountedRef.current &&
+          !recorderRef.current.isPaused
+        ) {
           recorderRef.current.setPausedForProcessing(false);
         }
       }
     },
-    [cancelSpeculativePolish, endLiveSession, setDraft, warmLocalLlmInBackground],
+    [cancelSpeculativePolish, endLiveSession, resetPolishWindow, setDraft, warmLocalLlmInBackground],
   );
+
+  const handleToggleLivePause = useCallback(() => {
+    if (!liveSessionActiveRef.current || isHoldRecordingRef.current) {
+      return;
+    }
+    if (recorderRef.current.isPaused) {
+      void recorderRef.current.resume().then(() => {
+        if (mountedRef.current) {
+          setVoiceNotice("Resumed listening.");
+          pumpRollingPolishBatch();
+        }
+      });
+    } else {
+      cancelSpeculativePolish();
+      void recorderRef.current.pause().then(() => {
+        if (mountedRef.current) {
+          setVoiceNotice("Paused — tap orb to resume or hold to talk.");
+        }
+      });
+    }
+  }, [cancelSpeculativePolish, pumpRollingPolishBatch]);
+
+  const handleStartHoldRecording = useCallback(() => {
+    if (!liveSessionActiveRef.current || isHoldRecordingRef.current) {
+      return;
+    }
+    wasPausedBeforeHoldRef.current = recorderRef.current.isPaused;
+    isHoldRecordingRef.current = true;
+    setIsHoldRecording(true);
+    if (speakerRef.current?.isSpeaking) {
+      setSpeakingEntryId(null);
+      void speakerRef.current.interrupt({ flushMic: true });
+    }
+    if (recorderRef.current.isPaused) {
+      const resumeTask = recorderRef.current.resume().catch((err) => {
+        reportClientError("stt", "holdResume", err, "warn");
+      });
+      holdResumePromiseRef.current = resumeTask;
+      void resumeTask.finally(() => {
+        if (holdResumePromiseRef.current === resumeTask) {
+          holdResumePromiseRef.current = null;
+        }
+      });
+    }
+  }, []);
+
+  const handleReleaseHoldRecording = useCallback(() => {
+    if (!isHoldRecordingRef.current) {
+      return;
+    }
+    isHoldRecordingRef.current = false;
+    setIsHoldRecording(false);
+    const shouldRestorePause = wasPausedBeforeHoldRef.current;
+    wasPausedBeforeHoldRef.current = false;
+    const rawInterim = visibleInterimTranscriptRef.current;
+    const cleanedInterim = cleanSpokenTranscript(
+      rawInterim,
+      sessionRef.current.contextFiles,
+    );
+    const win = polishWindowRef.current;
+    if (cleanedInterim) {
+      win.rawDraft = win.rawDraft.trim()
+        ? `${win.rawDraft.trim()} ${cleanedInterim}`
+        : cleanedInterim;
+      const merged = mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen);
+      setDraft(merged);
+      setVoiceFlow((prev) => ({ ...prev, draft: merged }));
+    }
+    if (rawInterim.trim() && liveSessionActiveRef.current) {
+      recorderRef.current.setPausedForProcessing(true);
+    }
+
+    const pendingResume = holdResumePromiseRef.current;
+    void (async () => {
+      if (pendingResume) {
+        await pendingResume;
+      }
+      const combined = mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen);
+      if (combined.trim() && liveSessionActiveRef.current) {
+        await flushLiveDraftForSend(combined, {
+          forcePolish: true,
+          sendAfterPolish: liveSendModeRef.current === "auto",
+        });
+      }
+      if (!mountedRef.current || !liveSessionActiveRef.current) {
+        return;
+      }
+      if (shouldRestorePause) {
+        await recorderRef.current.pause();
+      } else {
+        recorderRef.current.setPausedForProcessing(false);
+      }
+    })();
+  }, [flushLiveDraftForSend, setDraft]);
 
   const handleVoiceUtterance = useCallback(
     async (result: SttTranscriptionResult) => {
@@ -790,14 +1147,13 @@ export function useVoiceAssistant({
       }
 
       const deterministic = resolveDeterministicLiveVoice(cleaned, draftRef.current, {
-        allowVoiceSend: liveSendModeRef.current === "auto",
+        allowVoiceSend: liveSendModeRef.current === "auto" && !isHoldRecordingRef.current,
       });
       switch (deterministic.intent) {
         case "no_op":
           return;
         case "stop_live":
           flushEpochRef.current += 1;
-          cancelSpeculativePolish();
           endLiveSession();
           setVoiceNotice("Live voice ended.");
           return;
@@ -811,7 +1167,7 @@ export function useVoiceAssistant({
         }
         case "clear":
           flushEpochRef.current += 1;
-          cancelSpeculativePolish();
+          resetPolishWindow("");
           setDraft("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
@@ -821,17 +1177,24 @@ export function useVoiceAssistant({
         case "send":
           void flushLiveDraftForSend(deterministic.output);
           return;
-        case "draft":
+        case "draft": {
           if (result.confidence >= 0) {
             draftMinConfidenceRef.current =
               draftMinConfidenceRef.current < 0
                 ? result.confidence
                 : Math.min(draftMinConfidenceRef.current, result.confidence);
           }
-          setDraft(deterministic.output);
-          setVoiceFlow((prev) => ({ ...prev, draft: deterministic.output }));
+          const win = polishWindowRef.current;
+          win.rawDraft = win.rawDraft.trim()
+            ? `${win.rawDraft.trim()} ${cleaned}`
+            : cleaned;
+          const merged = mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen);
+          setDraft(merged);
+          setVoiceFlow((prev) => ({ ...prev, draft: merged }));
           setFailedAutoSendDraft(null);
+          pumpRollingPolishBatch();
           return;
+        }
       }
     },
     [
@@ -840,6 +1203,8 @@ export function useVoiceAssistant({
       endLiveSession,
       flushLiveDraftForSend,
       getActiveOrRecentSpokenText,
+      pumpRollingPolishBatch,
+      resetPolishWindow,
       setDraft,
     ],
   );
@@ -907,11 +1272,15 @@ export function useVoiceAssistant({
         flowState: voiceFlow.flowState,
         failedAutoSendDraft,
         autoSendEnabled: liveSendMode === "auto",
+        isHoldRecording,
       })
     ) {
       if (!isRestructuring) {
         cancelSpeculativePolish();
       }
+      return;
+    }
+    if (polishWindowRef.current.inFlight || polishWindowRef.current.consumedLen > 0) {
       return;
     }
 
@@ -998,6 +1367,7 @@ export function useVoiceAssistant({
     voiceFlow.flowState,
     failedAutoSendDraft,
     liveSendMode,
+    isHoldRecording,
     activeProvider,
     cancelSpeculativePolish,
   ]);
@@ -1014,6 +1384,7 @@ export function useVoiceAssistant({
         flowState: voiceFlow.flowState,
         failedAutoSendDraft,
         autoSendEnabled: liveSendMode === "auto",
+        isHoldRecording,
       })
     ) {
       return;
@@ -1032,6 +1403,7 @@ export function useVoiceAssistant({
     voiceFlow.flowState,
     failedAutoSendDraft,
     liveSendMode,
+    isHoldRecording,
     flushLiveDraftForSend,
   ]);
 
@@ -1465,18 +1837,14 @@ export function useVoiceAssistant({
     });
     if (action === "clear_draft") {
       flushEpochRef.current += 1;
-      cancelSpeculativePolish();
+      resetPolishWindow("");
       isRestructuringRef.current = false;
       setIsRestructuring(false);
-      const engine = localModelsRef.current.llmEngine;
-      if (typeof engine.cancelActive === "function") {
-        void engine.cancelActive();
-      }
       setDraft("");
       setVoiceFlow((prev) => ({ ...prev, draft: "" }));
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
-      if (liveSessionActiveRef.current) {
+      if (liveSessionActiveRef.current && !recorderRef.current.isPaused) {
         recorderRef.current.setPausedForProcessing(false);
       }
       setVoiceNotice("Draft cleared.");
@@ -1496,7 +1864,7 @@ export function useVoiceAssistant({
     }
     const ok = onCancelActiveTabRef.current();
     setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
-  }, [cancelSpeculativePolish, endLiveSession, setDraft]);
+  }, [cancelSpeculativePolish, endLiveSession, resetPolishWindow, setDraft]);
 
   const loadPromptIntoDraft = useCallback(
     (text: string, targetMode: CommandMode) => {
@@ -1531,7 +1899,7 @@ export function useVoiceAssistant({
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
-    cancelSpeculativePolish();
+    resetPolishWindow("");
     draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     setVoiceNotice(null);
@@ -1541,20 +1909,24 @@ export function useVoiceAssistant({
       flowState: prev.flowState === "confirm_send" ? "normal" : prev.flowState,
       confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
     }));
-  }, [cancelSpeculativePolish]);
+  }, [resetPolishWindow]);
 
   const stopVoiceResources = useCallback(() => {
     flushEpochRef.current += 1;
     isRestructuringRef.current = false;
     setIsRestructuring(false);
-    cancelSpeculativePolish();
+    isHoldRecordingRef.current = false;
+    setIsHoldRecording(false);
+    wasPausedBeforeHoldRef.current = false;
+    holdResumePromiseRef.current = null;
+    resetPolishWindow("");
     draftMinConfidenceRef.current = -1;
     setFailedAutoSendDraft(null);
     liveSessionActiveRef.current = false;
     setLiveSessionActive(false);
     void speakerRef.current?.dispose();
     void recorderRef.current.stop();
-  }, [cancelSpeculativePolish]);
+  }, [resetPolishWindow]);
 
   const remainingSec =
     voiceFlow.confirmExpiresAt !== null
@@ -1587,6 +1959,8 @@ export function useVoiceAssistant({
     voiceFlow,
     liveSessionActive,
     isListening: recorder.isListening,
+    isPaused: recorder.isPaused,
+    isHoldRecording,
     isSpeechActive: recorder.isSpeechActive,
     isRestructuring,
     interimTranscript: visibleInterimTranscript,
@@ -1608,6 +1982,9 @@ export function useVoiceAssistant({
     handleEditLiveDraft,
     handleSendLiveDraft,
     handleToggleLiveSendMode,
+    handleToggleLivePause,
+    handleStartHoldRecording,
+    handleReleaseHoldRecording,
     handleModeChange,
     handleToggleMic,
     startLiveSession,
