@@ -35,6 +35,7 @@ import {
   DEFAULT_MODEL_SELECTION,
   formatHeaderLabelFromMeta,
   groupModelOptions,
+  shouldLoadProviderModels,
   shouldShowAccountQuota,
 } from "../services/session/models";
 import {
@@ -177,10 +178,15 @@ export function ChatScreen({
 
   useEffect(() => {
     if (
-      session.status === "connected" &&
       activeProvider !== "shell" &&
-      !session.modelsByProvider[activeProvider] &&
-      !session.modelsLoadingByProvider[activeProvider]
+      shouldLoadProviderModels({
+        connected: session.status === "connected",
+        provider: activeProvider,
+        cachedModels: session.modelsByProvider[activeProvider],
+        loading: Boolean(session.modelsLoadingByProvider[activeProvider]),
+        error: session.modelsErrorByProvider[activeProvider] ?? null,
+        allowRetryOnError: false,
+      })
     ) {
       void session.loadModelsForProvider(activeProvider);
     }
@@ -189,6 +195,7 @@ export function ChatScreen({
     activeProvider,
     session.modelsByProvider,
     session.modelsLoadingByProvider,
+    session.modelsErrorByProvider,
     session.loadModelsForProvider,
   ]);
 
@@ -508,13 +515,26 @@ export function ChatScreen({
           );
         }
       } else if (next.type === "models" && activeProvider !== "shell") {
-        if (!session.modelsByProvider[activeProvider]) {
-          void session.loadModelsForProvider(activeProvider);
+        if (
+          shouldLoadProviderModels({
+            connected: session.status === "connected",
+            provider: activeProvider,
+            cachedModels: session.modelsByProvider[activeProvider],
+            loading: Boolean(session.modelsLoadingByProvider[activeProvider]),
+            error: session.modelsErrorByProvider[activeProvider] ?? null,
+            allowRetryOnError: true,
+          })
+        ) {
+          void session.loadModelsForProvider(
+            activeProvider,
+            Boolean(session.modelsErrorByProvider[activeProvider]),
+          );
         }
       }
       setActiveModal(next);
     },
     [
+      session.status,
       activeProvider,
       showAccountQuota,
       onRefreshOnlineProjects,
@@ -525,6 +545,8 @@ export function ChatScreen({
       session.commandsErrorByProvider,
       session.loadCommandsForProvider,
       session.modelsByProvider,
+      session.modelsLoadingByProvider,
+      session.modelsErrorByProvider,
       session.loadModelsForProvider,
     ],
   );

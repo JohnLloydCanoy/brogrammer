@@ -342,6 +342,24 @@ export function ModelPickerModal({
               </View>
             ) : null}
 
+            {families.length === 0 && !loading && !error ? (
+              <View style={styles.loadingRow}>
+                <Text style={[styles.rowSubtitle, styles.rowTextWrap]}>
+                  No models available.
+                </Text>
+                {onRefresh ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Reload models"
+                    onPress={onRefresh}
+                    style={styles.retryBtn}
+                  >
+                    <Text style={styles.retryText}>Retry</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
             {standardFamilies.map((family) => {
               const selected =
                 pendingSelection.kind === "standard" &&

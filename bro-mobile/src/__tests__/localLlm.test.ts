@@ -254,6 +254,60 @@ describe("localLlm", () => {
     expect(stopCompletion).toHaveBeenCalledTimes(1);
   });
 
+  it("tracks isBusy accurately across pending, resolved, and rejected completions", async () => {
+    let resolveFirst: ((v: { text: string }) => void) | undefined;
+    let rejectSecond: ((err: Error) => void) | undefined;
+    const completion = jest
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ text: string }>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ text: string }>((_resolve, reject) => {
+            rejectSecond = reject;
+          }),
+      );
+
+    const engine = new LocalLlmEngine({
+      isNativeAvailable: () => true,
+      initLlama: async () => ({
+        completion,
+        release: async () => undefined,
+      }),
+    });
+
+    expect(engine.isBusy()).toBe(false);
+    await engine.ensureLoaded(defaultModel, "file:///lfm.gguf");
+    expect(engine.isBusy()).toBe(false);
+
+    const firstPromise = engine.polishLiveTranscript({
+      input: "fix bug",
+      draft: "",
+      provider: "agy",
+    });
+    expect(engine.isBusy()).toBe(true);
+    await Promise.resolve();
+    expect(resolveFirst).toBeDefined();
+    resolveFirst?.({ text: "Fix the bug." });
+    await firstPromise;
+    expect(engine.isBusy()).toBe(false);
+
+    const secondPromise = engine.complete({
+      systemPrompt: "sys",
+      userMessage: "usr",
+    });
+    expect(engine.isBusy()).toBe(true);
+    await Promise.resolve();
+    expect(rejectSecond).toBeDefined();
+    rejectSecond?.(new Error("boom"));
+    await expect(secondPromise).rejects.toThrow("boom");
+    expect(engine.isBusy()).toBe(false);
+  });
+
   it("defers background LLM unload by 60s, ignores inactive, and cancels on return to active", () => {
     expect(LLM_BACKGROUND_UNLOAD_GRACE_MS).toBe(60_000);
     jest.useFakeTimers();

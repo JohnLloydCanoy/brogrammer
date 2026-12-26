@@ -338,6 +338,9 @@ export function useBrogrammerSession(
   }, [commandsResource.error]);
 
   useEffect(() => {
+    if (modelsResource.data.length === 0) {
+      return;
+    }
     setModelsByProvider((prev) => {
       if (prev.agy === modelsResource.data) {
         return prev;
@@ -368,7 +371,9 @@ export function useBrogrammerSession(
     async (provider: AiCliProvider, refresh = false): Promise<ModelOption[]> => {
       if (provider === "agy") {
         const loaded = await refreshModels(refresh);
-        setModelsByProvider((prev) => ({ ...prev, agy: loaded }));
+        if (loaded.length > 0) {
+          setModelsByProvider((prev) => ({ ...prev, agy: loaded }));
+        }
         return loaded;
       }
       if (!refresh && fetchedModelProvidersRef.current.has(provider)) {

@@ -401,3 +401,23 @@ export function shouldShowAccountQuota(params: {
     Boolean(params.usage && params.usage.buckets.length > 0)
   );
 }
+
+export function shouldLoadProviderModels(params: {
+  connected: boolean;
+  provider: TerminalProvider;
+  cachedModels: readonly ModelOption[] | undefined;
+  loading: boolean;
+  error: string | null;
+  allowRetryOnError?: boolean;
+}): boolean {
+  if (!params.connected || params.provider === "shell" || params.loading) {
+    return false;
+  }
+  if (params.cachedModels && params.cachedModels.length > 0) {
+    return false;
+  }
+  if (!params.allowRetryOnError && Boolean(params.error)) {
+    return false;
+  }
+  return true;
+}

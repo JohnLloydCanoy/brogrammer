@@ -9,6 +9,7 @@ import {
   groupModelOptions,
   pickDefaultEffortOption,
   selectQuotaBucketForSelection,
+  shouldLoadProviderModels,
   shouldShowAccountQuota,
   toCommandModelFields,
 } from "../services/session/models";
@@ -271,6 +272,34 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
         tabs: [{ provider: "claude" }],
         usage: SAMPLE_USAGE,
       }),
+    ).toBe(true);
+  });
+
+  it("gates provider model fetches on connection, emptiness, loading, and retry mode", () => {
+    const base = {
+      connected: true,
+      provider: "agy" as const,
+      cachedModels: undefined as readonly ModelOption[] | undefined,
+      loading: false,
+      error: null as string | null,
+    };
+
+    expect(shouldLoadProviderModels({ ...base, connected: false })).toBe(false);
+    expect(shouldLoadProviderModels({ ...base, provider: "shell" })).toBe(false);
+    expect(shouldLoadProviderModels({ ...base, loading: true })).toBe(false);
+    expect(shouldLoadProviderModels({ ...base, cachedModels: SAMPLE_MODELS })).toBe(false);
+
+    expect(shouldLoadProviderModels({ ...base, cachedModels: undefined })).toBe(true);
+    expect(shouldLoadProviderModels({ ...base, cachedModels: [] })).toBe(true);
+    expect(shouldLoadProviderModels({ ...base, provider: "claude", cachedModels: [] })).toBe(true);
+    expect(shouldLoadProviderModels({ ...base, provider: "codex", cachedModels: undefined })).toBe(true);
+
+    expect(shouldLoadProviderModels({ ...base, error: "timeout" })).toBe(false);
+    expect(
+      shouldLoadProviderModels({ ...base, error: "timeout", allowRetryOnError: false }),
+    ).toBe(false);
+    expect(
+      shouldLoadProviderModels({ ...base, error: "timeout", allowRetryOnError: true }),
     ).toBe(true);
   });
 });

@@ -1,8 +1,8 @@
 import type { TerminalProvider } from "../../types/protocol";
 
 export const LIVE_SILENCE_AUTO_SEND_MS = 1200;
-export const LIVE_SPECULATIVE_POLISH_DELAY_MS = 400;
-export const LIVE_POLISH_HARD_TIMEOUT_MS = 2200;
+export const LIVE_SPECULATIVE_POLISH_DELAY_MS = 250;
+export const LIVE_POLISH_HARD_TIMEOUT_MS = 1200;
 export const TERMINAL_READBACK_SETTLE_MS = 350;
 export const LIVE_HIGH_CONFIDENCE_THRESHOLD = 0.78;
 export const LIVE_BARGE_IN_MIN_CONFIDENCE = 0.72;
@@ -73,11 +73,8 @@ export const LIVE_VOICE_SYSTEM_PROMPT = [
 ].join("\n");
 
 export const LIVE_POLISH_SYSTEM_PROMPT = [
-  "Rewrite the speech-to-text coding prompt by fixing phonetic errors, spelling, fillers, and grammar.",
-  "Keep the exact meaning. Do not answer the prompt. Reply with ONLY the single corrected line, or NOOP if pure noise.",
-  "Examples:",
-  '"Insured explanation and easy to understand. Is the projects old about?" -> In short explanation, easy to understand, what is the project all about?',
-  '"open chat screen dot tsx and like fix the bug" -> Open ChatScreen.tsx and fix the bug.',
+  "Fix phonetic, spelling, filler, and grammar errors in this speech-to-text coding prompt.",
+  "Preserve exact meaning. Never answer it. Output ONLY the single corrected line, or NOOP if pure noise.",
 ].join("\n");
 
 export const LIVE_VOICE_GBNF = String.raw`root ::= "{\"intent\":\"" intent "\",\"output\":" string "}"
@@ -109,41 +106,6 @@ const ALLOWED_SINGLE_WORDS = new Set([
   "skip",
   "y",
   "n",
-]);
-const CLI_COMMAND_HEADS = new Set([
-  "git",
-  "npm",
-  "npx",
-  "yarn",
-  "pnpm",
-  "cd",
-  "ls",
-  "dir",
-  "cat",
-  "type",
-  "py",
-  "python",
-  "python3",
-  "pytest",
-  "node",
-  "docker",
-  "adb",
-  "gh",
-  "curl",
-  "mkdir",
-  "rm",
-  "cp",
-  "mv",
-  "echo",
-  "pwd",
-  "grep",
-  "rg",
-  "find",
-  "brogrammer",
-  "expo",
-  "eas",
-  "pip",
-  "uv",
 ]);
 const CONTEXT_FILLER_OR_CORRECTION_RE =
   /\b(?:like|basically|actually|literally|sort\s+of|kind\s+of|so\s+yeah|wait\s+no|no\s+wait|never\s*mind|i\s+meant|instead\s+of\s+that|rather)\b/i;
@@ -547,6 +509,22 @@ export function computeLiveVoiceMaxTokens(text: string): number {
   return Math.min(112, Math.max(24, Math.ceil(text.trim().length / 3) + 12));
 }
 
+/** Return remaining polish timeout budget in ms, accounting for elapsed speculative work. */
+export function computeRemainingPolishTimeoutMs(
+  startedAtMs: number | null,
+  nowMs: number = Date.now(),
+  budgetMs: number = LIVE_POLISH_HARD_TIMEOUT_MS,
+): number {
+  if (budgetMs <= 0) {
+    return 0;
+  }
+  if (startedAtMs === null || !Number.isFinite(startedAtMs)) {
+    return budgetMs;
+  }
+  const elapsed = Math.max(0, nowMs - startedAtMs);
+  return Math.max(0, budgetMs - elapsed);
+}
+
 /** Return true when a cleaned draft likely benefits from local llama.rn restructuring. */
 export function needsLiveLlmPolish(params: LivePolishCheckInput): boolean {
   const trimmed = params.text.trim();
@@ -576,19 +554,7 @@ export function needsLiveLlmPolish(params: LivePolishCheckInput): boolean {
   if (REPEATED_BIGRAM_RE.test(trimmed)) {
     return true;
   }
-  if (trimmed.startsWith("/")) {
-    return false;
-  }
-  if (params.provider === "shell") {
-    const head = words[0].toLowerCase();
-    const isCliHead =
-      CLI_COMMAND_HEADS.has(head) || head.startsWith("./") || head.startsWith("/");
-    if (isCliHead) {
-      return false;
-    }
-    return words.length >= 4;
-  }
-  return words.length >= 4;
+  return false;
 }
 
 function tokenizeForEcho(text: string): string[] {

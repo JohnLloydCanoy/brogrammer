@@ -168,6 +168,7 @@ export class LocalLlmEngine {
   private loadedUri: string | null = null;
   private loadPromise: Promise<void> | null = null;
   private inferenceQueue: Promise<unknown> = Promise.resolve();
+  private activeCompletions = 0;
 
   constructor(deps: LocalLlmDeps = {}) {
     this.deps = deps;
@@ -179,6 +180,10 @@ export class LocalLlmEngine {
 
   getLoadedModelId(): LocalModelId | null {
     return this.loadedModel?.id ?? null;
+  }
+
+  isBusy(): boolean {
+    return this.activeCompletions > 0;
   }
 
   async ensureLoaded(model: LocalModelSpec, fileUri: string): Promise<void> {
@@ -294,6 +299,7 @@ export class LocalLlmEngine {
     temperature?: number;
     extraStop?: readonly string[];
   }): Promise<string> {
+    this.activeCompletions += 1;
     const run = this.inferenceQueue.then(async () => {
       if (this.context === null || this.loadedModel === null || this.status !== "ready") {
         throw new Error("Local LLM is not loaded.");
@@ -316,8 +322,11 @@ export class LocalLlmEngine {
       return result.text;
     });
 
-    this.inferenceQueue = run.catch(() => undefined);
-    return run;
+    const settled = run.finally(() => {
+      this.activeCompletions = Math.max(0, this.activeCompletions - 1);
+    });
+    this.inferenceQueue = settled.catch(() => undefined);
+    return settled;
   }
 
   async inferActions(
