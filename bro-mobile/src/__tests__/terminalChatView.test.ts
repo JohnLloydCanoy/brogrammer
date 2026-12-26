@@ -8,6 +8,7 @@ import {
   resolveWebViewSyncAction,
   shouldAutoSwitchToTerminalOnAlternate,
   shouldForwardTerminalResize,
+  shouldShowJumpToBottom,
 } from "../services/session/terminalChatView";
 import type { TerminalChatState } from "../types/protocol";
 
@@ -173,5 +174,23 @@ describe("terminalChatView helpers", () => {
       data: "",
       nextSynced: { tabId: null, generation: 0, totalAppended: 0 },
     });
+  });
+
+  it("shows jump-to-bottom only when scrollable and scrolled above threshold", () => {
+    expect(
+      shouldShowJumpToBottom({ contentHeight: 400, offsetY: 0, viewportHeight: 500 }),
+    ).toBe(false);
+    expect(
+      shouldShowJumpToBottom({ contentHeight: 1000, offsetY: 450, viewportHeight: 500 }),
+    ).toBe(false);
+    expect(
+      shouldShowJumpToBottom({ contentHeight: 1000, offsetY: 420, viewportHeight: 500 }),
+    ).toBe(true);
+    expect(
+      shouldShowJumpToBottom({ contentHeight: 1000, offsetY: 420, viewportHeight: 500 }, 100),
+    ).toBe(false);
+    expect(
+      shouldShowJumpToBottom({ contentHeight: 1000, offsetY: 0, viewportHeight: 0 }),
+    ).toBe(false);
   });
 });

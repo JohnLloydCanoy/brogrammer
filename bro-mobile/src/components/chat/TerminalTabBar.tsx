@@ -1,7 +1,10 @@
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { TERMINAL_PROVIDER_ICONS } from "../../constants/terminalProviders";
-import { MAX_TERMINAL_TABS } from "../../services/session/terminalTabs";
+import {
+  MAX_TERMINAL_TABS,
+  formatTerminalTabLabel,
+} from "../../services/session/terminalTabs";
 import { COLORS } from "../../theme";
 import type { TerminalTabInfo } from "../../types/protocol";
 
@@ -63,6 +66,7 @@ export function TerminalTabBar({
           {tabs.map((tab, index) => {
             const isActive = tab.tab_id === activeTabId;
             const spec = TERMINAL_PROVIDER_ICONS[tab.provider];
+            const label = formatTerminalTabLabel(tab, tabs);
             const isExited = tab.status === "exited";
             const exitDotColor =
               tab.exit_code !== undefined && tab.exit_code !== null && tab.exit_code !== 0
@@ -87,13 +91,25 @@ export function TerminalTabBar({
                     style={styles.tabIconBtn}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: isActive }}
-                    accessibilityLabel={spec.accessibilityLabel}
+                    accessibilityLabel={
+                      isExited
+                        ? `${label} (${spec.accessibilityLabel}, exited)`
+                        : `${label} (${spec.accessibilityLabel})`
+                    }
                     onPress={() => onSelectTab(tab.tab_id)}
                   >
-                    <ProviderIcon tab={tab} active={isActive} />
-                    {isExited ? (
-                      <View style={[styles.exitDot, { backgroundColor: exitDotColor }]} />
-                    ) : null}
+                    <View style={styles.iconWrap}>
+                      <ProviderIcon tab={tab} active={isActive} />
+                      {isExited ? (
+                        <View style={[styles.exitDot, { backgroundColor: exitDotColor }]} />
+                      ) : null}
+                    </View>
+                    <Text
+                      style={[styles.tabLabel, isActive ? styles.tabLabelActive : undefined]}
+                      numberOfLines={1}
+                    >
+                      {label}
+                    </Text>
                   </Pressable>
                   {isActive ? (
                     <Pressable
@@ -210,16 +226,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   tabIconBtn: {
-    width: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
     height: 28,
+    paddingHorizontal: 6,
+  },
+  iconWrap: {
+    width: 20,
+    height: 20,
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
   },
+  tabLabel: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: "600",
+    maxWidth: 74,
+  },
+  tabLabelActive: {
+    color: COLORS.textPrimary,
+  },
   exitDot: {
     position: "absolute",
-    top: 3,
-    right: 4,
+    top: -1,
+    right: -2,
     width: 7,
     height: 7,
     borderRadius: 4,

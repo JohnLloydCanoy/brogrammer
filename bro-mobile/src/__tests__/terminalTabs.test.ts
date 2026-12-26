@@ -13,6 +13,7 @@ import {
   clearTerminalBuffer,
   createInitialTerminalTabsState,
   createTerminalBufferStore,
+  formatTerminalTabLabel,
   isSuppressedTerminalReply,
   replaceTerminalOutput,
   resolveTerminalMenuTap,
@@ -262,5 +263,29 @@ describe("terminalTabs reducers and quick keys", () => {
     store.append("tab-3", "x");
     store.clearAll();
     expect(store.getText("tab-3")).toBe("");
+  });
+
+  it("formats compact tab labels and numbers only duplicate providers", () => {
+    const shell1 = makeTab({ tab_id: "s1", provider: "shell" });
+    const shell2 = makeTab({ tab_id: "s2", provider: "shell" });
+    const agy1 = makeTab({ tab_id: "a1", provider: "agy" });
+    const claude1 = makeTab({ tab_id: "c1", provider: "claude" });
+    const codex1 = makeTab({ tab_id: "x1", provider: "codex" });
+
+    const single = [shell1, agy1, claude1, codex1];
+    expect(single.map((t) => formatTerminalTabLabel(t, single))).toEqual([
+      "Shell",
+      "AGY",
+      "Claude",
+      "Codex",
+    ]);
+
+    const mixed = [shell1, agy1, shell2, codex1];
+    expect(mixed.map((t) => formatTerminalTabLabel(t, mixed))).toEqual([
+      "Shell 1",
+      "AGY",
+      "Shell 2",
+      "Codex",
+    ]);
   });
 });

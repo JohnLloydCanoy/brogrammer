@@ -3,6 +3,27 @@ import type { TerminalProvider, TerminalTabInfo } from "../../types/protocol";
 export const MAX_TERMINAL_TABS = 6;
 export const MAX_TAB_BUFFER_CHARS = 262_144;
 
+export const PROVIDER_TAB_SHORT_LABELS: Record<TerminalProvider, string> = {
+  shell: "Shell",
+  agy: "AGY",
+  claude: "Claude",
+  codex: "Codex",
+};
+
+/** Format a compact readable tab label, numbering only when 2+ tabs share a provider. */
+export function formatTerminalTabLabel(
+  tab: TerminalTabInfo,
+  tabs: readonly TerminalTabInfo[],
+): string {
+  const base = PROVIDER_TAB_SHORT_LABELS[tab.provider];
+  const sameProvider = tabs.filter((item) => item.provider === tab.provider);
+  if (sameProvider.length < 2) {
+    return base;
+  }
+  const index = sameProvider.findIndex((item) => item.tab_id === tab.tab_id);
+  return `${base} ${index >= 0 ? index + 1 : 1}`;
+}
+
 export interface QuickKeySpec {
   id: string;
   label: string;

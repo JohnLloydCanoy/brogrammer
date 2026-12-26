@@ -14,6 +14,26 @@ export type TabViewMode = "chat" | "terminal";
 
 export const TERMINAL_RESIZE_DEBOUNCE_MS = 220;
 export const TERMINAL_MIN_CONTAINER_DELTA_PX = 2;
+export const JUMP_TO_BOTTOM_THRESHOLD_PX = 80;
+
+export function shouldShowJumpToBottom(
+  metrics: { contentHeight: number; offsetY: number; viewportHeight: number },
+  thresholdPx: number = JUMP_TO_BOTTOM_THRESHOLD_PX,
+): boolean {
+  const { contentHeight, offsetY, viewportHeight } = metrics;
+  if (
+    !Number.isFinite(contentHeight) ||
+    !Number.isFinite(offsetY) ||
+    !Number.isFinite(viewportHeight) ||
+    viewportHeight <= 0
+  ) {
+    return false;
+  }
+  if (contentHeight <= viewportHeight + thresholdPx) {
+    return false;
+  }
+  return contentHeight - (offsetY + viewportHeight) >= thresholdPx;
+}
 
 export interface WebViewSyncState {
   tabId: string | null;

@@ -23,6 +23,8 @@ export interface SessionHeaderProps {
   viewMode?: TabViewMode;
   onChangeViewMode?: (mode: TabViewMode) => void;
   activeModelLabel?: string;
+  speakerMuted?: boolean;
+  onToggleMute?: () => void;
 }
 
 function stripVendorPrefix(text: string): string {
@@ -61,6 +63,8 @@ export function SessionHeader({
   onOpenCliModelPicker,
   viewMode,
   onChangeViewMode,
+  speakerMuted = false,
+  onToggleMute,
 }: SessionHeaderProps) {
   const showModelEffort = activeProvider !== "shell" && Boolean(onOpenCliModelPicker);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -146,6 +150,25 @@ export function SessionHeader({
             </Pressable>
           ) : null}
         </View>
+
+        {onToggleMute ? (
+          <Pressable
+            style={styles.modeToggle}
+            accessibilityRole="button"
+            accessibilityLabel={
+              speakerMuted ? "Speaker muted. Tap to unmute" : "Speaker on. Tap to mute"
+            }
+            accessibilityState={{ selected: speakerMuted }}
+            onPress={onToggleMute}
+            hitSlop={6}
+          >
+            <Ionicons
+              name={speakerMuted ? "volume-mute-outline" : "volume-high-outline"}
+              size={18}
+              color={speakerMuted ? COLORS.textSubtle : COLORS.textPrimary}
+            />
+          </Pressable>
+        ) : null}
 
         {viewMode && onChangeViewMode ? (
           <Pressable

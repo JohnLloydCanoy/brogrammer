@@ -16,6 +16,8 @@ export interface LiveVoiceDockProps {
   onPressOrb: () => void;
   onPressCancel?: () => void;
   cancelAccessibilityLabel?: string;
+  speakerMuted?: boolean;
+  onToggleMute?: () => void;
 }
 
 const ORB_SIZE = 72;
@@ -32,6 +34,8 @@ export function LiveVoiceDock({
   onPressOrb,
   onPressCancel,
   cancelAccessibilityLabel,
+  speakerMuted = false,
+  onToggleMute,
 }: LiveVoiceDockProps) {
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -115,7 +119,30 @@ export function LiveVoiceDock({
       </Text>
 
       <View style={styles.orbRow}>
-        {onPressCancel ? <View style={styles.sideSlot} /> : null}
+        {onToggleMute || onPressCancel ? (
+          <View style={styles.sideSlot}>
+            {onToggleMute ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={speakerMuted ? "Unmute spoken replies" : "Mute spoken replies"}
+                accessibilityState={{ selected: speakerMuted }}
+                onPress={onToggleMute}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.muteBtn,
+                  speakerMuted ? styles.muteBtnMuted : undefined,
+                  pressed ? styles.orbPressed : undefined,
+                ]}
+              >
+                <Ionicons
+                  name={speakerMuted ? "volume-mute-outline" : "volume-high-outline"}
+                  size={19}
+                  color={speakerMuted ? COLORS.textSubtle : COLORS.textPrimary}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
         <View style={styles.orbWrap}>
           <Animated.View
             pointerEvents="none"
@@ -149,12 +176,14 @@ export function LiveVoiceDock({
             <Ionicons name={iconName} size={30} color={COLORS.textOnAccent} />
           </Pressable>
         </View>
-        {onPressCancel ? (
+        {onToggleMute || onPressCancel ? (
           <View style={styles.sideSlot}>
-            <CloseButton
-              onPress={onPressCancel}
-              accessibilityLabel={cancelAccessibilityLabel ?? "Cancel current command"}
-            />
+            {onPressCancel ? (
+              <CloseButton
+                onPress={onPressCancel}
+                accessibilityLabel={cancelAccessibilityLabel ?? "Cancel current command"}
+              />
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -233,6 +262,19 @@ const styles = StyleSheet.create({
     width: 36,
     alignItems: "center",
     justifyContent: "center",
+  },
+  muteBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.borderSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  muteBtnMuted: {
+    opacity: 0.72,
   },
   orbWrap: {
     width: ORB_SIZE + 36,

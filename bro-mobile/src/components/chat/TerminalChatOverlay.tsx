@@ -14,7 +14,11 @@ import {
   resolveChatSuggestions,
   type AiCliProvider,
 } from "../../services/session/chatSuggestions";
-import { extractUrlsFromText } from "../../services/session/terminalChatView";
+import {
+  JUMP_TO_BOTTOM_THRESHOLD_PX,
+  extractUrlsFromText,
+  shouldShowJumpToBottom,
+} from "../../services/session/terminalChatView";
 import { parsePlanMarkdown } from "../../services/session/planMarkdown";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type {
@@ -292,9 +296,11 @@ const ChatFeedList = memo(function ChatFeedList({
 }) {
   const listRef = useRef<ComponentRef<typeof FlatList<ChatTurnEntry>> | null>(null);
   const nearBottomRef = useRef(true);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   useEffect(() => {
     nearBottomRef.current = true;
+    setShowJumpToBottom(false);
   }, [tabId]);
 
   const hasContent =
@@ -302,8 +308,21 @@ const ChatFeedList = memo(function ChatFeedList({
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    nearBottomRef.current =
-      contentSize.height - (contentOffset.y + layoutMeasurement.height) < 80;
+    const distanceFromBottom =
+      contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    nearBottomRef.current = distanceFromBottom < JUMP_TO_BOTTOM_THRESHOLD_PX;
+    const shouldShow = shouldShowJumpToBottom({
+      contentHeight: contentSize.height,
+      offsetY: contentOffset.y,
+      viewportHeight: layoutMeasurement.height,
+    });
+    setShowJumpToBottom((prev) => (prev === shouldShow ? prev : shouldShow));
+  }, []);
+
+  const handleJumpToBottom = useCallback(() => {
+    nearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    listRef.current?.scrollToEnd({ animated: true });
   }, []);
 
   const handleContentSizeChange = useCallback(() => {
@@ -391,29 +410,45 @@ const ChatFeedList = memo(function ChatFeedList({
   }, [hasContent, projectName]);
 
   return (
-    <FlatList<ChatTurnEntry>
-      ref={listRef}
-      style={styles.scroll}
-      contentContainerStyle={[
-        styles.scrollContent,
-        !hasContent ? styles.emptyScrollContent : undefined,
-      ]}
-      data={turns as ChatTurnEntry[]}
-      keyExtractor={keyExtractor}
-      renderItem={renderTurnItem}
-      ItemSeparatorComponent={TurnSeparator}
-      ListHeaderComponent={headerElement}
-      ListFooterComponent={footerElement}
-      ListEmptyComponent={emptyElement}
-      keyboardShouldPersistTaps="handled"
-      onScroll={handleScroll}
-      scrollEventThrottle={16}
-      onContentSizeChange={handleContentSizeChange}
-      initialNumToRender={12}
-      maxToRenderPerBatch={8}
-      windowSize={7}
-      removeClippedSubviews={false}
-    />
+    <View style={styles.feedWrap}>
+      <FlatList<ChatTurnEntry>
+        ref={listRef}
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.scrollContent,
+          !hasContent ? styles.emptyScrollContent : undefined,
+        ]}
+        data={turns as ChatTurnEntry[]}
+        keyExtractor={keyExtractor}
+        renderItem={renderTurnItem}
+        ItemSeparatorComponent={TurnSeparator}
+        ListHeaderComponent={headerElement}
+        ListFooterComponent={footerElement}
+        ListEmptyComponent={emptyElement}
+        keyboardShouldPersistTaps="handled"
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
+        onContentSizeChange={handleContentSizeChange}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews={false}
+      />
+      {showJumpToBottom && hasContent ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.jumpToBottomBtn,
+            pressed ? styles.pressed : undefined,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Jump to bottom"
+          onPress={handleJumpToBottom}
+          hitSlop={6}
+        >
+          <Ionicons name="arrow-down" size={18} color={COLORS.textPrimary} />
+        </Pressable>
+      ) : null}
+    </View>
   );
 });
 
@@ -837,6 +872,24 @@ const styles = StyleSheet.create({
     color: COLORS.dangerTint,
     fontSize: 11,
     fontWeight: "700",
+  },
+  feedWrap: {
+    flex: 1,
+    position: "relative",
+  },
+  jumpToBottomBtn: {
+    position: "absolute",
+    right: 14,
+    bottom: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 3,
   },
   pressed: {
     opacity: 0.72,

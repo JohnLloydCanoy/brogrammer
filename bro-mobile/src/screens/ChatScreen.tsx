@@ -24,7 +24,6 @@ import { XtermView } from "../components/chat/XtermView";
 import { ConfirmActionModal } from "../components/modals/ConfirmActionModal";
 import { EndSessionModal } from "../components/modals/EndSessionModal";
 import { FileTreeModal } from "../components/modals/FileTreeModal";
-import { LiveModeConfirmModal } from "../components/modals/LiveModeConfirmModal";
 import { ModelPickerModal } from "../components/modals/ModelPickerModal";
 import { PlanDrawerModal } from "../components/modals/PlanDrawerModal";
 import { SideNavDrawer } from "../components/modals/SideNavDrawer";
@@ -61,8 +60,7 @@ type ActiveModal =
   | { type: "fileTree" }
   | { type: "plans" }
   | { type: "slash" }
-  | { type: "endSession" }
-  | { type: "liveConfirm"; mode: "start" | "end" };
+  | { type: "endSession" };
 
 export interface ChatScreenProps {
   paired: PairedState;
@@ -619,10 +617,10 @@ export function ChatScreen({
       disabled={micView.disabled}
       onPress={() => {
         if (voice.liveSessionActive) {
-          openModal({ type: "liveConfirm", mode: "end" });
+          voice.endLiveSession();
         } else if (voice.voiceFlow.flowState === "normal") {
           Keyboard.dismiss();
-          openModal({ type: "liveConfirm", mode: "start" });
+          voice.startLiveSession();
         } else {
           voice.handleToggleMic();
         }
@@ -661,11 +659,13 @@ export function ChatScreen({
       isProcessing={liveIsProcessing}
       isSpeaking={voice.speaking}
       bottomInset={bottomInset}
+      speakerMuted={voice.speakerMuted}
+      onToggleMute={voice.handleToggleMute}
       onPressOrb={() => {
         if (voice.speaking) {
           voice.handleInterruptTalkback();
         } else {
-          openModal({ type: "liveConfirm", mode: "end" });
+          voice.endLiveSession();
         }
       }}
       onPressCancel={voice.handleCancelLiveCommand}
@@ -691,6 +691,8 @@ export function ChatScreen({
         connectionStatus={session.status}
         viewMode={session.activeTab ? activeViewMode : undefined}
         onChangeViewMode={session.activeTab ? handleChangeViewMode : undefined}
+        speakerMuted={voice.speakerMuted}
+        onToggleMute={voice.handleToggleMute}
         onOpenMenu={() => openModal({ type: "sessions" })}
         onOpenFileTree={() => openModal({ type: "fileTree" })}
         onOpenSlashCommands={isAiCliTab ? handleOpenSlashCommandsModal : undefined}
@@ -956,32 +958,6 @@ export function ChatScreen({
         onCancel={closeModal}
         onConfirmEnd={() => leaveSession(true)}
         onDisconnectLocally={() => leaveSession(false)}
-      />
-
-      <LiveModeConfirmModal
-        visible={activeModal.type === "liveConfirm"}
-        mode={activeModal.type === "liveConfirm" ? activeModal.mode : "start"}
-        providerLabel={
-          activeProvider === "agy"
-            ? "AGY"
-            : activeProvider === "claude"
-              ? "Claude"
-              : activeProvider === "codex"
-                ? "Codex"
-                : "Terminal"
-        }
-        hasLocalLlm={Boolean(localModels.nativeAvailable && localModels.activeModelId)}
-        onCancel={closeModal}
-        onConfirm={() => {
-          const confirmMode = activeModal.type === "liveConfirm" ? activeModal.mode : "start";
-          closeModal();
-          if (confirmMode === "start") {
-            Keyboard.dismiss();
-            voice.startLiveSession();
-          } else {
-            voice.endLiveSession();
-          }
-        }}
       />
 
       <StatusBar style="light" />
