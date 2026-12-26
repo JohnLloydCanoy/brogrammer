@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ComponentRef } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { CloseButton } from "../ui";
+import { getLivePromptBoxLayout } from "../../services/ui/layout";
 import type { LiveSendMode } from "../../services/voice/speechCleaner";
 import { computeCircularProgressAngles } from "../../services/voice/speechCleaner";
 import type { LiveRightButtonMode } from "../../services/voice/voiceMicGate";
@@ -65,6 +66,8 @@ export function LiveVoiceDock({
 }: LiveVoiceDockProps) {
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [expanded, setExpanded] = useState(false);
+  const promptBoxLayout = getLivePromptBoxLayout(expanded);
   const shouldPulse =
     !isPaused && !isHoldRecording && (isListening || isSpeechActive || isSpeaking);
 
@@ -125,13 +128,24 @@ export function LiveVoiceDock({
         bottomInset > 0 ? { paddingBottom: 14 + bottomInset } : undefined,
       ]}
     >
-      <View style={styles.promptBox}>
-        {isSafeMode ? (
-          <>
-            <View style={styles.safeInputRow}>
+      <View style={[styles.promptBox, { maxHeight: promptBoxLayout.boxMaxHeight }]}>
+        <ScrollView
+          ref={scrollRef}
+          style={[styles.promptScrollArea, { maxHeight: promptBoxLayout.scrollMaxHeight }]}
+          contentContainerStyle={styles.promptScrollContent}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={expanded}
+          onContentSizeChange={() => {
+            scrollRef.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {isSafeMode ? (
+            <>
               <TextInput
                 style={styles.safeInput}
                 multiline
+                scrollEnabled={false}
                 editable={!isProcessing}
                 autoCapitalize="none"
                 autoCorrect
@@ -140,51 +154,58 @@ export function LiveVoiceDock({
                 value={editableText}
                 onChangeText={onChangeDraft}
               />
-              {hasEditableText && onClearDraft ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear voice draft"
-                  hitSlop={6}
-                  onPress={onClearDraft}
-                  style={({ pressed }) => [
-                    styles.clearDraftBtn,
-                    pressed ? styles.orbPressed : undefined,
-                  ]}
-                >
-                  <Ionicons name="close-circle" size={18} color={COLORS.textSubtle} />
-                </Pressable>
+              {interimText.length > 0 ? (
+                <Text style={styles.safeInterimText}>
+                  {interimText}
+                  {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
+                </Text>
               ) : null}
-            </View>
-            {interimText.length > 0 ? (
-              <Text numberOfLines={2} style={styles.safeInterimText}>
-                {interimText}
-                {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
-              </Text>
-            ) : null}
-          </>
-        ) : (
-          <ScrollView
-            ref={scrollRef}
-            style={styles.promptScroll}
-            contentContainerStyle={styles.promptScrollContent}
-            nestedScrollEnabled
-            showsVerticalScrollIndicator={false}
-            onContentSizeChange={() => {
-              scrollRef.current?.scrollToEnd({ animated: false });
-            }}
+            </>
+          ) : hasPromptText ? (
+            <Text style={styles.promptText}>
+              {committedText}
+              {committedText && interimText ? " " : null}
+              {interimText ? <Text style={styles.interimText}>{interimText}</Text> : null}
+              {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
+            </Text>
+          ) : (
+            <Text style={styles.placeholderText}>Speak your prompt or command…</Text>
+          )}
+        </ScrollView>
+
+        <View style={styles.promptActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? "Collapse voice transcript" : "Expand voice transcript"}
+            accessibilityState={{ expanded }}
+            hitSlop={6}
+            onPress={() => setExpanded((prev) => !prev)}
+            style={({ pressed }) => [
+              styles.promptActionBtn,
+              pressed ? styles.orbPressed : undefined,
+            ]}
           >
-            {hasPromptText ? (
-              <Text style={styles.promptText}>
-                {committedText}
-                {committedText && interimText ? " " : null}
-                {interimText ? <Text style={styles.interimText}>{interimText}</Text> : null}
-                {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
-              </Text>
-            ) : (
-              <Text style={styles.placeholderText}>Speak your prompt or command…</Text>
-            )}
-          </ScrollView>
-        )}
+            <Ionicons
+              name={expanded ? "contract-outline" : "expand-outline"}
+              size={16}
+              color={COLORS.textSubtle}
+            />
+          </Pressable>
+          {isSafeMode && hasEditableText && onClearDraft ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear voice draft"
+              hitSlop={6}
+              onPress={onClearDraft}
+              style={({ pressed }) => [
+                styles.promptActionBtn,
+                pressed ? styles.orbPressed : undefined,
+              ]}
+            >
+              <Ionicons name="close-circle" size={18} color={COLORS.textSubtle} />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
 
       <Text numberOfLines={1} style={styles.statusText}>
@@ -346,17 +367,28 @@ const styles = StyleSheet.create({
   promptBox: {
     width: "100%",
     minHeight: 46,
-    maxHeight: 92,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
     backgroundColor: COLORS.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.borderSubtle,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    justifyContent: "center",
   },
-  promptScroll: {
-    maxHeight: 76,
+  promptScrollArea: {
+    flex: 1,
+  },
+  promptActions: {
+    alignItems: "center",
+    justifyContent: "flex-start",
+    gap: 6,
+    paddingTop: 2,
+  },
+  promptActionBtn: {
+    alignItems: "center",
+    justifyContent: "center",
   },
   promptScrollContent: {
     flexGrow: 1,
@@ -399,26 +431,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  safeInputRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
   safeInput: {
-    flex: 1,
     color: COLORS.textPrimary,
     fontSize: 13.5,
     lineHeight: 19,
     fontWeight: "500",
     minHeight: 28,
-    maxHeight: 72,
     paddingHorizontal: 0,
     paddingVertical: 2,
-    textAlignVertical: "center",
-  },
-  clearDraftBtn: {
-    alignItems: "center",
-    justifyContent: "center",
+    textAlignVertical: "top",
   },
   safeInterimText: {
     color: COLORS.accent,

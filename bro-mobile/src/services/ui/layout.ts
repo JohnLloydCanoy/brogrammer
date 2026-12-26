@@ -47,3 +47,14 @@ export function getKeyboardAwareBottomPadding(
 ): number {
   return keyboardVisible ? 0 : Math.max(0, baseBottom);
 }
+
+export interface LivePromptBoxLayout {
+  boxMaxHeight: number;
+  scrollMaxHeight: number;
+}
+
+export function getLivePromptBoxLayout(expanded: boolean): LivePromptBoxLayout {
+  return expanded
+    ? { boxMaxHeight: 280, scrollMaxHeight: 264 }
+    : { boxMaxHeight: 112, scrollMaxHeight: 96 };
+}
