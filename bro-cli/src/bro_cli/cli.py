@@ -20,7 +20,7 @@ from bro_cli.monitor import (
     read_mobile_logs,
 )
 from bro_cli.services.activity_log import ActivityLog, configure_verbose_logging
-from bro_cli.services.checks import check_prerequisites
+from bro_cli.services.checks import check_prerequisites, check_runtime_bundle
 from bro_cli.services.context_map import generate_context_map, install_pre_commit_hook
 from bro_cli.services.daemon import (
     is_running,
@@ -522,3 +522,14 @@ def allow_firewall(
     typer.echo(message, err=not ok)
     if not ok:
         raise typer.Exit(code=1)
+
+
+@app.command("self-check")
+def self_check() -> None:
+    """Verify bundled runtime dependencies (pyte, cryptography, and PTY backend)."""
+    errors = check_runtime_bundle()
+    if errors:
+        for err in errors:
+            typer.echo(f"Error: {err}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo("Runtime self-check passed (pyte, cryptography, PTY backend).")
