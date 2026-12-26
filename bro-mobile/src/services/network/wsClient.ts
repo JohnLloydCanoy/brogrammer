@@ -54,8 +54,11 @@ export function isTerminalServerMessage(msg: WsServerMessage): boolean {
   );
 }
 
-export function buildWsUrl(qr: Pick<PairingQR, "ip" | "port">): string {
-  return `ws://${qr.ip}:${qr.port}/ws`;
+export function buildWsUrl(
+  qr: Pick<PairingQR, "ip" | "port">,
+  options?: { resume?: boolean },
+): string {
+  return `ws://${qr.ip}:${qr.port}/ws${options?.resume ? "?resume=1" : ""}`;
 }
 
 function defaultWsFactory(url: string, headers: Record<string, string>): WsLike {
@@ -252,7 +255,8 @@ export class BrogrammerWsClient {
   }
 
   private openSocket(sendResume: boolean): void {
-    const url = buildWsUrl(this.qr);
+    const shouldResume = sendResume && this.lastSeq > 0;
+    const url = buildWsUrl(this.qr, { resume: shouldResume });
     const ws = this.wsFactory(url, { Authorization: `Bearer ${this.qr.key}` });
     this.socket = ws;
 
@@ -262,7 +266,7 @@ export class BrogrammerWsClient {
       }
       this.reconnectAttempt = 0;
       this.callbacks.onStatusChange("connected");
-      if (sendResume && this.lastSeq > 0) {
+      if (shouldResume) {
         this.send({ type: "resume_stream", last_seq: this.lastSeq });
       }
     };

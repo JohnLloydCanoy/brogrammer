@@ -76,6 +76,24 @@ export function appendTerminalOutput(
   };
 }
 
+export function replaceTerminalOutput(
+  buffers: Record<string, string>,
+  tabId: string,
+  data: string,
+): Record<string, string> {
+  const capped =
+    data.length > MAX_TAB_BUFFER_CHARS
+      ? data.slice(data.length - MAX_TAB_BUFFER_CHARS)
+      : data;
+  if (buffers[tabId] === capped) {
+    return buffers;
+  }
+  return {
+    ...buffers,
+    [tabId]: capped,
+  };
+}
+
 export function clearTerminalBuffer(
   buffers: Record<string, string>,
   tabId: string,

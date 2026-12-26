@@ -532,6 +532,13 @@
         "data": "PS C:\\> "
       },
       {
+        "type": "terminal_output",
+        "seq": 19,
+        "tab_id": "tab-1",
+        "data": "PS C:\\> ls\r\n",
+        "replace": true
+      },
+      {
         "type": "terminal_provider_changed",
         "seq": 11,
         "tab_id": "tab-1",
@@ -713,6 +720,13 @@
         "seq": 0,
         "tab_id": "tab-1",
         "exit_code": 0
+      },
+      {
+        "type": "terminal_output",
+        "seq": 20,
+        "tab_id": "tab-1",
+        "data": "bad",
+        "replace": "yes"
       },
       {
         "type": "terminal_chat_state",

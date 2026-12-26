@@ -56,6 +56,7 @@ import {
   applyTerminalResize,
   clearTerminalBuffer,
   createInitialTerminalTabsState,
+  replaceTerminalOutput,
   type TerminalTabsState,
 } from "../services/session/terminalTabs";
 import type { AiCliProvider } from "../services/session/chatSuggestions";
@@ -430,9 +431,15 @@ export function useBrogrammerSession(
       }
       if (msg.type === "terminal_output") {
         setTerminalState((prev) => {
+          const nextBuffers = msg.replace
+            ? replaceTerminalOutput(prev.buffers, msg.tab_id, msg.data)
+            : appendTerminalOutput(prev.buffers, msg.tab_id, msg.data);
+          if (nextBuffers === prev.buffers) {
+            return prev;
+          }
           const next = {
             ...prev,
-            buffers: appendTerminalOutput(prev.buffers, msg.tab_id, msg.data),
+            buffers: nextBuffers,
           };
           terminalStateRef.current = next;
           return next;

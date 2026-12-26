@@ -13,6 +13,7 @@ import {
   clearTerminalBuffer,
   createInitialTerminalTabsState,
   isSuppressedTerminalReply,
+  replaceTerminalOutput,
   resolveTerminalMenuTap,
 } from "../services/session/terminalTabs";
 import type { TerminalTabInfo } from "../types/protocol";
@@ -86,6 +87,20 @@ describe("terminalTabs reducers and quick keys", () => {
     // Clear resets tab buffer.
     state = { ...state, buffers: clearTerminalBuffer(state.buffers, "tab-1") };
     expect(state.buffers["tab-1"]).toBe("");
+
+    // Replace overwrites instead of appending, caps at MAX_TAB_BUFFER_CHARS, and keeps ref when equal.
+    const seeded = replaceTerminalOutput({}, "tab-1", "hello\n");
+    expect(seeded["tab-1"]).toBe("hello\n");
+    const replaced = replaceTerminalOutput(seeded, "tab-1", "world\n");
+    expect(replaced["tab-1"]).toBe("world\n");
+    expect(replaceTerminalOutput(replaced, "tab-1", "world\n")).toBe(replaced);
+    const capped = replaceTerminalOutput(
+      replaced,
+      "tab-1",
+      "X".repeat(10) + "Y".repeat(MAX_TAB_BUFFER_CHARS),
+    );
+    expect(capped["tab-1"]).toHaveLength(MAX_TAB_BUFFER_CHARS);
+    expect(capped["tab-1"].startsWith("Y")).toBe(true);
 
     // Closing active tab selects remaining tab and drops buffer.
     state = applyTerminalClosed(state, "tab-1");

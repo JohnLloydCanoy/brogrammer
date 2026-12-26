@@ -225,7 +225,8 @@ def register_ws_route(app: FastAPI, state: ServerState) -> None:
         await websocket.accept()
         client_host = websocket.client.host if websocket.client else "unknown"
         state.activity_log.log("WS", f"Mobile connected ({client_host})")
-        await state.ws_manager.attach_exclusive(websocket)
+        defer_live = websocket.query_params.get("resume") == "1"
+        await state.ws_manager.attach_exclusive(websocket, defer_live=defer_live)
         try:
             while True:
                 try:

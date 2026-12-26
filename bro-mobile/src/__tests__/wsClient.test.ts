@@ -170,6 +170,8 @@ describe("BrogrammerWsClient", () => {
     await Promise.resolve();
 
     expect(sockets).toHaveLength(2);
+    expect(sockets[0].url).toBe("ws://192.168.1.53:8765/ws");
+    expect(sockets[1].url).toBe("ws://192.168.1.53:8765/ws?resume=1");
     sockets[1].open();
     expect(sockets[1].sent.map((raw) => JSON.parse(raw))).toEqual([
       { type: "resume_stream", last_seq: 5 },
@@ -212,6 +214,7 @@ describe("BrogrammerWsClient", () => {
     expect(onDaemonRestarted).toHaveBeenCalledWith("boot-new");
     expect(client.currentSeq).toBe(0);
     expect(sockets).toHaveLength(2);
+    expect(sockets[1].url).toBe("ws://192.168.1.53:8765/ws");
     sockets[1].open();
     expect(sockets[1].sent).toEqual([]);
     client.disconnect();

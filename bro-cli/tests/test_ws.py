@@ -445,3 +445,244 @@ def test_ws_routes_terminal_messages_concurrently_while_task_running(tmp_path: P
         assert tm.list_tabs() == []
 
     asyncio.run(run())
+
+
+def test_ws_reconnect_replace_flag_and_deferred_resume_ordering(tmp_path: Path) -> None:
+    async def run() -> None:
+        tm = TerminalManager(
+            tmp_path,
+            backend_factory=_StubPtyBackend,
+            shell_resolver=lambda: ["pwsh.exe"],
+            provider_poll_sec=10.0,
+        )
+        manager = WsSessionManager("boot-defer", buffer_size=3, terminal_manager=tm)
+        ws1 = _FakeSocket()
+        await manager.attach_exclusive(ws1)  # type: ignore[arg-type]
+
+        await manager.handle_raw_message({"type": "create_terminal", "cols": 80, "rows": 24})
+        tab_id = ws1.sent[-1]["terminals"][0]["tab_id"]
+        tab = tm._tabs[tab_id]
+        tab.buffer.append("PS C:\\> echo hi\r\n")
+
+        try:
+            # Simulate reconnect with ?resume=1 (defer_live=True): live emits must not jump ahead.
+            ws2 = _FakeSocket()
+            await manager.attach_exclusive(ws2, defer_live=True)  # type: ignore[arg-type]
+            assert ws2.sent == []
+
+            # Emit 4 frames while awaiting resume (buffer_size=3 -> seq 2 overflows, leaving seq 3..5).
+            for idx in range(4):
+                await manager.emit(
+                    {
+                        "type": "output_chunk",
+                        "task_id": "t-gap",
+                        "stream": "stdout",
+                        "data": f"chunk-{idx}",
+                    }
+                )
+            assert ws2.sent == []
+
+            await manager.handle_raw_message({"type": "resume_stream", "last_seq": 1})
+            await asyncio.sleep(0.02)
+
+            seqs = [f["seq"] for f in ws2.sent]
+            assert seqs == sorted(seqs) and len(seqs) == len(set(seqs))
+            for frame in ws2.sent:
+                _assert_valid_server_frame(frame)
+
+            # Replayed frames (seq 3,4,5) arrive BEFORE gap error (seq 6) and terminal replay.
+            assert [f["type"] for f in ws2.sent[:3]] == ["output_chunk", "output_chunk", "output_chunk"]
+            assert [f["seq"] for f in ws2.sent[:3]] == [3, 4, 5]
+            gap_frame = ws2.sent[3]
+            assert gap_frame["type"] == "error"
+            assert "missed 1 event(s) (seq 2..2)" in gap_frame["message"]
+
+            snap_frames = [f for f in ws2.sent if f["type"] == "terminal_output"]
+            assert len(snap_frames) == 1
+            assert snap_frames[0]["replace"] is True
+            assert "echo hi" in snap_frames[0]["data"]
+        finally:
+            await tm.kill_all()
+
+    asyncio.run(run())
+
+
+def test_ws_resume_query_param_route_defers_terminal_snapshot(tmp_path: Path) -> None:
+    key = generate_api_key()
+    app = create_app(tmp_path, api_key=key, session_boot_id="boot-q")
+    manager = app.state.bro.ws_manager
+
+    async def seed() -> None:
+        await manager.emit(
+            {"type": "output_chunk", "task_id": "t-1", "stream": "stdout", "data": "a"}
+        )
+        await manager.emit(
+            {"type": "output_chunk", "task_id": "t-1", "stream": "stdout", "data": "b"}
+        )
+
+    asyncio.run(seed())
+    client = TestClient(app)
+    with client.websocket_connect("/ws?resume=1", headers={"Authorization": f"Bearer {key}"}) as ws:
+        ws.send_json({"type": "resume_stream", "last_seq": 1})
+        replayed = _assert_valid_server_frame(ws.receive_json())
+        assert replayed["seq"] == 2
+        assert replayed["data"] == "b"
+        ws.send_json({"type": "end_session"})
+        ended = _assert_valid_server_frame(ws.receive_json())
+        assert ended["type"] == "session_ended"
+
+
+def test_ws_stalled_socket_timeout_and_queue_full_do_not_block_emit(tmp_path: Path) -> None:
+    class _HangingSocket:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.closed_args: tuple[int, str] | None = None
+
+        async def send_json(self, data: dict[str, Any]) -> None:
+            self.started.set()
+            await asyncio.sleep(10.0)
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.closed_args = (code, reason)
+
+    async def run() -> None:
+        # Case 1: write timeout drops stalled socket without blocking emit.
+        manager = WsSessionManager("boot-slow", send_timeout_sec=0.05)
+        slow_ws = _HangingSocket()
+        await manager.attach_exclusive(slow_ws)  # type: ignore[arg-type]
+
+        await asyncio.wait_for(
+            manager.emit(
+                {"type": "output_chunk", "task_id": "t-1", "stream": "stdout", "data": "x"}
+            ),
+            timeout=0.2,
+        )
+        await asyncio.wait_for(slow_ws.started.wait(), timeout=0.2)
+        await asyncio.sleep(0.12)
+        assert slow_ws.closed_args is not None
+        assert manager._conn is None
+
+        # Case 2: queue full drops slow consumer immediately without blocking emit.
+        q_manager = WsSessionManager("boot-full", send_queue_maxsize=2, send_timeout_sec=1.0)
+        full_ws = _HangingSocket()
+        await q_manager.attach_exclusive(full_ws)  # type: ignore[arg-type]
+        for idx in range(5):
+            await asyncio.wait_for(
+                q_manager.emit(
+                    {
+                        "type": "output_chunk",
+                        "task_id": "t-q",
+                        "stream": "stdout",
+                        "data": str(idx),
+                    }
+                ),
+                timeout=0.2,
+            )
+        await asyncio.sleep(0.05)
+        assert full_ws.closed_args is not None
+        assert q_manager._conn is None
+
+    asyncio.run(run())
+
+
+def test_ws_revert_runs_in_background_and_conflicts_with_active_task(tmp_path: Path) -> None:
+    async def run() -> None:
+        cmd_release = asyncio.Event()
+        rev_release = asyncio.Event()
+        rev_started = asyncio.Event()
+        backends: list[_StubPtyBackend] = []
+
+        def factory(argv: list[str], cwd: Path, cols: int, rows: int) -> _StubPtyBackend:
+            b = _StubPtyBackend(argv, cwd, cols, rows)
+            backends.append(b)
+            return b
+
+        async def slow_cmd(msg: CommandMessage, emit: EmitFn) -> None:
+            await cmd_release.wait()
+            await emit({"type": "done", "task_id": msg.task_id, "exit_code": 0})
+
+        async def slow_revert(msg: Any, emit: EmitFn) -> None:
+            rev_started.set()
+            await rev_release.wait()
+            await emit(
+                {
+                    "type": "revert_result",
+                    "task_id": msg.task_id,
+                    "reverted": True,
+                    "message": "ok",
+                }
+            )
+
+        tm = TerminalManager(
+            tmp_path,
+            backend_factory=factory,
+            shell_resolver=lambda: ["pwsh.exe"],
+            provider_poll_sec=10.0,
+        )
+        manager = WsSessionManager(
+            "boot-rev",
+            command_handler=slow_cmd,
+            revert_handler=slow_revert,
+            terminal_manager=tm,
+        )
+        ws = _FakeSocket()
+        await manager.attach_exclusive(ws)  # type: ignore[arg-type]
+        await manager.handle_raw_message({"type": "create_terminal", "cols": 80, "rows": 24})
+        tab_id = ws.sent[-1]["terminals"][0]["tab_id"]
+
+        # Reject revert while a command task is active.
+        await manager.handle_raw_message(
+            {
+                "type": "command",
+                "task_id": "t-act",
+                "mode": "agent",
+                "agent_mode": "safe",
+                "text": "work",
+            }
+        )
+        await manager.handle_raw_message({"type": "revert_changes", "task_id": "t-prev"})
+        reject = next(f for f in ws.sent if f["type"] == "revert_result")
+        _assert_valid_server_frame(reject)
+        assert reject["reverted"] is False
+        assert "task is running" in reject["message"]
+
+        cmd_release.set()
+        await asyncio.sleep(0.05)
+
+        # Background revert must not block terminal_input, duplicate revert, or command checks.
+        await asyncio.wait_for(
+            manager.handle_raw_message({"type": "revert_changes", "task_id": "t-prev"}),
+            timeout=0.2,
+        )
+        await asyncio.wait_for(rev_started.wait(), timeout=0.2)
+        await manager.handle_raw_message(
+            {"type": "terminal_input", "tab_id": tab_id, "data": "echo ok\r"}
+        )
+        assert backends[0].written == ["echo ok\r"]
+
+        await manager.handle_raw_message({"type": "revert_changes", "task_id": "t-prev-2"})
+        dup_reject = ws.sent[-1]
+        assert dup_reject["type"] == "revert_result"
+        assert dup_reject["reverted"] is False
+        assert "already in progress" in dup_reject["message"]
+
+        await manager.handle_raw_message(
+            {
+                "type": "command",
+                "task_id": "t-new",
+                "mode": "shell",
+                "agent_mode": "safe",
+                "text": "ls",
+            }
+        )
+        cmd_reject = ws.sent[-1]
+        assert cmd_reject["type"] == "error"
+        assert "revert already in progress" in cmd_reject["message"]
+
+        rev_release.set()
+        await asyncio.sleep(0.05)
+        final_rev = [f for f in ws.sent if f["type"] == "revert_result"][-1]
+        assert final_rev["reverted"] is True
+        await tm.kill_all()
+
+    asyncio.run(run())

@@ -185,7 +185,8 @@
         "type": { "const": "terminal_output" },
         "seq": { "type": "integer", "minimum": 1 },
         "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "data": { "type": "string" }
+        "data": { "type": "string" },
+        "replace": { "type": "boolean" }
       }
     },
     "TerminalProviderChangedMessage": {

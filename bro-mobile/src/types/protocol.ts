@@ -356,6 +356,7 @@ export interface TerminalOutputMessage {
   seq: number;
   tab_id: string;
   data: string;
+  replace?: boolean;
 }
 
 export interface TerminalProviderChangedMessage {

@@ -5,6 +5,7 @@ import inspect
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -40,6 +41,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 REPLAY_BUFFER_SIZE = 500
+SEND_QUEUE_MAXSIZE = 512
+SEND_TIMEOUT_SEC = 5.0
+CLOSE_TIMEOUT_SEC = 2.0
 
 EmitFn = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 CommandHandler = Callable[[CommandMessage, EmitFn], Awaitable[None]]
@@ -47,6 +51,15 @@ ConfirmHandler = Callable[[ConfirmResponseMessage], Awaitable[bool]]
 RevertHandler = Callable[[RevertChangesMessage, EmitFn], Awaitable[None]]
 ClientLogHandler = Callable[[ClientLogMessage], Any]
 EndSessionCallback = Callable[[], Awaitable[None] | None]
+
+
+@dataclass
+class _SocketConnection:
+    websocket: WebSocket
+    queue: asyncio.Queue[dict[str, Any] | None]
+    awaiting_resume: bool = False
+    writer_task: asyncio.Task[None] | None = None
+    closed: bool = False
 
 
 async def _default_command_handler(msg: CommandMessage, emit: EmitFn) -> None:
@@ -65,6 +78,8 @@ class WsSessionManager:
         session_boot_id: str,
         *,
         buffer_size: int = REPLAY_BUFFER_SIZE,
+        send_queue_maxsize: int = SEND_QUEUE_MAXSIZE,
+        send_timeout_sec: float = SEND_TIMEOUT_SEC,
         command_handler: CommandHandler | None = None,
         confirm_handler: ConfirmHandler | None = None,
         revert_handler: RevertHandler | None = None,
@@ -76,10 +91,15 @@ class WsSessionManager:
         self.session_boot_id = session_boot_id
         self._seq = 0
         self._buffer: deque[dict[str, Any]] = deque(maxlen=buffer_size)
+        self._send_queue_maxsize = send_queue_maxsize
+        self._send_timeout_sec = send_timeout_sec
+        # Guards in-memory seq/buffer/conn state only; never held across socket I/O.
         self._send_lock = asyncio.Lock()
-        self._socket: WebSocket | None = None
+        self._conn: _SocketConnection | None = None
+        self._closing_tasks: set[asyncio.Task[None]] = set()
         self._active_task_id: str | None = None
         self._active_task: asyncio.Task[None] | None = None
+        self._revert_task: asyncio.Task[None] | None = None
         self._command_handler = command_handler or _default_command_handler
         self._confirm_handler = confirm_handler
         self._revert_handler = revert_handler
@@ -98,20 +118,105 @@ class WsSessionManager:
     def active_task_id(self) -> str | None:
         return self._active_task_id
 
-    def attach(self, websocket: WebSocket) -> None:
-        self._socket = websocket
+    def _start_connection(
+        self, websocket: WebSocket, *, awaiting_resume: bool
+    ) -> _SocketConnection:
+        conn = _SocketConnection(
+            websocket=websocket,
+            queue=asyncio.Queue(maxsize=self._send_queue_maxsize),
+            awaiting_resume=awaiting_resume,
+        )
+        conn.writer_task = asyncio.create_task(self._writer_loop(conn))
+        return conn
 
-    async def attach_exclusive(self, websocket: WebSocket) -> None:
+    async def _close_socket_safely(
+        self, websocket: WebSocket, *, code: int, reason: str
+    ) -> None:
+        try:
+            async with asyncio.timeout(CLOSE_TIMEOUT_SEC):
+                await websocket.close(code=code, reason=reason)
+        except (TimeoutError, WebSocketDisconnect, RuntimeError, OSError) as exc:
+            logger.debug("Closing WS failed (code=%d): %s", code, exc)
+
+    def _cancel_writer(self, conn: _SocketConnection) -> None:
+        conn.closed = True
+        if conn.writer_task is not None and not conn.writer_task.done():
+            conn.writer_task.cancel()
+
+    def _drop_stalled_connection(self, conn: _SocketConnection, reason: str) -> None:
+        if conn.closed:
+            return
+        self._cancel_writer(conn)
+        if self._conn is conn:
+            self._conn = None
+        close_task = asyncio.create_task(
+            self._close_socket_safely(conn.websocket, code=1008, reason=reason)
+        )
+        self._closing_tasks.add(close_task)
+        close_task.add_done_callback(self._closing_tasks.discard)
+
+    async def _writer_loop(self, conn: _SocketConnection) -> None:
+        while True:
+            item = await conn.queue.get()
+            try:
+                if item is None:
+                    return
+                async with asyncio.timeout(self._send_timeout_sec):
+                    await conn.websocket.send_json(item)
+            except (TimeoutError, WebSocketDisconnect, RuntimeError, OSError) as exc:
+                logger.debug("WS write failed; dropping connection: %s", exc)
+                conn.closed = True
+                if self._conn is conn:
+                    self._conn = None
+                await self._close_socket_safely(
+                    conn.websocket, code=1001, reason="Send timeout or disconnect"
+                )
+                return
+            finally:
+                conn.queue.task_done()
+
+    async def _flush_connection(
+        self, conn: _SocketConnection, *, timeout: float = CLOSE_TIMEOUT_SEC
+    ) -> None:
+        if conn.closed or conn.writer_task is None or conn.writer_task.done():
+            return
+        join_task = asyncio.create_task(conn.queue.join())
+        try:
+            _done, pending = await asyncio.wait(
+                {join_task, conn.writer_task},
+                timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if join_task in pending:
+                join_task.cancel()
+                try:
+                    await join_task
+                except asyncio.CancelledError:
+                    pass
+        except asyncio.CancelledError:
+            join_task.cancel()
+            raise
+
+    def attach(self, websocket: WebSocket) -> None:
+        previous = self._conn
+        self._conn = self._start_connection(websocket, awaiting_resume=False)
+        if previous is not None and previous.websocket is not websocket:
+            self._cancel_writer(previous)
+
+    async def attach_exclusive(
+        self, websocket: WebSocket, *, defer_live: bool = False
+    ) -> None:
         """Replace any stale active socket before attaching the new connection."""
         async with self._send_lock:
-            previous = self._socket
-            self._socket = websocket
-        if previous is not None and previous is not websocket:
-            try:
-                await previous.close(code=1001, reason="Replaced by new connection")
-            except (WebSocketDisconnect, RuntimeError) as exc:
-                logger.debug("Closing superseded WS failed: %s", exc)
-        await self.emit_terminal_state()
+            previous = self._conn
+            self._conn = self._start_connection(websocket, awaiting_resume=defer_live)
+        if previous is not None and previous.websocket is not websocket:
+            self._cancel_writer(previous)
+            await self._close_socket_safely(
+                previous.websocket, code=1001, reason="Replaced by new connection"
+            )
+        if not defer_live:
+            await self.emit_terminal_state()
 
     async def emit_terminal_state(self) -> None:
         """Push existing terminal tabs and buffered output to the attached client."""
@@ -125,13 +230,22 @@ class WsSessionManager:
             tab_id = tab["tab_id"]
             replay = self._terminal_manager.get_replay_data(tab_id)
             if replay:
-                await self.emit({"type": "terminal_output", "tab_id": tab_id, "data": replay})
+                await self.emit(
+                    {
+                        "type": "terminal_output",
+                        "tab_id": tab_id,
+                        "data": replay,
+                        "replace": True,
+                    }
+                )
             chat_state = self._terminal_manager.get_chat_state(tab_id)
             await self.emit(chat_state)
 
     def detach(self, websocket: WebSocket) -> None:
-        if self._socket is websocket:
-            self._socket = None
+        if self._conn is not None and self._conn.websocket is websocket:
+            conn = self._conn
+            self._conn = None
+            self._cancel_writer(conn)
 
     def _log_outbound_frame(self, frame: dict[str, Any]) -> None:
         frame_type = frame.get("type")
@@ -155,34 +269,72 @@ class WsSessionManager:
             self._activity_log.log("ERR", f"{prefix}{frame.get('message', 'unknown error')}")
 
     async def emit(self, frame: dict[str, Any]) -> dict[str, Any]:
+        enqueued = False
         async with self._send_lock:
             self._seq += 1
             stamped = {**frame, "seq": self._seq}
             self._buffer.append(stamped)
-            if self._socket is not None:
+            conn = self._conn
+            if conn is not None and not conn.closed and not conn.awaiting_resume:
                 try:
-                    await self._socket.send_json(stamped)
-                except (WebSocketDisconnect, RuntimeError) as exc:
-                    logger.debug("WS send failed; buffered seq=%d: %s", self._seq, exc)
-                    self._socket = None
+                    conn.queue.put_nowait(stamped)
+                    enqueued = True
+                except asyncio.QueueFull:
+                    logger.debug(
+                        "WS send queue full; dropping stalled socket at seq=%d", self._seq
+                    )
+                    self._drop_stalled_connection(conn, "Send queue full")
+        if enqueued:
+            await asyncio.sleep(0)
         self._log_outbound_frame(stamped)
         return stamped
 
     async def replay_since(self, last_seq: int) -> int:
+        sent = 0
+        was_awaiting = False
+        missed_from = 0
+        missed_to = 0
+        missed_count = 0
+        conn: _SocketConnection | None = None
         async with self._send_lock:
-            if self._socket is None:
+            conn = self._conn
+            if conn is None or conn.closed:
                 return 0
+            was_awaiting = conn.awaiting_resume
+            if self._buffer and last_seq > 0 and self._buffer[0]["seq"] > last_seq + 1:
+                missed_from = last_seq + 1
+                missed_to = self._buffer[0]["seq"] - 1
+                missed_count = missed_to - missed_from + 1
             pending = [f for f in self._buffer if f["seq"] > last_seq]
-            sent = 0
             for frame in pending:
                 try:
-                    await self._socket.send_json(frame)
+                    conn.queue.put_nowait(frame)
                     sent += 1
-                except (WebSocketDisconnect, RuntimeError) as exc:
-                    logger.debug("WS replay interrupted at seq=%d: %s", frame["seq"], exc)
-                    self._socket = None
+                except asyncio.QueueFull:
+                    logger.debug("WS replay queue full at seq=%d", frame["seq"])
+                    self._drop_stalled_connection(conn, "Send queue full")
+                    was_awaiting = False
+                    missed_count = 0
                     break
-            return sent
+            if not conn.closed:
+                conn.awaiting_resume = False
+
+        if sent > 0:
+            await asyncio.sleep(0)
+        # Emit gap notice and deferred terminal snapshot AFTER replayed frames so higher seq never drops them.
+        if missed_count > 0 and self._conn is conn and conn is not None and not conn.closed:
+            await self.emit(
+                {
+                    "type": "error",
+                    "message": (
+                        f"Stream resumed with gap: missed {missed_count} event(s) "
+                        f"(seq {missed_from}..{missed_to}) while disconnected."
+                    ),
+                }
+            )
+        if was_awaiting and self._conn is conn and conn is not None and not conn.closed:
+            await self.emit_terminal_state()
+        return sent
 
     async def handle_raw_message(self, raw: Any) -> bool:
         """Handle one parsed JSON message. Returns False if session ended."""
@@ -211,6 +363,13 @@ class WsSessionManager:
                 "WS", f"Resumed stream from seq={msg.last_seq} (replayed {sent} frame(s))"
             )
             return True
+        flush_terminal_state = False
+        async with self._send_lock:
+            if self._conn is not None and self._conn.awaiting_resume and not self._conn.closed:
+                self._conn.awaiting_resume = False
+                flush_terminal_state = not isinstance(msg, EndSessionMessage)
+        if flush_terminal_state:
+            await self.emit_terminal_state()
         if isinstance(msg, CommandMessage):
             await self._handle_command(msg)
             return True
@@ -254,6 +413,15 @@ class WsSessionManager:
                     "type": "error",
                     "task_id": msg.task_id,
                     "message": "task already running",
+                }
+            )
+            return
+        if self._revert_task is not None and not self._revert_task.done():
+            await self.emit(
+                {
+                    "type": "error",
+                    "task_id": msg.task_id,
+                    "message": "revert already in progress",
                 }
             )
             return
@@ -330,17 +498,64 @@ class WsSessionManager:
 
     async def _handle_revert(self, msg: RevertChangesMessage) -> None:
         self._activity_log.log("IN", f"Revert requested ({msg.task_id})")
-        if self._revert_handler is not None:
-            await self._revert_handler(msg, self.emit)
+        if self._active_task_id is not None:
+            await self.emit(
+                {
+                    "type": "revert_result",
+                    "task_id": msg.task_id,
+                    "reverted": False,
+                    "message": "cannot revert while a task is running",
+                }
+            )
             return
-        await self.emit(
-            {
-                "type": "revert_result",
-                "task_id": msg.task_id,
-                "reverted": False,
-                "message": "revert handler not configured",
-            }
-        )
+        if self._revert_task is not None and not self._revert_task.done():
+            await self.emit(
+                {
+                    "type": "revert_result",
+                    "task_id": msg.task_id,
+                    "reverted": False,
+                    "message": "revert already in progress",
+                }
+            )
+            return
+        if self._revert_handler is None:
+            await self.emit(
+                {
+                    "type": "revert_result",
+                    "task_id": msg.task_id,
+                    "reverted": False,
+                    "message": "revert handler not configured",
+                }
+            )
+            return
+        self._revert_task = asyncio.create_task(self._run_revert(msg))
+
+    async def _run_revert(self, msg: RevertChangesMessage) -> None:
+        assert self._revert_handler is not None
+        try:
+            await self._revert_handler(msg, self.emit)
+        except asyncio.CancelledError:
+            await self.emit(
+                {
+                    "type": "revert_result",
+                    "task_id": msg.task_id,
+                    "reverted": False,
+                    "message": "revert canceled",
+                }
+            )
+        except Exception as exc:
+            logger.exception("Revert handler failed for task %s", msg.task_id)
+            await self.emit(
+                {
+                    "type": "revert_result",
+                    "task_id": msg.task_id,
+                    "reverted": False,
+                    "message": str(exc) or exc.__class__.__name__,
+                }
+            )
+        finally:
+            if self._revert_task is asyncio.current_task():
+                self._revert_task = None
 
     async def _handle_create_terminal(self, msg: CreateTerminalMessage) -> None:
         if self._terminal_manager is None:
@@ -463,9 +678,18 @@ class WsSessionManager:
                 await asyncio.wait_for(asyncio.shield(self._active_task), timeout=2.0)
             except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
                 logger.debug("Active task ended during session shutdown: %s", exc)
+        if self._revert_task is not None and not self._revert_task.done():
+            self._revert_task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(self._revert_task), timeout=2.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
+                logger.debug("Revert task ended during session shutdown: %s", exc)
         if self._terminal_manager is not None:
             await self._terminal_manager.kill_all()
         await self.emit({"type": "session_ended"})
+        conn = self._conn
+        if conn is not None:
+            await self._flush_connection(conn)
         if self._on_end_session is not None:
             outcome = self._on_end_session()
             if asyncio.iscoroutine(outcome):
