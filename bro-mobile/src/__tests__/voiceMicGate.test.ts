@@ -4,11 +4,15 @@ import {
   LIVE_VOICE_NO_LLM_HINT,
   MODEL_DOWNLOADING_NOTICE,
   OFFLINE_PACK_MISSING_NOTICE,
+  getLiveCancelAccessibilityLabel,
   resolveAutoListenDecision,
   resolveComposerBanner,
+  resolveLiveCancelAction,
   resolveMicTapDecision,
+  type LiveCancelInput,
   type MicTapInput,
 } from "../services/voice/voiceMicGate";
+import type { TerminalChatState } from "../types/protocol";
 
 function makeTapInput(overrides: Partial<MicTapInput> = {}): MicTapInput {
   return {
@@ -20,6 +24,30 @@ function makeTapInput(overrides: Partial<MicTapInput> = {}): MicTapInput {
     offlinePackMissing: false,
     activeModelId: "lfm2.5-1.2b",
     downloadInProgress: false,
+    ...overrides,
+  };
+}
+
+function makeCancelInput(overrides: Partial<LiveCancelInput> = {}): LiveCancelInput {
+  return {
+    draft: "",
+    interimTranscript: "",
+    isRestructuring: false,
+    activeTaskId: null,
+    activeProvider: "agy",
+    activeChatState: null,
+    ...overrides,
+  };
+}
+
+function makeChatState(overrides: Partial<TerminalChatState> = {}): TerminalChatState {
+  return {
+    tab_id: "tab-1",
+    meta: {
+      provider: "agy",
+      is_alternate_buffer: false,
+    },
+    turns: [],
     ...overrides,
   };
 }
@@ -315,5 +343,111 @@ describe("voiceMicGate", () => {
       tone: "info",
       message: MODEL_DOWNLOADING_NOTICE,
     });
+  });
+
+  it("resolves live X cancel action across draft, active command, and idle states", () => {
+    const loadingState = makeChatState({
+      turns: [{ id: "t1", input: "explain", output: { kind: "loading", activity: "Thinking" } }],
+    });
+
+    // Draft / interim / restructuring always clear draft first even when a command is running.
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({ draft: "hello", activeTaskId: "task-1", activeChatState: loadingState }),
+      ),
+    ).toBe("clear_draft");
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({ interimTranscript: "run", activeChatState: loadingState }),
+      ),
+    ).toBe("clear_draft");
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({ isRestructuring: true, activeChatState: loadingState }),
+      ),
+    ).toBe("clear_draft");
+
+    // Whitespace-only draft/interim must not trigger clear_draft.
+    expect(
+      resolveLiveCancelAction(makeCancelInput({ draft: "   ", interimTranscript: "\t" })),
+    ).toBe("end_live");
+
+    // Empty prompt box with active task, loading latest turn, or shell alternate buffer cancels command.
+    expect(resolveLiveCancelAction(makeCancelInput({ activeTaskId: "task-1" }))).toBe(
+      "cancel_command",
+    );
+    expect(resolveLiveCancelAction(makeCancelInput({ activeChatState: loadingState }))).toBe(
+      "cancel_command",
+    );
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({
+          activeProvider: "shell",
+          activeChatState: makeChatState({
+            meta: { provider: "shell", is_alternate_buffer: true },
+          }),
+        }),
+      ),
+    ).toBe("cancel_command");
+
+    // Empty prompt box while idle ends live session without sending Ctrl+C.
+    expect(resolveLiveCancelAction(makeCancelInput({ activeChatState: null }))).toBe("end_live");
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({
+          activeChatState: makeChatState({
+            turns: [{ id: "t0", input: "agy", output: { kind: "startup", text: "ready" } }],
+          }),
+        }),
+      ),
+    ).toBe("end_live");
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({
+          activeChatState: makeChatState({
+            turns: [
+              { id: "t1", input: "hi", output: { kind: "output", format: "markdown", text: "Done." } },
+            ],
+          }),
+        }),
+      ),
+    ).toBe("end_live");
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({
+          activeProvider: "agy",
+          activeChatState: makeChatState({
+            meta: { provider: "agy", is_alternate_buffer: true },
+          }),
+        }),
+      ),
+    ).toBe("end_live");
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({
+          activeChatState: makeChatState({
+            active_interaction: {
+              kind: "choice",
+              title: "Pick one",
+              options: [{ label: "A", sequences: ["\r"] }],
+            },
+          }),
+        }),
+      ),
+    ).toBe("end_live");
+    expect(
+      resolveLiveCancelAction(
+        makeCancelInput({
+          activeProvider: "shell",
+          activeChatState: makeChatState({
+            meta: { provider: "shell", is_alternate_buffer: false },
+          }),
+        }),
+      ),
+    ).toBe("end_live");
+
+    expect(getLiveCancelAccessibilityLabel("clear_draft")).toBe("Clear voice draft");
+    expect(getLiveCancelAccessibilityLabel("cancel_command")).toBe("Cancel active command");
+    expect(getLiveCancelAccessibilityLabel("end_live")).toBe("End live voice session");
   });
 });

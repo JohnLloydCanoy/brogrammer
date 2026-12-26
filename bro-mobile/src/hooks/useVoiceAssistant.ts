@@ -37,7 +37,9 @@ import { validateCommand } from "../services/ui/validation";
 import {
   ACTION_BANNER_AUTO_CLEAR_MS,
   resolveAutoListenDecision,
+  resolveLiveCancelAction,
   resolveMicTapDecision,
+  type LiveCancelAction,
 } from "../services/voice/voiceMicGate";
 import { reportClientError, reportClientLog } from "../services/core/clientLogger";
 import { tryFastRouteConfirmation } from "../services/voice/voiceFastRouter";
@@ -103,6 +105,7 @@ export interface UseVoiceAssistantResult {
   offlinePackReason: "unsupported" | "pack_missing" | null;
   offlinePackStatus: string | null;
   micPill: ReturnType<typeof getMicStatusPill>;
+  liveCancelAction: LiveCancelAction;
   handleManualDraftChange: (nextDraft: string) => void;
   handleModeChange: (nextMode: CommandMode) => void;
   handleToggleMic: () => void;
@@ -173,6 +176,8 @@ export function useVoiceAssistant({
   localModelsRef.current = localModels;
   const activeProviderRef = useRef(activeProvider);
   activeProviderRef.current = activeProvider;
+  const activeChatStateRef = useRef(activeChatState);
+  activeChatStateRef.current = activeChatState;
   const onSendToActiveTabRef = useRef(onSendToActiveTab);
   onSendToActiveTabRef.current = onSendToActiveTab;
   const onCancelActiveTabRef = useRef(onCancelActiveTab);
@@ -771,6 +776,8 @@ export function useVoiceAssistant({
         isLikelyTtsEcho(recorder.interimTranscript, echoRefForUi)
       ? ""
       : recorder.interimTranscript;
+  const visibleInterimTranscriptRef = useRef(visibleInterimTranscript);
+  visibleInterimTranscriptRef.current = visibleInterimTranscript;
 
   useEffect(() => {
     if (
@@ -1342,12 +1349,15 @@ export function useVoiceAssistant({
   }, []);
 
   const handleCancelLiveCommand = useCallback(() => {
-    const hasPendingDraft = Boolean(
-      draftRef.current.trim() ||
-        recorderRef.current.interimTranscript.trim() ||
-        isRestructuringRef.current,
-    );
-    if (hasPendingDraft) {
+    const action = resolveLiveCancelAction({
+      draft: draftRef.current,
+      interimTranscript: visibleInterimTranscriptRef.current,
+      isRestructuring: isRestructuringRef.current,
+      activeTaskId: sessionRef.current.activeTaskId,
+      activeProvider: activeProviderRef.current,
+      activeChatState: activeChatStateRef.current,
+    });
+    if (action === "clear_draft") {
       flushEpochRef.current += 1;
       cancelSpeculativePolish();
       isRestructuringRef.current = false;
@@ -1367,6 +1377,11 @@ export function useVoiceAssistant({
       return;
     }
 
+    if (action === "end_live") {
+      endLiveSession();
+      return;
+    }
+
     flushEpochRef.current += 1;
     cancelSpeculativePolish();
     if (speakerRef.current?.isSpeaking) {
@@ -1375,7 +1390,7 @@ export function useVoiceAssistant({
     }
     const ok = onCancelActiveTabRef.current();
     setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
-  }, [cancelSpeculativePolish, setDraft]);
+  }, [cancelSpeculativePolish, endLiveSession, setDraft]);
 
   const loadPromptIntoDraft = useCallback(
     (text: string, targetMode: CommandMode) => {
@@ -1448,6 +1463,15 @@ export function useVoiceAssistant({
     interimTranscript: visibleInterimTranscript,
   });
 
+  const liveCancelAction = resolveLiveCancelAction({
+    draft,
+    interimTranscript: visibleInterimTranscript,
+    isRestructuring,
+    activeTaskId: session.activeTaskId,
+    activeProvider,
+    activeChatState,
+  });
+
   return {
     voiceFlow,
     liveSessionActive,
@@ -1466,6 +1490,7 @@ export function useVoiceAssistant({
     offlinePackReason: recorder.offlinePackReason,
     offlinePackStatus: recorder.offlinePackStatus,
     micPill,
+    liveCancelAction,
     handleManualDraftChange,
     handleModeChange,
     handleToggleMic,

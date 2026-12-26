@@ -9,6 +9,7 @@ import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { mapChatModalToVoiceModal } from "../services/voice/voiceAppActions";
 import { buildLiveDraftPreview } from "../services/voice/speechCleaner";
 import {
+  getLiveCancelAccessibilityLabel,
   resolveComposerBanner,
   type ComposerBannerActionKind,
 } from "../services/voice/voiceMicGate";
@@ -698,11 +699,7 @@ export function ChatScreen({
         }
       }}
       onPressCancel={voice.handleCancelLiveCommand}
-      cancelAccessibilityLabel={
-        draft.trim() || voice.isRestructuring
-          ? "Clear voice draft"
-          : "Cancel active command"
-      }
+      cancelAccessibilityLabel={getLiveCancelAccessibilityLabel(voice.liveCancelAction)}
     />
   ) : null;
 

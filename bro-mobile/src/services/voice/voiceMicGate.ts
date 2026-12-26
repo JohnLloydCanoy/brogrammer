@@ -1,6 +1,7 @@
 import type { RecorderStatus } from "./voiceLifecycle";
 import type { VoiceFlowState } from "./voiceSignals";
 import { OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE } from "../../constants/voiceAgentRules";
+import type { TerminalChatState, TerminalProvider } from "../../types/protocol";
 
 export const ACTION_BANNER_AUTO_CLEAR_MS = 4_000;
 
@@ -193,4 +194,46 @@ export function resolveComposerBanner(
     return { tone: "info", message: input.voiceNotice };
   }
   return null;
+}
+
+export type LiveCancelAction = "clear_draft" | "cancel_command" | "end_live";
+
+export interface LiveCancelInput {
+  draft: string;
+  interimTranscript: string;
+  isRestructuring: boolean;
+  activeTaskId: string | null;
+  activeProvider: TerminalProvider;
+  activeChatState: TerminalChatState | null;
+}
+
+export function resolveLiveCancelAction(input: LiveCancelInput): LiveCancelAction {
+  if (
+    input.draft.trim().length > 0 ||
+    input.interimTranscript.trim().length > 0 ||
+    input.isRestructuring
+  ) {
+    return "clear_draft";
+  }
+
+  const turns = input.activeChatState?.turns;
+  const lastTurn = turns && turns.length > 0 ? turns[turns.length - 1] : null;
+  const effectiveProvider = input.activeChatState?.meta.provider ?? input.activeProvider;
+  const hasActiveCommand =
+    input.activeTaskId !== null ||
+    lastTurn?.output?.kind === "loading" ||
+    (effectiveProvider === "shell" && Boolean(input.activeChatState?.meta.is_alternate_buffer));
+
+  return hasActiveCommand ? "cancel_command" : "end_live";
+}
+
+export function getLiveCancelAccessibilityLabel(action: LiveCancelAction): string {
+  switch (action) {
+    case "clear_draft":
+      return "Clear voice draft";
+    case "cancel_command":
+      return "Cancel active command";
+    case "end_live":
+      return "End live voice session";
+  }
 }
