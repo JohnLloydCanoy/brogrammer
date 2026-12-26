@@ -41,6 +41,7 @@ export function ConfirmActionModal({ request, onRespond }: ConfirmActionModalPro
       visible
       variant="dialog"
       title="Approve Destructive Action?"
+      onClose={() => onRespond(request.action_id, false)}
       headerActions={
         <Text style={[styles.timer, expired ? styles.timerExpired : undefined]}>
           {remaining}s

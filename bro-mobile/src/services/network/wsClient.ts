@@ -52,7 +52,8 @@ export function isTerminalServerMessage(msg: WsServerMessage): boolean {
     msg.type === "terminal_exited" ||
     msg.type === "terminal_closed" ||
     msg.type === "terminal_chat_state" ||
-    msg.type === "terminal_chat_patch"
+    msg.type === "terminal_chat_patch" ||
+    msg.type === "terminal_plan_document"
   );
 }
 

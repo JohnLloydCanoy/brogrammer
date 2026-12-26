@@ -312,6 +312,7 @@ export interface EditSummaryMessage {
   type: "edit_summary";
   seq: number;
   task_id: string;
+  tab_id?: string;
   conversation_id: string;
   files: EditedFile[];
   summary: string;
@@ -322,6 +323,7 @@ export interface RevertResultMessage {
   type: "revert_result";
   seq: number;
   task_id: string;
+  tab_id?: string;
   reverted: boolean;
   message: string;
 }
@@ -523,6 +525,15 @@ export interface TerminalChatPatchMessage extends TerminalChatPatch {
   seq: number;
 }
 
+export interface TerminalPlanDocumentMessage {
+  type: "terminal_plan_document";
+  seq: number;
+  tab_id: string;
+  turn_id: string;
+  markdown: string;
+  source: "artifact" | "inline";
+}
+
 export type WsServerMessage =
   | AckMessage
   | OutputChunkMessage
@@ -538,4 +549,5 @@ export type WsServerMessage =
   | TerminalExitedMessage
   | TerminalClosedMessage
   | TerminalChatStateMessage
-  | TerminalChatPatchMessage;
+  | TerminalChatPatchMessage
+  | TerminalPlanDocumentMessage;

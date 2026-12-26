@@ -21,11 +21,14 @@ import type {
   ChatInteraction,
   ChatTurnBlock,
   ChatTurnEntry,
+  EditSummaryMessage,
+  RevertResultMessage,
   SlashCommandItem,
   TerminalChatState,
   TerminalTabInfo,
 } from "../../types/protocol";
 import { ChatInteractionBlock } from "./ChatInteractionBlock";
+import { EditSummaryCard } from "./EditSummaryCard";
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { TerminalUrlPopup } from "./TerminalUrlPopup";
 import { ThinkingWaveIndicator } from "./ThinkingWaveIndicator";
@@ -54,6 +57,10 @@ export interface TerminalChatOverlayProps {
   recentBangCommands?: readonly string[];
   onOpenSlashCommandsModal?: () => void;
   onOpenFileTreeModal?: () => void;
+  editSummariesByTurnId?: Readonly<Record<string, EditSummaryMessage>>;
+  revertResultsByTurnId?: Readonly<Record<string, RevertResultMessage>>;
+  revertingTaskIds?: ReadonlySet<string>;
+  onRevertTurn?: (taskId: string) => void;
 }
 
 const UrlChips = memo(function UrlChips({
@@ -201,11 +208,19 @@ function TurnSeparator() {
 
 const ChatTurnRow = memo(function ChatTurnRow({
   turn,
+  editSummary,
+  revertResult,
+  reverting,
+  onRevert,
   onReusePrompt,
   onSelectUrl,
   onOpenInTerminal,
 }: {
   turn: ChatTurnEntry;
+  editSummary?: EditSummaryMessage;
+  revertResult?: RevertResultMessage;
+  reverting: boolean;
+  onRevert?: (taskId: string) => void;
   onReusePrompt: (text: string) => void;
   onSelectUrl: (url: string) => void;
   onOpenInTerminal: () => void;
@@ -229,6 +244,15 @@ const ChatTurnRow = memo(function ChatTurnRow({
       </View>
 
       {renderTurnBlock(turn.output, onSelectUrl, onOpenInTerminal)}
+
+      {editSummary && onRevert ? (
+        <EditSummaryCard
+          summary={editSummary}
+          revertResult={revertResult}
+          reverting={reverting}
+          onRevert={onRevert}
+        />
+      ) : null}
     </View>
   );
 });
@@ -240,6 +264,10 @@ const ChatFeedList = memo(function ChatFeedList({
   activeInteraction,
   isExited,
   projectName,
+  editSummariesByTurnId,
+  revertResultsByTurnId,
+  revertingTaskIds,
+  onRevertTurn,
   onReusePrompt,
   onSelectUrl,
   onSendMenuSequences,
@@ -252,6 +280,10 @@ const ChatFeedList = memo(function ChatFeedList({
   activeInteraction: ChatInteraction | null;
   isExited: boolean;
   projectName: string;
+  editSummariesByTurnId?: Readonly<Record<string, EditSummaryMessage>>;
+  revertResultsByTurnId?: Readonly<Record<string, RevertResultMessage>>;
+  revertingTaskIds?: ReadonlySet<string>;
+  onRevertTurn?: (taskId: string) => void;
   onReusePrompt: (text: string) => void;
   onSelectUrl: (url: string) => void;
   onSendMenuSequences: (sequences: string[]) => void;
@@ -286,12 +318,24 @@ const ChatFeedList = memo(function ChatFeedList({
     ({ item }: { item: ChatTurnEntry }) => (
       <ChatTurnRow
         turn={item}
+        editSummary={editSummariesByTurnId?.[item.id]}
+        revertResult={revertResultsByTurnId?.[item.id]}
+        reverting={Boolean(revertingTaskIds?.has(item.id))}
+        onRevert={onRevertTurn}
         onReusePrompt={onReusePrompt}
         onSelectUrl={onSelectUrl}
         onOpenInTerminal={onOpenInTerminal}
       />
     ),
-    [onReusePrompt, onSelectUrl, onOpenInTerminal],
+    [
+      editSummariesByTurnId,
+      revertResultsByTurnId,
+      revertingTaskIds,
+      onRevertTurn,
+      onReusePrompt,
+      onSelectUrl,
+      onOpenInTerminal,
+    ],
   );
 
   // Memoized elements (not inline functions) keep ChatInteractionBlock state mounted across updates.
@@ -398,6 +442,10 @@ export function TerminalChatOverlay({
   recentBangCommands = [],
   onOpenSlashCommandsModal,
   onOpenFileTreeModal,
+  editSummariesByTurnId,
+  revertResultsByTurnId,
+  revertingTaskIds,
+  onRevertTurn,
 }: TerminalChatOverlayProps) {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
 
@@ -482,6 +530,10 @@ export function TerminalChatOverlay({
           activeInteraction={activeInteraction}
           isExited={isExited}
           projectName={projectName}
+          editSummariesByTurnId={editSummariesByTurnId}
+          revertResultsByTurnId={revertResultsByTurnId}
+          revertingTaskIds={revertingTaskIds}
+          onRevertTurn={onRevertTurn}
           onReusePrompt={onChangeDraft}
           onSelectUrl={setSelectedUrl}
           onSendMenuSequences={onSendMenuSequences}

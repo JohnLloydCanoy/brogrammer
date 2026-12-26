@@ -386,14 +386,22 @@ describe("BrogrammerWsClient", () => {
         tab_id: "tab-1",
         active_interaction: null,
       },
-      { type: "terminal_closed", seq: 6, tab_id: "tab-1" },
+      {
+        type: "terminal_plan_document",
+        seq: 7,
+        tab_id: "tab-1",
+        turn_id: "turn-1",
+        markdown: "# Plan\n",
+        source: "artifact",
+      },
+      { type: "terminal_closed", seq: 7, tab_id: "tab-1" },
     ];
     for (const frame of frames) {
       expect(isTerminalServerMessage(frame)).toBe(true);
       sockets[0].receive(frame);
     }
-    expect(isTerminalServerMessage({ type: "session_ended", seq: 7 })).toBe(false);
-    expect(received).toHaveLength(6);
+    expect(isTerminalServerMessage({ type: "session_ended", seq: 8 })).toBe(false);
+    expect(received).toHaveLength(7);
     client.disconnect();
   });
 });

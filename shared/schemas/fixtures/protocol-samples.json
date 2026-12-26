@@ -702,6 +702,23 @@
           "model": "Gemini Neon"
         },
         "leading_block": null
+      },
+      {
+        "type": "terminal_plan_document",
+        "seq": 21,
+        "tab_id": "tab-1",
+        "turn_id": "turn-2",
+        "markdown": "# Refactor Plan\n\n- Step 1",
+        "source": "artifact"
+      },
+      {
+        "type": "edit_summary",
+        "seq": 22,
+        "task_id": "turn-2",
+        "tab_id": "tab-1",
+        "conversation_id": "tab-1",
+        "files": [{ "path": "README.md", "status": "modified" }],
+        "summary": "Updated README."
       }
     ],
     "invalid": [
@@ -783,6 +800,22 @@
         "seq": 22,
         "tab_id": "tab-1",
         "unexpected": true
+      },
+      {
+        "type": "terminal_plan_document",
+        "seq": 23,
+        "tab_id": "tab-1",
+        "turn_id": "turn-2",
+        "markdown": "",
+        "source": "artifact"
+      },
+      {
+        "type": "terminal_plan_document",
+        "seq": 24,
+        "tab_id": "tab-1",
+        "turn_id": "turn-2",
+        "markdown": "# Plan",
+        "source": "unknown"
       }
     ]
   }

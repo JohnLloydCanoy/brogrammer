@@ -1,15 +1,22 @@
 import {
   NEW_CHAT_PLAN_KEY,
   appendOutputChunkToEntries,
+  clearPlansForConversation,
   getPlansForConversation,
   rebuildPlansFromEntries,
   recordPlanFromDone,
+  recordPlanFromTerminal,
   rekeyDraftPlans,
   updatePlanStatus,
   type FeedEntry,
   type PlansByConversation,
 } from "../services/session/sessionState";
-import type { DoneMessage, OutputChunkMessage, OutputStream } from "../types/protocol";
+import type {
+  DoneMessage,
+  OutputChunkMessage,
+  OutputStream,
+  TerminalPlanDocumentMessage,
+} from "../types/protocol";
 
 interface TestEntry {
   taskId: string;
@@ -146,5 +153,52 @@ describe("sessionState pure reducers", () => {
       title: "Plan A",
       status: "pending",
     });
+  });
+
+  it("records and clears terminal plans per tab with deduplication and updates", () => {
+    let store: PlansByConversation = {};
+    const blank: TerminalPlanDocumentMessage = {
+      type: "terminal_plan_document",
+      seq: 1,
+      tab_id: "tab-1",
+      turn_id: "turn-0",
+      markdown: "   ",
+      source: "inline",
+    };
+    store = recordPlanFromTerminal(store, blank, "2026-12-26T00:00:00Z");
+    expect(getPlansForConversation(store, "tab-1")).toEqual([]);
+
+    const msg: TerminalPlanDocumentMessage = {
+      type: "terminal_plan_document",
+      seq: 2,
+      tab_id: "tab-1",
+      turn_id: "turn-1",
+      markdown: "# Auth Plan\n\n- Step 1",
+      source: "artifact",
+    };
+    store = recordPlanFromTerminal(store, msg, "2026-12-26T00:01:00Z");
+    expect(recordPlanFromTerminal(store, msg, "2026-12-26T00:01:05Z")).toBe(store);
+
+    const updated = recordPlanFromTerminal(store, {
+      ...msg,
+      seq: 3,
+      markdown: "# Auth Plan v2\n\n- Step 1\n- Step 2",
+    });
+    expect(getPlansForConversation(updated, "tab-1")).toHaveLength(1);
+    expect(getPlansForConversation(updated, "tab-1")[0].title).toBe("Auth Plan v2");
+
+    const otherTab = recordPlanFromTerminal(updated, {
+      ...msg,
+      seq: 4,
+      tab_id: "tab-2",
+      turn_id: "turn-2",
+    });
+    expect(getPlansForConversation(otherTab, "tab-1")).toHaveLength(1);
+    expect(getPlansForConversation(otherTab, "tab-2")).toHaveLength(1);
+
+    const cleared = clearPlansForConversation(otherTab, "tab-1");
+    expect(getPlansForConversation(cleared, "tab-1")).toEqual([]);
+    expect(getPlansForConversation(cleared, "tab-2")).toHaveLength(1);
+    expect(clearPlansForConversation(cleared, "missing-tab")).toBe(cleared);
   });
 });

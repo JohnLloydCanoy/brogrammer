@@ -5,6 +5,7 @@ import type {
   OutputChunkMessage,
   OutputStream,
   RevertResultMessage,
+  TerminalPlanDocumentMessage,
 } from "../../types/protocol";
 import { buildPlanPreview } from "./planMarkdown";
 
@@ -126,6 +127,52 @@ export function rekeyDraftPlans(
   delete nextStore[NEW_CHAT_PLAN_KEY];
   nextStore[conversationId] = [...existing, ...migrated];
   return nextStore;
+}
+
+export function recordPlanFromTerminal(
+  store: PlansByConversation,
+  msg: TerminalPlanDocumentMessage,
+  createdAt: string = new Date().toISOString(),
+): PlansByConversation {
+  if (!msg.markdown.trim()) {
+    return store;
+  }
+  const key = planStorageKey(msg.tab_id);
+  const existing = store[key] ?? [];
+  const idx = existing.findIndex((plan) => plan.taskId === msg.turn_id);
+  const preview = buildPlanPreview(msg.markdown);
+  if (idx >= 0) {
+    const current = existing[idx];
+    if (current.markdown === msg.markdown) {
+      return store;
+    }
+    const next = existing.slice();
+    next[idx] = { ...current, title: preview.title, markdown: msg.markdown };
+    return { ...store, [key]: next };
+  }
+  const nextPlan: ConversationPlanRecord = {
+    id: `plan-${msg.turn_id}`,
+    taskId: msg.turn_id,
+    conversationId: msg.tab_id,
+    title: preview.title,
+    markdown: msg.markdown,
+    createdAt,
+    status: "pending",
+  };
+  return { ...store, [key]: [...existing, nextPlan] };
+}
+
+export function clearPlansForConversation(
+  store: PlansByConversation,
+  conversationId: string | null,
+): PlansByConversation {
+  const key = planStorageKey(conversationId);
+  if (!(key in store)) {
+    return store;
+  }
+  const next = { ...store };
+  delete next[key];
+  return next;
 }
 
 export function updatePlanStatus(

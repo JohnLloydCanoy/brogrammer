@@ -732,6 +732,10 @@ export function ChatScreen({
             recentBangCommands={recentBangCommands}
             onOpenSlashCommandsModal={handleOpenSlashCommandsModal}
             onOpenFileTreeModal={handleOpenFileTreeModal}
+            editSummariesByTurnId={session.terminalEditSummaries}
+            revertResultsByTurnId={session.terminalRevertResults}
+            revertingTaskIds={session.revertingTaskIds}
+            onRevertTurn={session.revertTask}
           />
         ) : null}
       </View>

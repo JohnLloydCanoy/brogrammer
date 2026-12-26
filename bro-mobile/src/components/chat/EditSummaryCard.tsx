@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { COLORS } from "../../theme";
 import {
@@ -14,7 +15,7 @@ interface EditSummaryCardProps {
   onRevert: (taskId: string) => void;
 }
 
-export function EditSummaryCard({
+export const EditSummaryCard = memo(function EditSummaryCard({
   summary,
   revertResult,
   reverting,
@@ -81,7 +82,7 @@ export function EditSummaryCard({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

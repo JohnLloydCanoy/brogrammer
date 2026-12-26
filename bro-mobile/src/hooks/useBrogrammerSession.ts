@@ -25,10 +25,12 @@ import {
 } from "../services/session/chatCache";
 import {
   appendOutputChunkToEntries,
+  clearPlansForConversation,
   getPlansForConversation,
   planStorageKey,
   rebuildPlansFromEntries,
   recordPlanFromDone,
+  recordPlanFromTerminal,
   rekeyDraftPlans,
   updatePlanStatus,
   type ConversationPlanRecord,
@@ -71,9 +73,11 @@ import type {
   ConfirmRequestMessage,
   CreateSkillRequest,
   CreateSkillResponse,
+  EditSummaryMessage,
   ModelOption,
   PairVerifyResponse,
   PairingQR,
+  RevertResultMessage,
   SessionRecord,
   SlashCommandItem,
   TerminalChatState,
@@ -135,6 +139,8 @@ export interface UseBrogrammerSessionResult {
   getTerminalBufferSnapshot: (tabId: string) => TerminalBufferSnapshot;
   subscribeTerminalBuffer: (tabId: string, listener: TerminalBufferListener) => () => void;
   terminalChatStates: Record<string, TerminalChatState>;
+  terminalEditSummaries: Record<string, EditSummaryMessage>;
+  terminalRevertResults: Record<string, RevertResultMessage>;
   terminalErrorsByTab: Record<string, string>;
   globalError: string | null;
   clearTerminalError: (tabId?: string) => void;
@@ -185,6 +191,12 @@ export function useBrogrammerSession(
     [],
   );
   const [terminalChatStates, setTerminalChatStates] = useState<Record<string, TerminalChatState>>({});
+  const [terminalEditSummaries, setTerminalEditSummaries] = useState<
+    Record<string, EditSummaryMessage>
+  >({});
+  const [terminalRevertResults, setTerminalRevertResults] = useState<
+    Record<string, RevertResultMessage>
+  >({});
   const [terminalErrorsByTab, setTerminalErrorsByTab] = useState<Record<string, string>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
   const terminalStateRef = useRef<TerminalTabsState>(terminalState);
@@ -208,6 +220,8 @@ export function useBrogrammerSession(
   const [plansByConversation, setPlansByConversation] = useState<PlansByConversation>(() =>
     rebuildPlansFromEntries(initialEntries, initialConversationId),
   );
+  const activePlanScopeRef = useRef<string | null>(initialConversationId);
+  activePlanScopeRef.current = terminalState.activeTabId ?? activeConversationId;
 
   const persistEntriesFor = useCallback(
     (conversationId: string | null, nextEntries: readonly FeedEntry[]) => {
@@ -522,7 +536,25 @@ export function useBrogrammerSession(
           delete next[msg.tab_id];
           return next;
         });
+        setPendingConfirm((cur) => (cur?.tab_id === msg.tab_id ? null : cur));
+        setPlansByConversation((prev) => clearPlansForConversation(prev, msg.tab_id));
+        setTerminalEditSummaries((prev) => {
+          const entriesToKeep = Object.entries(prev).filter(([, s]) => s.tab_id !== msg.tab_id);
+          return entriesToKeep.length === Object.keys(prev).length
+            ? prev
+            : Object.fromEntries(entriesToKeep);
+        });
+        setTerminalRevertResults((prev) => {
+          const entriesToKeep = Object.entries(prev).filter(([, r]) => r.tab_id !== msg.tab_id);
+          return entriesToKeep.length === Object.keys(prev).length
+            ? prev
+            : Object.fromEntries(entriesToKeep);
+        });
         delete pendingModelRollbackRef.current[msg.tab_id];
+        return;
+      }
+      if (msg.type === "terminal_plan_document") {
+        setPlansByConversation((prev) => recordPlanFromTerminal(prev, msg));
         return;
       }
       if (msg.type === "terminal_chat_state") {
@@ -586,6 +618,10 @@ export function useBrogrammerSession(
         return;
       }
       if (msg.type === "edit_summary") {
+        if (msg.tab_id) {
+          setTerminalEditSummaries((prev) => ({ ...prev, [msg.task_id]: msg }));
+          return;
+        }
         activeConversationIdRef.current = msg.conversation_id;
         setActiveConversationIdState(msg.conversation_id);
         persistActiveConversation(msg.conversation_id);
@@ -605,6 +641,10 @@ export function useBrogrammerSession(
           next.delete(msg.task_id);
           return next;
         });
+        if (msg.tab_id) {
+          setTerminalRevertResults((prev) => ({ ...prev, [msg.task_id]: msg }));
+          return;
+        }
         const nextEntries = entriesRef.current.map((entry) =>
           entry.taskId === msg.task_id ? { ...entry, revertResult: msg } : entry,
         );
@@ -672,6 +712,8 @@ export function useBrogrammerSession(
         terminalStateRef.current = resetTabs;
         setTerminalState(resetTabs);
         setTerminalChatStates({});
+        setTerminalEditSummaries({});
+        setTerminalRevertResults({});
         setTerminalErrorsByTab({});
         setGlobalError(null);
         pendingModelRollbackRef.current = {};
@@ -857,7 +899,7 @@ export function useBrogrammerSession(
 
   const setPlanStatus = useCallback((planId: string, nextStatus: PlanStatus) => {
     setPlansByConversation((prev) =>
-      updatePlanStatus(prev, activeConversationIdRef.current, planId, nextStatus),
+      updatePlanStatus(prev, activePlanScopeRef.current, planId, nextStatus),
     );
   }, []);
 
@@ -877,6 +919,8 @@ export function useBrogrammerSession(
     terminalStateRef.current = resetTabs;
     setTerminalState(resetTabs);
     setTerminalChatStates({});
+    setTerminalEditSummaries({});
+    setTerminalRevertResults({});
     entriesRef.current = [];
     setEntries([]);
     setPlansByConversation({});
@@ -957,6 +1001,20 @@ export function useBrogrammerSession(
           const next = { ...prev };
           delete next[tabId];
           return next;
+        });
+        setPendingConfirm((cur) => (cur?.tab_id === tabId ? null : cur));
+        setPlansByConversation((prev) => clearPlansForConversation(prev, tabId));
+        setTerminalEditSummaries((prev) => {
+          const entriesToKeep = Object.entries(prev).filter(([, s]) => s.tab_id !== tabId);
+          return entriesToKeep.length === Object.keys(prev).length
+            ? prev
+            : Object.fromEntries(entriesToKeep);
+        });
+        setTerminalRevertResults((prev) => {
+          const entriesToKeep = Object.entries(prev).filter(([, r]) => r.tab_id !== tabId);
+          return entriesToKeep.length === Object.keys(prev).length
+            ? prev
+            : Object.fromEntries(entriesToKeep);
         });
         delete pendingModelRollbackRef.current[tabId];
       }
@@ -1092,7 +1150,10 @@ export function useBrogrammerSession(
     [sendTerminalLine],
   );
 
-  const activePlans = getPlansForConversation(plansByConversation, activeConversationId);
+  const activePlans = getPlansForConversation(
+    plansByConversation,
+    terminalState.activeTabId ?? activeConversationId,
+  );
   const activeTab =
     terminalState.tabs.find((tab) => tab.tab_id === terminalState.activeTabId) ?? null;
 
@@ -1146,6 +1207,8 @@ export function useBrogrammerSession(
     getTerminalBufferSnapshot,
     subscribeTerminalBuffer,
     terminalChatStates,
+    terminalEditSummaries,
+    terminalRevertResults,
     terminalErrorsByTab,
     globalError,
     clearTerminalError,
