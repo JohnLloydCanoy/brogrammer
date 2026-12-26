@@ -6,7 +6,7 @@ import socket
 import sys
 import uuid
 from pathlib import Path
-from typing import Any, cast, Optional
+from typing import Any, cast
 
 import typer
 import uvicorn
@@ -46,11 +46,6 @@ from bro_cli.services.pairing import (
     select_best_lan_ips,
 )
 from bro_cli.services.projects import compute_project_id, load_or_create_host_id
-from bro_cli.services.tls import (
-    HostTlsCert,
-    format_short_fingerprint,
-    load_or_create_host_tls,
-)
 from bro_cli.services.state import (
     init_global_state,
     init_project_state,
@@ -61,6 +56,11 @@ from bro_cli.services.state import (
     write_runtime_info,
 )
 from bro_cli.services.stats import format_usage_stats
+from bro_cli.services.tls import (
+    HostTlsCert,
+    format_short_fingerprint,
+    load_or_create_host_tls,
+)
 
 _API_KEY_ENV = "BROGRAMMER_API_KEY"
 _PAIRING_PIN_ENV = "BROGRAMMER_PAIRING_PIN"
@@ -157,7 +157,7 @@ def _run_server(
         else None
     )
 
-    def _on_startup() -> None:
+    def _on_startup() -> list[asyncio.Task[None]]:
         # Write runtime.json before daemon.pid so --background parent sees resolved host/port.
         write_runtime_info(project_root, host=advertise_host, port=port, pid=os.getpid())
         write_pid(project_root, os.getpid())
@@ -282,7 +282,7 @@ def start(
         "-b",
         help="Run the Brogrammer daemon in the background.",
     ),
-    host: Optional[str] = typer.Option(
+    host: str | None = typer.Option(
         None,
         "--host",
         help="Manual LAN host/IP override (default: auto-detect).",
@@ -405,14 +405,14 @@ def start(
             )
         return
 
-    is_daemon_child = os.environ.pop(_DAEMON_CHILD_ENV, None) == "1"
-    api_key = os.environ.pop(_API_KEY_ENV, None) or load_or_create_host_key(rotate=new_key)
+    is_daemon_child = os.environ.pop(_DAEMON_CHILD_ENV, "") == "1"
+    api_key = os.environ.pop(_API_KEY_ENV, "") or load_or_create_host_key(rotate=new_key)
     tls_cert = (
         None
         if no_tls
         else load_or_create_host_tls(rotate=new_key and not is_daemon_child)
     )
-    initial_pin = os.environ.pop(_PAIRING_PIN_ENV, None)
+    initial_pin = os.environ.pop(_PAIRING_PIN_ENV, "") or None
     resolved_host, fallback_ips = select_best_lan_ips(host)
     bind_host = resolved_host if host and host.strip() else "0.0.0.0"
     try:

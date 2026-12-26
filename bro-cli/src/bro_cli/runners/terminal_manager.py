@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -237,11 +238,16 @@ class WinPtyBackend:
 class PosixPtyBackend:
     """POSIX PTY backend using stdlib pty/fcntl/select."""
 
+    _master_fd: int | None
+    _proc: subprocess.Popen[bytes]
+
     def __init__(self, argv: list[str], cwd: Path, cols: int, rows: int) -> None:
+        if sys.platform == "win32":
+            raise RuntimeError("PosixPtyBackend is not supported on Windows")
         import pty
 
         master_fd, slave_fd = pty.openpty()
-        self._master_fd: int | None = master_fd
+        self._master_fd = master_fd
         self._set_fd_winsize(master_fd, cols, rows)
         try:
             self._proc = subprocess.Popen(
@@ -262,6 +268,8 @@ class PosixPtyBackend:
 
     @staticmethod
     def _set_fd_winsize(fd: int, cols: int, rows: int) -> None:
+        if sys.platform == "win32":
+            raise RuntimeError("PosixPtyBackend is not supported on Windows")
         import fcntl
         import struct
         import termios

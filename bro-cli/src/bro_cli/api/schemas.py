@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
@@ -133,22 +133,7 @@ class TerminalSetModelMessage(_StrictModel):
 
 
 ClientMessage = Annotated[
-    Union[
-        CommandMessage,
-        ConfirmResponseMessage,
-        RevertChangesMessage,
-        CancelMessage,
-        EndSessionMessage,
-        ResumeStreamMessage,
-        ClientLogMessage,
-        CreateTerminalMessage,
-        RestartTerminalMessage,
-        CloseTerminalMessage,
-        TerminalInputMessage,
-        TerminalResizeMessage,
-        TerminalChatSubmitMessage,
-        TerminalSetModelMessage,
-    ],
+    CommandMessage | ConfirmResponseMessage | RevertChangesMessage | CancelMessage | EndSessionMessage | ResumeStreamMessage | ClientLogMessage | CreateTerminalMessage | RestartTerminalMessage | CloseTerminalMessage | TerminalInputMessage | TerminalResizeMessage | TerminalChatSubmitMessage | TerminalSetModelMessage,
     Field(discriminator="type"),
 ]
 CLIENT_MESSAGE_ADAPTER: TypeAdapter[Any] = TypeAdapter(ClientMessage)

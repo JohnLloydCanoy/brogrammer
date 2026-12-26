@@ -6,7 +6,6 @@ import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
 from typing import Any
 
 from bro_cli.common import utc_now_iso
@@ -120,7 +119,7 @@ async def _default_run_cmd(argv: list[str], timeout_sec: float) -> tuple[int, st
             proc.communicate(),
             timeout=timeout_sec,
         )
-    except asyncio.TimeoutError as exc:
+    except TimeoutError as exc:
         if proc.returncode is None and proc.pid is not None:
             terminate_process_tree(proc.pid, timeout=1.5)
         await proc.wait()

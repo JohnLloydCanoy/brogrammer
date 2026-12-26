@@ -6,12 +6,12 @@ import os
 import re
 import shlex
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from bro_cli.api.schemas import ConfirmResponseMessage
-from bro_cli.api.ws import EmitFn
 
 DEFAULT_CONFIRM_TIMEOUT_SEC = 60.0
 
@@ -192,7 +192,7 @@ class ConfirmationManager:
         self,
         task_id: str,
         reason: str,
-        emit: EmitFn,
+        emit: Callable[[dict[str, Any]], Awaitable[Any]],
         *,
         tab_id: str | None = None,
     ) -> tuple[bool, str]:
@@ -212,7 +212,7 @@ class ConfirmationManager:
         await emit(payload)
         try:
             approved = await asyncio.wait_for(future, timeout=self.timeout_sec)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False, f"confirmation timed out after {self.timeout_sec:g}s"
         finally:
             pending = self._pending.pop(action_id, None)

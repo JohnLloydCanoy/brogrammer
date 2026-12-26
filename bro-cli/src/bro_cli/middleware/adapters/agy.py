@@ -2,21 +2,21 @@ from __future__ import annotations
 
 import re
 
+from bro_cli.middleware.adapters.ai_processing import AGY_DIALOG_FOOTER_RE as _AGY_DIALOG_FOOTER_RE
+from bro_cli.middleware.adapters.ai_processing import AUTO_APPROVE_WRAP_RE as _AUTO_APPROVE_WRAP_RE
+from bro_cli.middleware.adapters.ai_processing import AUTO_MODE_LINE_RE as _AUTO_MODE_LINE_RE
+from bro_cli.middleware.adapters.ai_processing import ESC_CANCEL_RE as _ESC_CANCEL_RE
+from bro_cli.middleware.adapters.ai_processing import ESC_DISMISS_RE as _ESC_DISMISS_RE
+from bro_cli.middleware.adapters.ai_processing import KEYBOARD_HINT_RE as _KEYBOARD_HINT_RE
+from bro_cli.middleware.adapters.ai_processing import SHORTCUT_FOOTER_RE as _SHORTCUT_FOOTER_RE
+from bro_cli.middleware.adapters.ai_processing import STATUS_FOOTER_RE as _STATUS_FOOTER_RE
 from bro_cli.middleware.adapters.ai_processing import (
-    AGY_DIALOG_FOOTER_RE as _AGY_DIALOG_FOOTER_RE,
-    AUTO_APPROVE_WRAP_RE as _AUTO_APPROVE_WRAP_RE,
-    AUTO_MODE_LINE_RE as _AUTO_MODE_LINE_RE,
-    ESC_CANCEL_RE as _ESC_CANCEL_RE,
-    ESC_DISMISS_RE as _ESC_DISMISS_RE,
-    KEYBOARD_HINT_RE as _KEYBOARD_HINT_RE,
-    SHORTCUT_FOOTER_RE as _SHORTCUT_FOOTER_RE,
-    STATUS_FOOTER_RE as _STATUS_FOOTER_RE,
     clean_ai_reply_lines,
-    is_noise_line as _is_noise_line,
     is_promo_line,
     is_tip_line,
     strip_callout_boxes,
 )
+from bro_cli.middleware.adapters.ai_processing import is_noise_line as _is_noise_line
 from bro_cli.middleware.adapters.common import (
     CURSOR_NUMBERED_OPTION_RE,
     FOOTER_HINT_RE,
@@ -725,6 +725,7 @@ def parse_ai_cli_state(
         if is_silent_system_prompt(turn.prompt):
             continue
         match_idx = match_by_idx.get(idx)
+        block: ChatTurnBlock | None
         if match_idx is None:
             if turn.cached_text:
                 block = ChatOutputBlock(

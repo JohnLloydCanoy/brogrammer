@@ -171,7 +171,7 @@ class VirtualTerminalScreen:
             self._history_row_cache = next_cache
 
         for row_idx in range(self._screen.lines):
-            row_map = self._screen.buffer.get(row_idx, {})
+            row_map: dict[int, pyte.screens.Char] = self._screen.buffer.get(row_idx, {})
             plain, styled = _row_to_plain_and_styled(row_map, self.cols)
             all_plain.append(plain)
             all_styled.append(styled)

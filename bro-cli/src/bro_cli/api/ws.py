@@ -12,19 +12,14 @@ from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from bro_cli.api.schemas import (
-    AGENT_MAX_CHARS,
     CLIENT_MESSAGE_ADAPTER,
-    SHELL_MAX_CHARS,
     CancelMessage,
     ClientLogMessage,
-    ClientMessage,
     CloseTerminalMessage,
     CommandMessage,
     ConfirmResponseMessage,
     CreateTerminalMessage,
-    EffortLevel,
     EndSessionMessage,
-    OrchestratorConfig,
     RestartTerminalMessage,
     ResumeStreamMessage,
     RevertChangesMessage,
@@ -677,13 +672,13 @@ class WsSessionManager:
             self._active_task.cancel()
             try:
                 await asyncio.wait_for(asyncio.shield(self._active_task), timeout=2.0)
-            except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
+            except (TimeoutError, asyncio.CancelledError) as exc:
                 logger.debug("Active task ended during session shutdown: %s", exc)
         if self._revert_task is not None and not self._revert_task.done():
             self._revert_task.cancel()
             try:
                 await asyncio.wait_for(asyncio.shield(self._revert_task), timeout=2.0)
-            except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
+            except (TimeoutError, asyncio.CancelledError) as exc:
                 logger.debug("Revert task ended during session shutdown: %s", exc)
         if self._terminal_manager is not None:
             await self._terminal_manager.kill_all()

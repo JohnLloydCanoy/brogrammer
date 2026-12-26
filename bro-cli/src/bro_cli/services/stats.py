@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from bro_cli.common import format_model_label, parse_utc_timestamp
@@ -40,7 +40,7 @@ def format_usage_stats(
     if not records:
         return "No Brogrammer usage recorded yet."
 
-    ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    ref_now = (now or datetime.now(UTC)).astimezone(UTC)
     today_date = ref_now.date()
     cutoff = ref_now - timedelta(days=days)
 

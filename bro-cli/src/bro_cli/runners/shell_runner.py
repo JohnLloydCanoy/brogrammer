@@ -148,7 +148,7 @@ class ShellRunner:
                 asyncio.gather(stdout_task, stderr_task, proc.wait()),
                 timeout=self.timeout_sec,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await asyncio.to_thread(terminate_process_tree, proc.pid, 1.5)
             stdout_task.cancel()
             stderr_task.cancel()

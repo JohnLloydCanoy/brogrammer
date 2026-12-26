@@ -5,7 +5,7 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,7 @@ DEFAULT_PORT = 8765
 
 def utc_now_iso() -> str:
     """Return the current UTC timestamp in ISO-8601 format with trailing Z."""
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def parse_utc_timestamp(raw: Any, *, context: str | None = None) -> datetime | None:
@@ -33,8 +33,8 @@ def parse_utc_timestamp(raw: Any, *, context: str | None = None) -> datetime | N
             logger.warning("Skipping invalid timestamp %r: %s", raw, exc)
         return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def write_json_atomic(path: Path, payload: Any) -> None:

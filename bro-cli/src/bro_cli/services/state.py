@@ -5,11 +5,12 @@ import logging
 import math
 import os
 import secrets
+import sys
 import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,7 @@ def _sessions_file_lock(
                 fh.flush()
             deadline = time.monotonic() + timeout_sec
             acquired = False
-            if os.name == "nt":
+            if sys.platform == "win32":
                 import msvcrt
 
                 while not acquired:
@@ -63,9 +64,11 @@ def _sessions_file_lock(
                         fh.seek(0)
                         msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
                         acquired = True
-                    except OSError:
+                    except OSError as exc:
                         if time.monotonic() >= deadline:
-                            raise TimeoutError(f"Timed out waiting for lock on {sessions_path}")
+                            raise TimeoutError(
+                                f"Timed out waiting for lock on {sessions_path}"
+                            ) from exc
                         time.sleep(0.01)
                 try:
                     yield
@@ -83,9 +86,11 @@ def _sessions_file_lock(
                     try:
                         fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                         acquired = True
-                    except OSError:
+                    except OSError as exc:
                         if time.monotonic() >= deadline:
-                            raise TimeoutError(f"Timed out waiting for lock on {sessions_path}")
+                            raise TimeoutError(
+                                f"Timed out waiting for lock on {sessions_path}"
+                            ) from exc
                         time.sleep(0.01)
                 try:
                     yield
@@ -264,9 +269,9 @@ def prune_expired_sessions(
         if max_age_hours == 0 or not records:
             return records
 
-        reference = now if now is not None else datetime.now(timezone.utc)
+        reference = now if now is not None else datetime.now(UTC)
         if reference.tzinfo is None:
-            reference = reference.replace(tzinfo=timezone.utc)
+            reference = reference.replace(tzinfo=UTC)
         cutoff = reference - timedelta(hours=max_age_hours)
 
         kept: list[dict[str, Any]] = []

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -106,21 +106,27 @@ def spawn_background(
     log_path = log_file_path(cwd)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("ab") as log_handle:
-        kwargs: dict[str, object] = {
-            "cwd": cwd,
-            "stdin": subprocess.DEVNULL,
-            "stdout": log_handle,
-            "stderr": subprocess.STDOUT,
-        }
-        if env is not None:
-            kwargs["env"] = env
-        if os.name == "nt":
-            kwargs["creationflags"] = (
-                subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        if sys.platform == "win32":
+            return subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                env=env,
+                creationflags=(
+                    subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+                ),
             )
-        else:
-            kwargs["start_new_session"] = True
-        return subprocess.Popen(cmd, **kwargs)
+        return subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=True,
+        )
 
 
 def wait_for_daemon_pid(

@@ -8,7 +8,7 @@ import threading
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -77,7 +77,7 @@ class MobileLogMonitor:
         timestamp = (
             msg.timestamp
             if msg.timestamp
-            else datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            else datetime.now(UTC).isoformat().replace("+00:00", "Z")
         )
         entry = MobileLogEntry(
             timestamp=timestamp,

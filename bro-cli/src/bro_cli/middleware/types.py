@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,7 +35,7 @@ class ChatRawFallbackBlock(_StrictBlockModel):
 
 
 ChatTurnBlock = Annotated[
-    Union[ChatOutputBlock, ChatLoadingBlock, ChatStartupBlock, ChatRawFallbackBlock],
+    ChatOutputBlock | ChatLoadingBlock | ChatStartupBlock | ChatRawFallbackBlock,
     Field(discriminator="kind"),
 ]
 
@@ -120,13 +120,7 @@ class ChatWriteInInteraction(_StrictBlockModel):
 
 
 ChatInteraction = Annotated[
-    Union[
-        ChatChoiceInteraction,
-        ChatMultiChoiceInteraction,
-        ChatRecurringChoiceInteraction,
-        ChatWriteInInteraction,
-        ChatRawFallbackBlock,
-    ],
+    ChatChoiceInteraction | ChatMultiChoiceInteraction | ChatRecurringChoiceInteraction | ChatWriteInInteraction | ChatRawFallbackBlock,
     Field(discriminator="kind"),
 ]
 

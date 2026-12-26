@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cryptography import x509
@@ -76,7 +76,7 @@ def _load_valid_existing(cert_path: Path, key_path: Path) -> HostTlsCert | None:
         logger.warning("Existing host TLS cert/key could not be loaded; regenerating: %s", exc)
         return None
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     renew_cutoff = now + timedelta(days=CERT_RENEW_THRESHOLD_DAYS)
     if cert.not_valid_after_utc <= renew_cutoff:
         logger.warning("Existing host TLS cert is expiring soon; regenerating.")
@@ -103,7 +103,7 @@ def _generate_self_signed_cert(cert_path: Path, key_path: Path) -> HostTlsCert:
     subject = issuer = x509.Name(
         [x509.NameAttribute(NameOID.COMMON_NAME, "brogrammer.local")]
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cert = (
         x509.CertificateBuilder()
         .subject_name(subject)
