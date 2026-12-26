@@ -96,11 +96,11 @@ export function SideNavDrawer({
               {onRefreshUsage || usage || usageError ? (
                 <View style={styles.quotaCompactCard}>
                   <View style={styles.quotaHeaderRow}>
-                    <Text style={styles.quotaTitle}>Account Quota</Text>
+                    <Text style={styles.quotaTitle}>AGY Quota</Text>
                     {onRefreshUsage ? (
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel="Refresh account quota"
+                        accessibilityLabel="Refresh AGY quota"
                         hitSlop={6}
                         disabled={usageLoading}
                         onPress={onRefreshUsage}

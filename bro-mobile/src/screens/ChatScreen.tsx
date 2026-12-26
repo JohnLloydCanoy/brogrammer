@@ -34,6 +34,7 @@ import {
   DEFAULT_MODEL_SELECTION,
   formatHeaderLabelFromMeta,
   groupModelOptions,
+  shouldShowAccountQuota,
 } from "../services/session/models";
 import {
   getSlashCommandsForProvider,
@@ -455,13 +456,40 @@ export function ChatScreen({
     }
   }, [voice.liveSessionActive]);
 
+  const showAccountQuota = shouldShowAccountQuota({
+    activeProvider,
+    tabs: session.terminalTabs,
+    usage: session.usage,
+  });
+
+  useEffect(() => {
+    if (
+      session.status === "connected" &&
+      activeProvider === "agy" &&
+      session.usage === null &&
+      !session.usageLoading &&
+      !session.usageError
+    ) {
+      void session.refreshUsage();
+    }
+  }, [
+    session.status,
+    activeProvider,
+    session.usage,
+    session.usageLoading,
+    session.usageError,
+    session.refreshUsage,
+  ]);
+
   const taskRunning = session.activeTaskId !== null;
   const closeModal = () => setActiveModal({ type: "none" });
 
   const openModal = useCallback(
     (next: ActiveModal) => {
       if (next.type === "settings" || next.type === "sessions") {
-        void session.refreshUsage();
+        if (showAccountQuota) {
+          void session.refreshUsage();
+        }
         void session.refreshMetadata();
         if (next.type === "sessions") {
           onRefreshOnlineProjects?.();
@@ -487,6 +515,7 @@ export function ChatScreen({
     },
     [
       activeProvider,
+      showAccountQuota,
       onRefreshOnlineProjects,
       session.refreshUsage,
       session.refreshMetadata,
@@ -783,10 +812,10 @@ export function ChatScreen({
         activeTabs={session.terminalTabs}
         activeTabId={session.activeTabId}
         displayName={settings.displayName}
-        usage={session.usage}
-        usageLoading={session.usageLoading}
-        usageError={session.usageError}
-        onRefreshUsage={() => void session.refreshUsage()}
+        usage={showAccountQuota ? session.usage : undefined}
+        usageLoading={showAccountQuota ? session.usageLoading : false}
+        usageError={showAccountQuota ? session.usageError : null}
+        onRefreshUsage={showAccountQuota ? () => void session.refreshUsage() : undefined}
         onRequestEndSession={() => openModal({ type: "endSession" })}
         onSelectProject={(projectId) => {
           if (projectId === activeProjectId) {

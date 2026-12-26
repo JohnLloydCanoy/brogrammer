@@ -4,6 +4,8 @@ import type {
   EffortLevel,
   ModelOption,
   OrchestratorConfig,
+  TerminalProvider,
+  TerminalTabInfo,
   UsageBucket,
   UsageResponse,
 } from "../../types/protocol";
@@ -386,4 +388,16 @@ export function formatQuotaReset(
     hour: "numeric",
     minute: "2-digit",
   })}`;
+}
+
+export function shouldShowAccountQuota(params: {
+  activeProvider: TerminalProvider;
+  tabs: readonly Pick<TerminalTabInfo, "provider">[];
+  usage: UsageResponse | null;
+}): boolean {
+  return (
+    params.activeProvider === "agy" ||
+    params.tabs.some((tab) => tab.provider === "agy") ||
+    Boolean(params.usage && params.usage.buckets.length > 0)
+  );
 }

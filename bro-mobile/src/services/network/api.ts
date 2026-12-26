@@ -11,6 +11,7 @@ import type {
   PairVerifyResponse,
   PairingQR,
   SessionsResponse,
+  TerminalProvider,
   TerminalsResponse,
   UsageResponse,
 } from "../../types/protocol";
@@ -277,8 +278,12 @@ export function fetchUsage(
   qr: PairingQR,
   timeoutMs = 10_000,
   fetchFn: typeof fetch = fetch,
+  provider?: TerminalProvider,
 ): Promise<UsageResponse> {
-  return requestJson<UsageResponse>(qr, "/usage", "GET", timeoutMs, fetchFn);
+  const path = provider
+    ? `/usage?provider=${encodeURIComponent(provider)}`
+    : "/usage";
+  return requestJson<UsageResponse>(qr, path, "GET", timeoutMs, fetchFn);
 }
 
 export function fetchCommands(

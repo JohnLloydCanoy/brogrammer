@@ -802,15 +802,11 @@ export function useBrogrammerSession(
         setActiveTaskId(null);
         setPendingConfirm(null);
         void refreshMetadata();
-        void refreshModels(false);
-        void refreshUsage();
       },
     });
     clientRef.current = client;
     client.connect();
     void refreshMetadata();
-    void refreshModels(false);
-    void refreshUsage();
 
     const appStateSub = AppState.addEventListener("change", (next) => {
       if (next === "background") {
@@ -826,7 +822,7 @@ export function useBrogrammerSession(
       client.disconnect();
       clientRef.current = null;
     };
-  }, [qr, initialHost.session_boot_id, handleServerMessage, refreshMetadata, refreshModels, refreshUsage]);
+  }, [qr, initialHost.session_boot_id, handleServerMessage, refreshMetadata]);
 
   const sendCommand = useCallback(
     (text: string, mode: CommandMode, agentMode: AgentMode): boolean => {
