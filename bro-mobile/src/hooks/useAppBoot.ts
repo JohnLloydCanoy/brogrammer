@@ -435,6 +435,9 @@ export function useAppBoot(): UseAppBootResult {
         return;
       }
       await saveProjectRecord(result.updated);
+      if (result.updated.projectId === activeProjectIdRef.current) {
+        await savePairing(result.updated.qr);
+      }
       setSavedProjects(result.records);
       const updatedId = result.updated.projectId;
       setOnlineProjectIds((prev) => {

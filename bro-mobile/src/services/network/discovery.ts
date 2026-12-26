@@ -1,4 +1,5 @@
-import type { DiscoveryBeacon } from "../../types/protocol";
+import type { DiscoveryBeacon, PairingQR } from "../../types/protocol";
+import type { SavedProjectRecord } from "../session/projects";
 
 export const DISCOVERY_UDP_PORT = 48765;
 export const DISCOVERY_REQUEST_MAGIC = "BROGRAMMER_DISCOVER_V1";
@@ -378,6 +379,52 @@ export function verifyBeaconHmac(
   }
   const expected = computeBeaconAuthTag(beacon, apiKey);
   return constantTimeEqual(beacon.auth_tag, expected);
+}
+
+export interface VerifiedBeaconProjectUpdate {
+  beacon: DiscoveryBeacon;
+  updatedQr: PairingQR;
+}
+
+/** Return HMAC-verified endpoint updates for saved projects whose beacon metadata changed. */
+export function findVerifiedBeaconProjectUpdates(
+  beacons: readonly DiscoveryBeacon[],
+  savedProjects: readonly SavedProjectRecord[],
+  nowSec?: number,
+): VerifiedBeaconProjectUpdate[] {
+  const updates: VerifiedBeaconProjectUpdate[] = [];
+  for (const beacon of beacons) {
+    const existing = savedProjects.find(
+      (p) =>
+        p.projectId === beacon.project_id &&
+        p.hostId !== null &&
+        p.hostId === beacon.host_id,
+    );
+    if (!existing) {
+      continue;
+    }
+    const nextTlsFp = beacon.tls_fp ?? existing.qr.tls_fp;
+    if (
+      existing.qr.ip === beacon.ip &&
+      existing.qr.port === beacon.port &&
+      JSON.stringify(existing.qr.ips ?? []) === JSON.stringify(beacon.ips ?? []) &&
+      (existing.qr.tls_fp ?? undefined) === (nextTlsFp ?? undefined)
+    ) {
+      continue;
+    }
+    if (!verifyBeaconHmac(beacon, existing.qr.key, nowSec)) {
+      continue;
+    }
+    const updatedQr: PairingQR = {
+      ip: beacon.ip,
+      ...(beacon.ips?.length ? { ips: [...beacon.ips] } : {}),
+      port: beacon.port,
+      key: existing.qr.key,
+      ...(nextTlsFp ? { tls_fp: nextTlsFp } : {}),
+    };
+    updates.push({ beacon, updatedQr });
+  }
+  return updates;
 }
 
 interface UdpModuleLike {
