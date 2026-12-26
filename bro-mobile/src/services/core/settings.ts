@@ -5,6 +5,7 @@ import {
   type SurfaceThemeId,
 } from "../../constants/surfaceThemes";
 import { DEFAULT_CONVERSATION_RETENTION_HOURS } from "../session/sessions";
+import type { LiveSendMode } from "../voice/speechCleaner";
 import type { PairingStoreAdapter } from "./storage";
 
 export { DEFAULT_CONVERSATION_RETENTION_HOURS };
@@ -16,6 +17,7 @@ export interface AppSettings {
   autoListen: boolean;
   spokenReadback: boolean;
   requireOfflineSpeech: boolean;
+  liveSendMode: LiveSendMode;
   conversationRetentionHours: number;
   surfaceTheme: SurfaceThemeId;
 }
@@ -25,6 +27,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoListen: false,
   spokenReadback: true,
   requireOfflineSpeech: false,
+  liveSendMode: "auto",
   conversationRetentionHours: DEFAULT_CONVERSATION_RETENTION_HOURS,
   surfaceTheme: DEFAULT_SURFACE_THEME,
 };
@@ -82,6 +85,7 @@ export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
       typeof input.requireOfflineSpeech === "boolean"
         ? input.requireOfflineSpeech
         : DEFAULT_APP_SETTINGS.requireOfflineSpeech,
+    liveSendMode: input.liveSendMode === "safe" ? "safe" : "auto",
     conversationRetentionHours: normalizeRetentionHours(input.conversationRetentionHours),
     surfaceTheme: normalizeSurfaceTheme(input.surfaceTheme),
   };
@@ -99,6 +103,10 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
     spokenReadback: typeof obj.spokenReadback === "boolean" ? obj.spokenReadback : undefined,
     requireOfflineSpeech:
       typeof obj.requireOfflineSpeech === "boolean" ? obj.requireOfflineSpeech : undefined,
+    liveSendMode:
+      obj.liveSendMode === "safe" || obj.liveSendMode === "auto"
+        ? obj.liveSendMode
+        : undefined,
     conversationRetentionHours:
       typeof obj.conversationRetentionHours === "number"
         ? obj.conversationRetentionHours
@@ -126,6 +134,7 @@ export async function saveSettings(
     autoListen: normalized.autoListen,
     spokenReadback: normalized.spokenReadback,
     requireOfflineSpeech: normalized.requireOfflineSpeech,
+    liveSendMode: normalized.liveSendMode,
     conversationRetentionHours: normalized.conversationRetentionHours,
     surfaceTheme: normalized.surfaceTheme,
   });

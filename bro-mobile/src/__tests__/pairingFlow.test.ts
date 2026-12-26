@@ -178,6 +178,7 @@ describe("disconnectSessionLocally escape hatch", () => {
       autoListen: true,
       spokenReadback: true,
       requireOfflineSpeech: false,
+      liveSendMode: "auto" as const,
       conversationRetentionHours: 24,
       surfaceTheme: "forest" as const,
     };

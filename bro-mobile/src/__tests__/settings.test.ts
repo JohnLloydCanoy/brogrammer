@@ -38,6 +38,7 @@ describe("storage and settings persistence", () => {
     expect(DEFAULT_APP_SETTINGS.autoListen).toBe(false);
     expect(DEFAULT_APP_SETTINGS.spokenReadback).toBe(true);
     expect(DEFAULT_APP_SETTINGS.requireOfflineSpeech).toBe(false);
+    expect(DEFAULT_APP_SETTINGS.liveSendMode).toBe("auto");
     expect(DEFAULT_APP_SETTINGS.conversationRetentionHours).toBe(
       DEFAULT_CONVERSATION_RETENTION_HOURS,
     );
@@ -58,6 +59,7 @@ describe("storage and settings persistence", () => {
         conversationRetentionHours: 48,
         geminiModelId: "gemini-3.5-flash-lite",
         autoReviseBeforeSend: true,
+        liveSendMode: "bogus",
         surfaceTheme: "invalid-theme",
       }),
     );
@@ -67,6 +69,7 @@ describe("storage and settings persistence", () => {
       autoListen: true,
       spokenReadback: false,
       requireOfflineSpeech: false,
+      liveSendMode: "auto",
       conversationRetentionHours: 48,
       surfaceTheme: "forest",
     });
@@ -77,6 +80,7 @@ describe("storage and settings persistence", () => {
         autoListen: false,
         spokenReadback: true,
         requireOfflineSpeech: true,
+        liveSendMode: "safe",
         conversationRetentionHours: 72,
         surfaceTheme: "navy",
       },
@@ -90,10 +94,12 @@ describe("storage and settings persistence", () => {
       "autoListen",
       "conversationRetentionHours",
       "displayName",
+      "liveSendMode",
       "requireOfflineSpeech",
       "spokenReadback",
       "surfaceTheme",
     ]);
+    expect(storedJson.liveSendMode).toBe("safe");
     expect(storedJson.requireOfflineSpeech).toBe(true);
     expect(storedJson.surfaceTheme).toBe("navy");
   });

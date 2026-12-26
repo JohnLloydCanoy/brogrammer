@@ -1,7 +1,9 @@
 import { useEffect, useRef, type ComponentRef } from "react";
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { CloseButton } from "../ui";
+import type { LiveSendMode } from "../../services/voice/speechCleaner";
+import type { LiveRightButtonMode } from "../../services/voice/voiceMicGate";
 import { COLORS } from "../../theme";
 
 export interface LiveVoiceDockProps {
@@ -16,8 +18,13 @@ export interface LiveVoiceDockProps {
   onPressOrb: () => void;
   onPressCancel?: () => void;
   cancelAccessibilityLabel?: string;
-  speakerMuted?: boolean;
-  onToggleMute?: () => void;
+  sendMode?: LiveSendMode;
+  onToggleSendMode?: () => void;
+  draftValue?: string;
+  onChangeDraft?: (text: string) => void;
+  onClearDraft?: () => void;
+  rightButtonMode?: LiveRightButtonMode;
+  onPressSend?: () => void;
 }
 
 const ORB_SIZE = 72;
@@ -34,8 +41,13 @@ export function LiveVoiceDock({
   onPressOrb,
   onPressCancel,
   cancelAccessibilityLabel,
-  speakerMuted = false,
-  onToggleMute,
+  sendMode = "auto",
+  onToggleSendMode,
+  draftValue,
+  onChangeDraft,
+  onClearDraft,
+  rightButtonMode = "cancel",
+  onPressSend,
 }: LiveVoiceDockProps) {
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -80,6 +92,11 @@ export function LiveVoiceDock({
 
   const committedText = committedDraft.trim();
   const interimText = liveInterim.trim();
+  const editableText = draftValue ?? committedDraft;
+  const hasEditableText = editableText.trim().length > 0;
+  const isSafeMode = sendMode === "safe";
+  const showSendRight = rightButtonMode === "send" && Boolean(onPressSend);
+  const showSideControls = Boolean(onToggleSendMode || onPressCancel || showSendRight);
   const hasPromptText = committedText.length > 0 || interimText.length > 0;
   const showLiveCaret = (isSpeechActive || interimText.length > 0) && !isProcessing;
 
@@ -91,27 +108,65 @@ export function LiveVoiceDock({
       ]}
     >
       <View style={styles.promptBox}>
-        <ScrollView
-          ref={scrollRef}
-          style={styles.promptScroll}
-          contentContainerStyle={styles.promptScrollContent}
-          nestedScrollEnabled
-          showsVerticalScrollIndicator={false}
-          onContentSizeChange={() => {
-            scrollRef.current?.scrollToEnd({ animated: false });
-          }}
-        >
-          {hasPromptText ? (
-            <Text style={styles.promptText}>
-              {committedText}
-              {committedText && interimText ? " " : null}
-              {interimText ? <Text style={styles.interimText}>{interimText}</Text> : null}
-              {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
-            </Text>
-          ) : (
-            <Text style={styles.placeholderText}>Speak your prompt or command…</Text>
-          )}
-        </ScrollView>
+        {isSafeMode ? (
+          <>
+            <View style={styles.safeInputRow}>
+              <TextInput
+                style={styles.safeInput}
+                multiline
+                editable={!isProcessing}
+                autoCapitalize="none"
+                autoCorrect
+                placeholder="Speak or type your prompt…"
+                placeholderTextColor={COLORS.textSubtle}
+                value={editableText}
+                onChangeText={onChangeDraft}
+              />
+              {hasEditableText && onClearDraft ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear voice draft"
+                  hitSlop={6}
+                  onPress={onClearDraft}
+                  style={({ pressed }) => [
+                    styles.clearDraftBtn,
+                    pressed ? styles.orbPressed : undefined,
+                  ]}
+                >
+                  <Ionicons name="close-circle" size={18} color={COLORS.textSubtle} />
+                </Pressable>
+              ) : null}
+            </View>
+            {interimText.length > 0 ? (
+              <Text numberOfLines={2} style={styles.safeInterimText}>
+                {interimText}
+                {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
+              </Text>
+            ) : null}
+          </>
+        ) : (
+          <ScrollView
+            ref={scrollRef}
+            style={styles.promptScroll}
+            contentContainerStyle={styles.promptScrollContent}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => {
+              scrollRef.current?.scrollToEnd({ animated: false });
+            }}
+          >
+            {hasPromptText ? (
+              <Text style={styles.promptText}>
+                {committedText}
+                {committedText && interimText ? " " : null}
+                {interimText ? <Text style={styles.interimText}>{interimText}</Text> : null}
+                {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
+              </Text>
+            ) : (
+              <Text style={styles.placeholderText}>Speak your prompt or command…</Text>
+            )}
+          </ScrollView>
+        )}
       </View>
 
       <Text numberOfLines={1} style={styles.statusText}>
@@ -119,25 +174,29 @@ export function LiveVoiceDock({
       </Text>
 
       <View style={styles.orbRow}>
-        {onToggleMute || onPressCancel ? (
+        {showSideControls ? (
           <View style={styles.sideSlot}>
-            {onToggleMute ? (
+            {onToggleSendMode ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={speakerMuted ? "Unmute spoken replies" : "Mute spoken replies"}
-                accessibilityState={{ selected: speakerMuted }}
-                onPress={onToggleMute}
+                accessibilityLabel={
+                  isSafeMode
+                    ? "Safe mode on. Tap to switch to auto-send mode"
+                    : "Auto-send mode on. Tap to switch to safe mode"
+                }
+                accessibilityState={{ selected: isSafeMode }}
+                onPress={onToggleSendMode}
                 hitSlop={6}
                 style={({ pressed }) => [
-                  styles.muteBtn,
-                  speakerMuted ? styles.muteBtnMuted : undefined,
+                  styles.modeBtn,
+                  isSafeMode ? styles.modeBtnSafe : undefined,
                   pressed ? styles.orbPressed : undefined,
                 ]}
               >
                 <Ionicons
-                  name={speakerMuted ? "volume-mute-outline" : "volume-high-outline"}
+                  name={isSafeMode ? "shield-checkmark-outline" : "flash-outline"}
                   size={19}
-                  color={speakerMuted ? COLORS.textSubtle : COLORS.textPrimary}
+                  color={isSafeMode ? COLORS.accent : COLORS.textPrimary}
                 />
               </Pressable>
             ) : null}
@@ -176,9 +235,24 @@ export function LiveVoiceDock({
             <Ionicons name={iconName} size={30} color={COLORS.textOnAccent} />
           </Pressable>
         </View>
-        {onToggleMute || onPressCancel ? (
+        {showSideControls ? (
           <View style={styles.sideSlot}>
-            {onPressCancel ? (
+            {showSendRight && onPressSend ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send voice prompt"
+                disabled={isProcessing}
+                onPress={onPressSend}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  isProcessing ? styles.sendBtnDisabled : undefined,
+                  pressed && !isProcessing ? styles.orbPressed : undefined,
+                ]}
+              >
+                <Ionicons name="arrow-up" size={18} color={COLORS.textOnAccent} />
+              </Pressable>
+            ) : onPressCancel ? (
               <CloseButton
                 onPress={onPressCancel}
                 accessibilityLabel={cancelAccessibilityLabel ?? "Cancel current command"}
@@ -263,7 +337,34 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  muteBtn: {
+  safeInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  safeInput: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: "500",
+    minHeight: 28,
+    maxHeight: 72,
+    paddingHorizontal: 0,
+    paddingVertical: 2,
+    textAlignVertical: "center",
+  },
+  clearDraftBtn: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  safeInterimText: {
+    color: COLORS.accent,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 2,
+  },
+  modeBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
@@ -273,8 +374,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  muteBtnMuted: {
-    opacity: 0.72,
+  modeBtnSafe: {
+    borderColor: COLORS.accent,
+  },
+  sendBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sendBtnDisabled: {
+    opacity: 0.45,
   },
   orbWrap: {
     width: ORB_SIZE + 36,

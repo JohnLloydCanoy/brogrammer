@@ -19,6 +19,7 @@ export const LIVE_VOICE_INTENTS = [
 ] as const;
 
 export type LiveVoiceIntent = (typeof LIVE_VOICE_INTENTS)[number];
+export type LiveSendMode = "auto" | "safe";
 
 export interface LiveVoiceResult {
   intent: LiveVoiceIntent;
@@ -51,6 +52,7 @@ export interface LiveSilenceTimerState {
   speaking: boolean;
   flowState: string;
   failedAutoSendDraft: string | null;
+  autoSendEnabled?: boolean;
 }
 
 export interface LivePolishCheckInput {
@@ -398,6 +400,7 @@ export function isPureLiveControlIntent(intent: LiveVoiceIntent, cleanedInput: s
 export function resolveDeterministicLiveVoice(
   cleanedInput: string,
   currentDraft: string,
+  options?: { allowVoiceSend?: boolean },
 ): LiveVoiceResult {
   const text = cleanedInput.trim();
   if (!text) {
@@ -412,15 +415,17 @@ export function resolveDeterministicLiveVoice(
   if (CLEAR_RE.test(text)) {
     return { intent: "clear", output: "" };
   }
-  if (EXACT_SEND_RE.test(text)) {
-    const ready = currentDraft.trim();
-    return ready ? { intent: "send", output: ready } : { intent: "no_op", output: "" };
-  }
-  const trailingSend = TRAILING_SEND_RE.exec(text);
-  if (trailingSend) {
-    const utterance = trailingSend[1].trim();
-    const combined = appendDraft(currentDraft, utterance);
-    return combined ? { intent: "send", output: combined } : { intent: "no_op", output: "" };
+  if (options?.allowVoiceSend ?? true) {
+    if (EXACT_SEND_RE.test(text)) {
+      const ready = currentDraft.trim();
+      return ready ? { intent: "send", output: ready } : { intent: "no_op", output: "" };
+    }
+    const trailingSend = TRAILING_SEND_RE.exec(text);
+    if (trailingSend) {
+      const utterance = trailingSend[1].trim();
+      const combined = appendDraft(currentDraft, utterance);
+      return combined ? { intent: "send", output: combined } : { intent: "no_op", output: "" };
+    }
   }
   return { intent: "draft", output: appendDraft(currentDraft, text) };
 }
@@ -441,6 +446,7 @@ export function buildLiveDraftPreview(
 export function shouldArmLiveSilenceTimer(state: LiveSilenceTimerState): boolean {
   const trimmedDraft = state.draft.trim();
   return (
+    (state.autoSendEnabled ?? true) &&
     state.liveSessionActive &&
     trimmedDraft.length > 0 &&
     !state.isSpeechActive &&

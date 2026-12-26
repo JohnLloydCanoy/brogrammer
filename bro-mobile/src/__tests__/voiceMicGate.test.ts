@@ -8,6 +8,7 @@ import {
   resolveAutoListenDecision,
   resolveComposerBanner,
   resolveLiveCancelAction,
+  resolveLiveRightButtonMode,
   resolveMicTapDecision,
   type LiveCancelInput,
   type MicTapInput,
@@ -449,5 +450,23 @@ describe("voiceMicGate", () => {
     expect(getLiveCancelAccessibilityLabel("clear_draft")).toBe("Clear voice draft");
     expect(getLiveCancelAccessibilityLabel("cancel_command")).toBe("Cancel active command");
     expect(getLiveCancelAccessibilityLabel("end_live")).toBe("End live voice session");
+  });
+
+  it("switches the live right button between Send and Cancel based on send mode and draft", () => {
+    expect(
+      resolveLiveRightButtonMode({ sendMode: "auto", draft: "hello", interimTranscript: "world" }),
+    ).toBe("cancel");
+    expect(
+      resolveLiveRightButtonMode({ sendMode: "safe", draft: "", interimTranscript: "" }),
+    ).toBe("cancel");
+    expect(
+      resolveLiveRightButtonMode({ sendMode: "safe", draft: "   ", interimTranscript: "\t" }),
+    ).toBe("cancel");
+    expect(
+      resolveLiveRightButtonMode({ sendMode: "safe", draft: "run tests", interimTranscript: "" }),
+    ).toBe("send");
+    expect(
+      resolveLiveRightButtonMode({ sendMode: "safe", draft: "", interimTranscript: "open file" }),
+    ).toBe("send");
   });
 });

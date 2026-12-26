@@ -50,6 +50,7 @@ import { useVoiceAssistant } from "../hooks/useVoiceAssistant";
 import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/session/fileTree";
 import type { SavedProjectRecord } from "../services/session/projects";
 import { getKeyboardAvoidingConfig } from "../services/ui/layout";
+import { reportClientError } from "../services/core/clientLogger";
 import type { AppSettings } from "../services/core/settings";
 import { COLORS, COMMON_UI } from "../theme";
 import type { AgentMode, CommandMode, TerminalProvider } from "../types/protocol";
@@ -456,6 +457,11 @@ export function ChatScreen({
     activeChatState,
     onSendToActiveTab: sendToActiveTabFromVoice,
     onCancelActiveTab: cancelActiveTabFromVoice,
+    onSaveLiveSendMode: (nextMode) => {
+      void onSaveSettings({ ...settings, liveSendMode: nextMode }).catch((err) => {
+        reportClientError("storage", "saveLiveSendMode", err, "warn");
+      });
+    },
   });
 
   useEffect(() => {
@@ -695,11 +701,15 @@ export function ChatScreen({
     ? "Speaking reply…"
     : liveIsProcessing
       ? "Polishing & sending…"
-      : Boolean(livePreview?.committed) &&
-          !voice.isSpeechActive &&
-          !livePreview?.interim
-        ? "Sending after pause…"
-        : "Listening… pause 1.2s to send";
+      : voice.liveSendMode === "safe"
+        ? Boolean(livePreview?.full)
+          ? "Safe mode · Edit or tap Send"
+          : "Safe mode · Speak or type your prompt"
+        : Boolean(livePreview?.committed) &&
+            !voice.isSpeechActive &&
+            !livePreview?.interim
+          ? "Sending after pause…"
+          : "Listening… pause 1.2s to send";
 
   const liveDockSlot = voice.liveSessionActive ? (
     <LiveVoiceDock
@@ -711,8 +721,16 @@ export function ChatScreen({
       isProcessing={liveIsProcessing}
       isSpeaking={voice.speaking}
       bottomInset={bottomInset}
-      speakerMuted={voice.speakerMuted}
-      onToggleMute={voice.handleToggleMute}
+      sendMode={voice.liveSendMode}
+      onToggleSendMode={voice.handleToggleLiveSendMode}
+      draftValue={draft}
+      onChangeDraft={voice.handleEditLiveDraft}
+      onClearDraft={() => voice.handleEditLiveDraft("")}
+      rightButtonMode={voice.liveRightButtonMode}
+      onPressSend={() => {
+        Keyboard.dismiss();
+        voice.handleSendLiveDraft();
+      }}
       onPressOrb={() => {
         if (voice.speaking) {
           voice.handleInterruptTalkback();

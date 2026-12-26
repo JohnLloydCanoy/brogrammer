@@ -149,6 +149,36 @@ describe("speechCleaner", () => {
       intent: "send",
       output: "run tests",
     });
+    expect(
+      resolveDeterministicLiveVoice("send it", "run tests", { allowVoiceSend: false }),
+    ).toEqual({
+      intent: "draft",
+      output: "run tests send it",
+    });
+    expect(
+      resolveDeterministicLiveVoice("fix bug send", "", { allowVoiceSend: false }),
+    ).toEqual({
+      intent: "draft",
+      output: "fix bug send",
+    });
+    expect(
+      resolveDeterministicLiveVoice("cancel", "run tests", { allowVoiceSend: false }),
+    ).toEqual({
+      intent: "cancel",
+      output: "",
+    });
+    expect(
+      resolveDeterministicLiveVoice("clear draft", "run tests", { allowVoiceSend: false }),
+    ).toEqual({
+      intent: "clear",
+      output: "",
+    });
+    expect(
+      resolveDeterministicLiveVoice("stop live", "run tests", { allowVoiceSend: false }),
+    ).toEqual({
+      intent: "stop_live",
+      output: "",
+    });
     expect(resolveDeterministicLiveVoice("fix the bug send", "")).toEqual({
       intent: "send",
       output: "fix the bug",
@@ -224,6 +254,9 @@ describe("speechCleaner", () => {
     expect(
       shouldArmLiveSilenceTimer({ ...base, failedAutoSendDraft: "old failed draft" }),
     ).toBe(true);
+    expect(
+      shouldArmLiveSilenceTimer({ ...base, autoSendEnabled: false }),
+    ).toBe(false);
   });
 
   it("bounds dynamic live-voice max tokens between 24 and 112", () => {

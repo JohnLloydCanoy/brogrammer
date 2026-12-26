@@ -17,6 +17,7 @@ import {
   LIVE_SPECULATIVE_POLISH_DELAY_MS,
   TERMINAL_READBACK_SETTLE_MS,
   TTS_ECHO_TAIL_MS,
+  buildLiveDraftPreview,
   cleanSpokenTranscript,
   computeRemainingPolishTimeoutMs,
   isLikelyTtsEcho,
@@ -24,6 +25,7 @@ import {
   resolveDeterministicLiveVoice,
   shouldArmLiveSilenceTimer,
   shouldInterruptTtsOnVoice,
+  type LiveSendMode,
   type LiveVoiceResult,
   type ParseLiveVoiceResult,
 } from "../services/voice/speechCleaner";
@@ -39,8 +41,10 @@ import {
   ACTION_BANNER_AUTO_CLEAR_MS,
   resolveAutoListenDecision,
   resolveLiveCancelAction,
+  resolveLiveRightButtonMode,
   resolveMicTapDecision,
   type LiveCancelAction,
+  type LiveRightButtonMode,
 } from "../services/voice/voiceMicGate";
 import { reportClientError, reportClientLog } from "../services/core/clientLogger";
 import { tryFastRouteConfirmation } from "../services/voice/voiceFastRouter";
@@ -86,6 +90,7 @@ export interface UseVoiceAssistantOptions {
   activeChatState: TerminalChatState | null;
   onSendToActiveTab: (text: string) => boolean;
   onCancelActiveTab: () => boolean;
+  onSaveLiveSendMode?: (next: LiveSendMode) => void;
 }
 
 export interface UseVoiceAssistantResult {
@@ -107,7 +112,12 @@ export interface UseVoiceAssistantResult {
   offlinePackStatus: string | null;
   micPill: ReturnType<typeof getMicStatusPill>;
   liveCancelAction: LiveCancelAction;
+  liveSendMode: LiveSendMode;
+  liveRightButtonMode: LiveRightButtonMode;
   handleManualDraftChange: (nextDraft: string) => void;
+  handleEditLiveDraft: (nextDraft: string) => void;
+  handleSendLiveDraft: () => void;
+  handleToggleLiveSendMode: () => void;
   handleModeChange: (nextMode: CommandMode) => void;
   handleToggleMic: () => void;
   startLiveSession: () => void;
@@ -146,9 +156,11 @@ export function useVoiceAssistant({
   activeChatState,
   onSendToActiveTab,
   onCancelActiveTab,
+  onSaveLiveSendMode,
 }: UseVoiceAssistantOptions): UseVoiceAssistantResult {
   const [voiceFlow, setVoiceFlow] = useState(() => createVoiceState("shell"));
   const [liveSessionActive, setLiveSessionActive] = useState(false);
+  const [liveSendMode, setLiveSendMode] = useState<LiveSendMode>(settings.liveSendMode);
   const [isRestructuring, setIsRestructuring] = useState(false);
   const [failedAutoSendDraft, setFailedAutoSendDraft] = useState<string | null>(null);
   const [speakerMuted, setSpeakerMuted] = useState(false);
@@ -164,6 +176,10 @@ export function useVoiceAssistant({
   draftRef.current = draft;
   const liveSessionActiveRef = useRef(liveSessionActive);
   liveSessionActiveRef.current = liveSessionActive;
+  const liveSendModeRef = useRef(liveSendMode);
+  liveSendModeRef.current = liveSendMode;
+  const onSaveLiveSendModeRef = useRef(onSaveLiveSendMode);
+  onSaveLiveSendModeRef.current = onSaveLiveSendMode;
   const isRestructuringRef = useRef(isRestructuring);
   isRestructuringRef.current = isRestructuring;
   const flushEpochRef = useRef(0);
@@ -247,6 +263,10 @@ export function useVoiceAssistant({
     });
   }, []);
 
+  useEffect(() => {
+    setLiveSendMode(settings.liveSendMode);
+  }, [settings.liveSendMode]);
+
   const handleManualDraftChange = useCallback(
     (nextDraft: string) => {
       const cleared = nextDraft.trim().length === 0;
@@ -268,6 +288,73 @@ export function useVoiceAssistant({
     },
     [cancelSpeculativePolish, setDraft],
   );
+
+  const handleEditLiveDraft = useCallback(
+    (nextDraft: string) => {
+      isRestructuringRef.current = false;
+      setIsRestructuring(false);
+      cancelSpeculativePolish();
+      draftMinConfidenceRef.current = -1;
+      setFailedAutoSendDraft(null);
+      setDraft(nextDraft);
+      setVoiceFlow((prev) => ({
+        ...prev,
+        draft: nextDraft,
+        flowState: prev.flowState === "confirm_send" ? "normal" : prev.flowState,
+        confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
+      }));
+    },
+    [cancelSpeculativePolish, setDraft],
+  );
+
+  const handleToggleLiveSendMode = useCallback(() => {
+    const next: LiveSendMode = liveSendModeRef.current === "auto" ? "safe" : "auto";
+    liveSendModeRef.current = next;
+    setLiveSendMode(next);
+    if (next === "safe") {
+      cancelSpeculativePolish();
+    }
+    onSaveLiveSendModeRef.current?.(next);
+    setVoiceNotice(
+      next === "safe"
+        ? "Safe mode — edit prompt or tap Send"
+        : "Auto-send mode — sends after pause",
+    );
+  }, [cancelSpeculativePolish]);
+
+  const handleSendLiveDraft = useCallback(() => {
+    const rawInterim = visibleInterimTranscriptRef.current;
+    const preview = buildLiveDraftPreview(
+      draftRef.current,
+      rawInterim,
+      sessionRef.current.contextFiles,
+    );
+    const finalText = preview.full.trim();
+    if (!finalText) {
+      return;
+    }
+    flushEpochRef.current += 1;
+    cancelSpeculativePolish();
+    isRestructuringRef.current = false;
+    setIsRestructuring(false);
+    const sent = onSendToActiveTabRef.current(finalText);
+    if (sent) {
+      setDraft("");
+      setVoiceFlow((prev) => ({ ...prev, draft: "" }));
+      draftMinConfidenceRef.current = -1;
+      setFailedAutoSendDraft(null);
+      if (rawInterim.trim() && liveSessionActiveRef.current) {
+        recorderRef.current.setPausedForProcessing(true);
+        recorderRef.current.setPausedForProcessing(false);
+      }
+      setVoiceNotice("Sent to active session.");
+    } else {
+      setDraft(finalText);
+      setVoiceFlow((prev) => ({ ...prev, draft: finalText }));
+      setFailedAutoSendDraft(finalText);
+      setVoiceNotice("Could not send — check connection or active tab.");
+    }
+  }, [cancelSpeculativePolish, setDraft]);
 
   const handleModeChange = useCallback(
     (nextMode: CommandMode) => {
@@ -702,7 +789,9 @@ export function useVoiceAssistant({
         return;
       }
 
-      const deterministic = resolveDeterministicLiveVoice(cleaned, draftRef.current);
+      const deterministic = resolveDeterministicLiveVoice(cleaned, draftRef.current, {
+        allowVoiceSend: liveSendModeRef.current === "auto",
+      });
       switch (deterministic.intent) {
         case "no_op":
           return;
@@ -817,6 +906,7 @@ export function useVoiceAssistant({
         speaking,
         flowState: voiceFlow.flowState,
         failedAutoSendDraft,
+        autoSendEnabled: liveSendMode === "auto",
       })
     ) {
       if (!isRestructuring) {
@@ -907,6 +997,7 @@ export function useVoiceAssistant({
     speaking,
     voiceFlow.flowState,
     failedAutoSendDraft,
+    liveSendMode,
     activeProvider,
     cancelSpeculativePolish,
   ]);
@@ -922,6 +1013,7 @@ export function useVoiceAssistant({
         speaking,
         flowState: voiceFlow.flowState,
         failedAutoSendDraft,
+        autoSendEnabled: liveSendMode === "auto",
       })
     ) {
       return;
@@ -939,6 +1031,7 @@ export function useVoiceAssistant({
     speaking,
     voiceFlow.flowState,
     failedAutoSendDraft,
+    liveSendMode,
     flushLiveDraftForSend,
   ]);
 
@@ -1484,6 +1577,11 @@ export function useVoiceAssistant({
     activeProvider,
     activeChatState,
   });
+  const liveRightButtonMode = resolveLiveRightButtonMode({
+    sendMode: liveSendMode,
+    draft,
+    interimTranscript: visibleInterimTranscript,
+  });
 
   return {
     voiceFlow,
@@ -1504,7 +1602,12 @@ export function useVoiceAssistant({
     offlinePackStatus: recorder.offlinePackStatus,
     micPill,
     liveCancelAction,
+    liveSendMode,
+    liveRightButtonMode,
     handleManualDraftChange,
+    handleEditLiveDraft,
+    handleSendLiveDraft,
+    handleToggleLiveSendMode,
     handleModeChange,
     handleToggleMic,
     startLiveSession,

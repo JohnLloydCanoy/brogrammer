@@ -2,6 +2,7 @@ import type { RecorderStatus } from "./voiceLifecycle";
 import type { VoiceFlowState } from "./voiceSignals";
 import { OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE } from "../../constants/voiceAgentRules";
 import type { TerminalChatState, TerminalProvider } from "../../types/protocol";
+import type { LiveSendMode } from "./speechCleaner";
 
 export const ACTION_BANNER_AUTO_CLEAR_MS = 4_000;
 
@@ -236,4 +237,20 @@ export function getLiveCancelAccessibilityLabel(action: LiveCancelAction): strin
     case "end_live":
       return "End live voice session";
   }
+}
+
+export type LiveRightButtonMode = "send" | "cancel";
+
+export function resolveLiveRightButtonMode(params: {
+  sendMode: LiveSendMode;
+  draft: string;
+  interimTranscript: string;
+}): LiveRightButtonMode {
+  if (
+    params.sendMode === "safe" &&
+    (params.draft.trim().length > 0 || params.interimTranscript.trim().length > 0)
+  ) {
+    return "send";
+  }
+  return "cancel";
 }
