@@ -317,6 +317,7 @@ export class OfflineSttEngine {
   private fallbackNotifiedThisRun = false;
   private muteEpoch = 0;
   private sessionEpoch = 0;
+  private pendingAborts = 0;
   private consecutiveTransientErrors = 0;
 
   constructor(deps: SttDependencies = {}) {
@@ -361,6 +362,7 @@ export class OfflineSttEngine {
     this.paused = false;
     this.recognizing = false;
     this.muteEpoch += 1;
+    this.pendingAborts = 0;
     this.clearRestartTimer();
     this.callbacks?.onSpeechStateChange?.(false);
     this.callbacks?.onInterimTranscript?.("");
@@ -537,6 +539,8 @@ export class OfflineSttEngine {
     this.subscriptions = [
       adapter.addListener("start", () => {
         this.consecutiveTransientErrors = 0;
+        this.recognizing = true;
+        this.pendingAborts = 0;
       }),
       adapter.addListener("speechstart", () => {
         this.consecutiveTransientErrors = 0;
@@ -559,6 +563,10 @@ export class OfflineSttEngine {
       }),
       adapter.addListener("error", this.handleErrorEvent),
       adapter.addListener("end", () => {
+        if (this.pendingAborts > 0) {
+          this.pendingAborts -= 1;
+          return;
+        }
         this.recognizing = false;
         this.callbacks?.onSpeechStateChange?.(false);
         this.callbacks?.onInterimTranscript?.("");
@@ -628,6 +636,7 @@ export class OfflineSttEngine {
     this.callbacks?.onInterimTranscript?.("");
     if (this.recognizing) {
       this.recognizing = false;
+      this.pendingAborts += 1;
       this.getAdapter().abort();
     }
   }
@@ -636,31 +645,8 @@ export class OfflineSttEngine {
     if (!this.running || !this.paused) {
       return;
     }
-    const packCheck = await checkOfflineEnglishSpeechPack(this.getAdapter());
-    if (!packCheck.ok) {
-      if (this.requireOfflineSpeech) {
-        this.callbacks?.onOfflinePackMissing?.(
-          packCheck.message,
-          packCheck.reason,
-        );
-        throw new Error(packCheck.message);
-      }
-      if (!this.getAdapter().isRecognitionAvailable()) {
-        throw new Error("Speech recognition is not available on this device.");
-      }
-      this.useOnDeviceRecognition = false;
-      this.attemptedStandardFallback = true;
-      if (!this.fallbackNotifiedThisRun) {
-        this.fallbackNotifiedThisRun = true;
-        this.callbacks?.onSttFallback?.(
-          packCheck.reason,
-          STANDARD_STT_FALLBACK_NOTICE,
-        );
-      }
-    } else {
-      this.useOnDeviceRecognition = true;
-    }
     this.paused = false;
+    this.pausedForProcessing = false;
     this.consecutiveTransientErrors = 0;
     if (!this.isGated()) {
       this.startRecognitionTurn();
@@ -716,6 +702,7 @@ export class OfflineSttEngine {
       this.callbacks?.onInterimTranscript?.("");
       if (this.recognizing) {
         this.recognizing = false;
+        this.pendingAborts += 1;
         this.getAdapter().abort();
       }
       return;

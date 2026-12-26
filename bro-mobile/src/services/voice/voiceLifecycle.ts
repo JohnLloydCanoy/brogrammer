@@ -126,20 +126,21 @@ export class VoiceSessionController {
     }
   }
 
-  async pause(): Promise<void> {
+  async pause(): Promise<boolean> {
     if (!this.continuous || (this.status !== "listening" && this.status !== "transcribing")) {
-      return;
+      return false;
     }
     this.engine.pauseContinuous();
     this.callbacks.onSpeechStateChange?.(false);
     this.callbacks.onInterimTranscript?.("");
     await this.releaseWakeLock();
     this.setStatus("paused");
+    return true;
   }
 
-  async resume(): Promise<void> {
+  async resume(): Promise<boolean> {
     if (!this.continuous || this.status !== "paused") {
-      return;
+      return false;
     }
     this.callbacks.onError(null);
     this.setStatus("loading_model");
@@ -147,12 +148,14 @@ export class VoiceSessionController {
       await this.activateWakeLock();
       await this.engine.resumeContinuous();
       this.setStatus("listening");
+      return true;
     } catch (err) {
       await this.releaseWakeLock();
       this.setStatus("paused");
       this.callbacks.onError(
         err instanceof Error ? err.message : "Could not resume listening.",
       );
+      return false;
     }
   }
 

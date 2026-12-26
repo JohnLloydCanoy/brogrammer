@@ -930,8 +930,7 @@ export function useVoiceAssistant({
         if (
           !stoppedListening &&
           liveSessionActiveRef.current &&
-          mountedRef.current &&
-          !recorderRef.current.isPaused
+          mountedRef.current
         ) {
           recorderRef.current.setPausedForProcessing(false);
         }
@@ -945,16 +944,16 @@ export function useVoiceAssistant({
       return;
     }
     if (recorderRef.current.isPaused) {
-      void recorderRef.current.resume().then(() => {
-        if (mountedRef.current) {
+      void recorderRef.current.resume().then((resumed) => {
+        if (resumed && mountedRef.current) {
           setVoiceNotice("Resumed listening.");
           pumpRollingPolishBatch();
         }
       });
     } else {
       cancelSpeculativePolish();
-      void recorderRef.current.pause().then(() => {
-        if (mountedRef.current) {
+      void recorderRef.current.pause().then((paused) => {
+        if (paused && mountedRef.current) {
           setVoiceNotice("Paused — tap orb to resume or hold to talk.");
         }
       });
@@ -973,9 +972,12 @@ export function useVoiceAssistant({
       void speakerRef.current.interrupt({ flushMic: true });
     }
     if (recorderRef.current.isPaused) {
-      const resumeTask = recorderRef.current.resume().catch((err) => {
-        reportClientError("stt", "holdResume", err, "warn");
-      });
+      const resumeTask = recorderRef.current
+        .resume()
+        .then(() => undefined)
+        .catch((err) => {
+          reportClientError("stt", "holdResume", err, "warn");
+        });
       holdResumePromiseRef.current = resumeTask;
       void resumeTask.finally(() => {
         if (holdResumePromiseRef.current === resumeTask) {
@@ -1273,6 +1275,7 @@ export function useVoiceAssistant({
         failedAutoSendDraft,
         autoSendEnabled: liveSendMode === "auto",
         isHoldRecording,
+        isPaused: recorder.isPaused,
       })
     ) {
       if (!isRestructuring) {
@@ -1368,6 +1371,7 @@ export function useVoiceAssistant({
     failedAutoSendDraft,
     liveSendMode,
     isHoldRecording,
+    recorder.isPaused,
     activeProvider,
     cancelSpeculativePolish,
   ]);
@@ -1385,6 +1389,7 @@ export function useVoiceAssistant({
         failedAutoSendDraft,
         autoSendEnabled: liveSendMode === "auto",
         isHoldRecording,
+        isPaused: recorder.isPaused,
       })
     ) {
       return;
@@ -1404,6 +1409,7 @@ export function useVoiceAssistant({
     failedAutoSendDraft,
     liveSendMode,
     isHoldRecording,
+    recorder.isPaused,
     flushLiveDraftForSend,
   ]);
 
@@ -1480,7 +1486,12 @@ export function useVoiceAssistant({
       spokenTurnsByTabRef.current[activeTabId] = new Set<string>();
     }
     const turns = activeChatState?.turns ?? [];
-    if (seededTabsRef.current.has(activeTabId) && liveSessionActive && settings.spokenReadback) {
+    if (
+      seededTabsRef.current.has(activeTabId) &&
+      liveSessionActive &&
+      settings.spokenReadback &&
+      !recorder.isPaused
+    ) {
       const spokenSet = spokenTurnsByTabRef.current[activeTabId];
       for (let i = turns.length - 1; i >= 0; i -= 1) {
         const turn = turns[i];
@@ -1512,7 +1523,13 @@ export function useVoiceAssistant({
   }, [activeTabId, activeChatState]);
 
   useEffect(() => {
-    if (!activeTabId || !readbackCandidateKey || !liveSessionActive || !settings.spokenReadback) {
+    if (
+      !activeTabId ||
+      !readbackCandidateKey ||
+      !liveSessionActive ||
+      !settings.spokenReadback ||
+      recorder.isPaused
+    ) {
       return;
     }
     const targetTurn = readbackCandidateRef.current;
@@ -1521,7 +1538,7 @@ export function useVoiceAssistant({
     }
     const spokenSet = spokenTurnsByTabRef.current[activeTabId];
     const timer = setTimeout(() => {
-      if (!mountedRef.current || !liveSessionActiveRef.current) {
+      if (!mountedRef.current || !liveSessionActiveRef.current || recorderRef.current.isPaused) {
         return;
       }
       if (spokenSet.has(targetTurn.id) || !speakerRef.current || speakerRef.current.isMuted) {
@@ -1538,13 +1555,14 @@ export function useVoiceAssistant({
         isStillActive: () =>
           mountedRef.current &&
           liveSessionActiveRef.current &&
+          !recorderRef.current.isPaused &&
           !recorderRef.current.isSpeechActive &&
           !draftRef.current.trim() &&
           !recorderRef.current.interimTranscript.trim(),
       });
     }, TERMINAL_READBACK_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [activeTabId, readbackCandidateKey, liveSessionActive, settings.spokenReadback]);
+  }, [activeTabId, readbackCandidateKey, liveSessionActive, settings.spokenReadback, recorder.isPaused]);
 
   useEffect(() => {
     if (recorder.error !== null && recorder.status === "idle" && liveSessionActiveRef.current) {

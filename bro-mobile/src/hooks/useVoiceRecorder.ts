@@ -27,8 +27,8 @@ export interface UseVoiceRecorderResult {
   offlinePackReason: "unsupported" | "pack_missing" | null;
   offlinePackStatus: string | null;
   start: () => Promise<void>;
-  pause: () => Promise<void>;
-  resume: () => Promise<void>;
+  pause: () => Promise<boolean>;
+  resume: () => Promise<boolean>;
   stop: () => Promise<string | null>;
   cancel: () => void;
   setMutedForTts: (muted: boolean) => void;
@@ -135,15 +135,15 @@ export function useVoiceRecorder(
     await controller.start(continuous);
   }, [continuous, status]);
 
-  const pause = useCallback(async () => {
-    await controllerRef.current?.pause();
+  const pause = useCallback(async (): Promise<boolean> => {
+    return (await controllerRef.current?.pause()) ?? false;
   }, []);
 
-  const resume = useCallback(async () => {
+  const resume = useCallback(async (): Promise<boolean> => {
     setOfflinePackMissing(false);
     setOfflinePackReason(null);
     setOfflinePackStatus(null);
-    await controllerRef.current?.resume();
+    return (await controllerRef.current?.resume()) ?? false;
   }, []);
 
   const cancel = useCallback(() => {

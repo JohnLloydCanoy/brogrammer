@@ -58,6 +58,7 @@ export interface LiveSilenceTimerState {
   failedAutoSendDraft: string | null;
   autoSendEnabled?: boolean;
   isHoldRecording?: boolean;
+  isPaused?: boolean;
 }
 
 export interface LivePolishCheckInput {
@@ -453,6 +454,7 @@ export function shouldArmLiveSilenceTimer(state: LiveSilenceTimerState): boolean
   return (
     (state.autoSendEnabled ?? true) &&
     !state.isHoldRecording &&
+    !state.isPaused &&
     state.liveSessionActive &&
     trimmedDraft.length > 0 &&
     !state.isSpeechActive &&
