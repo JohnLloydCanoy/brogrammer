@@ -159,6 +159,7 @@ def _run_server(
                 format_pairing_notice(
                     PairingInfo(ip=advertise_host, port=port, key=api_key, ips=fallback_ips),
                     check_firewall=True,
+                    discovery_udp_port=DISCOVERY_UDP_PORT if enable_broadcast else None,
                 )
             )
             if pin_manager is not None and pin_manager.active_pin is not None:
@@ -290,6 +291,7 @@ def start(
             format_pairing_notice(
                 PairingInfo(ip=resolved_host, port=resolved_port, key=api_key, ips=fallback_ips),
                 check_firewall=True,
+                discovery_udp_port=DISCOVERY_UDP_PORT if not no_broadcast else None,
             )
         )
         if bg_pin is not None:

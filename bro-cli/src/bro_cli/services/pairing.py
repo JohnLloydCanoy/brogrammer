@@ -418,6 +418,7 @@ def apply_windows_firewall_rule(
     *,
     program: str | None = None,
     profile: str = DEFAULT_FIREWALL_PROFILE,
+    discovery_udp_port: int | None = None,
     is_windows: bool | None = None,
     run_cmd: Callable[..., Any] | None = None,
 ) -> tuple[bool, str]:
@@ -426,7 +427,12 @@ def apply_windows_firewall_rule(
     if not windows:
         return True, "Windows Firewall setup is only needed on Windows."
 
-    ps_cmd = build_windows_firewall_command(port, program=program, profile=profile)
+    ps_cmd = build_windows_firewall_command(
+        port,
+        program=program,
+        profile=profile,
+        discovery_udp_port=discovery_udp_port,
+    )
     encoded = base64.b64encode(ps_cmd.encode("utf-16-le")).decode("ascii")
     launcher = (
         "$p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru "
@@ -446,6 +452,12 @@ def apply_windows_firewall_rule(
         return False, f"Could not apply Windows Firewall rule: {exc}"
 
     if getattr(proc, "returncode", 1) == 0:
+        if discovery_udp_port is not None:
+            return (
+                True,
+                f"Allowed '{FIREWALL_RULE_NAME}' on TCP port {port} and "
+                f"'{DISCOVERY_FIREWALL_RULE_NAME}' on UDP port {discovery_udp_port} ({profile}).",
+            )
         return True, f"Allowed '{FIREWALL_RULE_NAME}' on TCP port {port} ({profile})."
 
     detail = (getattr(proc, "stderr", "") or getattr(proc, "stdout", "") or "").strip()
@@ -524,6 +536,7 @@ def format_pairing_notice(
     is_windows: bool | None = None,
     encoding: str | None = None,
     check_firewall: bool = False,
+    discovery_udp_port: int | None = None,
 ) -> str:
     windows = (os.name == "nt") if is_windows is None else is_windows
     lines = [
@@ -535,10 +548,16 @@ def format_pairing_notice(
     lines.append("Scan with the Brogrammer mobile app on the same Wi-Fi network.")
     if windows:
         if check_firewall:
-            lines.append(check_windows_firewall_hint(info.port))
-        else:
             lines.append(
-                f"Windows Firewall: allow Brogrammer/Python on Private networks for TCP port {info.port}."
+                check_windows_firewall_hint(
+                    info.port,
+                    discovery_udp_port=discovery_udp_port,
+                )
+            )
+        else:
+            udp_suffix = f" and UDP port {discovery_udp_port}" if discovery_udp_port is not None else ""
+            lines.append(
+                f"Windows Firewall: allow Brogrammer/Python on Private networks for TCP port {info.port}{udp_suffix}."
             )
     if info.ip.startswith("127."):
         lines.append(

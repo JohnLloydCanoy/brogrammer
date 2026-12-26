@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import base64
 import json
+import re
 import socket
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
 from bro_cli.cli import app
+from bro_cli.services import pairing
 from bro_cli.services.daemon import log_file_path
 from bro_cli.services.pairing import (
     DISCOVERY_FIREWALL_RULE_NAME,
@@ -440,3 +444,102 @@ def test_windows_firewall_helpers_include_optional_discovery_udp_rule() -> None:
         ),
     )
     assert "TCP port 8765 and UDP port 48765" in both_hint
+
+
+def _decode_encoded_ps_command(argv: list[str]) -> str:
+    match = re.search(r"'-EncodedCommand','([^']+)'", argv[-1])
+    assert match is not None, f"Missing -EncodedCommand in {argv!r}"
+    return base64.b64decode(match.group(1)).decode("utf-16-le")
+
+
+def test_apply_windows_firewall_rule_and_notice_forward_discovery_udp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_cmds: list[list[str]] = []
+
+    def _fake_run(argv: list[str], **_kw: object) -> SimpleNamespace:
+        captured_cmds.append(argv)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    ok, msg = apply_windows_firewall_rule(
+        8765,
+        program="python.exe",
+        profile="Private",
+        discovery_udp_port=48765,
+        is_windows=True,
+        run_cmd=_fake_run,
+    )
+    assert ok is True
+    assert FIREWALL_RULE_NAME in msg
+    assert DISCOVERY_FIREWALL_RULE_NAME in msg
+    assert "UDP port 48765" in msg
+    decoded = _decode_encoded_ps_command(captured_cmds[0])
+    assert f"DisplayName '{FIREWALL_RULE_NAME}'" in decoded
+    assert "-Protocol TCP -LocalPort 8765" in decoded
+    assert f"DisplayName '{DISCOVERY_FIREWALL_RULE_NAME}'" in decoded
+    assert "-Protocol UDP -LocalPort 48765" in decoded
+
+    info = PairingInfo(ip="192.168.1.10", port=8765, key=generate_api_key())
+    static_notice = format_pairing_notice(
+        info,
+        is_windows=True,
+        encoding="ascii",
+        check_firewall=False,
+        discovery_udp_port=48765,
+    )
+    assert "UDP port 48765" in static_notice
+
+    monkeypatch.setattr(
+        pairing.subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(
+            returncode=0,
+            stdout=(
+                "Rule Name: Brogrammer LAN\nEnabled: Yes\nDirection: In\n"
+                "Action: Allow\nProtocol: TCP\nLocalPort: 8765\n"
+            ),
+        ),
+    )
+    checked_notice = format_pairing_notice(
+        info,
+        is_windows=True,
+        encoding="ascii",
+        check_firewall=True,
+        discovery_udp_port=48765,
+    )
+    assert "no UDP discovery rule found" in checked_notice
+
+
+def test_allow_firewall_cli_executes_real_apply_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_cmds: list[list[str]] = []
+    monkeypatch.setattr(pairing.os, "name", "nt")
+
+    def _ok_run(argv: list[str], **_kw: object) -> SimpleNamespace:
+        captured_cmds.append(argv)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(pairing.subprocess, "run", _ok_run)
+    ok_res = runner.invoke(
+        app,
+        ["allow-firewall", "--port", "8765", "--profile", "Private"],
+    )
+    assert ok_res.exit_code == 0, ok_res.output
+    assert FIREWALL_RULE_NAME in ok_res.output
+    assert DISCOVERY_FIREWALL_RULE_NAME in ok_res.output
+    assert "48765" in ok_res.output
+    decoded = _decode_encoded_ps_command(captured_cmds[0])
+    assert "-Protocol UDP -LocalPort 48765" in decoded
+
+    monkeypatch.setattr(
+        pairing.subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(returncode=1, stdout="", stderr="UAC cancelled"),
+    )
+    fail_res = runner.invoke(app, ["allow-firewall", "--port", "8765"])
+    assert fail_res.exit_code == 1
+    assert "UAC cancelled" in fail_res.output
+
+    bad_res = runner.invoke(app, ["allow-firewall", "--profile", "Invalid"])
+    assert bad_res.exit_code == 2
