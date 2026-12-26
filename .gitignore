@@ -78,3 +78,7 @@ bro-mobile/ios/
 # Whisper local model binaries (download on setup/first run)
 *.ggml
 ggml-*.bin
+
+
+lacking.md
+
