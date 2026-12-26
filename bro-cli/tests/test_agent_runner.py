@@ -12,6 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
+from bro_cli.api.schemas import CommandMessage, OrchestratorConfig
+from bro_cli.app import create_app
 from bro_cli.runners.agent_runner import (
     STREAM_LINE_LIMIT,
     AgentMode,
@@ -22,9 +24,7 @@ from bro_cli.runners.agent_runner import (
 )
 from bro_cli.services.context_map import generate_context_map
 from bro_cli.services.pairing import generate_api_key
-from bro_cli.app import create_app
 from bro_cli.services.state import load_sessions
-from bro_cli.api.ws import CommandMessage, OrchestratorConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "shared" / "schemas" / "fixtures"
