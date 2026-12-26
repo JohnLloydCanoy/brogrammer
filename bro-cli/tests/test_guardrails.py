@@ -9,9 +9,9 @@ from typing import Any
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
+from bro_cli.app import create_app
 from bro_cli.runners.guardrails import inspect_shell_command, validate_path_in_project
 from bro_cli.services.pairing import generate_api_key
-from bro_cli.app import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WS_SERVER_VALIDATOR = Draft202012Validator(

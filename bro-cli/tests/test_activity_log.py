@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from bro_cli.app import create_app
 from bro_cli.services.activity_log import (
     ALL_TAGS,
     REDACTED,
@@ -18,7 +19,6 @@ from bro_cli.services.activity_log import (
 )
 from bro_cli.services.agy_info import AgyInfoService
 from bro_cli.services.pairing import generate_api_key
-from bro_cli.app import create_app
 from bro_cli.services.state import load_usage_records
 
 

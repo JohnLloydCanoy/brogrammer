@@ -334,7 +334,9 @@ def test_terminal_manager_chat_dirty_emits_trailing_burst_and_syncs_get_chat_sta
 
 def test_pty_ws_guardrails_git_revert_and_plan_capture(tmp_path: Path) -> None:
     import subprocess
+
     from fastapi.testclient import TestClient
+
     from bro_cli.app import create_app
     from bro_cli.runners.guardrails import ConfirmationManager
     from bro_cli.services.git_revert import TurnChangeTracker

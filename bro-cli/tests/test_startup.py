@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
-from bro_cli.services.checks import check_prerequisites
 from bro_cli.cli import app
+from bro_cli.services.checks import check_prerequisites
 from bro_cli.services.state import (
     CONFIG_FILE_NAME,
     SESSIONS_FILE_NAME,
@@ -126,7 +126,7 @@ def test_prune_expired_sessions_removes_stale_records_for_active_project_only(
 
     assert prune_expired_sessions(repo) == []
 
-    now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
     stale_ts = (now - timedelta(hours=25)).isoformat().replace("+00:00", "Z")
     fresh_ts = (now - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
     boundary_ts = (now - timedelta(hours=24)).isoformat().replace("+00:00", "Z")

@@ -49,8 +49,8 @@ def _eval_spec(
     pyinstaller_mod = types.ModuleType("PyInstaller")
     utils_mod = types.ModuleType("PyInstaller.utils")
     hooks_mod = types.ModuleType("PyInstaller.utils.hooks")
-    setattr(hooks_mod, "collect_all", fake_collect_all)
-    setattr(hooks_mod, "collect_submodules", fake_collect_submodules)
+    hooks_mod.collect_all = fake_collect_all
+    hooks_mod.collect_submodules = fake_collect_submodules
 
     monkeypatch.setitem(sys.modules, "PyInstaller", pyinstaller_mod)
     monkeypatch.setitem(sys.modules, "PyInstaller.utils", utils_mod)
@@ -202,7 +202,7 @@ def test_runtime_self_check_cli_passes_and_reports_failures(
     assert "pywinpty native binaries missing" in fail_res.output
 
     empty_winpty = types.ModuleType("winpty")
-    setattr(empty_winpty, "PtyProcess", object)
+    empty_winpty.PtyProcess = object
     empty_winpty.__file__ = str(tmp_path / "__init__.py")
     monkeypatch.setitem(sys.modules, "winpty", empty_winpty)
     bundle_errors = check_runtime_bundle(platform_name="win32")
@@ -221,11 +221,14 @@ def test_repo_versions_are_in_sync() -> None:
     assert match is not None
     app_json = json.loads((repo_root / "bro-mobile" / "app.json").read_text(encoding="utf-8"))
     mobile_pkg = json.loads((repo_root / "bro-mobile" / "package.json").read_text(encoding="utf-8"))
+    mobile_lock = json.loads((repo_root / "bro-mobile" / "package-lock.json").read_text(encoding="utf-8"))
 
     versions = {
         "pyproject.toml": pyproject["project"]["version"],
         "__init__.py": match.group(1),
         "app.json": app_json["expo"]["version"],
         "package.json": mobile_pkg["version"],
+        "package-lock.json": mobile_lock["version"],
+        "package-lock.json[root]": mobile_lock["packages"][""]["version"],
     }
     assert len(set(versions.values())) == 1, f"Version drift detected: {versions}"

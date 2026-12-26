@@ -14,9 +14,9 @@ import websockets
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
+from bro_cli.app import create_app
 from bro_cli.services.daemon import is_running, pid_file_path, spawn_background, wait_for_daemon_pid
 from bro_cli.services.pairing import generate_api_key
-from bro_cli.app import create_app
 from bro_cli.services.state import load_sessions, runtime_info_path, upsert_session
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

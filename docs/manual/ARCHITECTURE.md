@@ -163,9 +163,9 @@ JSON Schema Draft `2020-12` contracts live in [`shared/schemas/`](../../shared/s
 
 ## 6. CI, Packaging & Verification
 
-- **CI ([`ci.yml`](../../.github/workflows/ci.yml)):** `pytest` on Ubuntu + Windows (Python `3.11`); `tsc --noEmit` + Jest on Ubuntu (Node `20`).
-- **Release ([`release.yml`](../../.github/workflows/release.yml)):** Verifies tag matches **all four** manifests (`bro-cli/pyproject.toml`, `bro-cli/src/bro_cli/__init__.py`, `bro-mobile/app.json`, `bro-mobile/package.json`); publishes PyPI; builds PyInstaller binaries (with `brogrammer.exe self-check` verifying `pyte`, `wcwidth`, and Windows `winpty` native DLL/PYD/EXE files); builds EAS Android APK; publishes GitHub Release.
-- **Version Sync Test:** `bro-cli/tests/test_packaging.py::test_repo_versions_are_in_sync` prevents manifest drift in regular test runs.
+- **CI ([`ci.yml`](../../.github/workflows/ci.yml)):** Concurrency-cancelled on non-`main` refs; runs `ruff check` and cross-platform `mypy` (`linux` + `win32`); `pytest` + `brogrammer self-check` on Ubuntu (`3.11`, `3.12`), Windows (`3.11`, `3.12`), and macOS (`3.12`); `tsc --noEmit` + Jest on Ubuntu (Node `22`).
+- **Release ([`release.yml`](../../.github/workflows/release.yml)):** `verify` asserts tag matches all four manifests (`bro-cli/pyproject.toml`, `bro-cli/src/bro_cli/__init__.py`, `bro-mobile/app.json`, `bro-mobile/package.json`) plus `bro-mobile/package-lock.json` (`version` and `packages[""].version`), runs `ruff`, cross-platform `mypy`, `pytest`, `brogrammer self-check`, and `bro-mobile` checks on Node `22`; publishes PyPI; builds PyInstaller binaries (with `brogrammer.exe self-check` verifying `pyte`, `wcwidth`, and Windows `winpty` native DLL/PYD/EXE files); builds EAS Android APK; publishes GitHub Release.
+- **Version Sync Test:** `bro-cli/tests/test_packaging.py::test_repo_versions_are_in_sync` prevents drift across all four manifests and `bro-mobile/package-lock.json` root versions in regular test runs.
 - **Live LAN E2E ([`scripts/e2e_lan_verify.py`](../../scripts/e2e_lan_verify.py)):** Manual end-to-end auth, latency, replay, confirm, and shutdown verification.
 
 ---

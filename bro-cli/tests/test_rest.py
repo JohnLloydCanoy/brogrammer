@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.services.agy_info import AgyInfoError, AgyInfoService
 from bro_cli.api.auth import extract_bearer_token, verify_bearer_token
-from bro_cli.services.pairing import generate_api_key
 from bro_cli.app import create_app
-from bro_cli.services.state import SESSIONS_FILE_NAME, context_map_path, init_global_state, load_sessions, upsert_session
+from bro_cli.services.agy_info import AgyInfoError, AgyInfoService
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.services.state import (
+    SESSIONS_FILE_NAME,
+    context_map_path,
+    init_global_state,
+    load_sessions,
+    upsert_session,
+)
 
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"
 
@@ -199,7 +205,7 @@ def test_sessions_and_pair_verify_prune_expired_conversations(
     monkeypatch.setenv("BROGRAMMER_HOME", str(bro_home))
     init_global_state()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ts_30h = (now - timedelta(hours=30)).isoformat().replace("+00:00", "Z")
     ts_3h = (now - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
     ts_10m = (now - timedelta(minutes=10)).isoformat().replace("+00:00", "Z")

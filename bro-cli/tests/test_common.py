@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from bro_cli.common import (
@@ -18,12 +18,12 @@ def test_utc_now_iso_and_parse_roundtrip() -> None:
     assert stamp.endswith("Z")
     parsed = parse_utc_timestamp(stamp)
     assert parsed is not None
-    assert parsed.tzinfo == timezone.utc
+    assert parsed.tzinfo == UTC
 
 
 def test_parse_utc_timestamp_handles_naive_and_invalid() -> None:
     naive = parse_utc_timestamp("2026-12-14T12:00:00")
-    assert naive == datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+    assert naive == datetime(2026, 12, 14, 12, 0, 0, tzinfo=UTC)
     assert parse_utc_timestamp("") is None
     assert parse_utc_timestamp(None) is None
     assert parse_utc_timestamp("not-a-timestamp", context="test") is None

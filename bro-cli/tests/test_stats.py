@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from typer.testing import CliRunner
 
 from bro_cli.cli import app
-from bro_cli.services.stats import format_usage_stats
 from bro_cli.services.state import append_usage_record, load_usage_records, usage_log_path
+from bro_cli.services.stats import format_usage_stats
 
 
 def test_usage_log_persistence_redacts_secrets_and_skips_corrupt_lines(
@@ -54,7 +54,7 @@ def test_format_usage_stats_rollups_and_cli_stats_command(tmp_path: Path, monkey
     monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
     assert format_usage_stats([]) == "No Brogrammer usage recorded yet."
 
-    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
     records = [
         {
             "timestamp": (now - timedelta(days=10)).isoformat().replace("+00:00", "Z"),

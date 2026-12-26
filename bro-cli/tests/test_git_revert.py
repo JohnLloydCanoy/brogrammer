@@ -9,10 +9,10 @@ from typing import Any
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
+from bro_cli.app import create_app
 from bro_cli.runners.agent_runner import AgentMode, AgentRunner
 from bro_cli.services.git_revert import TurnChangeTracker
 from bro_cli.services.pairing import generate_api_key
-from bro_cli.app import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WS_SERVER_VALIDATOR = Draft202012Validator(
@@ -196,7 +196,9 @@ def test_discard_turn_clears_pre_snapshot(tmp_path: Path) -> None:
 
 def test_symlink_revert_unlinks_symlink_without_deleting_target(tmp_path: Path, monkeypatch) -> None:
     import os
+
     import pytest
+
     from bro_cli.services.git_revert import TurnRecord, _hash_file
 
     _init_committed_repo(tmp_path)

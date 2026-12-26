@@ -7,8 +7,8 @@ from typing import Any
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.services.pairing import generate_api_key
 from bro_cli.app import create_app
+from bro_cli.services.pairing import generate_api_key
 from bro_cli.services.skills import create_skill, discover_slash_commands, parse_skill_frontmatter
 
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"

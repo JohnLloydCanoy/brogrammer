@@ -11,7 +11,8 @@ from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
 from bro_cli.app import create_app
-from bro_cli.cli import _daemon_start_cmd, app as cli_app, build_uvicorn_config
+from bro_cli.cli import _daemon_start_cmd, build_uvicorn_config
+from bro_cli.cli import app as cli_app
 from bro_cli.services.discovery import build_discovery_beacon, sign_beacon_hmac
 from bro_cli.services.pairing import (
     PairingInfo,
