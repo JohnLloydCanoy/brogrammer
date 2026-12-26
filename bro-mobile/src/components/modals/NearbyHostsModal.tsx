@@ -2,79 +2,47 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Button, ModalSheet } from "../ui";
 import { COLORS, COMMON_UI, RADII } from "../../theme";
-import {
-  createLanDiscoveryClient,
-  isDiscoveryAvailable,
-  type LanDiscoveryClient,
-} from "../../services/network/discovery";
 import { formatShortTlsFingerprint } from "../../services/network/tlsPinning";
 import type { DiscoveredHostConnectResult } from "../../hooks/usePairingFlow";
 import type { DiscoveryBeacon } from "../../types/protocol";
 
 export interface NearbyHostsModalProps {
   visible: boolean;
+  available: boolean;
+  beacons: readonly DiscoveryBeacon[];
   busy: boolean;
   error: string | null;
+  onRefresh: () => void;
   onClose: () => void;
   onClearError: () => void;
   onSelectHost: (beacon: DiscoveryBeacon) => Promise<DiscoveredHostConnectResult>;
   onSubmitPin: (beacon: DiscoveryBeacon, pin: string) => Promise<boolean>;
-  onBeaconsChange?: (beacons: readonly DiscoveryBeacon[]) => void;
 }
 
 export function NearbyHostsModal({
   visible,
+  available,
+  beacons,
   busy,
   error,
+  onRefresh,
   onClose,
   onClearError,
   onSelectHost,
   onSubmitPin,
-  onBeaconsChange,
 }: NearbyHostsModalProps) {
-  const [available, setAvailable] = useState<boolean>(() => isDiscoveryAvailable());
-  const [beacons, setBeacons] = useState<DiscoveryBeacon[]>([]);
   const [pinTarget, setPinTarget] = useState<DiscoveryBeacon | null>(null);
   const [pin, setPin] = useState("");
-  const clientRef = useRef<LanDiscoveryClient | null>(null);
-  const onBeaconsChangeRef = useRef(onBeaconsChange);
-  onBeaconsChangeRef.current = onBeaconsChange;
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
 
   useEffect(() => {
     if (!visible) {
-      clientRef.current?.stop();
-      clientRef.current = null;
       setPinTarget(null);
       setPin("");
       return;
     }
-
-    const canDiscover = isDiscoveryAvailable();
-    setAvailable(canDiscover);
-    if (!canDiscover) {
-      setBeacons([]);
-      return;
-    }
-
-    const client = createLanDiscoveryClient({
-      onBeacons: (next) => {
-        setBeacons(next);
-        onBeaconsChangeRef.current?.(next);
-      },
-    });
-    const started = client.start();
-    if (!started) {
-      setAvailable(false);
-      return;
-    }
-    clientRef.current = client;
-
-    return () => {
-      client.stop();
-      if (clientRef.current === client) {
-        clientRef.current = null;
-      }
-    };
+    onRefreshRef.current();
   }, [visible]);
 
   const handleHostPress = async (beacon: DiscoveryBeacon) => {
@@ -116,7 +84,7 @@ export function NearbyHostsModal({
 
   const handleRefresh = () => {
     onClearError();
-    clientRef.current?.probe();
+    onRefresh();
   };
 
   const title = pinTarget ? "Enter Pairing PIN" : "Nearby Hosts";

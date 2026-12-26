@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { NearbyHostsModal } from "./src/components/modals/NearbyHostsModal";
 import { PairConfirmModal } from "./src/components/modals/PairConfirmModal";
 import { SideNavDrawer } from "./src/components/modals/SideNavDrawer";
 import { AppErrorBoundary } from "./src/components/ui";
-import { installGlobalErrorReporter } from "./src/services/core/clientLogger";
-import { verifyBeaconHmac } from "./src/services/network/discovery";
+import { installGlobalErrorReporter, reportClientError } from "./src/services/core/clientLogger";
+import { findVerifiedBeaconProjectUpdates } from "./src/services/network/discovery";
 import { COLORS, COMMON_UI } from "./src/theme";
 import { useAppBoot } from "./src/hooks/useAppBoot";
+import { useLanDiscovery } from "./src/hooks/useLanDiscovery";
 import { useLocalModelManager } from "./src/hooks/useLocalModelManager";
 import { usePairingFlow } from "./src/hooks/usePairingFlow";
 import { ChatScreen } from "./src/screens/ChatScreen";
@@ -72,36 +73,33 @@ function AppContent() {
     },
   });
 
-  const handleBeaconsChange = (beacons: readonly DiscoveryBeacon[]) => {
-    markDiscoveredProjectIds(beacons.map((b) => b.project_id));
-    for (const beacon of beacons) {
-      const existing = savedProjects.find(
-        (p) => p.projectId === beacon.project_id && p.hostId === beacon.host_id,
-      );
-      if (!existing) {
-        continue;
+  const savedProjectsRef = useRef(savedProjects);
+  savedProjectsRef.current = savedProjects;
+  const lastAppliedBeaconKeyRef = useRef<Record<string, string>>({});
+
+  const handleBeaconsChange = useCallback(
+    (beacons: readonly DiscoveryBeacon[]) => {
+      markDiscoveredProjectIds(beacons.map((b) => b.project_id));
+      const updates = findVerifiedBeaconProjectUpdates(beacons, savedProjectsRef.current);
+      for (const { beacon, updatedQr } of updates) {
+        const key = `${updatedQr.ip}|${updatedQr.port}|${(updatedQr.ips ?? []).join(",")}|${updatedQr.tls_fp ?? ""}`;
+        if (lastAppliedBeaconKeyRef.current[beacon.project_id] === key) {
+          continue;
+        }
+        lastAppliedBeaconKeyRef.current[beacon.project_id] = key;
+        void applyVerifiedBeaconUpdate(beacon, updatedQr).catch((err) => {
+          delete lastAppliedBeaconKeyRef.current[beacon.project_id];
+          reportClientError("storage", "applyVerifiedBeaconUpdate", err, "warn");
+        });
       }
-      const nextTlsFp = beacon.tls_fp ?? existing.qr.tls_fp;
-      if (
-        existing.qr.ip === beacon.ip &&
-        existing.qr.port === beacon.port &&
-        JSON.stringify(existing.qr.ips ?? []) === JSON.stringify(beacon.ips ?? []) &&
-        (existing.qr.tls_fp ?? undefined) === (nextTlsFp ?? undefined)
-      ) {
-        continue;
-      }
-      if (verifyBeaconHmac(beacon, existing.qr.key)) {
-        const updatedQr = {
-          ip: beacon.ip,
-          ...(beacon.ips?.length ? { ips: beacon.ips } : {}),
-          port: beacon.port,
-          key: existing.qr.key,
-          ...(nextTlsFp ? { tls_fp: nextTlsFp } : {}),
-        };
-        void applyVerifiedBeaconUpdate(beacon, updatedQr);
-      }
-    }
-  };
+    },
+    [markDiscoveredProjectIds, applyVerifiedBeaconUpdate],
+  );
+
+  const discovery = useLanDiscovery({
+    enabled: !booting,
+    onBeaconsChange: handleBeaconsChange,
+  });
 
   const activeError = drawerAlertError ?? bootError;
   const clearActiveError = () => {
@@ -178,13 +176,15 @@ function AppContent() {
         />
         <NearbyHostsModal
           visible={nearbyOpen}
+          available={discovery.available}
+          beacons={discovery.beacons}
           busy={discoveryPairing.busy}
           error={discoveryPairing.error}
+          onRefresh={discovery.probe}
           onClose={() => setNearbyOpen(false)}
           onClearError={discoveryPairing.clearError}
           onSelectHost={discoveryPairing.connectToDiscoveredHost}
           onSubmitPin={discoveryPairing.exchangePin}
-          onBeaconsChange={handleBeaconsChange}
         />
         <PairConfirmModal
           pending={discoveryPairing.pendingPair}
