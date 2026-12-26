@@ -53,6 +53,7 @@ jobs:
           app_version = app_json["expo"]["version"]
           mobile_pkg = json.loads(Path("bro-mobile/package.json").read_text(encoding="utf-8"))
           mobile_pkg_version = mobile_pkg["version"]
+          mobile_lock = json.loads(Path("bro-mobile/package-lock.json").read_text(encoding="utf-8"))
 
           versions = {
               "tag": tag_version,
@@ -60,21 +61,27 @@ jobs:
               "__init__.py": init_version,
               "app.json": app_version,
               "package.json": mobile_pkg_version,
+              "package-lock.json": mobile_lock["version"],
+              "package-lock.json[root]": mobile_lock["packages"][""]["version"],
           }
           if len(set(versions.values())) != 1:
               raise SystemExit(f"Version mismatch: {versions}")
           print(f"Verified version {tag_version}")
           PY
 
-      - name: Run bro-cli tests
+      - name: Lint, typecheck, and test bro-cli
         run: |
           python -m pip install --upgrade pip
           pip install -e "./bro-cli[dev]"
+          ruff check --config bro-cli/pyproject.toml bro-cli/src bro-cli/tests
+          mypy --config-file bro-cli/pyproject.toml --platform linux bro-cli/src/bro_cli
+          mypy --config-file bro-cli/pyproject.toml --platform win32 bro-cli/src/bro_cli
           pytest bro-cli/tests -q
+          brogrammer self-check
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: bro-mobile/package-lock.json
 
