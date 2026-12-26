@@ -107,6 +107,8 @@ class VirtualTerminalScreen:
         self.is_alternate_buffer = False
         self._screen = _SafeHistoryScreen(self.cols, self.rows, history=self.history_limit)
         self._stream = pyte.Stream(self._screen)
+        # Map id(row_dict) -> (row_dict, plain, styled) so evicted rows are pruned each pass.
+        self._history_row_cache: dict[int, tuple[object, str, str]] = {}
 
     def feed(self, chunk: str) -> None:
         if not chunk:
@@ -136,6 +138,7 @@ class VirtualTerminalScreen:
             return
         self.cols = next_cols
         self.rows = next_rows
+        self._history_row_cache.clear()
         self._screen.resize(lines=next_rows, columns=next_cols)
 
     def reset(self, cols: int | None = None, rows: int | None = None) -> None:
@@ -144,6 +147,7 @@ class VirtualTerminalScreen:
         if rows is not None:
             self.rows = max(2, min(200, rows))
         self.is_alternate_buffer = False
+        self._history_row_cache.clear()
         self._screen = _SafeHistoryScreen(self.cols, self.rows, history=self.history_limit)
         self._stream = pyte.Stream(self._screen)
 
@@ -152,10 +156,19 @@ class VirtualTerminalScreen:
         all_styled: list[str] = []
 
         if not self.is_alternate_buffer:
+            next_cache: dict[int, tuple[object, str, str]] = {}
             for hist_row in self._screen.history.top:
-                plain, styled = _row_to_plain_and_styled(hist_row, self.cols)
+                row_id = id(hist_row)
+                cached = self._history_row_cache.get(row_id)
+                if cached is not None and cached[0] is hist_row:
+                    plain, styled = cached[1], cached[2]
+                    next_cache[row_id] = cached
+                else:
+                    plain, styled = _row_to_plain_and_styled(hist_row, self.cols)
+                    next_cache[row_id] = (hist_row, plain, styled)
                 all_plain.append(plain)
                 all_styled.append(styled)
+            self._history_row_cache = next_cache
 
         for row_idx in range(self._screen.lines):
             row_map = self._screen.buffer.get(row_idx, {})

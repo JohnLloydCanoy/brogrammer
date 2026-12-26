@@ -48,17 +48,22 @@ import {
 import { BrogrammerWsClient, type WsConnectionStatus } from "../services/network/wsClient";
 export type { WsConnectionStatus };
 import {
-  appendTerminalOutput,
   applyTerminalClosed,
   applyTerminalExited,
   applyTerminalList,
   applyTerminalProviderChanged,
   applyTerminalResize,
-  clearTerminalBuffer,
   createInitialTerminalTabsState,
-  replaceTerminalOutput,
+  createTerminalBufferStore,
+  type TerminalBufferListener,
+  type TerminalBufferSnapshot,
+  type TerminalBufferStore,
   type TerminalTabsState,
 } from "../services/session/terminalTabs";
+import {
+  applyTerminalChatPatch,
+  reconcileTerminalChatState,
+} from "../services/session/terminalChatView";
 import type { AiCliProvider } from "../services/session/chatSuggestions";
 import type {
   AgentMode,
@@ -127,7 +132,8 @@ export interface UseBrogrammerSessionResult {
   terminalTabs: TerminalTabInfo[];
   activeTabId: string | null;
   activeTab: TerminalTabInfo | null;
-  terminalBuffers: Record<string, string>;
+  getTerminalBufferSnapshot: (tabId: string) => TerminalBufferSnapshot;
+  subscribeTerminalBuffer: (tabId: string, listener: TerminalBufferListener) => () => void;
   terminalChatStates: Record<string, TerminalChatState>;
   terminalErrorsByTab: Record<string, string>;
   globalError: string | null;
@@ -164,6 +170,19 @@ export function useBrogrammerSession(
   const [status, setStatus] = useState<WsConnectionStatus>("connecting");
   const [terminalState, setTerminalState] = useState<TerminalTabsState>(() =>
     createInitialTerminalTabsState(),
+  );
+  const terminalBufferStoreRef = useRef<TerminalBufferStore | null>(null);
+  if (!terminalBufferStoreRef.current) {
+    terminalBufferStoreRef.current = createTerminalBufferStore();
+  }
+  const getTerminalBufferSnapshot = useCallback(
+    (tabId: string) => terminalBufferStoreRef.current!.getSnapshot(tabId),
+    [],
+  );
+  const subscribeTerminalBuffer = useCallback(
+    (tabId: string, listener: TerminalBufferListener) =>
+      terminalBufferStoreRef.current!.subscribe(tabId, listener),
+    [],
   );
   const [terminalChatStates, setTerminalChatStates] = useState<Record<string, TerminalChatState>>({});
   const [terminalErrorsByTab, setTerminalErrorsByTab] = useState<Record<string, string>>({});
@@ -414,6 +433,8 @@ export function useBrogrammerSession(
   const handleServerMessage = useCallback(
     (msg: WsServerMessage) => {
       if (msg.type === "terminal_list") {
+        const validIds = new Set(msg.terminals.map((t) => t.tab_id));
+        terminalBufferStoreRef.current?.prune(validIds);
         setTerminalState((prev) => {
           const next = applyTerminalList(prev, msg.terminals);
           terminalStateRef.current = next;
@@ -430,20 +451,14 @@ export function useBrogrammerSession(
         return;
       }
       if (msg.type === "terminal_output") {
-        setTerminalState((prev) => {
-          const nextBuffers = msg.replace
-            ? replaceTerminalOutput(prev.buffers, msg.tab_id, msg.data)
-            : appendTerminalOutput(prev.buffers, msg.tab_id, msg.data);
-          if (nextBuffers === prev.buffers) {
-            return prev;
+        const store = terminalBufferStoreRef.current;
+        if (store) {
+          if (msg.replace) {
+            store.replace(msg.tab_id, msg.data);
+          } else {
+            store.append(msg.tab_id, msg.data);
           }
-          const next = {
-            ...prev,
-            buffers: nextBuffers,
-          };
-          terminalStateRef.current = next;
-          return next;
-        });
+        }
         return;
       }
       if (msg.type === "terminal_provider_changed") {
@@ -477,6 +492,7 @@ export function useBrogrammerSession(
         return;
       }
       if (msg.type === "terminal_closed") {
+        terminalBufferStoreRef.current?.remove(msg.tab_id);
         setTerminalState((prev) => {
           const next = applyTerminalClosed(prev, msg.tab_id);
           terminalStateRef.current = next;
@@ -521,7 +537,36 @@ export function useBrogrammerSession(
             delete pendingModelRollbackRef.current[state.tab_id];
           }
         }
-        setTerminalChatStates((prev) => ({ ...prev, [state.tab_id]: state }));
+        setTerminalChatStates((prev) => {
+          const current = prev[state.tab_id] ?? null;
+          const reconciled = reconcileTerminalChatState(current, state);
+          if (reconciled === current) {
+            return prev;
+          }
+          return { ...prev, [state.tab_id]: reconciled };
+        });
+        return;
+      }
+      if (msg.type === "terminal_chat_patch") {
+        const { type: _type, seq: _seq, ...patch } = msg;
+        const pending = pendingModelRollbackRef.current[patch.tab_id];
+        if (pending && patch.meta?.model) {
+          const observed = patch.meta.model.toLowerCase();
+          if (
+            !pending.targetHint ||
+            observed.includes(pending.targetHint.toLowerCase())
+          ) {
+            delete pendingModelRollbackRef.current[patch.tab_id];
+          }
+        }
+        setTerminalChatStates((prev) => {
+          const current = prev[patch.tab_id] ?? null;
+          const updated = applyTerminalChatPatch(current, patch);
+          if (!updated || updated === current) {
+            return prev;
+          }
+          return { ...prev, [patch.tab_id]: updated };
+        });
         return;
       }
       if (msg.type === "ack") {
@@ -622,9 +667,11 @@ export function useBrogrammerSession(
         setActiveTaskId(null);
         setPendingConfirm(null);
         autoCreatedTerminalRef.current = false;
+        terminalBufferStoreRef.current?.clearAll();
         const resetTabs = createInitialTerminalTabsState();
         terminalStateRef.current = resetTabs;
         setTerminalState(resetTabs);
+        setTerminalChatStates({});
         setTerminalErrorsByTab({});
         setGlobalError(null);
         pendingModelRollbackRef.current = {};
@@ -825,9 +872,11 @@ export function useBrogrammerSession(
     setPendingConfirm(null);
     setRevertingTaskIds(new Set());
     autoCreatedTerminalRef.current = false;
+    terminalBufferStoreRef.current?.clearAll();
     const resetTabs = createInitialTerminalTabsState();
     terminalStateRef.current = resetTabs;
     setTerminalState(resetTabs);
+    setTerminalChatStates({});
     entriesRef.current = [];
     setEntries([]);
     setPlansByConversation({});
@@ -884,14 +933,7 @@ export function useBrogrammerSession(
           rows ?? measured?.rows,
         ) ?? false;
       if (sent) {
-        setTerminalState((prev) => {
-          const next = {
-            ...prev,
-            buffers: clearTerminalBuffer(prev.buffers, tabId),
-          };
-          terminalStateRef.current = next;
-          return next;
-        });
+        terminalBufferStoreRef.current?.clear(tabId);
         setTerminalChatStates((prev) => {
           if (!(tabId in prev)) {
             return prev;
@@ -1101,7 +1143,8 @@ export function useBrogrammerSession(
     terminalTabs: terminalState.tabs,
     activeTabId: terminalState.activeTabId,
     activeTab,
-    terminalBuffers: terminalState.buffers,
+    getTerminalBufferSnapshot,
+    subscribeTerminalBuffer,
     terminalChatStates,
     terminalErrorsByTab,
     globalError,

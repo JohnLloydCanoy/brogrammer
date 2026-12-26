@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { CHAT_COLORS, COLORS } from "../../theme";
 import { isNativeSelectionEnabledForToken } from "../../types/fileSelection";
@@ -236,7 +237,7 @@ function renderMarkdownBlock(
   );
 }
 
-export function MarkdownBlocks({
+export const MarkdownBlocks = memo(function MarkdownBlocks({
   blocks,
   projectFiles,
   onMentionFile,
@@ -265,7 +266,7 @@ export function MarkdownBlocks({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

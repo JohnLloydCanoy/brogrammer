@@ -674,6 +674,34 @@
           "text": "Custom TUI screen",
           "reason": "unrecognized_screen"
         }
+      },
+      {
+        "type": "terminal_chat_patch",
+        "seq": 19,
+        "tab_id": "tab-1",
+        "upsert_turns": [
+          {
+            "id": "turn-2",
+            "input": "check repo",
+            "output": {
+              "kind": "output",
+              "format": "markdown",
+              "text": "All **clean**."
+            }
+          }
+        ],
+        "active_interaction": null
+      },
+      {
+        "type": "terminal_chat_patch",
+        "seq": 20,
+        "tab_id": "tab-1",
+        "meta": {
+          "provider": "agy",
+          "is_alternate_buffer": false,
+          "model": "Gemini Neon"
+        },
+        "leading_block": null
       }
     ],
     "invalid": [
@@ -743,6 +771,18 @@
             "output": { "kind": "unknown_kind", "text": "bad" }
           }
         ]
+      },
+      {
+        "type": "terminal_chat_patch",
+        "seq": 21,
+        "tab_id": "tab-1",
+        "upsert_turns": []
+      },
+      {
+        "type": "terminal_chat_patch",
+        "seq": 22,
+        "tab_id": "tab-1",
+        "unexpected": true
       }
     ]
   }

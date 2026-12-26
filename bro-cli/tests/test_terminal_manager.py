@@ -263,3 +263,71 @@ def test_terminal_manager_lifecycle_cap_exit_retention_and_restart(tmp_path: Pat
         assert all(b.closed for b in created_backends)
 
     asyncio.run(run())
+
+
+def test_terminal_manager_chat_dirty_emits_trailing_burst_and_syncs_get_chat_state(
+    tmp_path: Path,
+) -> None:
+    async def run() -> None:
+        created_backends: list[FakeBackend] = []
+        frames: list[dict[str, Any]] = []
+        emit_started = asyncio.Event()
+        release_emit = asyncio.Event()
+        seq = 0
+
+        async def emit(frame: dict[str, Any]) -> dict[str, Any]:
+            nonlocal seq
+            seq += 1
+            stamped = {**frame, "seq": seq}
+            _WS_SERVER_VALIDATOR.validate(stamped)
+            frames.append(stamped)
+            if stamped["type"] in ("terminal_chat_state", "terminal_chat_patch") and not emit_started.is_set():
+                emit_started.set()
+                await release_emit.wait()
+            return stamped
+
+        def factory(argv: list[str], cwd: Path, cols: int, rows: int) -> FakeBackend:
+            b = FakeBackend(argv, cwd, cols, rows, pid=2000 + len(created_backends))
+            created_backends.append(b)
+            return b
+
+        manager = TerminalManager(
+            tmp_path,
+            emit=emit,
+            backend_factory=factory,
+            provider_detector=lambda _pid: "shell",
+            shell_resolver=lambda: ["pwsh.exe"],
+            provider_poll_sec=10.0,
+        )
+
+        tab = await manager.create_tab(title="burst", cols=80, rows=24)
+        tab_id = tab["tab_id"]
+        backend = created_backends[0]
+
+        # Seed initial baseline via get_chat_state (full snapshot).
+        initial = manager.get_chat_state(tab_id)
+        assert initial["type"] == "terminal_chat_state"
+        _WS_SERVER_VALIDATOR.validate({**initial, "seq": 1})
+
+        # Trigger first output and wait until emit is paused mid-flight.
+        manager.submit_chat_prompt(tab_id, "echo one")
+        backend.push("echo one\r\none\r\n> ")
+        await asyncio.wait_for(emit_started.wait(), timeout=1.0)
+
+        # Output arriving while the first emit is suspended must trigger a follow-up patch.
+        manager.submit_chat_prompt(tab_id, "echo two")
+        backend.push("echo two\r\ntwo\r\n> ")
+        await asyncio.sleep(0.02)
+        release_emit.set()
+        await asyncio.sleep(0.35)
+
+        chat_frames = [
+            f for f in frames if f["type"] in ("terminal_chat_state", "terminal_chat_patch")
+        ]
+        assert len(chat_frames) >= 2
+        assert any("two" in json.dumps(f) for f in chat_frames)
+
+        await manager.kill_all()
+
+    asyncio.run(run())
+

@@ -131,6 +131,16 @@ ChatInteraction = Annotated[
 ]
 
 
+def _dump_turn_entry(turn: ChatTurnEntry) -> dict[str, Any]:
+    return {
+        "id": turn.id,
+        "input": turn.input,
+        "output": turn.output.model_dump(mode="json", exclude_none=True)
+        if turn.output is not None
+        else None,
+    }
+
+
 class TerminalChatStatePayload(_StrictBlockModel):
     tab_id: str = Field(min_length=1, max_length=64)
     meta: ChatMeta
@@ -143,14 +153,43 @@ class TerminalChatStatePayload(_StrictBlockModel):
         payload["type"] = "terminal_chat_state"
         payload["meta"] = self.meta.model_dump(mode="json", exclude_none=True)
         # Preserve explicit null output fields where schema requires the key.
-        payload["turns"] = [
-            {
-                "id": turn.id,
-                "input": turn.input,
-                "output": turn.output.model_dump(mode="json", exclude_none=True)
-                if turn.output is not None
-                else None,
-            }
-            for turn in self.turns
-        ]
+        payload["turns"] = [_dump_turn_entry(turn) for turn in self.turns]
         return payload
+
+
+def build_chat_patch_frame(
+    prev: TerminalChatStatePayload,
+    curr: TerminalChatStatePayload,
+) -> dict[str, Any] | None:
+    """Return a minimal terminal_chat_patch frame, full snapshot fallback, or None if unchanged."""
+    if curr == prev:
+        return None
+    is_prefix = len(curr.turns) >= len(prev.turns) and all(
+        curr.turns[i].id == prev.turns[i].id for i in range(len(prev.turns))
+    )
+    if not is_prefix:
+        return curr.to_frame()
+
+    patch: dict[str, Any] = {"type": "terminal_chat_patch", "tab_id": curr.tab_id}
+    if curr.meta != prev.meta:
+        patch["meta"] = curr.meta.model_dump(mode="json", exclude_none=True)
+    if curr.leading_block != prev.leading_block:
+        patch["leading_block"] = (
+            curr.leading_block.model_dump(mode="json", exclude_none=True)
+            if curr.leading_block is not None
+            else None
+        )
+    changed_turns = [
+        curr.turns[i]
+        for i in range(len(curr.turns))
+        if i >= len(prev.turns) or curr.turns[i] != prev.turns[i]
+    ]
+    if changed_turns:
+        patch["upsert_turns"] = [_dump_turn_entry(turn) for turn in changed_turns]
+    if curr.active_interaction != prev.active_interaction:
+        patch["active_interaction"] = (
+            curr.active_interaction.model_dump(mode="json", exclude_none=True)
+            if curr.active_interaction is not None
+            else None
+        )
+    return patch

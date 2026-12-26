@@ -510,6 +510,19 @@ export interface TerminalChatStateMessage extends TerminalChatState {
   seq: number;
 }
 
+export interface TerminalChatPatch {
+  tab_id: string;
+  meta?: ChatMeta;
+  leading_block?: ChatTurnBlock | null;
+  upsert_turns?: ChatTurnEntry[];
+  active_interaction?: ChatInteraction | null;
+}
+
+export interface TerminalChatPatchMessage extends TerminalChatPatch {
+  type: "terminal_chat_patch";
+  seq: number;
+}
+
 export type WsServerMessage =
   | AckMessage
   | OutputChunkMessage
@@ -524,4 +537,5 @@ export type WsServerMessage =
   | TerminalProviderChangedMessage
   | TerminalExitedMessage
   | TerminalClosedMessage
-  | TerminalChatStateMessage;
+  | TerminalChatStateMessage
+  | TerminalChatPatchMessage;

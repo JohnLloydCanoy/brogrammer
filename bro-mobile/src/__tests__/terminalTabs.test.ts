@@ -12,9 +12,11 @@ import {
   applyTerminalResize,
   clearTerminalBuffer,
   createInitialTerminalTabsState,
+  createTerminalBufferStore,
   isSuppressedTerminalReply,
   replaceTerminalOutput,
   resolveTerminalMenuTap,
+  type TerminalBufferEvent,
 } from "../services/session/terminalTabs";
 import type { TerminalTabInfo } from "../types/protocol";
 
@@ -206,5 +208,59 @@ describe("terminalTabs reducers and quick keys", () => {
     expect(injectedReplay.test("\x1b[24;1R")).toBe(true);
     expect(injectedReplay.test("\x1b[0n")).toBe(true);
     expect(injectedReplay.test("\x1b[3~")).toBe(false);
+  });
+
+  it("manages mutable buffer store appends, wraps, replaces, clears, pruning, and listeners", () => {
+    const store = createTerminalBufferStore(10);
+    const events: TerminalBufferEvent[] = [];
+    const unsubscribe = store.subscribe("tab-1", (ev) => events.push(ev));
+
+    store.append("tab-1", "123456");
+    store.append("tab-1", "7890abcd"); // wraps to 10 chars while generation stays 0
+    expect(store.getSnapshot("tab-1")).toEqual({
+      text: "567890abcd",
+      generation: 0,
+      totalAppended: 14,
+    });
+    expect(store.getText("tab-1")).toBe("567890abcd");
+    expect(events).toEqual([
+      { kind: "append", data: "123456", generation: 0, totalAppended: 6 },
+      { kind: "append", data: "7890abcd", generation: 0, totalAppended: 14 },
+    ]);
+
+    // Replacing with identical text is a no-op.
+    store.replace("tab-1", "567890abcd");
+    expect(store.getSnapshot("tab-1").generation).toBe(0);
+
+    // Replace bumps generation and resets totalAppended.
+    store.replace("tab-1", "0123456789XYZ");
+    expect(store.getSnapshot("tab-1")).toEqual({
+      text: "3456789XYZ",
+      generation: 1,
+      totalAppended: 10,
+    });
+
+    store.clear("tab-1");
+    expect(store.getSnapshot("tab-1")).toEqual({
+      text: "",
+      generation: 2,
+      totalAppended: 0,
+    });
+
+    unsubscribe();
+    store.append("tab-1", "after");
+    expect(events).toHaveLength(4);
+
+    store.append("tab-2", "keep");
+    store.prune(new Set(["tab-2"]));
+    expect(store.getText("tab-1")).toBe("");
+    expect(store.getText("tab-2")).toBe("keep");
+
+    store.remove("tab-2");
+    expect(store.getText("tab-2")).toBe("");
+
+    store.append("tab-3", "x");
+    store.clearAll();
+    expect(store.getText("tab-3")).toBe("");
   });
 });

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
+  FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -18,7 +18,9 @@ import { extractUrlsFromText } from "../../services/session/terminalChatView";
 import { parsePlanMarkdown } from "../../services/session/planMarkdown";
 import { COLORS, TYPOGRAPHY } from "../../theme";
 import type {
+  ChatInteraction,
   ChatTurnBlock,
+  ChatTurnEntry,
   SlashCommandItem,
   TerminalChatState,
   TerminalTabInfo,
@@ -54,7 +56,7 @@ export interface TerminalChatOverlayProps {
   onOpenFileTreeModal?: () => void;
 }
 
-function UrlChips({
+const UrlChips = memo(function UrlChips({
   text,
   onSelectUrl,
 }: {
@@ -83,9 +85,9 @@ function UrlChips({
       ))}
     </View>
   );
-}
+});
 
-function PlainOutputBubble({
+const PlainOutputBubble = memo(function PlainOutputBubble({
   text,
   onSelectUrl,
 }: {
@@ -107,9 +109,9 @@ function PlainOutputBubble({
       <UrlChips text={text} onSelectUrl={onSelectUrl} />
     </View>
   );
-}
+});
 
-function StartupBubble({ text }: { text: string }) {
+const StartupBubble = memo(function StartupBubble({ text }: { text: string }) {
   if (!text) {
     return null;
   }
@@ -120,9 +122,9 @@ function StartupBubble({ text }: { text: string }) {
       </Text>
     </View>
   );
-}
+});
 
-function MarkdownReplyBubble({
+const MarkdownReplyBubble = memo(function MarkdownReplyBubble({
   text,
   thoughtMeta,
   onSelectUrl,
@@ -156,7 +158,7 @@ function MarkdownReplyBubble({
       ) : null}
     </View>
   );
-}
+});
 
 function renderTurnBlock(
   block: ChatTurnBlock | null,
@@ -193,6 +195,184 @@ function renderTurnBlock(
   }
 }
 
+function TurnSeparator() {
+  return <View style={styles.turnSeparator} />;
+}
+
+const ChatTurnRow = memo(function ChatTurnRow({
+  turn,
+  onReusePrompt,
+  onSelectUrl,
+  onOpenInTerminal,
+}: {
+  turn: ChatTurnEntry;
+  onReusePrompt: (text: string) => void;
+  onSelectUrl: (url: string) => void;
+  onOpenInTerminal: () => void;
+}) {
+  return (
+    <View style={styles.turnBlock}>
+      <View style={styles.userRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Reuse ${turn.input}`}
+          onPress={() => onReusePrompt(turn.input)}
+          style={({ pressed }) => [
+            styles.userBubble,
+            pressed ? styles.pressed : undefined,
+          ]}
+        >
+          <Text selectable style={styles.userText}>
+            {turn.input}
+          </Text>
+        </Pressable>
+      </View>
+
+      {renderTurnBlock(turn.output, onSelectUrl, onOpenInTerminal)}
+    </View>
+  );
+});
+
+const ChatFeedList = memo(function ChatFeedList({
+  tabId,
+  leadingBlock,
+  turns,
+  activeInteraction,
+  isExited,
+  projectName,
+  onReusePrompt,
+  onSelectUrl,
+  onSendMenuSequences,
+  onSubmitWriteIn,
+  onOpenInTerminal,
+}: {
+  tabId: string;
+  leadingBlock: ChatTurnBlock | null;
+  turns: readonly ChatTurnEntry[];
+  activeInteraction: ChatInteraction | null;
+  isExited: boolean;
+  projectName: string;
+  onReusePrompt: (text: string) => void;
+  onSelectUrl: (url: string) => void;
+  onSendMenuSequences: (sequences: string[]) => void;
+  onSubmitWriteIn: (text: string, masked: boolean) => void;
+  onOpenInTerminal: () => void;
+}) {
+  const listRef = useRef<ComponentRef<typeof FlatList<ChatTurnEntry>> | null>(null);
+  const nearBottomRef = useRef(true);
+
+  useEffect(() => {
+    nearBottomRef.current = true;
+  }, [tabId]);
+
+  const hasContent =
+    Boolean(leadingBlock) || turns.length > 0 || Boolean(activeInteraction);
+
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    nearBottomRef.current =
+      contentSize.height - (contentOffset.y + layoutMeasurement.height) < 80;
+  }, []);
+
+  const handleContentSizeChange = useCallback(() => {
+    if (nearBottomRef.current) {
+      listRef.current?.scrollToEnd({ animated: false });
+    }
+  }, []);
+
+  const keyExtractor = useCallback((turn: ChatTurnEntry) => turn.id, []);
+
+  const renderTurnItem = useCallback(
+    ({ item }: { item: ChatTurnEntry }) => (
+      <ChatTurnRow
+        turn={item}
+        onReusePrompt={onReusePrompt}
+        onSelectUrl={onSelectUrl}
+        onOpenInTerminal={onOpenInTerminal}
+      />
+    ),
+    [onReusePrompt, onSelectUrl, onOpenInTerminal],
+  );
+
+  // Memoized elements (not inline functions) keep ChatInteractionBlock state mounted across updates.
+  const headerElement = useMemo(() => {
+    if (!leadingBlock) {
+      return undefined;
+    }
+    return (
+      <View style={turns.length > 0 ? styles.headerBlockSpaced : undefined}>
+        {renderTurnBlock(leadingBlock, onSelectUrl, onOpenInTerminal)}
+      </View>
+    );
+  }, [leadingBlock, turns.length, onSelectUrl, onOpenInTerminal]);
+
+  const footerElement = useMemo(() => {
+    if (!activeInteraction || isExited) {
+      return undefined;
+    }
+    return (
+      <View style={turns.length > 0 || leadingBlock ? styles.footerBlockSpaced : undefined}>
+        <ChatInteractionBlock
+          interaction={activeInteraction}
+          disabled={isExited}
+          onSendSequences={onSendMenuSequences}
+          onSubmitWriteIn={onSubmitWriteIn}
+          onOpenInTerminal={onOpenInTerminal}
+        />
+      </View>
+    );
+  }, [
+    activeInteraction,
+    isExited,
+    turns.length,
+    leadingBlock,
+    onSendMenuSequences,
+    onSubmitWriteIn,
+    onOpenInTerminal,
+  ]);
+
+  const emptyElement = useMemo(() => {
+    if (hasContent) {
+      return undefined;
+    }
+    return (
+      <View style={styles.emptyState}>
+        <Ionicons name="chatbubbles-outline" size={28} color={COLORS.textSubtle} />
+        <Text style={styles.emptyTitle}>{projectName}</Text>
+        <Text style={styles.emptyHint}>
+          Run a command or send a prompt. Switch to Term anytime for full-screen tools.
+        </Text>
+      </View>
+    );
+  }, [hasContent, projectName]);
+
+  return (
+    <FlatList<ChatTurnEntry>
+      ref={listRef}
+      style={styles.scroll}
+      contentContainerStyle={[
+        styles.scrollContent,
+        !hasContent ? styles.emptyScrollContent : undefined,
+      ]}
+      data={turns as ChatTurnEntry[]}
+      keyExtractor={keyExtractor}
+      renderItem={renderTurnItem}
+      ItemSeparatorComponent={TurnSeparator}
+      ListHeaderComponent={headerElement}
+      ListFooterComponent={footerElement}
+      ListEmptyComponent={emptyElement}
+      keyboardShouldPersistTaps="handled"
+      onScroll={handleScroll}
+      scrollEventThrottle={16}
+      onContentSizeChange={handleContentSizeChange}
+      initialNumToRender={12}
+      maxToRenderPerBatch={8}
+      windowSize={7}
+      removeClippedSubviews={false}
+    />
+  );
+});
+
 /** Thin Chat renderer consuming normalized typed blocks from bro-cli's middleware. */
 export function TerminalChatOverlay({
   activeTab,
@@ -219,8 +399,6 @@ export function TerminalChatOverlay({
   onOpenSlashCommandsModal,
   onOpenFileTreeModal,
 }: TerminalChatOverlayProps) {
-  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
-  const nearBottomRef = useRef(true);
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
 
   const isExited = activeTab.status === "exited";
@@ -279,20 +457,6 @@ export function TerminalChatOverlay({
   const leadingBlock = chatState?.leading_block ?? null;
   const turns = chatState?.turns ?? [];
   const activeInteraction = chatState?.active_interaction ?? null;
-  const hasContent =
-    Boolean(leadingBlock) || turns.length > 0 || Boolean(activeInteraction);
-
-  function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    nearBottomRef.current =
-      contentSize.height - (contentOffset.y + layoutMeasurement.height) < 80;
-  }
-
-  function handleContentSizeChange() {
-    if (nearBottomRef.current) {
-      scrollRef.current?.scrollToEnd({ animated: false });
-    }
-  }
 
   return (
     <View style={[styles.container, { backgroundColor }]}>
@@ -311,64 +475,19 @@ export function TerminalChatOverlay({
       ) : null}
 
       <View style={styles.feedArea}>
-        <ScrollView
-          ref={scrollRef}
-          style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            !hasContent ? styles.emptyScrollContent : undefined,
-          ]}
-          keyboardShouldPersistTaps="handled"
-          onScroll={handleScroll}
-          scrollEventThrottle={16}
-          onContentSizeChange={handleContentSizeChange}
-        >
-          {!hasContent ? (
-            <View style={styles.emptyState}>
-              <Ionicons name="chatbubbles-outline" size={28} color={COLORS.textSubtle} />
-              <Text style={styles.emptyTitle}>{projectName}</Text>
-              <Text style={styles.emptyHint}>
-                Run a command or send a prompt. Switch to Term anytime for full-screen tools.
-              </Text>
-            </View>
-          ) : (
-            <>
-              {renderTurnBlock(leadingBlock, setSelectedUrl, onOpenInTerminal)}
-
-              {turns.map((turn) => (
-                <View key={turn.id} style={styles.turnBlock}>
-                  <View style={styles.userRow}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Reuse ${turn.input}`}
-                      onPress={() => onChangeDraft(turn.input)}
-                      style={({ pressed }) => [
-                        styles.userBubble,
-                        pressed ? styles.pressed : undefined,
-                      ]}
-                    >
-                      <Text selectable style={styles.userText}>
-                        {turn.input}
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  {renderTurnBlock(turn.output, setSelectedUrl, onOpenInTerminal)}
-                </View>
-              ))}
-
-              {activeInteraction && !isExited ? (
-                <ChatInteractionBlock
-                  interaction={activeInteraction}
-                  disabled={isExited}
-                  onSendSequences={onSendMenuSequences}
-                  onSubmitWriteIn={onSubmitWriteIn}
-                  onOpenInTerminal={onOpenInTerminal}
-                />
-              ) : null}
-            </>
-          )}
-        </ScrollView>
+        <ChatFeedList
+          tabId={activeTab.tab_id}
+          leadingBlock={leadingBlock}
+          turns={turns}
+          activeInteraction={activeInteraction}
+          isExited={isExited}
+          projectName={projectName}
+          onReusePrompt={onChangeDraft}
+          onSelectUrl={setSelectedUrl}
+          onSendMenuSequences={onSendMenuSequences}
+          onSubmitWriteIn={onSubmitWriteIn}
+          onOpenInTerminal={onOpenInTerminal}
+        />
 
         <TerminalUrlPopup
           url={selectedUrl}
@@ -488,7 +607,15 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 12,
     paddingVertical: 12,
-    gap: 12,
+  },
+  turnSeparator: {
+    height: 12,
+  },
+  headerBlockSpaced: {
+    marginBottom: 12,
+  },
+  footerBlockSpaced: {
+    marginTop: 12,
   },
   emptyScrollContent: {
     flexGrow: 1,

@@ -326,6 +326,7 @@ class _TerminalTab:
     reader_task: asyncio.Task[None] | None = field(default=None, repr=False)
     monitor_task: asyncio.Task[None] | None = field(default=None, repr=False)
     chat_emit_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    chat_dirty: bool = False
     model_switch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     def to_info(self) -> dict[str, Any]:
@@ -403,6 +404,7 @@ class TerminalManager:
         def _ensure_task() -> None:
             if tab.tab_id not in self._tabs:
                 return
+            tab.chat_dirty = True
             if tab.chat_emit_task is not None and not tab.chat_emit_task.done():
                 return
             tab.chat_emit_task = loop.create_task(self._emit_chat_state_debounced(tab))
@@ -418,12 +420,14 @@ class TerminalManager:
 
     async def _emit_chat_state_debounced(self, tab: _TerminalTab) -> None:
         try:
-            await asyncio.sleep(CHAT_STATE_DEBOUNCE_SEC)
-            if tab.tab_id not in self._tabs:
-                return
-            frame = tab.chat_middleware.build_state_if_changed()
-            if frame is not None:
-                await self._safe_emit(frame)
+            while tab.chat_dirty:
+                tab.chat_dirty = False
+                await asyncio.sleep(CHAT_STATE_DEBOUNCE_SEC)
+                if tab.tab_id not in self._tabs:
+                    return
+                frame = tab.chat_middleware.build_state_if_changed()
+                if frame is not None:
+                    await self._safe_emit(frame)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -442,7 +446,7 @@ class TerminalManager:
         tab = self._tabs.get(tab_id)
         if tab is None:
             raise KeyError(f"terminal tab not found: {tab_id}")
-        return tab.chat_middleware.build_state_frame()
+        return tab.chat_middleware.sync_state_frame()
 
     def _spawn_backend(self, cols: int, rows: int) -> tuple[list[str], TerminalBackend]:
         argv = _with_compact_prompt_args(self._shell_resolver(), self.project_root)

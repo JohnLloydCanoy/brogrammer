@@ -202,29 +202,50 @@ export function ChatScreen({
     return session.sendTerminalInput(clean, session.activeTabId);
   }
 
-  function submitPromptToActiveTab(raw: string, sensitive = false): boolean {
-    const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
-    const payload = sensitive ? clean : clean.trim();
-    if (!payload || !session.activeTabId || session.activeTab?.status !== "running") {
-      return false;
-    }
-    const sent = session.submitTerminalChatPrompt(payload, session.activeTabId, sensitive);
-    if (!sent) {
-      return false;
-    }
-    if (!sensitive) {
-      if (payload.startsWith("!") && payload.length > 1) {
-        setRecentBangCommands((prev) =>
-          [payload, ...prev.filter((item) => item.toLowerCase() !== payload.toLowerCase())].slice(
-            0,
-            5,
-          ),
-        );
+  const activeTabRef = useRef(session.activeTab);
+  activeTabRef.current = session.activeTab;
+
+  const submitPromptToActiveTab = useCallback(
+    (raw: string, sensitive = false): boolean => {
+      const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
+      const payload = sensitive ? clean : clean.trim();
+      const tab = activeTabRef.current;
+      if (!payload || !tab || tab.status !== "running") {
+        return false;
       }
-      setDraft("");
-    }
-    return true;
-  }
+      const sent = session.submitTerminalChatPrompt(payload, tab.tab_id, sensitive);
+      if (!sent) {
+        return false;
+      }
+      if (!sensitive) {
+        if (payload.startsWith("!") && payload.length > 1) {
+          setRecentBangCommands((prev) =>
+            [payload, ...prev.filter((item) => item.toLowerCase() !== payload.toLowerCase())].slice(
+              0,
+              5,
+            ),
+          );
+        }
+        setDraft("");
+      }
+      return true;
+    },
+    [session.submitTerminalChatPrompt],
+  );
+
+  const handleSubmitPrompt = useCallback(
+    (text: string) => {
+      submitPromptToActiveTab(text);
+    },
+    [submitPromptToActiveTab],
+  );
+
+  const handleSubmitWriteIn = useCallback(
+    (text: string, masked: boolean) => {
+      submitPromptToActiveTab(text, masked);
+    },
+    [submitPromptToActiveTab],
+  );
 
   function handleOpenCliModelPicker() {
     openModal({ type: "models" });
@@ -316,19 +337,29 @@ export function ChatScreen({
     }
   }, [activeAltBuffer, activeProvider, activeTabId, cancelPendingAltSwitch]);
 
-  function handleChangeViewMode(nextMode: TabViewMode) {
-    if (!activeTabId) {
-      return;
-    }
-    cancelPendingAltSwitch(activeTabId);
-    autoSwitchedTabsRef.current.delete(activeTabId);
-    setTabViewModes((prev) => ({ ...prev, [activeTabId]: nextMode }));
-  }
+  const handleChangeViewMode = useCallback(
+    (nextMode: TabViewMode) => {
+      if (!activeTabId) {
+        return;
+      }
+      cancelPendingAltSwitch(activeTabId);
+      autoSwitchedTabsRef.current.delete(activeTabId);
+      setTabViewModes((prev) => ({ ...prev, [activeTabId]: nextMode }));
+    },
+    [activeTabId, cancelPendingAltSwitch],
+  );
 
-  function clearTabViewState(tabId: string) {
-    cancelPendingAltSwitch(tabId);
-    autoSwitchedTabsRef.current.delete(tabId);
-  }
+  const handleOpenInTerminal = useCallback(() => {
+    handleChangeViewMode("terminal");
+  }, [handleChangeViewMode]);
+
+  const clearTabViewState = useCallback(
+    (tabId: string) => {
+      cancelPendingAltSwitch(tabId);
+      autoSwitchedTabsRef.current.delete(tabId);
+    },
+    [cancelPendingAltSwitch],
+  );
 
   function handleCloseTab(tabId: string) {
     if (session.closeTerminalTab(tabId)) {
@@ -344,11 +375,18 @@ export function ChatScreen({
     }
   }
 
-  function handleRestartTab(tabId: string) {
-    if (session.restartTerminalTab(tabId)) {
-      clearTabViewState(tabId);
-    }
-  }
+  const handleRestartTab = useCallback(
+    (tabId: string) => {
+      if (session.restartTerminalTab(tabId)) {
+        clearTabViewState(tabId);
+      }
+    },
+    [session.restartTerminalTab, clearTabViewState],
+  );
+
+  const handleCreateTab = useCallback(() => {
+    session.createTerminalTab();
+  }, [session.createTerminalTab]);
 
   function handleVoiceDraft(nextDraft: string) {
     setDraft(nextDraft);
@@ -414,19 +452,36 @@ export function ChatScreen({
   const taskRunning = session.activeTaskId !== null;
   const closeModal = () => setActiveModal({ type: "none" });
 
-  function openModal(next: ActiveModal) {
-    if (next.type === "settings" || next.type === "sessions") {
-      void session.refreshUsage();
-      void session.refreshMetadata();
-    } else if (next.type === "fileTree") {
-      void session.refreshMetadata();
-    } else if (next.type === "models" && activeProvider !== "shell") {
-      if (!session.modelsByProvider[activeProvider]) {
-        void session.loadModelsForProvider(activeProvider);
+  const openModal = useCallback(
+    (next: ActiveModal) => {
+      if (next.type === "settings" || next.type === "sessions") {
+        void session.refreshUsage();
+        void session.refreshMetadata();
+      } else if (next.type === "fileTree") {
+        void session.refreshMetadata();
+      } else if (next.type === "models" && activeProvider !== "shell") {
+        if (!session.modelsByProvider[activeProvider]) {
+          void session.loadModelsForProvider(activeProvider);
+        }
       }
-    }
-    setActiveModal(next);
-  }
+      setActiveModal(next);
+    },
+    [
+      activeProvider,
+      session.refreshUsage,
+      session.refreshMetadata,
+      session.modelsByProvider,
+      session.loadModelsForProvider,
+    ],
+  );
+
+  const handleOpenSlashCommandsModal = useCallback(() => {
+    openModal({ type: "slash" });
+  }, [openModal]);
+
+  const handleOpenFileTreeModal = useCallback(() => {
+    openModal({ type: "fileTree" });
+  }, [openModal]);
 
   function leaveSession(endHost: boolean) {
     closeModal();
@@ -623,32 +678,33 @@ export function ChatScreen({
         activeTabId={session.activeTabId}
         onSelectTab={session.selectTerminalTab}
         onCloseTab={handleCloseTab}
-        onCreateTab={() => session.createTerminalTab()}
+        onCreateTab={handleCreateTab}
       />
 
       <View style={[styles.workspaceArea, { backgroundColor: surfaceBg }]}>
         <XtermView
           activeTab={session.activeTab}
-          buffer={session.activeTabId ? session.terminalBuffers[session.activeTabId] ?? "" : ""}
+          getBufferSnapshot={session.getTerminalBufferSnapshot}
+          subscribeBuffer={session.subscribeTerminalBuffer}
           hostIp={paired.qr.ip}
           hidden={showChatOverlay}
           backgroundColor={surfaceBg}
           onSendInput={handleTerminalInput}
           onResize={handleTerminalResize}
           onRestartTab={handleRestartTab}
-          onCreateTab={() => session.createTerminalTab()}
+          onCreateTab={handleCreateTab}
           bottomInset={bottomInset}
-          micSlot={micSlot}
-          noticeSlot={noticeSlot}
-          liveDockSlot={liveDockSlot}
+          micSlot={showChatOverlay ? undefined : micSlot}
+          noticeSlot={showChatOverlay ? undefined : noticeSlot}
+          liveDockSlot={showChatOverlay ? undefined : liveDockSlot}
           liveVoiceActive={voice.liveSessionActive}
           focusSignal={focusSignal}
           commandsByProvider={session.commandsByProvider}
           commandsError={activeProvider === "agy" ? session.commandsError : null}
           contextFiles={session.contextFiles}
           recentBangCommands={recentBangCommands}
-          onOpenSlashCommandsModal={() => openModal({ type: "slash" })}
-          onOpenFileTreeModal={() => openModal({ type: "fileTree" })}
+          onOpenSlashCommandsModal={handleOpenSlashCommandsModal}
+          onOpenFileTreeModal={handleOpenFileTreeModal}
         />
 
         {showChatOverlay && session.activeTab ? (
@@ -660,15 +716,11 @@ export function ChatScreen({
             hostIp={paired.qr.ip}
             draft={draft}
             onChangeDraft={setDraft}
-            onSubmitPrompt={(text) => {
-              submitPromptToActiveTab(text);
-            }}
-            onSubmitWriteIn={(text, masked) => {
-              submitPromptToActiveTab(text, masked);
-            }}
+            onSubmitPrompt={handleSubmitPrompt}
+            onSubmitWriteIn={handleSubmitWriteIn}
             onSendRawInput={handleTerminalInput}
             onSendMenuSequences={sendMenuSequences}
-            onOpenInTerminal={() => handleChangeViewMode("terminal")}
+            onOpenInTerminal={handleOpenInTerminal}
             onRestartTab={handleRestartTab}
             micSlot={micSlot}
             noticeSlot={noticeSlot}
@@ -678,8 +730,8 @@ export function ChatScreen({
             commandsError={activeProvider === "agy" ? session.commandsError : null}
             contextFiles={session.contextFiles}
             recentBangCommands={recentBangCommands}
-            onOpenSlashCommandsModal={() => openModal({ type: "slash" })}
-            onOpenFileTreeModal={() => openModal({ type: "fileTree" })}
+            onOpenSlashCommandsModal={handleOpenSlashCommandsModal}
+            onOpenFileTreeModal={handleOpenFileTreeModal}
           />
         ) : null}
       </View>

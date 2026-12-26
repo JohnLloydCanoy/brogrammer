@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ComponentType, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ComponentType, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from "../../assets/xtermAssets";
@@ -7,6 +7,8 @@ import {
   TERMINAL_AUTO_REPLY_RE,
   TERMINAL_REPLAY_REPLY_RE,
   isSuppressedTerminalReply,
+  type TerminalBufferListener,
+  type TerminalBufferSnapshot,
 } from "../../services/session/terminalTabs";
 import {
   TERMINAL_URL_CHAR_END_RE,
@@ -24,7 +26,9 @@ import {
 import {
   TERMINAL_MIN_CONTAINER_DELTA_PX,
   TERMINAL_RESIZE_DEBOUNCE_MS,
+  resolveWebViewSyncAction,
   shouldForwardTerminalResize,
+  type WebViewSyncState,
 } from "../../services/session/terminalChatView";
 import {
   ALPHA_ROW_RE,
@@ -327,7 +331,7 @@ html, body, #terminal {
     fontSize: 11,
     fontFamily: "monospace",
     scrollback: 5000,
-    cursorBlink: true,
+    cursorBlink: false,
     convertEol: false,
     linkHandler: {
       activate: function (_event, text) {
@@ -730,6 +734,18 @@ html, body, #terminal {
         term.options.theme = Object.assign({}, term.options.theme || {}, { background: bg });
       }
     },
+    setVisible: function (visible) {
+      var show = !!visible;
+      if (term && term.options) {
+        term.options.cursorBlink = show;
+      }
+      if (show && term) {
+        var buf = term.buffer && term.buffer.active;
+        if ((!buf || buf.viewportY >= buf.baseY) && term.scrollToBottom) {
+          term.scrollToBottom();
+        }
+      }
+    },
     setDirectKeys: function (enabled) {
       directKeys = !!enabled;
       syncTextareaMode();
@@ -756,7 +772,8 @@ html, body, #terminal {
 
 export interface XtermViewProps {
   activeTab: TerminalTabInfo | null;
-  buffer: string;
+  getBufferSnapshot: (tabId: string) => TerminalBufferSnapshot;
+  subscribeBuffer: (tabId: string, listener: TerminalBufferListener) => () => void;
   hostIp?: string;
   hidden?: boolean;
   backgroundColor?: string;
@@ -779,11 +796,13 @@ export interface XtermViewProps {
 }
 
 const MENU_SEQUENCE_DELAY_MS = 20;
+const WRITE_BATCH_MS = 16;
 
 /** Offline xterm.js terminal surface with direct typing, menu taps, banners, and quick keys. */
-export function XtermView({
+export const XtermView = memo(function XtermView({
   activeTab,
-  buffer,
+  getBufferSnapshot,
+  subscribeBuffer,
   hostIp,
   hidden = false,
   backgroundColor,
@@ -808,15 +827,20 @@ export function XtermView({
   const html = useMemo(() => buildXtermHtml(), []);
   const webViewRef = useRef<WebViewHandle | null>(null);
   const webReadyRef = useRef(false);
-  const syncedRef = useRef<{ tabId: string | null; text: string }>({
+  const syncedRef = useRef<WebViewSyncState>({
     tabId: null,
-    text: "",
+    generation: 0,
+    totalAppended: 0,
   });
+  const pendingDeltaRef = useRef("");
+  const pendingSyncedRef = useRef<WebViewSyncState | null>(null);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastReportedSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const pendingTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
   const [tappedUrl, setTappedUrl] = useState<string | null>(null);
   const [terminalDraft, setTerminalDraft] = useState("");
+  const [fallbackText, setFallbackText] = useState("");
   const terminalDraftRef = useRef("");
   const draftScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
@@ -827,6 +851,43 @@ export function XtermView({
   const isTabExited = activeTab?.status === "exited";
   const directKeys = activeTab?.status === "running" && !hidden && !liveVoiceActive;
   const surfaceBg = backgroundColor ?? COLORS.bgCode;
+
+  const tabIdRef = useRef(tabId);
+  tabIdRef.current = tabId;
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  const surfaceBgRef = useRef(surfaceBg);
+  surfaceBgRef.current = surfaceBg;
+  const directKeysRef = useRef(directKeys);
+  directKeysRef.current = directKeys;
+  const activeColsRef = useRef(activeCols);
+  activeColsRef.current = activeCols;
+  const activeRowsRef = useRef(activeRows);
+  activeRowsRef.current = activeRows;
+
+  const clearPendingBatch = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    pendingDeltaRef.current = "";
+    pendingSyncedRef.current = null;
+  }, []);
+
+  const flushPendingBatch = useCallback(() => {
+    flushTimerRef.current = null;
+    const delta = pendingDeltaRef.current;
+    const nextSynced = pendingSyncedRef.current;
+    pendingDeltaRef.current = "";
+    pendingSyncedRef.current = null;
+    if (!delta || !nextSynced || hiddenRef.current || !webReadyRef.current || !webViewRef.current) {
+      return;
+    }
+    syncedRef.current = nextSynced;
+    webViewRef.current.injectJavaScript(
+      `window.__broTerm && window.__broTerm.write(${JSON.stringify(delta)}); true;`,
+    );
+  }, []);
 
   const setTrackedDraft = useCallback((next: string) => {
     terminalDraftRef.current = next;
@@ -852,61 +913,126 @@ export function XtermView({
 
   useEffect(() => {
     return () => {
+      clearPendingBatch();
       for (const timer of pendingTimersRef.current) {
         clearTimeout(timer);
       }
       pendingTimersRef.current = [];
     };
-  }, []);
+  }, [clearPendingBatch]);
 
-  const injectSync = useCallback((nextTabId: string | null, nextText: string, forceReset: boolean) => {
-    const webView = webViewRef.current;
-    if (!webView || !webReadyRef.current) {
+  const syncVisibleBuffer = useCallback(
+    (nextTabId: string | null, forceReset: boolean) => {
+      const webView = webViewRef.current;
+      if (!webView || !webReadyRef.current) {
+        return;
+      }
+      clearPendingBatch();
+      const snapshot = nextTabId
+        ? getBufferSnapshot(nextTabId)
+        : { text: "", generation: 0, totalAppended: 0 };
+      const action = resolveWebViewSyncAction(syncedRef.current, nextTabId, snapshot, forceReset);
+      if (action.kind === "noop") {
+        return;
+      }
+      syncedRef.current = action.nextSynced;
+      if (action.kind === "reset") {
+        webView.injectJavaScript(
+          `window.__broTerm && window.__broTerm.resetAndWrite(${JSON.stringify(action.data)}); true;`,
+        );
+      } else {
+        webView.injectJavaScript(
+          `window.__broTerm && window.__broTerm.write(${JSON.stringify(action.data)}); true;`,
+        );
+      }
+    },
+    [clearPendingBatch, getBufferSnapshot],
+  );
+
+  // Suspend live buffer sync, JS injection, and cursorBlink while hidden; catch up once on reveal.
+  useEffect(() => {
+    if (hidden) {
+      clearPendingBatch();
+      if (webViewRef.current && webReadyRef.current) {
+        webViewRef.current.injectJavaScript(
+          "window.__broTerm && window.__broTerm.setVisible(false); window.__broTerm && window.__broTerm.setDirectKeys(false); true;",
+        );
+      }
       return;
     }
-    const prev = syncedRef.current;
-    if (
-      forceReset ||
-      prev.tabId !== nextTabId ||
-      nextText.length < prev.text.length ||
-      !nextText.startsWith(prev.text)
-    ) {
-      syncedRef.current = { tabId: nextTabId, text: nextText };
-      webView.injectJavaScript(
-        `window.__broTerm && window.__broTerm.resetAndWrite(${JSON.stringify(nextText)}); true;`,
+
+    if (WebViewComponent && webViewRef.current && webReadyRef.current) {
+      webViewRef.current.injectJavaScript(
+        `window.__broTerm && window.__broTerm.setVisible(true); window.__broTerm && window.__broTerm.setBackground(${JSON.stringify(surfaceBgRef.current)}); window.__broTerm && window.__broTerm.setDirectKeys(${directKeysRef.current ? "true" : "false"}); true;`,
       );
+      syncVisibleBuffer(tabId, false);
+    }
+
+    if (!tabId) {
       return;
     }
-    if (nextText.length > prev.text.length) {
-      const delta = nextText.slice(prev.text.length);
-      syncedRef.current = { tabId: nextTabId, text: nextText };
-      webView.injectJavaScript(
-        `window.__broTerm && window.__broTerm.write(${JSON.stringify(delta)}); true;`,
-      );
+
+    if (!WebViewComponent) {
+      setFallbackText(getBufferSnapshot(tabId).text);
+      return subscribeBuffer(tabId, () => {
+        setFallbackText(getBufferSnapshot(tabId).text);
+      });
     }
-  }, []);
+
+    return subscribeBuffer(tabId, (event) => {
+      if (hiddenRef.current || !webReadyRef.current || !webViewRef.current) {
+        return;
+      }
+      if (event.kind === "replace") {
+        clearPendingBatch();
+        syncedRef.current = {
+          tabId,
+          generation: event.generation,
+          totalAppended: event.totalAppended,
+        };
+        webViewRef.current.injectJavaScript(
+          `window.__broTerm && window.__broTerm.resetAndWrite(${JSON.stringify(event.data)}); true;`,
+        );
+        return;
+      }
+      pendingDeltaRef.current += event.data;
+      pendingSyncedRef.current = {
+        tabId,
+        generation: event.generation,
+        totalAppended: event.totalAppended,
+      };
+      if (flushTimerRef.current === null) {
+        flushTimerRef.current = setTimeout(flushPendingBatch, WRITE_BATCH_MS);
+      }
+    });
+  }, [
+    hidden,
+    tabId,
+    WebViewComponent,
+    getBufferSnapshot,
+    subscribeBuffer,
+    clearPendingBatch,
+    flushPendingBatch,
+    syncVisibleBuffer,
+  ]);
 
   useEffect(() => {
-    injectSync(tabId, buffer, false);
-  }, [tabId, buffer, injectSync]);
-
-  useEffect(() => {
-    if (!webViewRef.current || !webReadyRef.current) {
+    if (hidden || !webViewRef.current || !webReadyRef.current) {
       return;
     }
     webViewRef.current.injectJavaScript(
       `window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
     );
-  }, [directKeys, tabId]);
+  }, [hidden, directKeys, tabId]);
 
   useEffect(() => {
-    if (!webViewRef.current || !webReadyRef.current) {
+    if (hidden || !webViewRef.current || !webReadyRef.current) {
       return;
     }
     webViewRef.current.injectJavaScript(
       `window.__broTerm && window.__broTerm.setBackground(${JSON.stringify(surfaceBg)}); true;`,
     );
-  }, [surfaceBg]);
+  }, [hidden, surfaceBg]);
 
   useEffect(() => {
     if (focusSignal <= 0 || !directKeys || !webViewRef.current || !webReadyRef.current) {
@@ -962,15 +1088,18 @@ export function XtermView({
       }
       if (parsed.type === "ready") {
         webReadyRef.current = true;
-        injectSync(tabId, buffer, true);
+        const isHidden = hiddenRef.current;
         webViewRef.current?.injectJavaScript(
-          `window.__broTerm && window.__broTerm.setBackground(${JSON.stringify(surfaceBg)}); window.__broTerm && window.__broTerm.setDirectKeys(${directKeys ? "true" : "false"}); true;`,
+          `window.__broTerm && window.__broTerm.setVisible(${isHidden ? "false" : "true"}); window.__broTerm && window.__broTerm.setBackground(${JSON.stringify(surfaceBgRef.current)}); window.__broTerm && window.__broTerm.setDirectKeys(${directKeysRef.current ? "true" : "false"}); true;`,
         );
+        if (!isHidden) {
+          syncVisibleBuffer(tabIdRef.current, true);
+        }
         const measured = lastReportedSizeRef.current;
         if (
           measured &&
-          tabId &&
-          shouldForwardTerminalResize(hidden, measured, activeCols, activeRows)
+          tabIdRef.current &&
+          shouldForwardTerminalResize(isHidden, measured, activeColsRef.current, activeRowsRef.current)
         ) {
           onResize(measured.cols, measured.rows);
         }
@@ -1003,7 +1132,15 @@ export function XtermView({
       ) {
         const measured = { cols: parsed.cols, rows: parsed.rows };
         lastReportedSizeRef.current = measured;
-        if (tabId && shouldForwardTerminalResize(hidden, measured, activeCols, activeRows)) {
+        if (
+          tabIdRef.current &&
+          shouldForwardTerminalResize(
+            hiddenRef.current,
+            measured,
+            activeColsRef.current,
+            activeRowsRef.current,
+          )
+        ) {
           onResize(measured.cols, measured.rows);
         }
         return;
@@ -1017,7 +1154,7 @@ export function XtermView({
         }
       }
     },
-    [activeCols, activeRows, buffer, directKeys, hidden, injectSync, onResize, onSendInput, sendMenuSequences, setTrackedDraft, surfaceBg, tabId],
+    [onResize, onSendInput, sendMenuSequences, setTrackedDraft, syncVisibleBuffer],
   );
 
   const suggestionResolution = useMemo(() => {
@@ -1170,7 +1307,7 @@ export function XtermView({
         ) : (
           <ScrollView style={styles.fallbackScroll} contentContainerStyle={styles.fallbackContent}>
             <Text selectable style={styles.fallbackText}>
-              {buffer || "Terminal WebView unavailable in this runtime."}
+              {fallbackText || "Terminal WebView unavailable in this runtime."}
             </Text>
           </ScrollView>
         )}
@@ -1253,7 +1390,7 @@ export function XtermView({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

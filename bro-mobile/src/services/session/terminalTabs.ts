@@ -276,6 +276,171 @@ export const TERMINAL_AUTO_REPLY_RE =
 
 export const TERMINAL_REPLAY_REPLY_RE = /^\x1b\[\??\d+(?:;\d+)?[Rn]$/;
 
+export interface TerminalBufferSnapshot {
+  text: string;
+  generation: number;
+  totalAppended: number;
+}
+
+export type TerminalBufferEvent =
+  | {
+      kind: "append";
+      data: string;
+      generation: number;
+      totalAppended: number;
+    }
+  | {
+      kind: "replace";
+      data: string;
+      generation: number;
+      totalAppended: number;
+    };
+
+export type TerminalBufferListener = (event: TerminalBufferEvent) => void;
+
+export interface TerminalBufferStore {
+  getSnapshot: (tabId: string) => TerminalBufferSnapshot;
+  getText: (tabId: string) => string;
+  append: (tabId: string, data: string) => void;
+  replace: (tabId: string, data: string) => void;
+  clear: (tabId: string) => void;
+  prune: (validTabIds: ReadonlySet<string>) => void;
+  remove: (tabId: string) => void;
+  clearAll: () => void;
+  subscribe: (tabId: string, listener: TerminalBufferListener) => () => void;
+}
+
+const EMPTY_BUFFER_SNAPSHOT: TerminalBufferSnapshot = {
+  text: "",
+  generation: 0,
+  totalAppended: 0,
+};
+
+/** Mutable per-tab PTY ring buffer store so streaming output avoids React re-renders. */
+export function createTerminalBufferStore(
+  maxChars: number = MAX_TAB_BUFFER_CHARS,
+): TerminalBufferStore {
+  const entries = new Map<string, TerminalBufferSnapshot>();
+  const listeners = new Map<string, Set<TerminalBufferListener>>();
+
+  function notify(tabId: string, event: TerminalBufferEvent): void {
+    const subs = listeners.get(tabId);
+    if (!subs || subs.size === 0) {
+      return;
+    }
+    for (const listener of Array.from(subs)) {
+      listener(event);
+    }
+  }
+
+  return {
+    getSnapshot(tabId: string): TerminalBufferSnapshot {
+      return entries.get(tabId) ?? EMPTY_BUFFER_SNAPSHOT;
+    },
+
+    getText(tabId: string): string {
+      return entries.get(tabId)?.text ?? "";
+    },
+
+    append(tabId: string, data: string): void {
+      if (!data) {
+        return;
+      }
+      const prev = entries.get(tabId) ?? EMPTY_BUFFER_SNAPSHOT;
+      const combined = prev.text + data;
+      const text =
+        combined.length > maxChars ? combined.slice(combined.length - maxChars) : combined;
+      const totalAppended = prev.totalAppended + data.length;
+      const next: TerminalBufferSnapshot = {
+        text,
+        generation: prev.generation,
+        totalAppended,
+      };
+      entries.set(tabId, next);
+      notify(tabId, {
+        kind: "append",
+        data,
+        generation: next.generation,
+        totalAppended: next.totalAppended,
+      });
+    },
+
+    replace(tabId: string, data: string): void {
+      const capped = data.length > maxChars ? data.slice(data.length - maxChars) : data;
+      const prev = entries.get(tabId);
+      if (prev && prev.text === capped) {
+        return;
+      }
+      const next: TerminalBufferSnapshot = {
+        text: capped,
+        generation: (prev?.generation ?? 0) + 1,
+        totalAppended: capped.length,
+      };
+      entries.set(tabId, next);
+      notify(tabId, {
+        kind: "replace",
+        data: capped,
+        generation: next.generation,
+        totalAppended: next.totalAppended,
+      });
+    },
+
+    clear(tabId: string): void {
+      const prev = entries.get(tabId);
+      const next: TerminalBufferSnapshot = {
+        text: "",
+        generation: (prev?.generation ?? 0) + 1,
+        totalAppended: 0,
+      };
+      entries.set(tabId, next);
+      notify(tabId, {
+        kind: "replace",
+        data: "",
+        generation: next.generation,
+        totalAppended: 0,
+      });
+    },
+
+    prune(validTabIds: ReadonlySet<string>): void {
+      for (const tabId of Array.from(entries.keys())) {
+        if (!validTabIds.has(tabId)) {
+          entries.delete(tabId);
+          listeners.delete(tabId);
+        }
+      }
+    },
+
+    remove(tabId: string): void {
+      entries.delete(tabId);
+      listeners.delete(tabId);
+    },
+
+    clearAll(): void {
+      entries.clear();
+      listeners.clear();
+    },
+
+    subscribe(tabId: string, listener: TerminalBufferListener): () => void {
+      let subs = listeners.get(tabId);
+      if (!subs) {
+        subs = new Set();
+        listeners.set(tabId, subs);
+      }
+      subs.add(listener);
+      return () => {
+        const current = listeners.get(tabId);
+        if (!current) {
+          return;
+        }
+        current.delete(listener);
+        if (current.size === 0) {
+          listeners.delete(tabId);
+        }
+      };
+    },
+  };
+}
+
 export function isSuppressedTerminalReply(data: string, isReplaying: boolean): boolean {
   if (TERMINAL_AUTO_REPLY_RE.test(data)) {
     return true;

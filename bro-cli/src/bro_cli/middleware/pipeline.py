@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from typing import Any
 
@@ -19,6 +18,7 @@ from bro_cli.middleware.types import (
     ChatMeta,
     ChatRawFallbackBlock,
     TerminalChatStatePayload,
+    build_chat_patch_frame,
 )
 
 _EXIT_COMMANDS = frozenset({"/exit", "exit", "/quit", "quit"})
@@ -40,7 +40,7 @@ class TabChatMiddleware:
         self._turns: list[TrackedTurn] = []
         self._turn_seq = 0
         self._shell_resume_line = 0
-        self._last_state_json: str | None = None
+        self._last_state: TerminalChatStatePayload | None = None
 
     def feed_output(self, chunk: str) -> None:
         self.screen.feed(chunk)
@@ -70,7 +70,7 @@ class TabChatMiddleware:
         self._turns.clear()
         self._turn_seq = 0
         self._shell_resume_line = 0
-        self._last_state_json = None
+        self._last_state = None
 
     def record_chat_submit(self, text: str, *, sensitive: bool = False) -> None:
         if sensitive:
@@ -142,10 +142,18 @@ class TabChatMiddleware:
     def build_state_frame(self) -> dict[str, Any]:
         return self.build_state().to_frame()
 
+    def sync_state_frame(self) -> dict[str, Any]:
+        state = self.build_state()
+        self._last_state = state
+        return state.to_frame()
+
     def build_state_if_changed(self) -> dict[str, Any] | None:
-        frame = self.build_state_frame()
-        serialized = json.dumps(frame, sort_keys=True, ensure_ascii=False)
-        if serialized == self._last_state_json:
+        state = self.build_state()
+        if self._last_state is None:
+            self._last_state = state
+            return state.to_frame()
+        frame = build_chat_patch_frame(self._last_state, state)
+        if frame is None:
             return None
-        self._last_state_json = serialized
+        self._last_state = state
         return frame

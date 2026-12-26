@@ -726,3 +726,88 @@ def test_startup_banner_exemption_for_agy_claude_and_codex_strips_promos() -> No
         assert banner_line in startup.text
         assert "Introducing" not in startup.text
 
+
+def test_virtual_screen_caches_history_rows_and_clears_on_resize_and_reset() -> None:
+    screen = VirtualTerminalScreen(cols=40, rows=4)
+    for i in range(10):
+        screen.feed(f"line-{i}\r\n")
+    _base, plain1, _styled1, _total1 = screen.snapshot_styled_lines()
+    assert len(screen._history_row_cache) > 0
+    assert "line-0" in plain1
+
+    first_key, first_val = next(iter(screen._history_row_cache.items()))
+    # Re-snapshotting without touching history reuses cached tuple entries.
+    _base2, plain2, _styled2, _total2 = screen.snapshot_styled_lines()
+    assert plain2 == plain1
+    assert screen._history_row_cache[first_key] is first_val
+
+    screen.resize(cols=50, rows=4)
+    assert screen._history_row_cache == {}
+    _base3, plain3, _styled3, _total3 = screen.snapshot_styled_lines()
+    assert "line-0" in plain3
+    assert len(screen._history_row_cache) > 0
+
+    screen.reset()
+    assert screen._history_row_cache == {}
+
+
+def test_build_state_if_changed_emits_incremental_patches_and_sync_resets_baseline() -> None:
+    mw = TabChatMiddleware("tab-patch", cols=80, rows=24, provider="shell")
+    mw.feed_output("> ")
+    mw.record_chat_submit("echo first")
+    mw.feed_output("echo first\r\nfirst\r\n> ")
+
+    initial = mw.build_state_if_changed()
+    assert initial is not None
+    assert initial["type"] == "terminal_chat_state"
+    _validate_state_frame(initial)
+    first_turn_id = initial["turns"][0]["id"]
+
+    # Unchanged screen returns None (equality short-circuit).
+    assert mw.build_state_if_changed() is None
+
+    # Adding a second turn emits a patch containing ONLY the new turn, not turn 1.
+    mw.record_chat_submit("echo second")
+    mw.feed_output("echo second\r\nsecond\r\n")
+    patch1 = mw.build_state_if_changed()
+    assert patch1 is not None
+    assert patch1["type"] == "terminal_chat_patch"
+    _validate_state_frame(patch1)
+    assert [t["id"] for t in patch1["upsert_turns"]] == [
+        mw.build_state().turns[1].id
+    ]
+    assert all(t["id"] != first_turn_id for t in patch1["upsert_turns"])
+    assert "active_interaction" not in patch1
+    assert "leading_block" not in patch1
+
+    # Clearing an interaction sends explicit active_interaction: null without upsert_turns.
+    mw.feed_output("Delete branch? [y/N]")
+    patch_inter = mw.build_state_if_changed()
+    assert patch_inter is not None
+    assert patch_inter["type"] == "terminal_chat_patch"
+    _validate_state_frame(patch_inter)
+    assert patch_inter["active_interaction"]["kind"] == "choice"
+
+    mw.feed_output("\x1b[2J\x1b[H> ")
+    patch_clear = mw.build_state_if_changed()
+    assert patch_clear is not None
+    assert patch_clear["type"] == "terminal_chat_patch"
+    _validate_state_frame(patch_clear)
+    assert "active_interaction" in patch_clear
+    assert patch_clear["active_interaction"] is None
+    assert "upsert_turns" not in patch_clear
+
+    # sync_state_frame emits a full snapshot and aligns the baseline for subsequent patches.
+    synced = mw.sync_state_frame()
+    assert synced["type"] == "terminal_chat_state"
+    _validate_state_frame(synced)
+    assert mw.build_state_if_changed() is None
+
+    # Structural turn shrinkage (e.g., adapter fallback) falls back to full terminal_chat_state.
+    mw._turns.pop()
+    fallback_full = mw.build_state_if_changed()
+    assert fallback_full is not None
+    assert fallback_full["type"] == "terminal_chat_state"
+    _validate_state_frame(fallback_full)
+
+
