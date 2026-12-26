@@ -44,6 +44,56 @@ export const DEFAULT_LLM_N_BATCH = 256;
 export const DEFAULT_LLM_TEMPERATURE = 0.1;
 export const DEFAULT_ACTION_MAX_TOKENS = 256;
 export const DEFAULT_CONFIRM_MAX_TOKENS = 24;
+export const LLM_BACKGROUND_UNLOAD_GRACE_MS = 60_000;
+
+export interface LlmBackgroundUnloadScheduler {
+  handleAppStateChange: (nextState: string) => void;
+  cancel: () => void;
+  isPending: () => boolean;
+  dispose: () => void;
+}
+
+/** Delay unloading local GGUF weights for a grace period when truly backgrounded; ignore `inactive`. */
+export function createLlmBackgroundUnloadScheduler(
+  onUnload: () => void,
+  graceMs: number = LLM_BACKGROUND_UNLOAD_GRACE_MS,
+): LlmBackgroundUnloadScheduler {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  return {
+    handleAppStateChange(nextState: string): void {
+      if (disposed) {
+        return;
+      }
+      if (nextState === "active") {
+        cancel();
+        return;
+      }
+      if (nextState === "background" && timer === null) {
+        timer = setTimeout(() => {
+          timer = null;
+          if (!disposed) {
+            onUnload();
+          }
+        }, graceMs);
+      }
+    },
+    cancel,
+    isPending: () => timer !== null,
+    dispose: () => {
+      disposed = true;
+      cancel();
+    },
+  };
+}
 
 export interface NativeLlmRuntime {
   nativeModules?: Record<string, unknown>;

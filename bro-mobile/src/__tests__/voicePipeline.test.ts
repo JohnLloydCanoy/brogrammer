@@ -11,7 +11,11 @@ import type {
   ExpoSpeechRecognitionNativeEventMap,
   ExpoSpeechRecognitionResultEvent,
 } from "expo-speech-recognition";
-import { EchoGuardedSpeaker, type SpeechEngineAdapter } from "../services/voice/speechCue";
+import {
+  ECHO_RESUME_BUFFER_MS,
+  EchoGuardedSpeaker,
+  type SpeechEngineAdapter,
+} from "../services/voice/speechCue";
 import {
   NORMAL_RESTART_DELAY_MS,
   OfflineSttEngine,
@@ -167,7 +171,7 @@ describe("voicePipeline (Native OS Offline STT + WakeLock + EchoGuardedSpeaker)"
     // Pause during TTS playback and resume after echo buffer
     await speaker.speak("Are we confirming send?");
     speechCallbacks[0]?.onDone?.();
-    jest.advanceTimersByTime(600 + NORMAL_RESTART_DELAY_MS);
+    jest.advanceTimersByTime(ECHO_RESUME_BUFFER_MS + NORMAL_RESTART_DELAY_MS);
     expect(getStartCount()).toBe(3);
 
     await controller.pause();

@@ -623,7 +623,7 @@ export function ChatScreen({
           !voice.isSpeechActive &&
           !livePreview?.interim
         ? "Sending after pause…"
-        : "Listening… pause 2s to send";
+        : "Listening… pause 1.2s to send";
 
   const liveDockSlot = voice.liveSessionActive ? (
     <LiveVoiceDock

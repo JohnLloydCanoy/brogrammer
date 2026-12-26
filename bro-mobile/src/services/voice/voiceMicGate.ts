@@ -103,6 +103,38 @@ export function resolveMicTapDecision(input: MicTapInput): MicTapDecision {
     : { action: baseAction };
 }
 
+export interface AutoListenInput {
+  nativeSttAvailable: boolean;
+  nativeLlmAvailable: boolean;
+  offlinePackMissing: boolean;
+  activeModelId: string | null;
+  downloadInProgress: boolean;
+}
+
+export type AutoListenDecision =
+  | { action: "start"; warmLlm: boolean; notice?: string }
+  | { action: "notice"; tone: BannerTone; message: string };
+
+/** Resolve Auto-Listen startup behavior using the same typing-first rules as manual Live Mode. */
+export function resolveAutoListenDecision(input: AutoListenInput): AutoListenDecision {
+  const decision = resolveMicTapDecision({
+    flowState: "normal",
+    recorderStatus: "idle",
+    isListening: false,
+    ...input,
+  });
+  if (decision.action === "start" || decision.action === "resume") {
+    const warmLlm = Boolean(input.nativeLlmAvailable && input.activeModelId);
+    return decision.notice
+      ? { action: "start", warmLlm, notice: decision.notice }
+      : { action: "start", warmLlm };
+  }
+  if (decision.action === "prompt_offline_pack" || decision.action === "notice") {
+    return { action: "notice", tone: decision.tone, message: decision.message };
+  }
+  return { action: "notice", tone: "info", message: LIVE_VOICE_NO_LLM_HINT };
+}
+
 /** Resolve the highest-priority actionable status/warning/error banner for CommandComposer. */
 export function resolveComposerBanner(
   input: ComposerBannerInput,

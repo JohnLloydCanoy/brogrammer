@@ -5,7 +5,6 @@ import {
   type VoiceConfirmationDecision,
   type VoiceModalTarget,
 } from "../constants/voiceAgentRules";
-import { LOCAL_LLM_UNAVAILABLE_MESSAGE } from "../services/speech/localLlm";
 import {
   buildDirectReadAloudText,
   buildTerminalTurnSummaryInput,
@@ -16,6 +15,7 @@ import {
   LIVE_POLISH_HARD_TIMEOUT_MS,
   LIVE_SILENCE_AUTO_SEND_MS,
   LIVE_SPECULATIVE_POLISH_DELAY_MS,
+  TERMINAL_READBACK_SETTLE_MS,
   TTS_ECHO_TAIL_MS,
   cleanSpokenTranscript,
   isLikelyTtsEcho,
@@ -29,7 +29,6 @@ import {
 import type { AppSettings } from "../services/core/settings";
 import { EchoGuardedSpeaker } from "../services/voice/speechCue";
 import {
-  OFFLINE_STT_UNAVAILABLE_MESSAGE,
   isNativeSttAvailable,
   type OfflinePackInstallResult,
   type SttTranscriptionResult,
@@ -37,6 +36,7 @@ import {
 import { validateCommand } from "../services/ui/validation";
 import {
   ACTION_BANNER_AUTO_CLEAR_MS,
+  resolveAutoListenDecision,
   resolveMicTapDecision,
 } from "../services/voice/voiceMicGate";
 import { reportClientError, reportClientLog } from "../services/core/clientLogger";
@@ -209,6 +209,9 @@ export function useVoiceAssistant({
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
   const spokenTurnsByTabRef = useRef<Record<string, Set<string>>>({});
   const seededTabsRef = useRef<Set<string>>(new Set());
+  const readbackCandidateRef = useRef<
+    import("../types/protocol").ChatTurnEntry | null
+  >(null);
 
   const getActiveOrRecentSpokenText = useCallback((): string => {
     const speaker = speakerRef.current;
@@ -985,42 +988,53 @@ export function useVoiceAssistant({
   }, [session.entries]);
 
   // Seed historical turns per tab so switching tabs never replays old replies.
-  useEffect(() => {
-    if (!activeTabId) {
-      return;
-    }
-    const turns = activeChatState?.turns ?? [];
+  let readbackCandidate: import("../types/protocol").ChatTurnEntry | null = null;
+  let readbackCandidateKey: string | null = null;
+  if (activeTabId) {
     if (!spokenTurnsByTabRef.current[activeTabId]) {
       spokenTurnsByTabRef.current[activeTabId] = new Set<string>();
     }
-    if (!seededTabsRef.current.has(activeTabId)) {
-      if (activeChatState) {
-        for (const turn of turns) {
-          spokenTurnsByTabRef.current[activeTabId].add(turn.id);
+    const turns = activeChatState?.turns ?? [];
+    if (seededTabsRef.current.has(activeTabId) && liveSessionActive && settings.spokenReadback) {
+      const spokenSet = spokenTurnsByTabRef.current[activeTabId];
+      for (let i = turns.length - 1; i >= 0; i -= 1) {
+        const turn = turns[i];
+        if (spokenSet.has(turn.id)) {
+          continue;
         }
-        seededTabsRef.current.add(activeTabId);
+        if (buildTerminalTurnSummaryInput(turn, activeProvider)) {
+          readbackCandidate = turn;
+          const outText = turn.output?.kind === "output" ? turn.output.text : "";
+          readbackCandidateKey = `${turn.id}:${outText}`;
+          break;
+        }
       }
+    }
+  }
+  readbackCandidateRef.current = readbackCandidate;
+
+  useEffect(() => {
+    if (!activeTabId || !activeChatState || seededTabsRef.current.has(activeTabId)) {
       return;
     }
-    if (!liveSessionActive || !settings.spokenReadback || turns.length === 0) {
+    if (!spokenTurnsByTabRef.current[activeTabId]) {
+      spokenTurnsByTabRef.current[activeTabId] = new Set<string>();
+    }
+    for (const turn of activeChatState.turns) {
+      spokenTurnsByTabRef.current[activeTabId].add(turn.id);
+    }
+    seededTabsRef.current.add(activeTabId);
+  }, [activeTabId, activeChatState]);
+
+  useEffect(() => {
+    if (!activeTabId || !readbackCandidateKey || !liveSessionActive || !settings.spokenReadback) {
+      return;
+    }
+    const targetTurn = readbackCandidateRef.current;
+    if (!targetTurn) {
       return;
     }
     const spokenSet = spokenTurnsByTabRef.current[activeTabId];
-    let candidate = null;
-    for (let i = turns.length - 1; i >= 0; i -= 1) {
-      const turn = turns[i];
-      if (spokenSet.has(turn.id)) {
-        continue;
-      }
-      if (buildTerminalTurnSummaryInput(turn, activeProvider)) {
-        candidate = turn;
-        break;
-      }
-    }
-    if (!candidate) {
-      return;
-    }
-    const targetTurn = candidate;
     const timer = setTimeout(() => {
       if (!mountedRef.current || !liveSessionActiveRef.current) {
         return;
@@ -1043,9 +1057,9 @@ export function useVoiceAssistant({
           !draftRef.current.trim() &&
           !recorderRef.current.interimTranscript.trim(),
       });
-    }, 1200);
+    }, TERMINAL_READBACK_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [activeTabId, activeChatState, activeProvider, liveSessionActive, settings.spokenReadback]);
+  }, [activeTabId, readbackCandidateKey, liveSessionActive, settings.spokenReadback]);
 
   useEffect(() => {
     if (recorder.error !== null && recorder.status === "idle" && liveSessionActiveRef.current) {
@@ -1059,29 +1073,55 @@ export function useVoiceAssistant({
       return;
     }
     autoStartedRef.current = true;
+    const lm = localModelsRef.current;
+    const decision = resolveAutoListenDecision({
+      nativeSttAvailable: isNativeSttAvailable(),
+      nativeLlmAvailable: lm.nativeAvailable,
+      offlinePackMissing: recorderRef.current.offlinePackMissing,
+      activeModelId: lm.activeModelId,
+      downloadInProgress:
+        lm.downloadState === "downloading" ||
+        lm.downloadState === "verifying" ||
+        lm.downloadState === "preparing_speech",
+    });
+
+    if (decision.action === "notice") {
+      setVoiceNotice(decision.message);
+      return;
+    }
+
+    liveSessionActiveRef.current = true;
+    setLiveSessionActive(true);
+    setVoiceNotice(decision.notice ?? null);
+
     void (async () => {
-      if (!isNativeSttAvailable()) {
-        setVoiceNotice(OFFLINE_STT_UNAVAILABLE_MESSAGE);
-      } else if (!localModelsRef.current.nativeAvailable) {
-        setVoiceNotice(LOCAL_LLM_UNAVAILABLE_MESSAGE);
-      } else if (!localModelsRef.current.activeModelId) {
-        setVoiceNotice("Download a local AI model in Settings to use hands-free voice.");
-      } else {
-        try {
+      try {
+        if (decision.warmLlm) {
           warmLocalLlmInBackground("autoStartListening.ensureLlm");
-          await recorderRef.current.start();
-        } catch (err) {
-          reportClientError("voice", "autoStartListening", err);
-          if (mountedRef.current) {
-            setVoiceNotice(
-              err instanceof Error ? err.message : "Could not start local AI voice.",
-            );
-          }
+        }
+        await recorderRef.current.start();
+        if (
+          mountedRef.current &&
+          liveSessionActiveRef.current &&
+          settingsRef.current.spokenReadback
+        ) {
+          void speakerRef.current?.speak(
+            formatPairingGreeting(settingsRef.current.displayName),
+            { allowBargeIn: true },
+          );
+        }
+      } catch (err) {
+        reportClientError("voice", "autoStartListening", err);
+        if (mountedRef.current) {
+          liveSessionActiveRef.current = false;
+          setLiveSessionActive(false);
+          setVoiceNotice(
+            err instanceof Error ? err.message : "Could not start local AI voice.",
+          );
         }
       }
-      await speakerRef.current?.speak(formatPairingGreeting(settings.displayName));
     })();
-  }, [autoStartListening, settings.displayName, warmLocalLlmInBackground]);
+  }, [autoStartListening, warmLocalLlmInBackground]);
 
   useEffect(() => {
     if (voiceFlow.confirmExpiresAt === null) {

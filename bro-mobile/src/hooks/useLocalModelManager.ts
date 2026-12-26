@@ -12,7 +12,9 @@ import {
 } from "../services/core/clientLogger";
 import {
   LocalLlmEngine,
+  createLlmBackgroundUnloadScheduler,
   isNativeLlmAvailable,
+  type LlmBackgroundUnloadScheduler,
   type LocalLlmStatus,
 } from "../services/speech/localLlm";
 import {
@@ -105,6 +107,7 @@ export function useLocalModelManager(
   const mountedRef = useRef(true);
   const cancelRef = useRef<(() => void) | null>(null);
   const lastRequestedRef = useRef<LocalModelId | null>(null);
+  const backgroundSchedulerRef = useRef<LlmBackgroundUnloadScheduler | null>(null);
 
   const [nativeAvailable] = useState(() => isNativeLlmAvailable());
   const [activeModelId, setActiveModelId] = useState<LocalModelId | null>(null);
@@ -127,6 +130,7 @@ export function useLocalModelManager(
   }, []);
 
   const unloadRuntime = useCallback(async () => {
+    backgroundSchedulerRef.current?.cancel();
     const engine = engineRef.current;
     if (!engine) {
       return;
@@ -308,15 +312,20 @@ export function useLocalModelManager(
     mountedRef.current = true;
     refreshInstalledModel();
 
+    const scheduler = createLlmBackgroundUnloadScheduler(() => {
+      void unloadRuntime();
+    });
+    backgroundSchedulerRef.current = scheduler;
+
     const sub = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "background" || nextState === "inactive") {
-        void unloadRuntime();
-      }
+      scheduler.handleAppStateChange(nextState);
     });
 
     return () => {
       mountedRef.current = false;
       cancelRef.current?.();
+      scheduler.dispose();
+      backgroundSchedulerRef.current = null;
       sub.remove();
       void engineRef.current?.unload();
     };

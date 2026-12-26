@@ -5,6 +5,7 @@ import {
   LIVE_SILENCE_AUTO_SEND_MS,
   LIVE_SPECULATIVE_POLISH_DELAY_MS,
   MAX_LIVE_POLISH_INPUT_CHARS,
+  TERMINAL_READBACK_SETTLE_MS,
   TTS_ECHO_TAIL_MS,
   buildLiveDraftPreview,
   cleanSpokenTranscript,
@@ -195,8 +196,9 @@ describe("speechCleaner", () => {
     });
   });
 
-  it("gates the 2s silence auto-send timer and prevents failed-draft retry loops", () => {
-    expect(LIVE_SILENCE_AUTO_SEND_MS).toBe(2000);
+  it("gates the 1.2s silence auto-send timer and prevents failed-draft retry loops", () => {
+    expect(LIVE_SILENCE_AUTO_SEND_MS).toBe(1200);
+    expect(TERMINAL_READBACK_SETTLE_MS).toBe(350);
     const base = {
       liveSessionActive: true,
       draft: "run pytest",
@@ -230,7 +232,7 @@ describe("speechCleaner", () => {
   });
 
   it("formats and parses plain-text phonetic polish responses with length guard", () => {
-    expect(LIVE_SPECULATIVE_POLISH_DELAY_MS).toBe(700);
+    expect(LIVE_SPECULATIVE_POLISH_DELAY_MS).toBe(400);
     expect(LIVE_POLISH_HARD_TIMEOUT_MS).toBe(2200);
 
     expect(

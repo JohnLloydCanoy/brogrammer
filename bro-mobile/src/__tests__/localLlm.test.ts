@@ -11,8 +11,10 @@ import {
   DEFAULT_LLM_N_CTX,
   DEFAULT_LLM_N_GPU_LAYERS,
   DEFAULT_LLM_N_THREADS,
+  LLM_BACKGROUND_UNLOAD_GRACE_MS,
   LOCAL_LLM_UNAVAILABLE_MESSAGE,
   LocalLlmEngine,
+  createLlmBackgroundUnloadScheduler,
   isNativeLlmAvailable,
   type LlamaInitParams,
   type LlamaLikeContext,
@@ -250,5 +252,46 @@ describe("localLlm", () => {
 
     await engine.cancelActive();
     expect(stopCompletion).toHaveBeenCalledTimes(1);
+  });
+
+  it("defers background LLM unload by 60s, ignores inactive, and cancels on return to active", () => {
+    expect(LLM_BACKGROUND_UNLOAD_GRACE_MS).toBe(60_000);
+    jest.useFakeTimers();
+    try {
+      const onUnload = jest.fn();
+      const scheduler = createLlmBackgroundUnloadScheduler(onUnload);
+
+      // `inactive` (overlays, notification shade, permission sheets) never unloads.
+      scheduler.handleAppStateChange("inactive");
+      expect(scheduler.isPending()).toBe(false);
+      jest.advanceTimersByTime(LLM_BACKGROUND_UNLOAD_GRACE_MS + 1_000);
+      expect(onUnload).not.toHaveBeenCalled();
+
+      // Returning to `active` within the grace period cancels the unload.
+      scheduler.handleAppStateChange("background");
+      expect(scheduler.isPending()).toBe(true);
+      jest.advanceTimersByTime(LLM_BACKGROUND_UNLOAD_GRACE_MS - 1_000);
+      scheduler.handleAppStateChange("active");
+      expect(scheduler.isPending()).toBe(false);
+      jest.advanceTimersByTime(LLM_BACKGROUND_UNLOAD_GRACE_MS);
+      expect(onUnload).not.toHaveBeenCalled();
+
+      // Staying in `background` for the full grace period unloads exactly once.
+      scheduler.handleAppStateChange("background");
+      scheduler.handleAppStateChange("background");
+      jest.advanceTimersByTime(LLM_BACKGROUND_UNLOAD_GRACE_MS);
+      expect(onUnload).toHaveBeenCalledTimes(1);
+
+      // Explicit cancel/dispose stops pending unload.
+      scheduler.handleAppStateChange("background");
+      scheduler.cancel();
+      expect(scheduler.isPending()).toBe(false);
+      scheduler.handleAppStateChange("background");
+      scheduler.dispose();
+      jest.advanceTimersByTime(LLM_BACKGROUND_UNLOAD_GRACE_MS);
+      expect(onUnload).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

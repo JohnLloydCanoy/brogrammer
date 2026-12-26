@@ -21,7 +21,7 @@ export {
   OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
   isConfidenceAcceptable,
 };
-export const NORMAL_RESTART_DELAY_MS = 250;
+export const NORMAL_RESTART_DELAY_MS = 80;
 export const TRANSIENT_BACKOFF_MS = [500, 1000, 2000, 4000] as const;
 export const MAX_CONSECUTIVE_TRANSIENT_ERRORS = 5;
 

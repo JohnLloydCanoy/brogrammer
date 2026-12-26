@@ -1,8 +1,9 @@
 import type { TerminalProvider } from "../../types/protocol";
 
-export const LIVE_SILENCE_AUTO_SEND_MS = 2000;
-export const LIVE_SPECULATIVE_POLISH_DELAY_MS = 700;
+export const LIVE_SILENCE_AUTO_SEND_MS = 1200;
+export const LIVE_SPECULATIVE_POLISH_DELAY_MS = 400;
 export const LIVE_POLISH_HARD_TIMEOUT_MS = 2200;
+export const TERMINAL_READBACK_SETTLE_MS = 350;
 export const LIVE_HIGH_CONFIDENCE_THRESHOLD = 0.78;
 export const LIVE_BARGE_IN_MIN_CONFIDENCE = 0.72;
 export const MAX_LIVE_POLISH_INPUT_CHARS = 450;

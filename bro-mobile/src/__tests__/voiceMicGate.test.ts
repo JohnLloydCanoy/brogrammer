@@ -4,6 +4,7 @@ import {
   LIVE_VOICE_NO_LLM_HINT,
   MODEL_DOWNLOADING_NOTICE,
   OFFLINE_PACK_MISSING_NOTICE,
+  resolveAutoListenDecision,
   resolveComposerBanner,
   resolveMicTapDecision,
   type MicTapInput,
@@ -231,6 +232,88 @@ describe("voiceMicGate", () => {
     ).toEqual({
       tone: "info",
       message: "Draft updated",
+    });
+  });
+
+  it("resolves Auto-Listen startup with or without a downloaded local LLM", () => {
+    expect(
+      resolveAutoListenDecision({
+        nativeSttAvailable: true,
+        nativeLlmAvailable: true,
+        offlinePackMissing: false,
+        activeModelId: "lfm2.5-1.2b",
+        downloadInProgress: false,
+      }),
+    ).toEqual({ action: "start", warmLlm: true });
+
+    expect(
+      resolveAutoListenDecision({
+        nativeSttAvailable: true,
+        nativeLlmAvailable: true,
+        offlinePackMissing: false,
+        activeModelId: null,
+        downloadInProgress: false,
+      }),
+    ).toEqual({
+      action: "start",
+      warmLlm: false,
+      notice: LIVE_VOICE_NO_LLM_HINT,
+    });
+
+    expect(
+      resolveAutoListenDecision({
+        nativeSttAvailable: true,
+        nativeLlmAvailable: false,
+        offlinePackMissing: false,
+        activeModelId: null,
+        downloadInProgress: false,
+      }),
+    ).toEqual({
+      action: "start",
+      warmLlm: false,
+      notice: LIVE_VOICE_NO_LLM_HINT,
+    });
+
+    expect(
+      resolveAutoListenDecision({
+        nativeSttAvailable: false,
+        nativeLlmAvailable: true,
+        offlinePackMissing: false,
+        activeModelId: "lfm2.5-1.2b",
+        downloadInProgress: false,
+      }),
+    ).toEqual({
+      action: "notice",
+      tone: "error",
+      message: EXPO_GO_STT_NOTICE,
+    });
+
+    expect(
+      resolveAutoListenDecision({
+        nativeSttAvailable: true,
+        nativeLlmAvailable: true,
+        offlinePackMissing: true,
+        activeModelId: "lfm2.5-1.2b",
+        downloadInProgress: false,
+      }),
+    ).toEqual({
+      action: "notice",
+      tone: "warning",
+      message: OFFLINE_PACK_MISSING_NOTICE,
+    });
+
+    expect(
+      resolveAutoListenDecision({
+        nativeSttAvailable: true,
+        nativeLlmAvailable: true,
+        offlinePackMissing: false,
+        activeModelId: null,
+        downloadInProgress: true,
+      }),
+    ).toEqual({
+      action: "notice",
+      tone: "info",
+      message: MODEL_DOWNLOADING_NOTICE,
     });
   });
 });

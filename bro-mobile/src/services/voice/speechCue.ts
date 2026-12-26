@@ -1,7 +1,7 @@
 import * as Speech from "expo-speech";
 
-export const ECHO_RESUME_BUFFER_MS = 600;
-export const ECHO_INTERRUPT_BUFFER_MS = 200;
+export const ECHO_RESUME_BUFFER_MS = 250;
+export const ECHO_INTERRUPT_BUFFER_MS = 100;
 
 export interface SpeechEngineAdapter {
   speak: (text: string, options?: Speech.SpeechOptions) => void;
