@@ -24,7 +24,7 @@ from bro_cli.services.activity_log import ActivityLog, configure_verbose_logging
 from bro_cli.services.checks import check_prerequisites, check_runtime_bundle
 from bro_cli.services.context_map import generate_context_map, install_pre_commit_hook
 from bro_cli.services.daemon import (
-    is_running,
+    is_daemon_running,
     read_pid,
     remove_pid,
     spawn_background,
@@ -332,14 +332,17 @@ def start(
     generate_context_map(project_root)
     install_pre_commit_hook(project_root)
 
-    existing_pid = read_pid(project_root)
-    if existing_pid is not None and existing_pid != os.getpid() and is_running(existing_pid):
+    existing_pid = is_daemon_running(project_root)
+    if existing_pid is not None and existing_pid != os.getpid():
         typer.echo(
             f"Brogrammer is already running for this project (PID {existing_pid}). "
             "Run `brogrammer stop` first.",
             err=True,
         )
         raise typer.Exit(code=1)
+    if read_pid(project_root) not in (None, os.getpid()):
+        remove_pid(project_root)
+        remove_runtime_info(project_root)
 
     if background:
         api_key = load_or_create_host_key(rotate=new_key)
