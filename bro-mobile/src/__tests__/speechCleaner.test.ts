@@ -268,6 +268,9 @@ describe("speechCleaner", () => {
     expect(
       shouldArmLiveSilenceTimer({ ...base, isHoldRecording: true }),
     ).toBe(false);
+    expect(
+      shouldArmLiveSilenceTimer({ ...base, isPaused: true }),
+    ).toBe(false);
   });
 
   it("slices rolling polish batches on sentence/word boundaries and merges tails cleanly", () => {

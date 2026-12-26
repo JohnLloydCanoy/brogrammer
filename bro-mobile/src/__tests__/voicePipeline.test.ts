@@ -174,11 +174,13 @@ describe("voicePipeline (Native OS Offline STT + WakeLock + EchoGuardedSpeaker)"
     jest.advanceTimersByTime(ECHO_RESUME_BUFFER_MS + NORMAL_RESTART_DELAY_MS);
     expect(getStartCount()).toBe(3);
 
-    await controller.pause();
+    await expect(controller.pause()).resolves.toBe(true);
+    await expect(controller.pause()).resolves.toBe(false);
     expect(controller.currentStatus).toBe("paused");
     expect(wakeEvents).toContain(`deactivate:${VOICE_KEEP_AWAKE_TAG}`);
 
-    await controller.resume();
+    await expect(controller.resume()).resolves.toBe(true);
+    await expect(controller.resume()).resolves.toBe(false);
     expect(controller.currentStatus).toBe("listening");
 
     await controller.release();

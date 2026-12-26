@@ -507,4 +507,35 @@ describe("stt (Native OS Offline Recognizer)", () => {
       await engine.stopContinuous();
     }
   });
+
+  it("clears pausedForProcessing on resume and ignores stale end events from pause abort", async () => {
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+    });
+
+    await engine.startContinuous({ onUtterance: () => undefined });
+    emit("start", null);
+    expect(startCalls).toHaveLength(1);
+
+    // Pause while pausedForProcessing is stuck true.
+    engine.setPausedForProcessing(true);
+    engine.pauseContinuous();
+    await engine.resumeContinuous();
+    expect(startCalls).toHaveLength(2);
+
+    // Delayed "end" from the abort during pause must not trigger a duplicate restart.
+    emit("end", null);
+    jest.advanceTimersByTime(500);
+    expect(startCalls).toHaveLength(2);
+
+    // After the resumed turn emits "start", a genuine "end" schedules a restart normally.
+    emit("start", null);
+    emit("end", null);
+    jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
+    expect(startCalls).toHaveLength(3);
+
+    await engine.stopContinuous();
+  });
 });
