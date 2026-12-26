@@ -141,6 +141,7 @@ jobs:
         run: |
           ./dist-bin/${{ matrix.built_name }} --help
           ./dist-bin/${{ matrix.built_name }} start --help
+          ./dist-bin/${{ matrix.built_name }} self-check
           mkdir -p release-assets
           cp "./dist-bin/${{ matrix.built_name }}" "release-assets/${{ matrix.asset_name }}"
 
