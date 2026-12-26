@@ -51,6 +51,7 @@ class ServerState:
     pairing_pin_manager: PairingPinManager | None = None
     discovery_broadcaster: DiscoveryBroadcaster | None = None
     user_config_dir: Path | None = None
+    tls_fingerprint: str | None = None
 
 
 def create_app(
@@ -77,6 +78,7 @@ def create_app(
     pairing_pin_manager: PairingPinManager | None = None,
     discovery_broadcaster: DiscoveryBroadcaster | None = None,
     terminal_manager: TerminalManager | None = None,
+    tls_fingerprint: str | None = None,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
     boot_id = session_boot_id or str(uuid.uuid4())
@@ -153,6 +155,7 @@ def create_app(
         pairing_pin_manager=pairing_pin_manager,
         discovery_broadcaster=discovery_broadcaster,
         user_config_dir=user_config_dir,
+        tls_fingerprint=tls_fingerprint,
     )
 
     @asynccontextmanager

@@ -34,13 +34,14 @@ describe("Brogrammer Expo Dev Build configuration", () => {
     expect(easJson.build.production.channel).toBe("production");
   });
 
-  it("enables Android cleartext LAN traffic and iOS local networking", () => {
+  it("disables global Android cleartext traffic, registers TLS pinning plugin, and keeps iOS local networking", () => {
     const buildPropsEntry = appJson.expo.plugins.find(
       (entry: unknown) => Array.isArray(entry) && entry[0] === "expo-build-properties",
     );
     expect(buildPropsEntry).toBeDefined();
     const buildPropsConfig = (buildPropsEntry as [string, { android?: { usesCleartextTraffic?: boolean } }])[1];
-    expect(buildPropsConfig.android?.usesCleartextTraffic).toBe(true);
+    expect(buildPropsConfig.android?.usesCleartextTraffic).toBe(false);
+    expect(appJson.expo.plugins).toContain("./plugins/withBrogrammerTlsPinning");
     expect(appJson.expo.ios.infoPlist.NSAppTransportSecurity.NSAllowsLocalNetworking).toBe(true);
   });
 

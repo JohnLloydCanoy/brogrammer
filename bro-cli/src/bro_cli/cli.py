@@ -44,6 +44,11 @@ from bro_cli.services.pairing import (
     select_best_lan_ips,
 )
 from bro_cli.services.projects import compute_project_id, load_or_create_host_id
+from bro_cli.services.tls import (
+    HostTlsCert,
+    format_short_fingerprint,
+    load_or_create_host_tls,
+)
 from bro_cli.services.state import (
     init_global_state,
     init_project_state,
@@ -71,6 +76,7 @@ def _daemon_start_cmd(
     host: str | None,
     verbose: bool = False,
     no_broadcast: bool = False,
+    no_tls: bool = False,
 ) -> list[str]:
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "start", "--port", str(port)]
@@ -82,6 +88,8 @@ def _daemon_start_cmd(
         cmd.append("--verbose")
     if no_broadcast:
         cmd.append("--no-broadcast")
+    if no_tls:
+        cmd.append("--no-tls")
     return cmd
 
 
@@ -91,15 +99,20 @@ def build_uvicorn_config(
     port: int,
     *,
     verbose: bool = False,
+    ssl_certfile: str | None = None,
+    ssl_keyfile: str | None = None,
 ) -> uvicorn.Config:
     """Build Uvicorn configuration with access/debug logs suppressed unless verbose."""
-    return uvicorn.Config(
-        fast_app,
-        host=bind_host,
-        port=port,
-        access_log=verbose,
-        log_level="debug" if verbose else "warning",
-    )
+    kwargs: dict[str, Any] = {
+        "host": bind_host,
+        "port": port,
+        "access_log": verbose,
+        "log_level": "debug" if verbose else "warning",
+    }
+    if ssl_certfile and ssl_keyfile:
+        kwargs["ssl_certfile"] = ssl_certfile
+        kwargs["ssl_keyfile"] = ssl_keyfile
+    return uvicorn.Config(fast_app, **kwargs)
 
 
 def _run_server(
@@ -114,12 +127,14 @@ def _run_server(
     verbose: bool = False,
     enable_broadcast: bool = True,
     initial_pin: str | None = None,
+    tls_cert: HostTlsCert | None = None,
 ) -> None:
     activity_log = ActivityLog(secrets=(api_key,))
     configure_verbose_logging(verbose, secrets=(api_key,))
     host_id = load_or_create_host_id()
     project_id = compute_project_id(project_root)
     boot_id = str(uuid.uuid4())
+    tls_fp = tls_cert.fingerprint_sha256 if tls_cert is not None else None
     pin_manager = PairingPinManager(initial_pin=initial_pin) if enable_broadcast else None
     discovery_broadcaster = (
         DiscoveryBroadcaster(
@@ -132,6 +147,7 @@ def _run_server(
             port=port,
             session_boot_id=boot_id,
             fallback_ips=fallback_ips,
+            tls_fp=tls_fp,
             udp_port=DISCOVERY_UDP_PORT,
             activity_log=activity_log,
         )
@@ -143,28 +159,47 @@ def _run_server(
         # Write runtime.json before daemon.pid so --background parent sees resolved host/port.
         write_runtime_info(project_root, host=advertise_host, port=port, pid=os.getpid())
         write_pid(project_root, os.getpid())
+        scheme = "https" if tls_fp else "http"
         activity_log.log(
             "HOST",
-            f"Brogrammer v{__version__} listening on {advertise_host}:{port} "
+            f"Brogrammer v{__version__} listening on {scheme}://{advertise_host}:{port} "
             f"(project: {project_root.name}, PID: {os.getpid()})",
         )
-        if enable_broadcast and not is_rfc1918_private_ip(advertise_host):
+        if tls_cert is None:
             typer.echo(
-                f"Warning: {advertise_host} is not a private RFC1918 LAN IP; "
-                "UDP broadcast discovery disabled for safety.",
+                "Warning: --no-tls enabled; LAN traffic is unencrypted.",
                 err=True,
             )
+        if not advertise_host.startswith("127.") and not is_rfc1918_private_ip(advertise_host):
+            if enable_broadcast:
+                typer.echo(
+                    f"Warning: {advertise_host} is not a private RFC1918 LAN IP; "
+                    "UDP broadcast discovery disabled for safety.",
+                    err=True,
+                )
+            else:
+                typer.echo(
+                    f"Warning: {advertise_host} is not a private RFC1918 LAN IP.",
+                    err=True,
+                )
         if show_qr:
             typer.echo(
                 format_pairing_notice(
-                    PairingInfo(ip=advertise_host, port=port, key=api_key, ips=fallback_ips),
+                    PairingInfo(
+                        ip=advertise_host,
+                        port=port,
+                        key=api_key,
+                        ips=fallback_ips,
+                        tls_fp=tls_fp,
+                    ),
                     check_firewall=True,
                     discovery_udp_port=DISCOVERY_UDP_PORT if enable_broadcast else None,
                 )
             )
             if pin_manager is not None and pin_manager.active_pin is not None:
+                fp_suffix = f" | TLS FP: {format_short_fingerprint(tls_fp)}" if tls_fp else ""
                 typer.echo(
-                    f"LAN Pairing PIN (5m, single-use): {pin_manager.active_pin} "
+                    f"LAN Pairing PIN (5m, single-use): {pin_manager.active_pin}{fp_suffix} "
                     "(restart `brogrammer start` to generate a new PIN)"
                 )
 
@@ -186,8 +221,16 @@ def _run_server(
         project_id=project_id,
         pairing_pin_manager=pin_manager,
         discovery_broadcaster=discovery_broadcaster,
+        tls_fingerprint=tls_fp,
     )
-    config = build_uvicorn_config(fast_app, bind_host, port, verbose=verbose)
+    config = build_uvicorn_config(
+        fast_app,
+        bind_host,
+        port,
+        verbose=verbose,
+        ssl_certfile=str(tls_cert.cert_path) if tls_cert is not None else None,
+        ssl_keyfile=str(tls_cert.key_path) if tls_cert is not None else None,
+    )
     server = uvicorn.Server(config)
     server_ref.append(server)
     try:
@@ -235,6 +278,11 @@ def start(
         "--no-broadcast",
         help="Disable private-LAN UDP broadcast discovery and PIN pairing.",
     ),
+    no_tls: bool = typer.Option(
+        False,
+        "--no-tls",
+        help="Disable self-signed LAN TLS (plaintext http/ws fallback for legacy clients).",
+    ),
 ) -> None:
     """Start the Brogrammer host daemon in the current project directory."""
     report = check_prerequisites()
@@ -262,10 +310,18 @@ def start(
 
     if background:
         api_key = load_or_create_host_key(rotate=new_key)
+        tls_cert = None if no_tls else load_or_create_host_tls(rotate=new_key)
+        tls_fp = tls_cert.fingerprint_sha256 if tls_cert is not None else None
         bg_pin = PairingPinManager().active_pin if not no_broadcast else None
         remove_pid(project_root)
         remove_runtime_info(project_root)
-        cmd = _daemon_start_cmd(port, host, verbose=verbose, no_broadcast=no_broadcast)
+        cmd = _daemon_start_cmd(
+            port,
+            host,
+            verbose=verbose,
+            no_broadcast=no_broadcast,
+            no_tls=no_tls,
+        )
         child_env = {**os.environ, _API_KEY_ENV: api_key, _DAEMON_CHILD_ENV: "1"}
         if bg_pin is not None:
             child_env[_PAIRING_PIN_ENV] = bg_pin
@@ -287,22 +343,39 @@ def start(
             f"Started Brogrammer daemon in background (PID {pid}) "
             f"on {resolved_host}:{resolved_port}."
         )
+        if tls_cert is None:
+            typer.echo(
+                "Warning: --no-tls enabled; LAN traffic is unencrypted.",
+                err=True,
+            )
         typer.echo(
             format_pairing_notice(
-                PairingInfo(ip=resolved_host, port=resolved_port, key=api_key, ips=fallback_ips),
+                PairingInfo(
+                    ip=resolved_host,
+                    port=resolved_port,
+                    key=api_key,
+                    ips=fallback_ips,
+                    tls_fp=tls_fp,
+                ),
                 check_firewall=True,
                 discovery_udp_port=DISCOVERY_UDP_PORT if not no_broadcast else None,
             )
         )
         if bg_pin is not None:
+            fp_suffix = f" | TLS FP: {format_short_fingerprint(tls_fp)}" if tls_fp else ""
             typer.echo(
-                f"LAN Pairing PIN (5m, single-use): {bg_pin} "
+                f"LAN Pairing PIN (5m, single-use): {bg_pin}{fp_suffix} "
                 "(restart `brogrammer start` to generate a new PIN)"
             )
         return
 
     is_daemon_child = os.environ.pop(_DAEMON_CHILD_ENV, None) == "1"
     api_key = os.environ.pop(_API_KEY_ENV, None) or load_or_create_host_key(rotate=new_key)
+    tls_cert = (
+        None
+        if no_tls
+        else load_or_create_host_tls(rotate=new_key and not is_daemon_child)
+    )
     initial_pin = os.environ.pop(_PAIRING_PIN_ENV, None)
     resolved_host, fallback_ips = select_best_lan_ips(host)
     bind_host = resolved_host if host and host.strip() else "0.0.0.0"
@@ -323,6 +396,7 @@ def start(
         verbose=verbose,
         enable_broadcast=not no_broadcast,
         initial_pin=initial_pin,
+        tls_cert=tls_cert,
     )
 
 

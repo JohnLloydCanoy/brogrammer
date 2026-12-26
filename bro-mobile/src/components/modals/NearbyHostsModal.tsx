@@ -7,6 +7,7 @@ import {
   isDiscoveryAvailable,
   type LanDiscoveryClient,
 } from "../../services/network/discovery";
+import { formatShortTlsFingerprint } from "../../services/network/tlsPinning";
 import type { DiscoveredHostConnectResult } from "../../hooks/usePairingFlow";
 import type { DiscoveryBeacon } from "../../types/protocol";
 
@@ -139,6 +140,11 @@ export function NearbyHostsModal({
             <Text style={styles.hostMeta}>
               {pinTarget.host_name} · {pinTarget.ip}:{pinTarget.port}
             </Text>
+            {pinTarget.tls_fp ? (
+              <Text style={styles.hostMeta}>
+                TLS FP: {formatShortTlsFingerprint(pinTarget.tls_fp)}
+              </Text>
+            ) : null}
           </View>
           <Text style={COMMON_UI.helperText}>
             Enter the 6-digit PIN shown by `brogrammer start` on your laptop.

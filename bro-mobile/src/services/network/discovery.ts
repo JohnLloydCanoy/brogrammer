@@ -18,6 +18,7 @@ const ALLOWED_BEACON_KEYS = new Set([
   "session_boot_id",
   "ts",
   "auth_tag",
+  "tls_fp",
 ]);
 
 const SHA256_K = new Uint32Array([
@@ -245,9 +246,10 @@ export function computeBeaconAuthTag(
   beacon: Omit<DiscoveryBeacon, "auth_tag">,
   apiKey: string,
 ): string {
-  const canonical =
+  const base =
     `${beacon.v}|${beacon.host_id}|${beacon.project_id}|` +
     `${beacon.ip}|${beacon.port}|${beacon.session_boot_id}|${beacon.ts}`;
+  const canonical = beacon.tls_fp ? `${base}|${beacon.tls_fp}` : base;
   return hmacSha256Hex(apiKey, canonical);
 }
 
@@ -311,6 +313,14 @@ export function parseDiscoveryBeacon(raw: string): DiscoveryBeacon | null {
     return null;
   }
 
+  let tlsFp: string | undefined;
+  if ("tls_fp" in record && record.tls_fp !== undefined) {
+    if (typeof record.tls_fp !== "string" || !/^[0-9a-f]{64}$/.test(record.tls_fp)) {
+      return null;
+    }
+    tlsFp = record.tls_fp;
+  }
+
   let ips: string[] | undefined;
   if ("ips" in record && record.ips !== undefined) {
     if (!Array.isArray(record.ips) || record.ips.length > 4) {
@@ -346,6 +356,9 @@ export function parseDiscoveryBeacon(raw: string): DiscoveryBeacon | null {
   };
   if (ips) {
     beacon.ips = ips;
+  }
+  if (tlsFp) {
+    beacon.tls_fp = tlsFp;
   }
   return beacon;
 }

@@ -12,6 +12,7 @@ from typing import Any
 
 from bro_cli.services.activity_log import ActivityLog
 from bro_cli.services.pairing import is_rfc1918_private_ip, subnet_broadcast_address
+from bro_cli.services.tls import is_valid_tls_fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +32,12 @@ def sign_beacon_hmac(
     port: int,
     session_boot_id: str,
     ts: int,
+    tls_fp: str | None = None,
 ) -> str:
     """Compute the hex SHA-256 HMAC authentication tag for a discovery beacon."""
     canonical = f"{v}|{host_id}|{project_id}|{ip}|{port}|{session_boot_id}|{ts}"
+    if tls_fp:
+        canonical = f"{canonical}|{tls_fp}"
     return hmac.new(
         api_key.encode("utf-8"),
         canonical.encode("utf-8"),
@@ -53,6 +57,7 @@ def build_discovery_beacon(
     session_boot_id: str,
     ips: tuple[str, ...] = (),
     ts: int | None = None,
+    tls_fp: str | None = None,
 ) -> dict[str, Any]:
     """Build a signed DiscoveryBeacon payload with no secret key or PIN fields."""
     if not api_key:
@@ -63,6 +68,8 @@ def build_discovery_beacon(
         raise ValueError("ip must be non-empty.")
     if not (1 <= port <= 65535):
         raise ValueError(f"port must be in 1..65535, got {port}.")
+    if tls_fp is not None and not is_valid_tls_fingerprint(tls_fp):
+        raise ValueError("tls_fp must be a 64-char lowercase hex string.")
 
     primary_ip = ip.strip()
     timestamp = int(time.time()) if ts is None else int(ts)
@@ -83,6 +90,7 @@ def build_discovery_beacon(
         port=port,
         session_boot_id=session_boot_id,
         ts=timestamp,
+        tls_fp=tls_fp,
     )
 
     beacon: dict[str, Any] = {
@@ -98,6 +106,8 @@ def build_discovery_beacon(
         "ts": timestamp,
         "auth_tag": auth_tag,
     }
+    if tls_fp is not None:
+        beacon["tls_fp"] = tls_fp
 
     deduped_ips: list[str] = []
     for candidate in ips:
@@ -127,6 +137,7 @@ class DiscoveryBroadcaster:
         port: int,
         session_boot_id: str,
         fallback_ips: tuple[str, ...] = (),
+        tls_fp: str | None = None,
         udp_port: int = DISCOVERY_UDP_PORT,
         interval_sec: float = BEACON_INTERVAL_SEC,
         activity_log: ActivityLog | None = None,
@@ -141,6 +152,7 @@ class DiscoveryBroadcaster:
         self._port = port
         self._session_boot_id = session_boot_id
         self._fallback_ips = tuple(fallback_ips)
+        self._tls_fp = tls_fp
         self._udp_port = udp_port
         self._interval_sec = max(0.05, float(interval_sec))
         self._activity_log = activity_log
@@ -168,6 +180,7 @@ class DiscoveryBroadcaster:
             port=self._port,
             session_boot_id=self._session_boot_id,
             ips=self._fallback_ips,
+            tls_fp=self._tls_fp,
         )
         return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 

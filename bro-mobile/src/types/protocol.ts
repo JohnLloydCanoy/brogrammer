@@ -82,6 +82,7 @@ export interface DiscoveryBeacon {
   session_boot_id: string;
   ts: number;
   auth_tag: string;
+  tls_fp?: string;
 }
 
 export interface PairExchangeRequest {
@@ -96,6 +97,7 @@ export interface PairExchangeResponse {
   project_name: string;
   session_boot_id: string;
   sessions: SessionRecord[];
+  tls_fp?: string;
 }
 
 export interface TerminalTabInfo {
@@ -119,6 +121,7 @@ export interface PairingQR {
   ips?: string[];
   port: number;
   key: string;
+  tls_fp?: string;
 }
 
 export interface SessionRecord {

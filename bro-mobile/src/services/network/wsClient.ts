@@ -11,6 +11,7 @@ import type {
   WsServerMessage,
 } from "../../types/protocol";
 import { PairingError, fetchHealth } from "./api";
+import { ensureTlsPinsForHost } from "./tlsPinning";
 
 export type WsConnectionStatus =
   | "connecting"
@@ -55,10 +56,11 @@ export function isTerminalServerMessage(msg: WsServerMessage): boolean {
 }
 
 export function buildWsUrl(
-  qr: Pick<PairingQR, "ip" | "port">,
+  qr: Pick<PairingQR, "ip" | "port" | "tls_fp">,
   options?: { resume?: boolean },
 ): string {
-  return `ws://${qr.ip}:${qr.port}/ws${options?.resume ? "?resume=1" : ""}`;
+  const scheme = qr.tls_fp ? "wss" : "ws";
+  return `${scheme}://${qr.ip}:${qr.port}/ws${options?.resume ? "?resume=1" : ""}`;
 }
 
 function defaultWsFactory(url: string, headers: Record<string, string>): WsLike {
@@ -255,6 +257,7 @@ export class BrogrammerWsClient {
   }
 
   private openSocket(sendResume: boolean): void {
+    ensureTlsPinsForHost(this.qr);
     const shouldResume = sendResume && this.lastSeq > 0;
     const url = buildWsUrl(this.qr, { resume: shouldResume });
     const ws = this.wsFactory(url, { Authorization: `Bearer ${this.qr.key}` });

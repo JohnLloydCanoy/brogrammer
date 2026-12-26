@@ -43,10 +43,11 @@
         "expo-build-properties",
         {
           "android": {
-            "usesCleartextTraffic": true
+            "usesCleartextTraffic": false
           }
         }
       ],
+      "./plugins/withBrogrammerTlsPinning",
       "expo-secure-store",
       [
         "expo-camera",

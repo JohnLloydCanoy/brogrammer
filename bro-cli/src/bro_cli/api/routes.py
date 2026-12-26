@@ -78,7 +78,7 @@ def build_pairing_router(state: ServerState) -> APIRouter:
         )
         device_label = f" ({body.device_name})" if body.device_name else ""
         state.activity_log.log("PAIR", f"Paired mobile client via PIN from {client_ip}{device_label}")
-        return {
+        payload: dict[str, Any] = {
             "key": state.api_key,
             "host_id": state.host_id,
             "project_id": state.project_id,
@@ -86,6 +86,9 @@ def build_pairing_router(state: ServerState) -> APIRouter:
             "session_boot_id": state.session_boot_id,
             "sessions": saved_sessions,
         }
+        if state.tls_fingerprint is not None:
+            payload["tls_fp"] = state.tls_fingerprint
+        return payload
 
     return router
 

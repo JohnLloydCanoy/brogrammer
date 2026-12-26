@@ -80,7 +80,14 @@ export async function savePairing(
   qr: PairingQR,
   adapter: PairingStoreAdapter = defaultAdapter,
 ): Promise<void> {
-  const endpoint = JSON.stringify({ ip: qr.ip, port: qr.port });
+  const endpointPayload: { ip: string; port: number; tls_fp?: string } = {
+    ip: qr.ip,
+    port: qr.port,
+  };
+  if (qr.tls_fp) {
+    endpointPayload.tls_fp = qr.tls_fp;
+  }
+  const endpoint = JSON.stringify(endpointPayload);
   await Promise.all([
     adapter.setItemAsync(HOST_STORAGE_KEY, endpoint),
     adapter.setItemAsync(API_KEY_STORAGE_KEY, qr.key),
@@ -106,10 +113,15 @@ export async function loadPairing(
   ) {
     throw new Error("Stored pairing metadata is corrupted.");
   }
+  const tlsFpRaw = (parsed as { tls_fp?: unknown }).tls_fp;
+  if (tlsFpRaw !== undefined && (typeof tlsFpRaw !== "string" || !/^[0-9a-fA-F]{64}$/.test(tlsFpRaw))) {
+    throw new Error("Stored pairing TLS fingerprint is corrupted.");
+  }
   return {
     ip: (parsed as { ip: string }).ip,
     port: (parsed as { port: number }).port,
     key,
+    ...(typeof tlsFpRaw === "string" ? { tls_fp: tlsFpRaw.toLowerCase() } : {}),
   };
 }
 

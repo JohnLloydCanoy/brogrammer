@@ -16,8 +16,9 @@ import type {
 } from "../../types/protocol";
 import { fetchJsonWithTimeout } from "./http";
 import { savePairing, type PairingStoreAdapter } from "../core/storage";
+import { ensureTlsPinsForHost, isValidTlsFingerprint, normalizeTlsFingerprint } from "./tlsPinning";
 
-const ALLOWED_QR_KEYS = new Set(["ip", "ips", "port", "key"]);
+const ALLOWED_QR_KEYS = new Set(["ip", "ips", "port", "key", "tls_fp"]);
 const PAIRING_TIMEOUT_MS = 5000;
 const PAIRING_RETRY_DELAY_MS = 400;
 
@@ -87,11 +88,24 @@ export function parsePairingQR(raw: string): PairingQR {
     }
   }
 
-  return ips ? { ip, ips, port, key } : { ip, port, key };
+  let tlsFp: string | undefined;
+  if ("tls_fp" in record && record.tls_fp !== undefined) {
+    if (!isValidTlsFingerprint(record.tls_fp)) {
+      throw new PairingError("invalid_qr", "QR payload has an invalid TLS fingerprint.");
+    }
+    tlsFp = normalizeTlsFingerprint(record.tls_fp);
+  }
+
+  const qr: PairingQR = ips ? { ip, ips, port, key } : { ip, port, key };
+  if (tlsFp) {
+    qr.tls_fp = tlsFp;
+  }
+  return qr;
 }
 
-export function buildHostBaseUrl(qr: Pick<PairingQR, "ip" | "port">): string {
-  return `http://${qr.ip}:${qr.port}`;
+export function buildHostBaseUrl(qr: Pick<PairingQR, "ip" | "port" | "tls_fp">): string {
+  const scheme = qr.tls_fp ? "https" : "http";
+  return `${scheme}://${qr.ip}:${qr.port}`;
 }
 
 function appendMaxAgeQuery(path: string, maxAgeHours?: number): string {
@@ -122,6 +136,7 @@ async function requestJson<T>(
   fetchFn: typeof fetch = fetch,
   body?: unknown,
 ): Promise<T> {
+  ensureTlsPinsForHost(qr);
   const url = `${buildHostBaseUrl(qr)}${path}`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${qr.key}`,
@@ -267,7 +282,7 @@ export function fetchTerminals(
 }
 
 export async function exchangePairingPin(
-  host: Pick<DiscoveryBeacon, "ip" | "ips" | "port">,
+  host: Pick<DiscoveryBeacon, "ip" | "ips" | "port" | "tls_fp">,
   pin: string,
   options?: { deviceName?: string; timeoutMs?: number; fetchFn?: typeof fetch },
 ): Promise<{ qr: PairingQR; host: PairVerifyResponse }> {
@@ -276,6 +291,8 @@ export async function exchangePairingPin(
     throw new PairingError("invalid_qr", "Enter a valid 6-digit pairing PIN.");
   }
 
+  ensureTlsPinsForHost(host);
+  const scheme = host.tls_fp ? "https" : "http";
   const fetchFn = options?.fetchFn ?? fetch;
   const timeoutMs = options?.timeoutMs ?? PAIRING_TIMEOUT_MS;
   const candidates = [host.ip, ...(host.ips ?? []).filter((ip) => ip !== host.ip)];
@@ -287,7 +304,7 @@ export async function exchangePairingPin(
 
   let lastUnreachable = false;
   for (const candidateIp of candidates) {
-    const url = `http://${candidateIp}:${host.port}/pair/exchange`;
+    const url = `${scheme}://${candidateIp}:${host.port}/pair/exchange`;
     const res = await fetchJsonWithTimeout<PairExchangeResponse>(url, {
       method: "POST",
       headers: {
@@ -303,11 +320,22 @@ export async function exchangePairingPin(
       if (!res.data || typeof res.data.key !== "string" || res.data.key.length < 32) {
         throw new PairingError("http_error", "Host returned an invalid pairing key.");
       }
+      const tlsFpRaw = res.data.tls_fp ?? host.tls_fp;
+      let tlsFp: string | undefined;
+      if (tlsFpRaw !== undefined) {
+        if (!isValidTlsFingerprint(tlsFpRaw)) {
+          throw new PairingError("http_error", "Host returned an invalid TLS fingerprint.");
+        }
+        tlsFp = normalizeTlsFingerprint(tlsFpRaw);
+      }
       const fallbackIps = candidates.filter((ip) => ip !== candidateIp).slice(0, 4);
-      const qr: PairingQR =
-        fallbackIps.length > 0
-          ? { ip: candidateIp, ips: fallbackIps, port: host.port, key: res.data.key }
-          : { ip: candidateIp, port: host.port, key: res.data.key };
+      const qr: PairingQR = {
+        ip: candidateIp,
+        ...(fallbackIps.length > 0 ? { ips: fallbackIps } : {}),
+        port: host.port,
+        key: res.data.key,
+        ...(tlsFp ? { tls_fp: tlsFp } : {}),
+      };
       const verified: PairVerifyResponse = {
         host_id: res.data.host_id,
         project_id: res.data.project_id,

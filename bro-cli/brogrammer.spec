@@ -1,12 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 spec_dir = Path(SPECPATH)
+crypto_datas, crypto_binaries, crypto_hiddenimports = collect_all("cryptography")
 
 hiddenimports = [
     *collect_submodules("bro_cli"),
+    *crypto_hiddenimports,
     "uvicorn.logging",
     "uvicorn.loops",
     "uvicorn.loops.auto",
@@ -28,8 +30,8 @@ hiddenimports = [
 a = Analysis(
     [str(spec_dir / "src" / "bro_cli" / "__main__.py")],
     pathex=[str(spec_dir / "src")],
-    binaries=[],
-    datas=[],
+    binaries=[*crypto_binaries],
+    datas=[*crypto_datas],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

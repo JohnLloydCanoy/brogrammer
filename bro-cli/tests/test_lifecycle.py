@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import socket
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -158,12 +159,14 @@ def test_live_daemon_shuts_down_on_ws_end_session_within_2s(
     pid = wait_for_daemon_pid(repo, proc, timeout=8.0)
 
     async def send_end_session() -> dict:
-        uri = f"ws://127.0.0.1:{port}/ws"
+        uri = f"wss://127.0.0.1:{port}/ws"
+        ssl_ctx = ssl.create_default_context(cafile=str(bro_home / "tls" / "cert.pem"))
         # Retry briefly while Uvicorn finishes binding after lifespan startup.
         for _ in range(20):
             try:
                 async with websockets.connect(
                     uri,
+                    ssl=ssl_ctx,
                     additional_headers={"Authorization": f"Bearer {key}"},
                     proxy=None,
                 ) as ws:

@@ -175,7 +175,8 @@ def test_background_start_renders_qr_without_key_leakage(
     )
     try:
         assert result.exit_code == 0, result.output
-        assert "Pairing target: http://127.0.0.1:" in result.output
+        assert "Pairing target: https://127.0.0.1:" in result.output
+        assert "TLS Fingerprint (SHA-256):" in result.output
         assert "same Wi-Fi" in result.output
 
         runtime = read_runtime_info(tmp_path)

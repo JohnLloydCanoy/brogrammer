@@ -37,6 +37,12 @@ export function isValidPairingQr(value: unknown): value is PairingQR {
   ) {
     return false;
   }
+  if (
+    rec.tls_fp !== undefined &&
+    (typeof rec.tls_fp !== "string" || !/^[0-9a-fA-F]{64}$/.test(rec.tls_fp))
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -170,7 +176,7 @@ export function migrateLegacyProjectPairings(
 
 export function applyVerifiedBeaconIpUpdate(
   records: readonly SavedProjectRecord[],
-  beacon: Pick<DiscoveryBeacon, "host_id" | "project_id" | "ip" | "ips" | "port">,
+  beacon: Pick<DiscoveryBeacon, "host_id" | "project_id" | "ip" | "ips" | "port" | "tls_fp">,
   verifiedQr: PairingQR,
 ): { records: SavedProjectRecord[]; updated: SavedProjectRecord | null } {
   const existing = records.find(
@@ -183,11 +189,13 @@ export function applyVerifiedBeaconIpUpdate(
     return { records: [...records], updated: null };
   }
 
+  const tlsFp = beacon.tls_fp ?? verifiedQr.tls_fp;
   const nextQr: PairingQR = {
     ip: beacon.ip,
     port: beacon.port,
     key: verifiedQr.key,
     ...(beacon.ips && beacon.ips.length > 0 ? { ips: [...beacon.ips] } : {}),
+    ...(tlsFp ? { tls_fp: tlsFp } : {}),
   };
 
   const updated: SavedProjectRecord = {

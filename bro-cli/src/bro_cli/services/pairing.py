@@ -21,6 +21,7 @@ import psutil
 import qrcode
 
 from bro_cli.common import DEFAULT_PORT
+from bro_cli.services.tls import format_short_fingerprint, is_valid_tls_fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ class PairingInfo:
     port: int
     key: str
     ips: tuple[str, ...] = ()
+    tls_fp: str | None = None
 
     def __post_init__(self) -> None:
         if not self.ip.strip():
@@ -70,11 +72,15 @@ class PairingInfo:
         for candidate in self.ips:
             if not candidate.strip():
                 raise ValueError("Pairing fallback IPs must be non-empty.")
+        if self.tls_fp is not None and not is_valid_tls_fingerprint(self.tls_fp):
+            raise ValueError("Pairing TLS fingerprint must be a 64-char lowercase hex string.")
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {"ip": self.ip, "port": self.port, "key": self.key}
         if self.ips:
             payload["ips"] = list(self.ips)
+        if self.tls_fp is not None:
+            payload["tls_fp"] = self.tls_fp
         return payload
 
     def to_json(self) -> str:
@@ -539,10 +545,13 @@ def format_pairing_notice(
     discovery_udp_port: int | None = None,
 ) -> str:
     windows = (os.name == "nt") if is_windows is None else is_windows
+    scheme = "https" if info.tls_fp else "http"
     lines = [
         render_qr_text(info.to_json(), encoding=encoding),
-        f"Pairing target: http://{info.ip}:{info.port}",
+        f"Pairing target: {scheme}://{info.ip}:{info.port}",
     ]
+    if info.tls_fp:
+        lines.append(f"TLS Fingerprint (SHA-256): {format_short_fingerprint(info.tls_fp)}")
     if info.ips:
         lines.append(f"Fallback LAN IPs: {', '.join(info.ips)}")
     lines.append("Scan with the Brogrammer mobile app on the same Wi-Fi network.")
