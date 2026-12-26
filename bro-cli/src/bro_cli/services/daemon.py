@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -7,10 +8,11 @@ from pathlib import Path
 
 import psutil
 
-from bro_cli.services.state import STATE_DIR_NAME, remove_runtime_info
+from bro_cli.services.state import STATE_DIR_NAME, read_runtime_info, remove_runtime_info
 
 PID_FILE_NAME = "daemon.pid"
 LOG_FILE_NAME = "daemon.log"
+CREATE_TIME_TOLERANCE_SEC = 2.0
 
 
 def pid_file_path(project_root: Path) -> Path:
@@ -49,6 +51,51 @@ def is_running(pid: int) -> bool:
         return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         return False
+
+
+def is_brogrammer_process(
+    pid: int,
+    *,
+    expected_create_time: float | None = None,
+    create_time_tolerance_sec: float = CREATE_TIME_TOLERANCE_SEC,
+) -> bool:
+    """Return True iff pid is a live Brogrammer daemon matching expected_create_time."""
+    if pid <= 0 or not psutil.pid_exists(pid):
+        return False
+    try:
+        proc = psutil.Process(pid)
+        if proc.status() == psutil.STATUS_ZOMBIE:
+            return False
+        if expected_create_time is not None:
+            if abs(proc.create_time() - expected_create_time) > create_time_tolerance_sec:
+                return False
+        cmdline = " ".join(proc.cmdline()).lower()
+        name = proc.name().lower()
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+    return "bro_cli" in cmdline or "brogrammer" in cmdline or "brogrammer" in name
+
+
+def _expected_create_time_for_pid(project_root: Path, pid: int) -> float | None:
+    try:
+        info = read_runtime_info(project_root)
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(info, dict) or info.get("pid") != pid:
+        return None
+    ct = info.get("create_time")
+    return float(ct) if isinstance(ct, (int, float)) else None
+
+
+def is_daemon_running(project_root: Path) -> int | None:
+    """Return the verified Brogrammer daemon PID for project_root, or None if stale/stopped."""
+    pid = read_pid(project_root)
+    if pid is None:
+        return None
+    expected_ct = _expected_create_time_for_pid(project_root, pid)
+    if is_brogrammer_process(pid, expected_create_time=expected_ct):
+        return pid
+    return None
 
 
 def spawn_background(
@@ -124,6 +171,14 @@ def stop_daemon(project_root: Path, timeout: float = 5.0) -> tuple[bool, str]:
         remove_pid(project_root)
         remove_runtime_info(project_root)
         return False, f"Removed stale PID file (process {pid} is not running)."
+    expected_ct = _expected_create_time_for_pid(project_root, pid)
+    if not is_brogrammer_process(pid, expected_create_time=expected_ct):
+        remove_pid(project_root)
+        remove_runtime_info(project_root)
+        return (
+            False,
+            f"Removed stale PID file (process {pid} is not a Brogrammer daemon; PID was reused).",
+        )
     terminate_process_tree(pid, timeout=timeout)
     remove_pid(project_root)
     remove_runtime_info(project_root)

@@ -190,6 +190,22 @@ async def _send_seq(
             await asyncio.sleep(delay_sec)
 
 
+async def _dismiss_picker(
+    write_fn: Callable[[str], None],
+    read_lines_fn: Callable[[], list[str]],
+    is_open_fn: Callable[[list[str]], bool],
+    *,
+    max_escapes: int = 2,
+    step_delay_sec: float = 0.03,
+) -> None:
+    for attempt in range(max(1, max_escapes)):
+        await asyncio.to_thread(write_fn, "\x1b")
+        if attempt + 1 >= max_escapes or not is_open_fn(read_lines_fn()):
+            break
+        if step_delay_sec > 0:
+            await asyncio.sleep(step_delay_sec)
+
+
 async def switch_terminal_model(
     *,
     provider: TerminalProvider,
@@ -229,108 +245,184 @@ async def switch_terminal_model(
                 "Could not open agy model picker; wait for the current turn to finish."
             )
 
-        dialog, _ = parsed
-        is_orch = orchestrator is not None
-        labels = [opt.label for opt in dialog.options]
-        match_idx = _match_agy_option_index(
-            labels,
-            model=model,
-            display_name=display_name,
-            is_orchestrator=is_orch,
-        )
-        if match_idx is None and model is not None:
-            search_term = (
-                "orchestrator"
-                if is_orch
-                else _EFFORT_PAREN_RE.sub(r"\1", (display_name or model)).strip()
+        picker_open = True
+        used_search = False
+        try:
+            dialog, _ = parsed
+            is_orch = orchestrator is not None
+            labels = [opt.label for opt in dialog.options]
+            match_idx = _match_agy_option_index(
+                labels,
+                model=model,
+                display_name=display_name,
+                is_orchestrator=is_orch,
             )
-            await asyncio.to_thread(write_fn, search_term)
-            await asyncio.sleep(max(0.12, step_delay_sec * 4))
-            refreshed = parse_agy_switch_model_dialog(read_lines_fn())
-            if refreshed is not None:
-                dialog, _ = refreshed
-                labels = [opt.label for opt in dialog.options]
-                match_idx = _match_agy_option_index(
-                    labels,
-                    model=model,
-                    display_name=display_name,
-                    is_orchestrator=is_orch,
+            if match_idx is None and model is not None:
+                search_term = (
+                    "orchestrator"
+                    if is_orch
+                    else _EFFORT_PAREN_RE.sub(r"\1", (display_name or model)).strip()
+                )
+                used_search = True
+                await asyncio.to_thread(write_fn, search_term)
+                await asyncio.sleep(max(0.12, step_delay_sec * 4))
+                refreshed = parse_agy_switch_model_dialog(read_lines_fn())
+                if refreshed is not None:
+                    dialog, _ = refreshed
+                    labels = [opt.label for opt in dialog.options]
+                    match_idx = _match_agy_option_index(
+                        labels,
+                        model=model,
+                        display_name=display_name,
+                        is_orchestrator=is_orch,
+                    )
+
+            if match_idx is None:
+                await _dismiss_picker(
+                    write_fn,
+                    read_lines_fn,
+                    lambda lines: parse_agy_switch_model_dialog(lines) is not None,
+                    max_escapes=2 if used_search else 1,
+                    step_delay_sec=step_delay_sec,
+                )
+                picker_open = False
+                raise RuntimeError(
+                    f"Model '{display_name or model}' was not found in the agy model picker; "
+                    "switch manually with /model in Terminal view."
                 )
 
-        if match_idx is None:
-            await asyncio.to_thread(write_fn, "\x1b")
-            raise RuntimeError(
-                f"Model '{display_name or model}' was not found in the agy model picker."
-            )
-
-        matched_opt = dialog.options[match_idx]
-        move_seqs = _strip_confirm(matched_opt.sequences)
-        if move_seqs:
-            await _send_seq(write_fn, move_seqs, step_delay_sec)
-        if is_orch and orchestrator is not None:
-            await asyncio.sleep(max(0.08, step_delay_sec * 2))
-            p_family, p_effort = _parse_role_target(orchestrator.get("planner"))
-            e_family, e_effort = _parse_role_target(orchestrator.get("executor"))
-            targets = [
-                ("planner-model", p_family),
-                ("planner-effort", p_effort),
-                ("executor-model", e_family),
-                ("executor-effort", e_effort),
-            ]
-            for ctrl_id, target_val in targets:
-                if not target_val:
-                    continue
-                target_norm = _normalize_match(target_val)
-                for _ in range(16):
+            matched_opt = dialog.options[match_idx]
+            move_seqs = _strip_confirm(matched_opt.sequences)
+            if move_seqs:
+                await _send_seq(write_fn, move_seqs, step_delay_sec)
+                if parse_agy_switch_model_dialog(read_lines_fn()) is None:
+                    picker_open = False
+                    raise RuntimeError(
+                        "agy model picker closed unexpectedly before confirming selection."
+                    )
+            if is_orch and orchestrator is not None:
+                await asyncio.sleep(max(0.08, step_delay_sec * 2))
+                p_family, p_effort = _parse_role_target(orchestrator.get("planner"))
+                e_family, e_effort = _parse_role_target(orchestrator.get("executor"))
+                targets = [
+                    ("planner-model", p_family),
+                    ("planner-effort", p_effort),
+                    ("executor-model", e_family),
+                    ("executor-effort", e_effort),
+                ]
+                for ctrl_id, target_val in targets:
+                    if not target_val:
+                        continue
+                    target_norm = _normalize_match(target_val)
+                    matched_ctrl = False
+                    for _ in range(16):
+                        cur_parsed = parse_agy_switch_model_dialog(read_lines_fn())
+                        if cur_parsed is None:
+                            picker_open = False
+                            break
+                        cur_dialog, _ = cur_parsed
+                        ctrl = next((c for c in cur_dialog.controls if c.id == ctrl_id), None)
+                        if ctrl is None:
+                            break
+                        if _normalize_match(ctrl.value) == target_norm:
+                            matched_ctrl = True
+                            break
+                        await _send_seq(write_fn, ctrl.next_sequences, step_delay_sec)
+                        await asyncio.sleep(max(0.06, step_delay_sec * 2))
+                    if not matched_ctrl:
+                        if picker_open:
+                            await _dismiss_picker(
+                                write_fn,
+                                read_lines_fn,
+                                lambda lines: parse_agy_switch_model_dialog(lines) is not None,
+                                step_delay_sec=step_delay_sec,
+                            )
+                            picker_open = False
+                        raise RuntimeError(
+                            f"Could not set agy orchestrator {ctrl_id} to '{target_val}'; "
+                            "switch manually with /model in Terminal view."
+                        )
+            elif effort is not None and model is not None:
+                await asyncio.sleep(max(0.08, step_delay_sec * 2))
+                target_eff = effort.strip().lower()
+                target_rank = _EFFORT_ORDER.index(target_eff) if target_eff in _EFFORT_ORDER else -1
+                saw_effort_ctrl = False
+                matched_effort = False
+                for _ in range(8):
                     cur_parsed = parse_agy_switch_model_dialog(read_lines_fn())
                     if cur_parsed is None:
+                        picker_open = False
                         break
                     cur_dialog, _ = cur_parsed
-                    ctrl = next((c for c in cur_dialog.controls if c.id == ctrl_id), None)
-                    if ctrl is None or _normalize_match(ctrl.value) == target_norm:
+                    ctrl = next((c for c in cur_dialog.controls if c.id == "effort"), None)
+                    if ctrl is None:
                         break
-                    await _send_seq(write_fn, ctrl.next_sequences, step_delay_sec)
+                    saw_effort_ctrl = True
+                    cur_eff = ctrl.value.strip().lower()
+                    if cur_eff == target_eff:
+                        matched_effort = True
+                        break
+                    cur_rank = _EFFORT_ORDER.index(cur_eff) if cur_eff in _EFFORT_ORDER else -1
+                    if cur_rank >= 0 and target_rank >= 0 and cur_rank > target_rank:
+                        step_seqs = ctrl.prev_sequences
+                    else:
+                        step_seqs = ctrl.next_sequences
+                    await _send_seq(write_fn, step_seqs, step_delay_sec)
                     await asyncio.sleep(max(0.06, step_delay_sec * 2))
-        elif effort is not None and model is not None:
-            await asyncio.sleep(max(0.08, step_delay_sec * 2))
-            target_eff = effort.strip().lower()
-            target_rank = _EFFORT_ORDER.index(target_eff) if target_eff in _EFFORT_ORDER else -1
-            for _ in range(8):
-                cur_parsed = parse_agy_switch_model_dialog(read_lines_fn())
-                if cur_parsed is None:
-                    break
-                cur_dialog, _ = cur_parsed
-                ctrl = next((c for c in cur_dialog.controls if c.id == "effort"), None)
-                if ctrl is None:
-                    break
-                cur_eff = ctrl.value.strip().lower()
-                if cur_eff == target_eff:
-                    break
-                cur_rank = _EFFORT_ORDER.index(cur_eff) if cur_eff in _EFFORT_ORDER else -1
-                if cur_rank >= 0 and target_rank >= 0 and cur_rank > target_rank:
-                    step_seqs = ctrl.prev_sequences
-                else:
-                    step_seqs = ctrl.next_sequences
-                await _send_seq(write_fn, step_seqs, step_delay_sec)
-                await asyncio.sleep(max(0.06, step_delay_sec * 2))
-                after_parsed = parse_agy_switch_model_dialog(read_lines_fn())
-                if after_parsed is not None:
-                    after_ctrl = next(
-                        (c for c in after_parsed[0].controls if c.id == "effort"), None
+                    after_parsed = parse_agy_switch_model_dialog(read_lines_fn())
+                    if after_parsed is not None:
+                        after_ctrl = next(
+                            (c for c in after_parsed[0].controls if c.id == "effort"), None
+                        )
+                        if after_ctrl is not None and after_ctrl.value.strip().lower() == target_eff:
+                            matched_effort = True
+                            break
+                        if after_ctrl is not None and after_ctrl.value.strip().lower() == cur_eff:
+                            break
+                if saw_effort_ctrl and not matched_effort:
+                    if picker_open:
+                        await _dismiss_picker(
+                            write_fn,
+                            read_lines_fn,
+                            lambda lines: parse_agy_switch_model_dialog(lines) is not None,
+                            step_delay_sec=step_delay_sec,
+                        )
+                        picker_open = False
+                    raise RuntimeError(
+                        f"Could not set agy effort to '{effort}'; "
+                        "switch manually with /model in Terminal view."
                     )
-                    if after_ctrl is not None and after_ctrl.value.strip().lower() == cur_eff:
-                        break
-        await asyncio.to_thread(write_fn, dialog.confirm_sequence)
+            await asyncio.to_thread(write_fn, dialog.confirm_sequence)
 
-        closed = await _wait_for_condition(
-            read_lines_fn,
-            lambda lines: True if parse_agy_switch_model_dialog(lines) is None else None,
-            timeout_sec=min(timeout_sec, 1.5),
-        )
-        if closed is None:
-            await asyncio.to_thread(write_fn, "\x1b")
-            raise RuntimeError("Model selection did not close the agy picker.")
-        return
+            closed = await _wait_for_condition(
+                read_lines_fn,
+                lambda lines: True if parse_agy_switch_model_dialog(lines) is None else None,
+                timeout_sec=min(timeout_sec, 1.5),
+            )
+            if closed is None:
+                await _dismiss_picker(
+                    write_fn,
+                    read_lines_fn,
+                    lambda lines: parse_agy_switch_model_dialog(lines) is not None,
+                    step_delay_sec=step_delay_sec,
+                )
+                picker_open = False
+                raise RuntimeError(
+                    "Model selection did not close the agy picker; "
+                    "switch manually with /model in Terminal view."
+                )
+            picker_open = False
+            return
+        except asyncio.CancelledError:
+            if picker_open:
+                await _dismiss_picker(
+                    write_fn,
+                    read_lines_fn,
+                    lambda lines: parse_agy_switch_model_dialog(lines) is not None,
+                    max_escapes=2 if used_search else 1,
+                    step_delay_sec=step_delay_sec,
+                )
+            raise
 
     # codex
     await asyncio.to_thread(write_fn, "/model\r")
@@ -345,34 +437,87 @@ async def switch_terminal_model(
             "Could not open Codex model picker; wait for the current turn to finish."
         )
 
-    choice, _ = parsed_codex
-    slug = resolve_codex_model_slug(model)
-    codex_labels = [opt.label for opt in choice.options]
-    match_idx = _match_codex_option_index(codex_labels, slug=slug, display_name=display_name)
-    if match_idx is None:
-        await asyncio.to_thread(write_fn, "\x1b")
-        raise RuntimeError(
-            f"Model '{display_name or model}' was not found in the Codex model picker."
-        )
-
-    await _send_seq(write_fn, choice.options[match_idx].sequences, step_delay_sec)
-    if effort is not None and slug is not None:
-        effort_parsed = await _wait_for_condition(
-            read_lines_fn,
-            lambda lines: (
-                res
-                if (res := detect_single_choice_interaction(lines, require_footer=False)) is not None
-                and _is_effort_menu([opt.label for opt in res[0].options])
-                else None
-            ),
-            timeout_sec=min(timeout_sec, 1.2),
-        )
-        if effort_parsed is not None:
-            effort_choice, _ = effort_parsed
-            eff_idx = _match_effort_option_index(
-                [opt.label for opt in effort_choice.options], effort
+    codex_open = True
+    try:
+        choice, _ = parsed_codex
+        slug = resolve_codex_model_slug(model)
+        codex_labels = [opt.label for opt in choice.options]
+        match_idx = _match_codex_option_index(codex_labels, slug=slug, display_name=display_name)
+        if match_idx is None:
+            await asyncio.to_thread(write_fn, "\x1b")
+            codex_open = False
+            raise RuntimeError(
+                f"Model '{display_name or model}' was not found in the Codex model picker; "
+                "switch manually with /model in Terminal view."
             )
-            if eff_idx is None:
+
+        await _send_seq(write_fn, choice.options[match_idx].sequences, step_delay_sec)
+        if effort is not None and slug is not None:
+            transition = await _wait_for_condition(
+                read_lines_fn,
+                lambda lines: (
+                    ("effort", res)
+                    if (res := detect_single_choice_interaction(lines, require_footer=False))
+                    is not None
+                    and _is_effort_menu([opt.label for opt in res[0].options])
+                    else ("closed", None)
+                    if detect_single_choice_interaction(lines, require_footer=False) is None
+                    else None
+                ),
+                timeout_sec=min(timeout_sec, 1.2),
+            )
+            if transition is not None and transition[0] == "effort" and transition[1] is not None:
+                effort_choice, _ = transition[1]
+                eff_idx = _match_effort_option_index(
+                    [opt.label for opt in effort_choice.options], effort
+                )
+                if eff_idx is None:
+                    await asyncio.to_thread(write_fn, "\x1b")
+                    codex_open = False
+                    raise RuntimeError(f"Effort '{effort}' was not found in the Codex picker.")
+                await _send_seq(write_fn, effort_choice.options[eff_idx].sequences, step_delay_sec)
+                closed = await _wait_for_condition(
+                    read_lines_fn,
+                    lambda lines: (
+                        True
+                        if detect_single_choice_interaction(lines, require_footer=False) is None
+                        else None
+                    ),
+                    timeout_sec=min(timeout_sec, 1.5),
+                )
+                if closed is None:
+                    await asyncio.to_thread(write_fn, "\x1b")
+                    codex_open = False
+                    raise RuntimeError(
+                        "Codex effort selection did not close the model picker; "
+                        "switch manually with /model in Terminal view."
+                    )
+            elif transition is None:
                 await asyncio.to_thread(write_fn, "\x1b")
-                raise RuntimeError(f"Effort '{effort}' was not found in the Codex picker.")
-            await _send_seq(write_fn, effort_choice.options[eff_idx].sequences, step_delay_sec)
+                codex_open = False
+                raise RuntimeError(
+                    "Codex model selection did not advance or close the picker; "
+                    "switch manually with /model in Terminal view."
+                )
+        else:
+            closed = await _wait_for_condition(
+                read_lines_fn,
+                lambda lines: (
+                    True
+                    if detect_single_choice_interaction(lines, require_footer=False) is None
+                    else None
+                ),
+                timeout_sec=min(timeout_sec, 1.5),
+            )
+            if closed is None:
+                await asyncio.to_thread(write_fn, "\x1b")
+                codex_open = False
+                raise RuntimeError(
+                    "Codex model selection did not close the picker; "
+                    "switch manually with /model in Terminal view."
+                )
+        codex_open = False
+    except asyncio.CancelledError:
+        if codex_open:
+            await asyncio.to_thread(write_fn, "\x1b")
+        raise

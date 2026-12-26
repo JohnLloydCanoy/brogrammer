@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,11 +38,20 @@ def parse_utc_timestamp(raw: Any, *, context: str | None = None) -> datetime | N
 
 
 def write_json_atomic(path: Path, payload: Any) -> None:
-    """Write JSON atomically via a sibling temp file to prevent partial writes."""
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    """Write JSON atomically via a unique sibling temp file to prevent partial/colliding writes."""
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    encoded = json.dumps(payload, indent=2) + "\n"
     try:
-        tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp_path, path)
+        tmp_path.write_text(encoded, encoding="utf-8")
+        attempts = 5 if os.name == "nt" else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except PermissionError:
+                if attempt >= attempts:
+                    raise
+                time.sleep(0.01 * attempt)
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise

@@ -204,3 +204,29 @@ def test_prune_expired_sessions_removes_stale_records_for_active_project_only(
     for invalid in (-1.0, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="max_age_hours"):
             prune_expired_sessions(repo, max_age_hours=invalid, now=now)
+
+
+def test_concurrent_sessions_json_updates_preserve_all_projects(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    home = tmp_path / "bro_home"
+    monkeypatch.setenv("BROGRAMMER_HOME", str(home))
+    projects = [tmp_path / f"proj_{i}" for i in range(4)]
+    for proj in projects:
+        proj.mkdir()
+
+    def _worker(task: tuple[int, int]) -> None:
+        proj_idx, conv_idx = task
+        upsert_session(projects[proj_idx], f"conv-{proj_idx}-{conv_idx}", last_prompt="hi")
+        if conv_idx % 3 == 0:
+            prune_expired_sessions(projects[proj_idx], max_age_hours=24.0)
+
+    tasks = [(p, c) for p in range(4) for c in range(10)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_worker, tasks))
+
+    for proj_idx, proj in enumerate(projects):
+        ids = {rec["conversation_id"] for rec in load_sessions(proj)}
+        assert ids == {f"conv-{proj_idx}-{c}" for c in range(10)}

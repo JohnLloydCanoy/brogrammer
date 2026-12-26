@@ -5,10 +5,15 @@ import logging
 import math
 import os
 import secrets
-from collections.abc import Iterable
+import threading
+import time
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+import psutil
 
 from bro_cli.common import (
     DEFAULT_PORT,
@@ -31,6 +36,65 @@ CONTEXT_MAP_FILE_NAME = "context-map.json"
 DEFAULT_SESSION_RETENTION_HOURS = 24.0
 MAX_SESSION_RETENTION_HOURS = 8760.0
 DEFAULT_CONFIG: dict[str, Any] = {"version": 1, "default_port": DEFAULT_PORT}
+_SESSIONS_THREAD_LOCK = threading.RLock()
+_SESSIONS_LOCK_TIMEOUT_SEC = 5.0
+
+
+@contextmanager
+def _sessions_file_lock(
+    sessions_path: Path,
+    timeout_sec: float = _SESSIONS_LOCK_TIMEOUT_SEC,
+) -> Iterator[None]:
+    """Serialize multi-thread and multi-process access to sessions.json using stdlib locks."""
+    lock_path = sessions_path.with_name(f"{sessions_path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _SESSIONS_THREAD_LOCK:
+        with lock_path.open("a+b") as fh:
+            if fh.tell() == 0:
+                fh.write(b"0")
+                fh.flush()
+            deadline = time.monotonic() + timeout_sec
+            acquired = False
+            if os.name == "nt":
+                import msvcrt
+
+                while not acquired:
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        acquired = True
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"Timed out waiting for lock on {sessions_path}")
+                        time.sleep(0.01)
+                try:
+                    yield
+                finally:
+                    if acquired:
+                        try:
+                            fh.seek(0)
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        except OSError as exc:
+                            logger.debug("Failed to unlock %s: %s", lock_path, exc)
+            else:
+                import fcntl
+
+                while not acquired:
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        acquired = True
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"Timed out waiting for lock on {sessions_path}")
+                        time.sleep(0.01)
+                try:
+                    yield
+                finally:
+                    if acquired:
+                        try:
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                        except OSError as exc:
+                            logger.debug("Failed to unlock %s: %s", lock_path, exc)
 
 
 def global_state_dir() -> Path:
@@ -96,8 +160,9 @@ def init_global_state() -> Path:
     if not config_path.exists():
         write_json_atomic(config_path, DEFAULT_CONFIG)
     sessions_path = root / SESSIONS_FILE_NAME
-    if not sessions_path.exists():
-        write_json_atomic(sessions_path, {"projects": {}})
+    with _sessions_file_lock(sessions_path):
+        if not sessions_path.exists():
+            write_json_atomic(sessions_path, {"projects": {}})
     return root
 
 
@@ -107,14 +172,29 @@ def init_project_state(project_root: Path) -> Path:
     return root
 
 
-def write_runtime_info(project_root: Path, host: str, port: int, pid: int) -> Path:
+def write_runtime_info(
+    project_root: Path,
+    host: str,
+    port: int,
+    pid: int,
+    *,
+    create_time: float | None = None,
+) -> Path:
     init_project_state(project_root)
-    payload = {
+    resolved_create_time = create_time
+    if resolved_create_time is None and pid > 0:
+        try:
+            resolved_create_time = psutil.Process(pid).create_time()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            resolved_create_time = None
+    payload: dict[str, Any] = {
         "host": host,
         "port": port,
         "pid": pid,
         "started_at": utc_now_iso(),
     }
+    if resolved_create_time is not None:
+        payload["create_time"] = resolved_create_time
     path = runtime_info_path(project_root)
     write_json_atomic(path, payload)
     return path
@@ -135,7 +215,10 @@ def load_sessions(project_root: Path) -> list[dict[str, Any]]:
     sessions_path = global_state_dir() / SESSIONS_FILE_NAME
     if not sessions_path.exists():
         return []
-    data = json.loads(sessions_path.read_text(encoding="utf-8"))
+    with _sessions_file_lock(sessions_path):
+        if not sessions_path.exists():
+            return []
+        data = json.loads(sessions_path.read_text(encoding="utf-8"))
     projects = data.get("projects", {})
     return list(projects.get(str(project_root.resolve()), []))
 
@@ -168,31 +251,34 @@ def prune_expired_sessions(
     if not sessions_path.exists():
         return []
 
-    data = json.loads(sessions_path.read_text(encoding="utf-8"))
-    projects = data.get("projects")
-    if not isinstance(projects, dict):
-        return []
+    with _sessions_file_lock(sessions_path):
+        if not sessions_path.exists():
+            return []
+        data = json.loads(sessions_path.read_text(encoding="utf-8"))
+        projects = data.get("projects")
+        if not isinstance(projects, dict):
+            return []
 
-    key = str(project_root.resolve())
-    records = list(projects.get(key, []))
-    if max_age_hours == 0 or not records:
-        return records
+        key = str(project_root.resolve())
+        records = list(projects.get(key, []))
+        if max_age_hours == 0 or not records:
+            return records
 
-    reference = now if now is not None else datetime.now(timezone.utc)
-    if reference.tzinfo is None:
-        reference = reference.replace(tzinfo=timezone.utc)
-    cutoff = reference - timedelta(hours=max_age_hours)
+        reference = now if now is not None else datetime.now(timezone.utc)
+        if reference.tzinfo is None:
+            reference = reference.replace(tzinfo=timezone.utc)
+        cutoff = reference - timedelta(hours=max_age_hours)
 
-    kept: list[dict[str, Any]] = []
-    for record in records:
-        ts = _parse_session_timestamp(record) if isinstance(record, dict) else None
-        if ts is None or ts >= cutoff:
-            kept.append(record)
+        kept: list[dict[str, Any]] = []
+        for record in records:
+            ts = _parse_session_timestamp(record) if isinstance(record, dict) else None
+            if ts is None or ts >= cutoff:
+                kept.append(record)
 
-    if len(kept) != len(records):
-        projects[key] = kept
-        write_json_atomic(sessions_path, data)
-    return kept
+        if len(kept) != len(records):
+            projects[key] = kept
+            write_json_atomic(sessions_path, data)
+        return kept
 
 
 def upsert_session(
@@ -202,31 +288,36 @@ def upsert_session(
 ) -> dict[str, Any]:
     root = init_global_state()
     sessions_path = root / SESSIONS_FILE_NAME
-    data = json.loads(sessions_path.read_text(encoding="utf-8"))
-    projects: dict[str, list[dict[str, Any]]] = data.setdefault("projects", {})
-    key = str(project_root.resolve())
-    records = projects.setdefault(key, [])
+    with _sessions_file_lock(sessions_path):
+        data = (
+            json.loads(sessions_path.read_text(encoding="utf-8"))
+            if sessions_path.exists()
+            else {"projects": {}}
+        )
+        projects: dict[str, list[dict[str, Any]]] = data.setdefault("projects", {})
+        key = str(project_root.resolve())
+        records = projects.setdefault(key, [])
 
-    now = utc_now_iso()
-    trimmed_prompt = last_prompt[:500] if last_prompt is not None else None
-    for record in records:
-        if record["conversation_id"] == conversation_id:
-            record["updated_at"] = now
-            if trimmed_prompt is not None:
-                record["last_prompt"] = trimmed_prompt
-            write_json_atomic(sessions_path, data)
-            return record
+        now = utc_now_iso()
+        trimmed_prompt = last_prompt[:500] if last_prompt is not None else None
+        for record in records:
+            if record["conversation_id"] == conversation_id:
+                record["updated_at"] = now
+                if trimmed_prompt is not None:
+                    record["last_prompt"] = trimmed_prompt
+                write_json_atomic(sessions_path, data)
+                return record
 
-    entry: dict[str, Any] = {
-        "conversation_id": conversation_id,
-        "created_at": now,
-        "updated_at": now,
-    }
-    if trimmed_prompt is not None:
-        entry["last_prompt"] = trimmed_prompt
-    records.append(entry)
-    write_json_atomic(sessions_path, data)
-    return entry
+        entry: dict[str, Any] = {
+            "conversation_id": conversation_id,
+            "created_at": now,
+            "updated_at": now,
+        }
+        if trimmed_prompt is not None:
+            entry["last_prompt"] = trimmed_prompt
+        records.append(entry)
+        write_json_atomic(sessions_path, data)
+        return entry
 
 
 def append_usage_record(

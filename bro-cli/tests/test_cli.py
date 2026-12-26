@@ -138,3 +138,42 @@ def test_build_uvicorn_config_verbose_toggle(tmp_path: Path) -> None:
     assert verbose_cfg.access_log is True
     assert verbose_cfg.log_level == "debug"
 
+
+def test_stop_daemon_refuses_to_kill_reused_pid(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    import psutil
+
+    from bro_cli.services.daemon import is_brogrammer_process
+    from bro_cli.services.state import runtime_info_path, write_runtime_info
+
+    my_pid = os.getpid()
+    write_pid(tmp_path, my_pid)
+    write_runtime_info(tmp_path, host="127.0.0.1", port=8765, pid=my_pid, create_time=100.0)
+
+    assert not is_brogrammer_process(my_pid, expected_create_time=100.0)
+    stopped, msg = stop_daemon(tmp_path)
+    assert not stopped
+    assert "stale PID" in msg and "reused" in msg
+    assert psutil.pid_exists(my_pid)
+    assert not pid_file_path(tmp_path).exists()
+    assert not runtime_info_path(tmp_path).exists()
+
+    class _FakeProc:
+        def status(self) -> str:
+            return psutil.STATUS_RUNNING
+
+        def create_time(self) -> float:
+            return 500.0
+
+        def cmdline(self) -> list[str]:
+            return ["python", "-m", "bro_cli", "start"]
+
+        def name(self) -> str:
+            return "python.exe"
+
+    monkeypatch.setattr(psutil, "pid_exists", lambda _pid: True)
+    monkeypatch.setattr(psutil, "Process", lambda _pid: _FakeProc())
+    assert is_brogrammer_process(4242, expected_create_time=500.5)
+    assert not is_brogrammer_process(4242, expected_create_time=490.0)
+

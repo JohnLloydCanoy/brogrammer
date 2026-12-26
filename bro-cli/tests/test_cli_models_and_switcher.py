@@ -333,3 +333,205 @@ def test_switch_terminal_model_codex_two_step_model_and_effort() -> None:
             )
         )
     assert timeout_writes == ["/model\r", "\x1b"]
+
+
+def test_discover_codex_cache_profiles_and_claude_available_models(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-custom-env")
+    monkeypatch.setenv("CODEX_MODEL", "gpt-5.4")
+
+    project_dir = tmp_path / "proj"
+    (project_dir / ".claude").mkdir(parents=True)
+    (project_dir / ".claude" / "settings.json").write_text(
+        json.dumps({"availableModels": ["claude-opus-4-6", "sonnet"]}),
+        encoding="utf-8",
+    )
+    claude_user = tmp_path / ".claude"
+    claude_user.mkdir()
+    (claude_user / "settings.local.json").write_text(
+        json.dumps({"model": "claude-local-test"}),
+        encoding="utf-8",
+    )
+    claude_models = discover_claude_models(claude_user, project_root=project_dir)
+    claude_ids = [m["id"] for m in claude_models]
+    assert "claude-claude-custom-env@low" in claude_ids
+    assert "claude-claude-opus-4-6@high" in claude_ids
+    assert "claude-claude-local-test@medium" in claude_ids
+
+    (project_dir / ".codex").mkdir(parents=True)
+    (project_dir / ".codex" / "config.toml").write_text(
+        '[profiles.fast]\nmodel = "gpt-5.2-fast"\n',
+        encoding="utf-8",
+    )
+    codex_user = tmp_path / ".codex"
+    codex_user.mkdir()
+    (codex_user / "models_cache.json").write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "slug": "gpt-5.4",
+                        "display_name": "GPT-5.4 Live",
+                        "visibility": "list",
+                        "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
+                    },
+                    {
+                        "slug": "hidden-model",
+                        "display_name": "Hidden",
+                        "visibility": "hide",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    codex_models = discover_codex_models(codex_user, project_root=project_dir)
+    codex_ids = [m["id"] for m in codex_models]
+    # Env model is moved to front using its cached display name and supported levels.
+    assert codex_models[0] == {"id": "gpt-5.4@low", "display_name": "GPT-5.4 Live (Low)"}
+    assert "gpt-5.4@high" in codex_ids
+    assert "gpt-5.4@medium" not in codex_ids
+    assert "gpt-5.2-fast@low" in codex_ids
+    assert all(not mid.startswith("hidden-model@") for mid in codex_ids)
+
+
+def test_switch_terminal_model_verifies_effort_orchestrator_closure_and_cancel() -> None:
+    # 1. agy effort slider stuck on "low" must dismiss with Esc and raise (never press Enter).
+    stuck_writes: list[str] = []
+
+    def render_stuck_agy() -> list[str]:
+        return [
+            "Switch Model",
+            "❯ Gemini Neon (current)",
+            "  Gemini Helium",
+            "Effort ◂ ●─────○─────○ ▸",
+            "low   medium   high",
+            "↑/↓ Navigate · enter Select · esc Cancel",
+        ]
+
+    with pytest.raises(RuntimeError, match="Could not set agy effort"):
+        asyncio.run(
+            switch_terminal_model(
+                provider="agy",
+                write_fn=stuck_writes.append,
+                read_lines_fn=render_stuck_agy,
+                model="gemini-4-neon-high",
+                display_name="Gemini 4 Neon (High)",
+                effort="high",
+                timeout_sec=0.3,
+                step_delay_sec=0,
+            )
+        )
+    assert stuck_writes[-1] == "\x1b"
+    assert "\r" not in stuck_writes[1:]
+
+    # 2. agy unreachable orchestrator control dismisses with Esc and raises.
+    orch_writes: list[str] = []
+
+    def render_stuck_orch() -> list[str]:
+        return [
+            "Switch Model",
+            "❯ Orchestrator",
+            "  Auto",
+            "  Planner  [Gemini Carbon]  medium",
+            "  Executor  Gemini Helium  low",
+            "↑/↓ Navigate · ←/→ Change · tab Next · enter Select · esc Cancel",
+        ]
+
+    with pytest.raises(RuntimeError, match="Could not set agy orchestrator"):
+        asyncio.run(
+            switch_terminal_model(
+                provider="agy",
+                write_fn=orch_writes.append,
+                read_lines_fn=render_stuck_orch,
+                model="gemini-pro-orchestrator",
+                display_name="Orchestrator",
+                orchestrator={"planner": "Gemini Missing (High)"},
+                timeout_sec=0.3,
+                step_delay_sec=0,
+            )
+        )
+    assert orch_writes[-1] == "\x1b"
+
+    # 3. Codex effort menu that refuses to close dismisses with Esc and raises.
+    codex_stage = {"step": "idle"}
+    codex_writes: list[str] = []
+
+    def render_stuck_codex() -> list[str]:
+        if codex_stage["step"] == "model":
+            return [
+                "Select model",
+                "❯ gpt-5.4",
+                "  gpt-5.3-codex",
+                "↑/↓ Navigate · enter Select · esc Cancel",
+            ]
+        if codex_stage["step"] == "effort":
+            return [
+                "Select reasoning effort",
+                "❯ high",
+                "  low",
+                "↑/↓ Navigate · enter Select · esc Cancel",
+            ]
+        return ["ready"]
+
+    def write_stuck_codex(data: str) -> None:
+        codex_writes.append(data)
+        if data == "/model\r":
+            codex_stage["step"] = "model"
+        elif data == "\r" and codex_stage["step"] == "model":
+            codex_stage["step"] = "effort"
+
+    with pytest.raises(RuntimeError, match="did not close the model picker"):
+        asyncio.run(
+            switch_terminal_model(
+                provider="codex",
+                write_fn=write_stuck_codex,
+                read_lines_fn=render_stuck_codex,
+                model="gpt-5.4@high",
+                display_name="GPT-5.4 (High)",
+                effort="high",
+                timeout_sec=0.12,
+                step_delay_sec=0,
+            )
+        )
+    assert codex_writes[-1] == "\x1b"
+
+    # 4. Cancelling while Codex picker is open sends Escape before propagating CancelledError.
+    cancel_writes: list[str] = []
+    cancel_state = {"open": False}
+
+    def render_open_codex() -> list[str]:
+        if cancel_state["open"]:
+            return [
+                "Select model",
+                "❯ gpt-5.4",
+                "  gpt-5.3-codex",
+                "↑/↓ Navigate · enter Select · esc Cancel",
+            ]
+        return ["ready"]
+
+    def write_open_codex(data: str) -> None:
+        cancel_writes.append(data)
+        if data == "/model\r":
+            cancel_state["open"] = True
+
+    async def cancel_scenario() -> None:
+        task = asyncio.create_task(
+            switch_terminal_model(
+                provider="codex",
+                write_fn=write_open_codex,
+                read_lines_fn=render_open_codex,
+                model="gpt-5.4@high",
+                effort="high",
+                timeout_sec=1.0,
+                step_delay_sec=0.05,
+            )
+        )
+        await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_scenario())
+    assert cancel_writes[-1] == "\x1b"

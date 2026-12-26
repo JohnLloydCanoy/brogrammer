@@ -159,7 +159,12 @@ def build_rest_router(state: ServerState) -> APIRouter:
     ) -> dict[str, Any]:
         if provider == "agy":
             return await _query_agy_info(state, "models", state.agy_info.get_models(refresh=refresh))
-        return await get_provider_models(provider, state.agy_info, refresh=refresh)
+        return await get_provider_models(
+            provider,
+            state.agy_info,
+            refresh=refresh,
+            project_root=state.project_root,
+        )
 
     @router.get("/usage")
     async def usage() -> dict[str, Any]:
