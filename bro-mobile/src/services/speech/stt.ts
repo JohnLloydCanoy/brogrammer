@@ -311,6 +311,8 @@ export class OfflineSttEngine {
   private recognizing = false;
   private requireOfflineSpeech: boolean;
   private useOnDeviceRecognition = true;
+  private useContinuousRecognition = true;
+  private receivedResultInSession = false;
   private attemptedStandardFallback = false;
   private fallbackNotifiedThisRun = false;
   private muteEpoch = 0;
@@ -371,12 +373,13 @@ export class OfflineSttEngine {
     }
     const adapter = this.getAdapter();
     this.sessionEpoch = this.muteEpoch;
+    this.receivedResultInSession = false;
     this.recognizing = true;
     adapter.start({
       lang: this.locale,
       requiresOnDeviceRecognition: this.useOnDeviceRecognition,
       interimResults: true,
-      continuous: false,
+      continuous: this.useContinuousRecognition,
       addsPunctuation: true,
     });
   }
@@ -401,16 +404,19 @@ export class OfflineSttEngine {
       return;
     }
 
+    this.receivedResultInSession = true;
     const best = event.results[0];
     const text = best?.transcript?.trim() ?? "";
 
     if (!event.isFinal) {
       if (text) {
+        this.callbacks?.onSpeechStateChange?.(true);
         this.callbacks?.onInterimTranscript?.(text);
       }
       return;
     }
 
+    this.callbacks?.onSpeechStateChange?.(false);
     this.callbacks?.onInterimTranscript?.("");
     if (!text) {
       return;
@@ -494,6 +500,17 @@ export class OfflineSttEngine {
       return;
     }
 
+    if (
+      this.useContinuousRecognition &&
+      !this.receivedResultInSession &&
+      (event.error === "audio-capture" || event.error === "client")
+    ) {
+      this.useContinuousRecognition = false;
+      this.consecutiveTransientErrors = 0;
+      this.scheduleRestart(this.normalRestartDelayMs);
+      return;
+    }
+
     this.consecutiveTransientErrors += 1;
     if (this.consecutiveTransientErrors >= this.maxTransientErrors) {
       const cb = this.callbacks;
@@ -533,10 +550,12 @@ export class OfflineSttEngine {
       }),
       adapter.addListener("result", this.handleResultEvent),
       adapter.addListener("nomatch", () => {
-        this.recognizing = false;
         this.callbacks?.onSpeechStateChange?.(false);
         this.callbacks?.onInterimTranscript?.("");
-        this.scheduleRestart(this.normalRestartDelayMs);
+        if (!this.useContinuousRecognition) {
+          this.recognizing = false;
+          this.scheduleRestart(this.normalRestartDelayMs);
+        }
       }),
       adapter.addListener("error", this.handleErrorEvent),
       adapter.addListener("end", () => {
@@ -564,6 +583,8 @@ export class OfflineSttEngine {
       throw new Error("Microphone permission is required for voice commands.");
     }
 
+    this.useContinuousRecognition = true;
+    this.receivedResultInSession = false;
     this.attemptedStandardFallback = false;
     this.fallbackNotifiedThisRun = false;
     const packCheck = await checkOfflineEnglishSpeechPack(adapter);

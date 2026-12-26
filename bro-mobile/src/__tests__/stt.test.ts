@@ -261,7 +261,7 @@ describe("stt (Native OS Offline Recognizer)", () => {
     expect(startCalls[0]).toMatchObject({
       lang: "en-US",
       requiresOnDeviceRecognition: true,
-      continuous: false,
+      continuous: true,
     });
 
     // Interim results emit preview without triggering onUtterance
@@ -425,5 +425,86 @@ describe("stt (Native OS Offline Recognizer)", () => {
     expect(startCalls).toHaveLength(1);
     expect(missingNotices).toEqual([OFFLINE_SPEECH_PACK_MISSING_MESSAGE]);
     expect(errors).toEqual([OFFLINE_SPEECH_PACK_MISSING_MESSAGE]);
+  });
+
+  it("keeps one continuous session across segments, ignores nomatch restarts, and tracks speech state", async () => {
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+    });
+
+    const utterances: string[] = [];
+    const speechStates: boolean[] = [];
+    const interims: string[] = [];
+
+    await engine.startContinuous({
+      onUtterance: (r) => utterances.push(r.text),
+      onSpeechStateChange: (active) => speechStates.push(active),
+      onInterimTranscript: (t) => interims.push(t),
+    });
+
+    expect(startCalls).toHaveLength(1);
+    expect(startCalls[0]?.continuous).toBe(true);
+
+    emit("result", {
+      isFinal: false,
+      results: [{ transcript: "first sentence", confidence: 0.9, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "first sentence.", confidence: 0.92, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    emit("nomatch", null);
+    jest.advanceTimersByTime(500);
+    expect(startCalls).toHaveLength(1);
+
+    emit("result", {
+      isFinal: false,
+      results: [{ transcript: "second sentence", confidence: 0.9, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "second sentence.", confidence: 0.91, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+
+    expect(startCalls).toHaveLength(1);
+    expect(utterances).toEqual(["first sentence.", "second sentence."]);
+    expect(speechStates).toEqual([true, false, false, true, false]);
+    expect(interims).toEqual(["first sentence", "", "", "second sentence", ""]);
+
+    await engine.stopContinuous();
+  });
+
+  it("falls back once from continuous to single-shot on audio-capture or client error before first result", async () => {
+    for (const errCode of ["audio-capture", "client"] as const) {
+      const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+      const engine = new OfflineSttEngine({
+        speechModule: adapter,
+        isNativeAvailable: () => true,
+      });
+
+      const errors: string[] = [];
+      await engine.startContinuous({
+        onUtterance: () => undefined,
+        onError: (err) => errors.push(err.message),
+      });
+
+      expect(startCalls[0]?.continuous).toBe(true);
+      emit("error", { error: errCode, message: "Unsupported continuous" } as ExpoSpeechRecognitionErrorEvent);
+      jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
+
+      expect(startCalls).toHaveLength(2);
+      expect(startCalls[1]?.continuous).toBe(false);
+      expect(errors).toEqual([]);
+
+      // In single-shot fallback mode, nomatch should restart recognition.
+      emit("nomatch", null);
+      jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
+      expect(startCalls).toHaveLength(3);
+      expect(startCalls[2]?.continuous).toBe(false);
+
+      await engine.stopContinuous();
+    }
   });
 });
