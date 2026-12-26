@@ -470,6 +470,27 @@ def apply_windows_firewall_rule(
     return False, detail or "Windows Firewall elevation was cancelled or failed."
 
 
+def _detect_firewall_rules(
+    stdout: str,
+    *,
+    port_str: str,
+    udp_port_str: str | None,
+    exe_name: str,
+) -> tuple[bool, bool]:
+    has_tcp = False
+    has_udp = udp_port_str is None
+    for block in stdout.split("\n\n"):
+        lowered = block.lower()
+        if "enabled:" in lowered and "yes" in lowered and "action:" in lowered and "allow" in lowered:
+            if port_str in lowered or (exe_name and exe_name in lowered):
+                has_tcp = True
+            if udp_port_str is not None and "udp" in lowered and udp_port_str in lowered:
+                has_udp = True
+            elif udp_port_str is not None and DISCOVERY_FIREWALL_RULE_NAME.lower() in lowered:
+                has_udp = True
+    return has_tcp, has_udp
+
+
 def check_windows_firewall_hint(
     port: int,
     *,
@@ -482,36 +503,66 @@ def check_windows_firewall_hint(
         f"Windows Firewall: allow Brogrammer/Python on Private & Public networks for TCP port {port}{udp_suffix}."
     )
     runner = run_cmd or subprocess.run
-    try:
+    exe_name = Path(sys.executable).name.lower()
+    port_str = str(port)
+    udp_port_str = str(discovery_udp_port) if discovery_udp_port is not None else None
+
+    def _run_netsh_rule(rule_name: str) -> str | None:
         proc = runner(
-            ["netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=in"],
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}", "dir=in"],
             capture_output=True,
             text=True,
             timeout=2.0,
             check=False,
         )
+        if getattr(proc, "returncode", 1) != 0:
+            return None
+        return str(getattr(proc, "stdout", "") or "")
+
+    try:
+        has_tcp = False
+        has_udp = udp_port_str is None
+
+        named_tcp_out = _run_netsh_rule(FIREWALL_RULE_NAME)
+        if named_tcp_out is not None:
+            tcp_found, udp_found = _detect_firewall_rules(
+                named_tcp_out,
+                port_str=port_str,
+                udp_port_str=udp_port_str,
+                exe_name=exe_name,
+            )
+            has_tcp = has_tcp or tcp_found
+            has_udp = has_udp or udp_found
+
+        if udp_port_str is not None and not has_udp:
+            named_udp_out = _run_netsh_rule(DISCOVERY_FIREWALL_RULE_NAME)
+            if named_udp_out is not None:
+                tcp_found, udp_found = _detect_firewall_rules(
+                    named_udp_out,
+                    port_str=port_str,
+                    udp_port_str=udp_port_str,
+                    exe_name=exe_name,
+                )
+                has_tcp = has_tcp or tcp_found
+                has_udp = has_udp or udp_found
+
+        if not (has_tcp and has_udp):
+            all_out = _run_netsh_rule("all")
+            if all_out is None:
+                if not has_tcp and not (udp_port_str is not None and has_udp):
+                    return fallback
+            else:
+                tcp_found, udp_found = _detect_firewall_rules(
+                    all_out,
+                    port_str=port_str,
+                    udp_port_str=udp_port_str,
+                    exe_name=exe_name,
+                )
+                has_tcp = has_tcp or tcp_found
+                has_udp = has_udp or udp_found
     except (OSError, subprocess.SubprocessError) as exc:
         logger.debug("Windows Firewall check skipped: %s", exc)
         return fallback
-
-    if getattr(proc, "returncode", 1) != 0:
-        return fallback
-
-    exe_name = Path(sys.executable).name.lower()
-    port_str = str(port)
-    udp_port_str = str(discovery_udp_port) if discovery_udp_port is not None else None
-    has_tcp = False
-    has_udp = udp_port_str is None
-
-    for block in (proc.stdout or "").split("\n\n"):
-        lowered = block.lower()
-        if "enabled:" in lowered and "yes" in lowered and "action:" in lowered and "allow" in lowered:
-            if port_str in lowered or (exe_name and exe_name in lowered):
-                has_tcp = True
-            if udp_port_str is not None and "udp" in lowered and udp_port_str in lowered:
-                has_udp = True
-            elif udp_port_str is not None and DISCOVERY_FIREWALL_RULE_NAME.lower() in lowered:
-                has_udp = True
 
     if has_tcp and has_udp:
         return f"Windows Firewall: inbound allow rule detected for TCP port {port}{udp_suffix}."
@@ -542,6 +593,7 @@ def format_pairing_notice(
     is_windows: bool | None = None,
     encoding: str | None = None,
     check_firewall: bool = False,
+    include_firewall_hint: bool = True,
     discovery_udp_port: int | None = None,
 ) -> str:
     windows = (os.name == "nt") if is_windows is None else is_windows
@@ -555,7 +607,7 @@ def format_pairing_notice(
     if info.ips:
         lines.append(f"Fallback LAN IPs: {', '.join(info.ips)}")
     lines.append("Scan with the Brogrammer mobile app on the same Wi-Fi network.")
-    if windows:
+    if windows and include_firewall_hint:
         if check_firewall:
             lines.append(
                 check_windows_firewall_hint(

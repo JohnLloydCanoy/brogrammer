@@ -121,3 +121,36 @@ def test_mobile_log_monitor_verbose_shows_info_and_cli_command(
 
     empty_msg = format_mobile_log_entries([], tmp_path / "missing.jsonl")
     assert "No mobile logs found" in empty_msg
+
+
+def test_mobile_log_monitor_record_async_append_compaction_and_recovery(tmp_path: Path) -> None:
+    import asyncio
+
+    buf = io.StringIO()
+    activity = ActivityLog(stream=buf, color=False, clock=_fixed_clock)
+    log_path = mobile_logs_path(tmp_path)
+    monitor = MobileLogMonitor(activity, verbose=True, log_path=log_path, max_entries=2)
+
+    async def scenario() -> None:
+        await monitor.record_async(
+            ClientLogMessage(type="client_log", level="info", source="ui", message="m1")
+        )
+        await monitor.record_async(
+            ClientLogMessage(type="client_log", level="warn", source="ui", message="m2")
+        )
+        assert [e.message for e in read_mobile_logs(log_path, tail=10)] == ["m1", "m2"]
+
+        # Third write hits max_entries=2 and compacts cleanly from memory cache.
+        await monitor.record_async(
+            ClientLogMessage(type="client_log", level="error", source="ui", message="m3")
+        )
+        assert [e.message for e in read_mobile_logs(log_path, tail=10)] == ["m2", "m3"]
+
+        # External file deletion resets cache and recovers on next write.
+        log_path.unlink()
+        await monitor.record_async(
+            ClientLogMessage(type="client_log", level="info", source="ui", message="m4")
+        )
+        assert [e.message for e in read_mobile_logs(log_path, tail=10)] == ["m4"]
+
+    asyncio.run(scenario())

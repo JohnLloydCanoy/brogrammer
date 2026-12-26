@@ -278,6 +278,47 @@ def test_check_windows_firewall_hint_handles_allow_missing_and_error() -> None:
     err_hint = check_windows_firewall_hint(8765, run_cmd=_boom)
     assert "Windows Firewall" in err_hint
 
+    # Named rule fast path skips expensive name=all lookup when satisfied.
+    seen_rules: list[str] = []
+
+    def _named_only(cmd: list[str], *_a: object, **_kw: object) -> SimpleNamespace:
+        seen_rules.append(cmd[5])
+        if cmd[5] == f"name={FIREWALL_RULE_NAME}":
+            return SimpleNamespace(
+                returncode=0,
+                stdout="Rule Name: Brogrammer LAN\nEnabled: Yes\nDirection: In\nAction: Allow\nLocalPort: 8765\n",
+            )
+        return SimpleNamespace(returncode=1, stdout="")
+
+    fast_hint = check_windows_firewall_hint(8765, run_cmd=_named_only)
+    assert "inbound allow rule detected" in fast_hint
+    assert seen_rules == [f"name={FIREWALL_RULE_NAME}"]
+
+    # Missing named rule falls back to name=all so custom rules are still found.
+    fallback_rules: list[str] = []
+
+    def _fallback_to_all(cmd: list[str], *_a: object, **_kw: object) -> SimpleNamespace:
+        fallback_rules.append(cmd[5])
+        if cmd[5] == "name=all":
+            return SimpleNamespace(
+                returncode=0,
+                stdout="Rule Name: Custom\nEnabled: Yes\nDirection: In\nAction: Allow\nLocalPort: 8765\n",
+            )
+        return SimpleNamespace(returncode=1, stdout="")
+
+    custom_hint = check_windows_firewall_hint(8765, run_cmd=_fallback_to_all)
+    assert "inbound allow rule detected" in custom_hint
+    assert fallback_rules == [f"name={FIREWALL_RULE_NAME}", "name=all"]
+
+    # include_firewall_hint=False omits firewall line for fast non-blocking notice rendering.
+    no_fw_notice = format_pairing_notice(
+        PairingInfo(ip="192.168.1.10", port=8765, key=generate_api_key()),
+        is_windows=True,
+        encoding="ascii",
+        include_firewall_hint=False,
+    )
+    assert "Windows Firewall" not in no_fw_notice
+
 
 def test_build_and_apply_windows_firewall_rule() -> None:
     from types import SimpleNamespace

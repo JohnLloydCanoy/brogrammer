@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 import sys
@@ -38,6 +39,7 @@ from bro_cli.services.pairing import (
     PairingPinManager,
     apply_windows_firewall_rule,
     build_windows_firewall_command,
+    check_windows_firewall_hint,
     format_pairing_notice,
     is_rfc1918_private_ip,
     pick_available_port,
@@ -182,6 +184,8 @@ def _run_server(
                     f"Warning: {advertise_host} is not a private RFC1918 LAN IP.",
                     err=True,
                 )
+        startup_tasks: list[asyncio.Task[None]] = []
+
         if show_qr:
             typer.echo(
                 format_pairing_notice(
@@ -192,7 +196,8 @@ def _run_server(
                         ips=fallback_ips,
                         tls_fp=tls_fp,
                     ),
-                    check_firewall=True,
+                    check_firewall=False,
+                    include_firewall_hint=False,
                     discovery_udp_port=DISCOVERY_UDP_PORT if enable_broadcast else None,
                 )
             )
@@ -202,6 +207,33 @@ def _run_server(
                     f"LAN Pairing PIN (5m, single-use): {pin_manager.active_pin}{fp_suffix} "
                     "(restart `brogrammer start` to generate a new PIN)"
                 )
+            if os.name == "nt":
+                async def _emit_firewall_hint() -> None:
+                    hint = await asyncio.to_thread(
+                        check_windows_firewall_hint,
+                        port,
+                        discovery_udp_port=DISCOVERY_UDP_PORT if enable_broadcast else None,
+                    )
+                    typer.echo(hint)
+
+                fw_task = asyncio.create_task(_emit_firewall_hint())
+                startup_tasks.append(fw_task)
+                fw_task.add_done_callback(
+                    lambda t: startup_tasks.remove(t) if t in startup_tasks else None
+                )
+
+        return startup_tasks
+
+    pending_startup_tasks: list[asyncio.Task[None]] = []
+
+    def _on_startup_wrapper() -> None:
+        pending_startup_tasks.extend(_on_startup())
+
+    def _on_shutdown_cleanup() -> None:
+        for task in list(pending_startup_tasks):
+            if not task.done():
+                task.cancel()
+        pending_startup_tasks.clear()
 
     server_ref: list[uvicorn.Server] = []
 
@@ -213,7 +245,8 @@ def _run_server(
         project_root=project_root,
         api_key=api_key,
         session_boot_id=boot_id,
-        on_startup=_on_startup,
+        on_startup=_on_startup_wrapper,
+        on_shutdown=_on_shutdown_cleanup,
         on_end_session=_request_shutdown,
         activity_log=activity_log,
         verbose=verbose,

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import threading
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -60,6 +62,11 @@ class MobileLogMonitor:
         self._secrets = tuple(s for s in secrets if s)
         self._max_entries = max(1, max_entries)
         self._lock = threading.Lock()
+        self._cached_lines: deque[str] | None = None
+
+    async def record_async(self, msg: ClientLogMessage) -> str | None:
+        """Run record() in a worker thread so WebSocket I/O never blocks the event loop."""
+        return await asyncio.to_thread(self.record, msg)
 
     def record(self, msg: ClientLogMessage) -> str | None:
         """Redact, optionally persist, and log one client_log message."""
@@ -92,20 +99,32 @@ class MobileLogMonitor:
         with self._lock:
             try:
                 self._log_path.parent.mkdir(parents=True, exist_ok=True)
-                existing: list[str] = []
-                if self._log_path.exists():
-                    existing = [
-                        line
-                        for line in self._log_path.read_text(encoding="utf-8").splitlines()
-                        if line.strip()
-                    ]
-                existing.append(serialized)
-                if len(existing) > self._max_entries:
-                    existing = existing[-self._max_entries :]
+                exists = self._log_path.exists()
+                needs_rewrite = False
+                if self._cached_lines is None or not exists:
+                    raw_lines: list[str] = []
+                    if exists:
+                        raw_lines = [
+                            line
+                            for line in self._log_path.read_text(encoding="utf-8").splitlines()
+                            if line.strip()
+                        ]
+                    if len(raw_lines) > self._max_entries:
+                        needs_rewrite = True
+                    self._cached_lines = deque(raw_lines, maxlen=self._max_entries)
+
+                if len(self._cached_lines) < self._max_entries and not needs_rewrite:
+                    self._cached_lines.append(serialized)
+                    with self._log_path.open("a", encoding="utf-8") as fh:
+                        fh.write(serialized + "\n")
+                    return
+
+                self._cached_lines.append(serialized)
                 tmp_path = self._log_path.with_suffix(".tmp")
-                tmp_path.write_text("\n".join(existing) + "\n", encoding="utf-8")
+                tmp_path.write_text("\n".join(self._cached_lines) + "\n", encoding="utf-8")
                 os.replace(tmp_path, self._log_path)
             except OSError as exc:
+                self._cached_lines = None
                 logger.warning("Failed to persist mobile log to %s: %s", self._log_path, exc)
 
 

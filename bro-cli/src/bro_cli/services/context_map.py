@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import stat
 import subprocess
@@ -9,6 +10,8 @@ from typing import Any
 
 from bro_cli.common import utc_now_iso
 from bro_cli.services.state import context_map_path, init_project_state
+
+logger = logging.getLogger(__name__)
 
 HOOK_START_MARKER = "# >>> brogrammer context-map >>>"
 HOOK_END_MARKER = "# <<< brogrammer context-map <<<"
@@ -79,6 +82,21 @@ def generate_context_map(project_root: Path) -> dict[str, Any]:
     out_path = context_map_path(project_root)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return payload
+
+
+def load_or_generate_context_map(project_root: Path) -> dict[str, Any]:
+    """Return the cached context-map JSON, regenerating if missing or corrupted."""
+    path = context_map_path(project_root)
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed to read %s; regenerating: %s", path, exc)
+        else:
+            if isinstance(data, dict):
+                return data
+            logger.warning("Unexpected JSON root in %s; regenerating.", path)
+    return generate_context_map(project_root)
 
 
 def _resolve_hooks_dir(project_root: Path) -> Path | None:

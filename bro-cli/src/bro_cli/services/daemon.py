@@ -98,9 +98,9 @@ def wait_for_daemon_pid(
 def terminate_process_tree(pid: int, timeout: float = 5.0) -> None:
     try:
         root = psutil.Process(pid)
+        targets = root.children(recursive=True) + [root]
     except psutil.NoSuchProcess:
         return
-    targets = root.children(recursive=True) + [root]
     for proc in targets:
         try:
             proc.terminate()

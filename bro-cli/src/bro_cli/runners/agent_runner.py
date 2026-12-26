@@ -21,8 +21,25 @@ from bro_cli.services.state import context_map_path, upsert_session
 logger = logging.getLogger(__name__)
 
 DEFAULT_PRINT_TIMEOUT = "5m"
+DEFAULT_TURN_TIMEOUT_GRACE_SEC = 15.0
+DEFAULT_FALLBACK_TURN_TIMEOUT_SEC = 315.0
+_DURATION_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$", re.IGNORECASE)
+_UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 MAX_CONTEXT_FILES = 100
 STREAM_LINE_LIMIT = 1024 * 1024
+
+
+def parse_duration_seconds(raw: str) -> float:
+    """Parse a positive duration string like '5m', '90s', '1h', or '500ms' into seconds."""
+    match = _DURATION_RE.match(raw)
+    if match is None:
+        raise ValueError(f"Invalid duration string: {raw!r}")
+    amount = float(match.group(1))
+    unit = (match.group(2) or "s").lower()
+    seconds = amount * _UNIT_SECONDS[unit]
+    if seconds <= 0:
+        raise ValueError(f"Duration must be positive: {raw!r}")
+    return seconds
 PLAN_COMMAND = "/plan"
 _PLAN_COMMANDS = frozenset({"/plan", "/planning", "/gardener-plan"})
 _PLAN_REVISION_RE = re.compile(
@@ -237,6 +254,7 @@ class AgentRunner:
         *,
         agy_bin: str = "agy",
         print_timeout: str = DEFAULT_PRINT_TIMEOUT,
+        turn_timeout_sec: float | None = None,
         argv_builder: ArgvBuilder | None = None,
         on_turn_success: TurnSuccessHook | None = None,
         agy_brain_dir: Path | None = None,
@@ -244,6 +262,23 @@ class AgentRunner:
         self.project_root = project_root.resolve()
         self.agy_bin = agy_bin
         self.print_timeout = print_timeout
+        if turn_timeout_sec is not None:
+            if turn_timeout_sec <= 0:
+                raise ValueError(f"turn_timeout_sec must be positive, got {turn_timeout_sec!r}")
+            self._turn_timeout_sec = float(turn_timeout_sec)
+        else:
+            try:
+                self._turn_timeout_sec = (
+                    parse_duration_seconds(print_timeout) + DEFAULT_TURN_TIMEOUT_GRACE_SEC
+                )
+            except ValueError as exc:
+                logger.warning(
+                    "Invalid print_timeout %r (%s); falling back to %.0fs turn timeout.",
+                    print_timeout,
+                    exc,
+                    DEFAULT_FALLBACK_TURN_TIMEOUT_SEC,
+                )
+                self._turn_timeout_sec = DEFAULT_FALLBACK_TURN_TIMEOUT_SEC
         self._argv_builder = argv_builder or self._default_argv
         self._argv_builder_accepts_model_opts = (
             len(inspect.signature(self._argv_builder).parameters) >= 5
@@ -291,6 +326,19 @@ class AgentRunner:
         self._active_key = None
         self._conversation_id = None
 
+    async def akill_active(self) -> None:
+        """Terminate the active subprocess tree off the event loop."""
+        proc = self._proc
+        stderr_task = self._stderr_task
+        self._proc = None
+        self._stderr_task = None
+        self._active_key = None
+        self._conversation_id = None
+        if stderr_task is not None and not stderr_task.done():
+            stderr_task.cancel()
+        if proc is not None and proc.returncode is None and proc.pid is not None:
+            await asyncio.to_thread(terminate_process_tree, proc.pid, timeout=1.5)
+
     def invalidate_idle_process(self) -> None:
         """Drop a warm subprocess so newly created skills are discovered on the next turn."""
         self.kill_active()
@@ -321,7 +369,7 @@ class AgentRunner:
         if reusable and self._proc is not None:
             return self._proc, False
 
-        self.kill_active()
+        await self.akill_active()
         self._stderr_tail.clear()
         if self._argv_builder_accepts_model_opts:
             argv = self._argv_builder(agent_mode, conversation_id, model, effort, orchestrator)
@@ -352,7 +400,7 @@ class AgentRunner:
             cid = event_obj.get("conversation_id")
             if isinstance(cid, str) and cid:
                 self._conversation_id = cid
-                upsert_session(self.project_root, cid, last_prompt=msg.text)
+                await asyncio.to_thread(upsert_session, self.project_root, cid, last_prompt=msg.text)
             return None
 
         if event_type == "step_update":
@@ -399,7 +447,7 @@ class AgentRunner:
             cid = res.get("conversation_id") or self._conversation_id
             if isinstance(cid, str) and cid:
                 self._conversation_id = cid
-                upsert_session(self.project_root, cid, last_prompt=msg.text)
+                await asyncio.to_thread(upsert_session, self.project_root, cid, last_prompt=msg.text)
             denied: list[str] = []
             for item in res.get("denied_actions") or []:
                 if isinstance(item, dict):
@@ -445,70 +493,91 @@ class AgentRunner:
     async def run(self, msg: CommandMessage, emit: EmitFn) -> AgentTurnResult:
         turn_started_at = time.time()
         try:
-            proc, spawned_new = await self._ensure_process(
-                msg.agent_mode,
-                msg.conversation_id,
-                model=msg.model,
-                effort=msg.effort,
-                orchestrator=msg.orchestrator,
-            )
-            if proc.stdin is None or proc.stdout is None:
-                raise RuntimeError("agy subprocess pipes are unavailable")
+            async with asyncio.timeout(self._turn_timeout_sec):
+                proc, spawned_new = await self._ensure_process(
+                    msg.agent_mode,
+                    msg.conversation_id,
+                    model=msg.model,
+                    effort=msg.effort,
+                    orchestrator=msg.orchestrator,
+                )
+                if proc.stdin is None or proc.stdout is None:
+                    raise RuntimeError("agy subprocess pipes are unavailable")
 
-            context_files = (
-                _load_context_files(self.project_root)
-                if spawned_new and msg.conversation_id is None
-                else None
-            )
-            proc.stdin.write(format_user_turn_ndjson(msg.text, context_files=context_files))
-            await proc.stdin.drain()
+                context_files = (
+                    await asyncio.to_thread(_load_context_files, self.project_root)
+                    if spawned_new and msg.conversation_id is None
+                    else None
+                )
+                proc.stdin.write(format_user_turn_ndjson(msg.text, context_files=context_files))
+                await proc.stdin.drain()
 
-            turn_result: AgentTurnResult | None = None
-            streamed_parts: list[str] = []
-            current_step_parts: list[str] = []
-            last_response_step_index: Any = None
-            while True:
-                raw_line = await proc.stdout.readline()
-                if not raw_line:
-                    break
-                text_line = raw_line.decode("utf-8", errors="replace").strip()
-                if not text_line:
-                    continue
-                try:
-                    event_obj = json.loads(text_line)
-                except json.JSONDecodeError as exc:
-                    logger.warning("Skipping malformed agy NDJSON line: %s", exc)
-                    continue
-                if isinstance(event_obj, dict):
-                    if event_obj.get("event") == "step_update":
-                        upd = event_obj.get("step_update") or {}
-                        step_type = upd.get("step_type")
-                        if step_type == "agent_response":
-                            step_index = upd.get("step_index")
-                            if (
-                                step_index is not None
-                                and last_response_step_index is not None
-                                and step_index != last_response_step_index
-                            ):
-                                current_step_parts.clear()
-                            if step_index is not None:
-                                last_response_step_index = step_index
-                            delta = upd.get("text_delta")
-                            if isinstance(delta, str) and delta:
-                                streamed_parts.append(delta)
-                                current_step_parts.append(delta)
-                        elif step_type == "tool":
-                            current_step_parts.clear()
-                    turn_result = await self._handle_event(event_obj, msg, emit)
-                    if turn_result is not None:
+                turn_result: AgentTurnResult | None = None
+                streamed_parts: list[str] = []
+                current_step_parts: list[str] = []
+                last_response_step_index: Any = None
+                while True:
+                    raw_line = await proc.stdout.readline()
+                    if not raw_line:
                         break
+                    text_line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not text_line:
+                        continue
+                    try:
+                        event_obj = json.loads(text_line)
+                    except json.JSONDecodeError as exc:
+                        logger.warning("Skipping malformed agy NDJSON line: %s", exc)
+                        continue
+                    if isinstance(event_obj, dict):
+                        if event_obj.get("event") == "step_update":
+                            upd = event_obj.get("step_update") or {}
+                            step_type = upd.get("step_type")
+                            if step_type == "agent_response":
+                                step_index = upd.get("step_index")
+                                if (
+                                    step_index is not None
+                                    and last_response_step_index is not None
+                                    and step_index != last_response_step_index
+                                ):
+                                    current_step_parts.clear()
+                                if step_index is not None:
+                                    last_response_step_index = step_index
+                                delta = upd.get("text_delta")
+                                if isinstance(delta, str) and delta:
+                                    streamed_parts.append(delta)
+                                    current_step_parts.append(delta)
+                            elif step_type == "tool":
+                                current_step_parts.clear()
+                        turn_result = await self._handle_event(event_obj, msg, emit)
+                        if turn_result is not None:
+                            break
         except asyncio.CancelledError:
             self.kill_active()
             raise
+        except TimeoutError:
+            cid = self._conversation_id
+            await self.akill_active()
+            err_msg = f"agent turn timed out after {self._turn_timeout_sec:g}s"
+            await emit({"type": "error", "task_id": msg.task_id, "message": err_msg})
+            return AgentTurnResult(
+                conversation_id=cid, status="TIMEOUT", response="", error=err_msg
+            )
+        except (BrokenPipeError, ConnectionResetError, OSError, ValueError) as exc:
+            cid = self._conversation_id
+            await self.akill_active()
+            detail = (
+                "agy output line exceeded maximum size limit"
+                if isinstance(exc, ValueError)
+                else (str(exc) or exc.__class__.__name__)
+            )
+            await emit({"type": "error", "task_id": msg.task_id, "message": detail})
+            return AgentTurnResult(
+                conversation_id=cid, status="ERROR", response="", error=detail
+            )
 
         if turn_result is None:
             err_msg = self._stderr_tail[-1] if self._stderr_tail else "agy exited without result"
-            self.kill_active()
+            await self.akill_active()
             await emit({"type": "error", "task_id": msg.task_id, "message": err_msg})
             return AgentTurnResult(
                 conversation_id=None, status="ERROR", response="", error=err_msg
@@ -557,6 +626,6 @@ class AgentRunner:
             return turn_result
 
         err_msg = turn_result.error or f"agent turn failed ({turn_result.status})"
-        self.kill_active()
+        await self.akill_active()
         await emit({"type": "error", "task_id": msg.task_id, "message": err_msg})
         return turn_result

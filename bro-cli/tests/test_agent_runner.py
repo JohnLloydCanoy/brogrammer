@@ -13,10 +13,12 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
 from bro_cli.runners.agent_runner import (
+    STREAM_LINE_LIMIT,
     AgentMode,
     AgentRunner,
     build_agy_argv,
     compute_missing_response_tail,
+    parse_duration_seconds,
 )
 from bro_cli.services.context_map import generate_context_map
 from bro_cli.services.pairing import generate_api_key
@@ -901,3 +903,84 @@ def test_agent_runner_recovers_truncated_stream_tail(tmp_path: Path, monkeypatch
     out = "".join(f["data"] for f in frames if f["type"] == "output_chunk" and f["stream"] == "agent")
     assert out == full_code
     assert frames[-1]["type"] == "done"
+
+
+def test_parse_duration_seconds() -> None:
+    assert parse_duration_seconds("5m") == 300.0
+    assert parse_duration_seconds("90s") == 90.0
+    assert parse_duration_seconds("1h") == 3600.0
+    assert parse_duration_seconds("500ms") == 0.5
+    assert parse_duration_seconds("12") == 12.0
+    for bad in ("", "0s", "-5m", "forever"):
+        with pytest.raises(ValueError):
+            parse_duration_seconds(bad)
+
+
+def test_agent_runner_wall_clock_timeout_kills_hung_process(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    fake_script = _write_fake_agy(tmp_path / "fake_agy.py")
+    runner = AgentRunner(
+        tmp_path,
+        turn_timeout_sec=0.3,
+        argv_builder=lambda _m, _c: [sys.executable, str(fake_script), "hang"],
+    )
+    frames, emit = _collect_frames()
+
+    async def scenario() -> Any:
+        started = time.monotonic()
+        res = await runner.run(
+            CommandMessage(
+                type="command",
+                task_id="to-1",
+                mode="agent",
+                agent_mode="safe",
+                text="hang forever",
+            ),
+            emit,
+        )
+        assert time.monotonic() - started < 3.0
+        return res
+
+    res = asyncio.run(scenario())
+    assert res.status == "TIMEOUT"
+    assert res.error and "timed out" in res.error
+    assert runner._proc is None
+    assert frames[-1]["type"] == "error"
+    assert "timed out" in frames[-1]["message"]
+
+
+def test_agent_runner_recovers_from_oversized_ndjson_line(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    huge_script = tmp_path / "huge_agy.py"
+    huge_script.write_text(
+        f"import sys\nsys.stdin.readline()\nsys.stdout.write('x' * ({STREAM_LINE_LIMIT} + 256) + '\\n')\nsys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    runner = AgentRunner(
+        tmp_path,
+        turn_timeout_sec=5.0,
+        argv_builder=lambda _m, _c: [sys.executable, str(huge_script)],
+    )
+    frames, emit = _collect_frames()
+
+    res = asyncio.run(
+        runner.run(
+            CommandMessage(
+                type="command",
+                task_id="ov-1",
+                mode="agent",
+                agent_mode="safe",
+                text="emit huge line",
+            ),
+            emit,
+        )
+    )
+    assert res.status == "ERROR"
+    assert res.error and "maximum size limit" in res.error
+    assert runner._proc is None
+    assert frames[-1]["type"] == "error"
+    assert "maximum size limit" in frames[-1]["message"]

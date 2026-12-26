@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,7 +59,7 @@ def create_app(
     api_key: str,
     session_boot_id: str | None = None,
     *,
-    on_startup: Callable[[], None] | None = None,
+    on_startup: Callable[[], Awaitable[None] | None] | None = None,
     on_shutdown: Callable[[], None] | None = None,
     command_handler: CommandHandler | None = None,
     confirm_handler: ConfirmHandler | None = None,
@@ -115,7 +115,7 @@ def create_app(
     async def _handle_session_end() -> None:
         confirm_manager.cancel_all()
         shell_runner.kill_active()
-        active_agent_runner.kill_active()
+        await active_agent_runner.akill_active()
         if on_end_session is not None:
             outcome = on_end_session()
             if asyncio.iscoroutine(outcome):
@@ -137,7 +137,7 @@ def create_app(
         command_handler=command_handler or dispatcher.dispatch,
         confirm_handler=confirm_handler or confirm_manager.resolve,
         revert_handler=revert_handler or dispatcher.revert,
-        client_log_handler=active_mobile_monitor.record,
+        client_log_handler=active_mobile_monitor.record_async,
         on_end_session=_handle_session_end,
         activity_log=log,
         terminal_manager=active_terminal_manager,
@@ -168,7 +168,9 @@ def create_app(
         if discovery_broadcaster is not None:
             discovery_broadcaster.start()
         if on_startup is not None:
-            on_startup()
+            startup_outcome = on_startup()
+            if asyncio.iscoroutine(startup_outcome):
+                await startup_outcome
         try:
             yield
         finally:
@@ -176,7 +178,7 @@ def create_app(
                 discovery_broadcaster.stop()
             confirm_manager.cancel_all()
             shell_runner.kill_active()
-            active_agent_runner.kill_active()
+            await active_agent_runner.akill_active()
             await active_terminal_manager.kill_all()
             if on_shutdown is not None:
                 on_shutdown()

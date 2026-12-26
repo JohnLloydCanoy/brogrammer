@@ -118,6 +118,14 @@ def test_rest_endpoints_return_schema_valid_payloads(tmp_path: Path, monkeypatch
     assert "hello.py" in ctx_body["files"]
     assert context_map_path(tmp_path).exists()
 
+    # Corrupted context-map.json regenerates cleanly without 500 error.
+    context_map_path(tmp_path).write_text("{corrupt-json", encoding="utf-8")
+    repaired = client.get("/context-map", headers=headers)
+    assert repaired.status_code == 200
+    repaired_body = repaired.json()
+    _validate_rest_def("ContextMapResponse", repaired_body)
+    assert "hello.py" in repaired_body["files"]
+
 
 def test_models_and_usage_rest_endpoints_schema_and_error_handling(
     tmp_path: Path, monkeypatch

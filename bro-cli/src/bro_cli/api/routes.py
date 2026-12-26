@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 
@@ -12,12 +11,11 @@ from bro_cli.api.schemas import CreateSkillBody, PairExchangeBody
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
 from bro_cli.services.cli_models import get_provider_models
-from bro_cli.services.context_map import generate_context_map
+from bro_cli.services.context_map import load_or_generate_context_map
 from bro_cli.services.skills import CommandProvider, SkillScope, create_skill, discover_slash_commands
 from bro_cli.services.state import (
     DEFAULT_SESSION_RETENTION_HOURS,
     MAX_SESSION_RETENTION_HOURS,
-    context_map_path,
     prune_expired_sessions,
 )
 
@@ -152,10 +150,7 @@ def build_rest_router(state: ServerState) -> APIRouter:
 
     @router.get("/context-map")
     async def context_map() -> dict[str, Any]:
-        path = context_map_path(state.project_root)
-        if not path.exists():
-            return generate_context_map(state.project_root)
-        return json.loads(path.read_text(encoding="utf-8"))
+        return await asyncio.to_thread(load_or_generate_context_map, state.project_root)
 
     @router.get("/models")
     async def models(
