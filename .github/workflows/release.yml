@@ -39,7 +39,7 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           python - <<'PY'
-          import os, re, tomllib
+          import json, os, re, tomllib
           from pathlib import Path
 
           tag_version = os.environ["TAG_NAME"].lstrip("v")
@@ -49,11 +49,20 @@ jobs:
           match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
           assert match, "__version__ not found in bro_cli/__init__.py"
           init_version = match.group(1)
+          app_json = json.loads(Path("bro-mobile/app.json").read_text(encoding="utf-8"))
+          app_version = app_json["expo"]["version"]
+          mobile_pkg = json.loads(Path("bro-mobile/package.json").read_text(encoding="utf-8"))
+          mobile_pkg_version = mobile_pkg["version"]
 
-          if pkg_version != tag_version or init_version != tag_version:
-              raise SystemExit(
-                  f"Version mismatch: tag={tag_version}, pyproject={pkg_version}, __init__={init_version}"
-              )
+          versions = {
+              "tag": tag_version,
+              "pyproject.toml": pkg_version,
+              "__init__.py": init_version,
+              "app.json": app_version,
+              "package.json": mobile_pkg_version,
+          }
+          if len(set(versions.values())) != 1:
+              raise SystemExit(f"Version mismatch: {versions}")
           print(f"Verified version {tag_version}")
           PY
 

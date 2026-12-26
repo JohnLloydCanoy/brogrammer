@@ -1,7 +1,6 @@
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Button, SideDrawer } from "../ui";
-import type { SavedConversationSummary } from "../../services/session/chatCache";
 import {
   isProjectOnline,
   type SavedProjectRecord,
@@ -30,13 +29,6 @@ export interface SideNavDrawerProps {
   onRemoveProject?: (projectId: string) => void;
   onSelectTab?: (tabId: string) => void;
   onCreateTerminal?: () => void;
-  // Legacy optional props retained until Phase 2 cleans up ChatScreen callers.
-  conversations?: readonly SavedConversationSummary[];
-  activeConversationId?: string | null;
-  connectingConversationId?: string | null;
-  taskRunning?: boolean;
-  onNewChat?: () => void;
-  onSelectConversation?: (conversation: SavedConversationSummary) => void;
 }
 
 function quotaColor(percent: number): string {
@@ -86,9 +78,8 @@ export function SideNavDrawer({
   onSelectProject,
   onRemoveProject,
   onCreateTerminal,
-  connectingConversationId = null,
 }: SideNavDrawerProps) {
-  const isConnecting = connectingProjectId !== null || connectingConversationId !== null;
+  const isConnecting = connectingProjectId !== null;
   const profileLabel = displayName.trim() || "Profile & Settings";
   const showSessionControls = Boolean(onRequestEndSession || onRefreshUsage || usage);
 

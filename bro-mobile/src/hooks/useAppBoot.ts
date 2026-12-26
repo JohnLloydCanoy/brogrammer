@@ -5,10 +5,6 @@ import { shouldAutoStartListening } from "../services/network/pairingFlow";
 import {
   clearAllConversationCache,
   loadConversationEntries,
-  loadConversationIndex,
-  pruneConversationCacheForProject,
-  upsertConversationIndex,
-  type SavedConversationSummary,
 } from "../services/session/chatCache";
 import {
   LEGACY_PROJECT_PREFIX,
@@ -19,10 +15,7 @@ import {
   upsertSavedProjectRecord,
   type SavedProjectRecord,
 } from "../services/session/projects";
-import {
-  filterActiveSessions,
-  formatSessionLabel,
-} from "../services/session/sessions";
+import { filterActiveSessions } from "../services/session/sessions";
 import type { FeedEntry } from "../services/session/sessionState";
 import {
   DEFAULT_APP_SETTINGS,
@@ -38,21 +31,18 @@ import {
   loadAllProjectRecords,
   loadHostKeyByHostId,
   loadPairing,
-  loadProjectPairing,
   loadProjectRecord,
   removeProjectRecord,
   saveActiveConversationId,
   saveActiveProjectId,
   saveHostKey,
   savePairing,
-  saveProjectPairing,
   saveProjectRecord,
 } from "../services/core/storage";
 import type {
   DiscoveryBeacon,
   PairVerifyResponse,
   PairingQR,
-  SessionRecord,
 } from "../types/protocol";
 
 export interface PairedState {
@@ -74,8 +64,6 @@ export interface UseAppBootResult {
   settings: AppSettings;
   settingsLoadError: string | null;
   autoStartListening: boolean;
-  savedConversations: SavedConversationSummary[];
-  connectingConversationId: string | null;
   savedProjects: SavedProjectRecord[];
   activeProjectId: string | null;
   onlineProjectIds: ReadonlySet<string>;
@@ -88,8 +76,6 @@ export interface UseAppBootResult {
   ) => void;
   handleUnpair: () => Promise<void>;
   handleSaveSettings: (next: AppSettings) => Promise<void>;
-  syncSavedConversations: (projectName: string, sessions: readonly SessionRecord[]) => void;
-  connectToConversation: (target: SavedConversationSummary) => Promise<ConnectConversationResult>;
   connectToProject: (projectId: string) => Promise<ConnectConversationResult>;
   removeProject: (projectId: string) => Promise<void>;
   getHostKeyByHostId: (hostId: string) => Promise<string | null>;
@@ -102,59 +88,12 @@ export interface UseAppBootResult {
   handleClearSavedHistory: () => Promise<void>;
 }
 
-function filterSavedByRetention(
-  items: readonly SavedConversationSummary[],
-  retentionHours: number,
-): SavedConversationSummary[] {
-  if (!Number.isFinite(retentionHours) || retentionHours <= 0) {
-    return [...items];
-  }
-  const cutoffMs = Date.now() - retentionHours * 3_600_000;
-  return items.filter((item) => {
-    const ts = Date.parse(item.updatedAt);
-    return Number.isNaN(ts) || ts >= cutoffMs;
-  });
-}
-
-function safeLoadIndex(retentionHours: number): SavedConversationSummary[] {
-  try {
-    return filterSavedByRetention(loadConversationIndex(), retentionHours);
-  } catch (err) {
-    reportClientError("storage", "loadConversationIndex", err, "warn");
-    return [];
-  }
-}
-
 function safeLoadEntries(conversationId: string): FeedEntry[] {
   try {
     return loadConversationEntries(conversationId);
   } catch (err) {
     reportClientError("storage", "loadConversationEntries", err, "warn");
     return [];
-  }
-}
-
-function persistProjectSessionsToIndex(
-  projectName: string,
-  sessions: readonly SessionRecord[],
-  retentionHours: number,
-): SavedConversationSummary[] {
-  const active = filterActiveSessions(sessions, retentionHours);
-  const validIds = new Set(active.map((s) => s.conversation_id));
-  try {
-    pruneConversationCacheForProject(projectName, validIds);
-    const merged = upsertConversationIndex(
-      active.map((s) => ({
-        conversationId: s.conversation_id,
-        projectName,
-        label: formatSessionLabel(s),
-        updatedAt: s.updated_at || s.created_at,
-      })),
-    );
-    return filterSavedByRetention(merged, retentionHours);
-  } catch (err) {
-    reportClientError("storage", "syncProjectSessionsToIndex", err, "warn");
-    return safeLoadIndex(retentionHours);
   }
 }
 
@@ -187,8 +126,6 @@ export function useAppBoot(): UseAppBootResult {
   const [bootError, setBootError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
-  const [savedConversations, setSavedConversations] = useState<SavedConversationSummary[]>([]);
-  const [connectingConversationId, setConnectingConversationId] = useState<string | null>(null);
   const [savedProjects, setSavedProjects] = useState<SavedProjectRecord[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [onlineProjectIds, setOnlineProjectIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -225,18 +162,6 @@ export function useAppBoot(): UseAppBootResult {
     }
   }, []);
 
-  const syncSavedConversations = useCallback(
-    (projectName: string, sessions: readonly SessionRecord[]) => {
-      const next = persistProjectSessionsToIndex(
-        projectName,
-        sessions,
-        settings.conversationRetentionHours,
-      );
-      setSavedConversations(next);
-    },
-    [settings.conversationRetentionHours],
-  );
-
   useEffect(() => {
     let active = true;
     async function restoreSession() {
@@ -265,7 +190,6 @@ export function useAppBoot(): UseAppBootResult {
         }),
       ]);
       if (active) {
-        setSavedConversations(safeLoadIndex(retentionHours));
         setSavedProjects(loadedProjects);
         setActiveProjectId(loadedActiveProjectId);
       }
@@ -292,13 +216,7 @@ export function useAppBoot(): UseAppBootResult {
         await saveActiveProjectId(record.projectId);
 
         const activeSessions = filterActiveSessions(resolved.host.sessions, retentionHours);
-        const updatedIndex = persistProjectSessionsToIndex(
-          resolved.host.project_name,
-          activeSessions,
-          retentionHours,
-        );
         if (active) {
-          setSavedConversations(updatedIndex);
           setSavedProjects((prev) => upsertSavedProjectRecord(prev, record));
           setActiveProjectId(record.projectId);
           setOnlineProjectIds((prev) => {
@@ -381,12 +299,6 @@ export function useAppBoot(): UseAppBootResult {
         next.add(record.projectId);
         return next;
       });
-      const next = persistProjectSessionsToIndex(
-        host.project_name,
-        host.sessions,
-        settings.conversationRetentionHours,
-      );
-      setSavedConversations(next);
       setBootError(null);
       setPaired({
         qr,
@@ -396,76 +308,7 @@ export function useAppBoot(): UseAppBootResult {
         initialEntries: [],
       });
     },
-    [settings.conversationRetentionHours],
-  );
-
-  const connectToConversation = useCallback(
-    async (target: SavedConversationSummary): Promise<ConnectConversationResult> => {
-      setConnectingConversationId(target.conversationId);
-      try {
-        const storedQr = await loadProjectPairing(target.projectName);
-        if (!storedQr) {
-          return {
-            ok: false,
-            error: `No saved connection for "${target.projectName}". Please pair with that project first.`,
-          };
-        }
-
-        let resolved;
-        try {
-          resolved = await probePairingHostWithFallback(storedQr, {
-            maxAgeHours: settings.conversationRetentionHours,
-          });
-        } catch (err) {
-          reportClientError("network", "connectToConversation", err, "warn");
-          return {
-            ok: false,
-            error: `Could not connect to "${target.projectName}". Make sure Brogrammer is running for this project.`,
-          };
-        }
-
-        if (resolved.host.project_name !== target.projectName) {
-          return {
-            ok: false,
-            error: `Brogrammer on this host is running "${resolved.host.project_name}", not "${target.projectName}".`,
-          };
-        }
-
-        await savePairing(resolved.qr);
-        await saveProjectPairing(target.projectName, resolved.qr);
-        await saveActiveConversationId(target.conversationId);
-
-        const nextIndex = persistProjectSessionsToIndex(
-          resolved.host.project_name,
-          resolved.host.sessions,
-          settings.conversationRetentionHours,
-        );
-        setSavedConversations(nextIndex);
-
-        const initialEntries = safeLoadEntries(target.conversationId);
-        setBootError(null);
-        setPaired({
-          qr: resolved.qr,
-          host: resolved.host,
-          pairingConfirmed: false,
-          initialConversationId: target.conversationId,
-          initialEntries,
-        });
-        return { ok: true };
-      } catch (err) {
-        reportClientError("storage", "connectToConversation", err, "warn");
-        return {
-          ok: false,
-          error:
-            err instanceof Error
-              ? err.message
-              : `Could not open conversation for "${target.projectName}".`,
-        };
-      } finally {
-        setConnectingConversationId(null);
-      }
-    },
-    [settings.conversationRetentionHours],
+    [],
   );
 
   const connectToProject = useCallback(
@@ -532,12 +375,6 @@ export function useAppBoot(): UseAppBootResult {
           return next;
         });
 
-        const nextIndex = persistProjectSessionsToIndex(
-          resolved.host.project_name,
-          resolved.host.sessions,
-          settings.conversationRetentionHours,
-        );
-        setSavedConversations(nextIndex);
         setBootError(null);
         setPaired({
           qr: resolved.qr,
@@ -633,11 +470,10 @@ export function useAppBoot(): UseAppBootResult {
 
   const handleUnpair = useCallback(async () => {
     await clearPairing();
-    setSavedConversations(safeLoadIndex(settings.conversationRetentionHours));
     setPaired(null);
     setActiveProjectId(null);
     setBootError(null);
-  }, [settings.conversationRetentionHours]);
+  }, []);
 
   const handleClearSavedHistory = useCallback(async () => {
     try {
@@ -650,7 +486,6 @@ export function useAppBoot(): UseAppBootResult {
     } catch (err) {
       reportClientError("storage", "clearProjectPairings", err, "warn");
     }
-    setSavedConversations([]);
     setSavedProjects([]);
     setOnlineProjectIds(new Set());
   }, []);
@@ -664,9 +499,6 @@ export function useAppBoot(): UseAppBootResult {
       const saved = await saveSettings(next);
       setSettings(saved);
       setSettingsLoadError(null);
-      setSavedConversations((prev) =>
-        filterSavedByRetention(prev, saved.conversationRetentionHours),
-      );
     } catch (err) {
       reportClientError("storage", "saveSettings", err);
       throw err;
@@ -682,8 +514,6 @@ export function useAppBoot(): UseAppBootResult {
     autoStartListening: paired
       ? shouldAutoStartListening(paired.pairingConfirmed, settings)
       : false,
-    savedConversations,
-    connectingConversationId,
     savedProjects,
     activeProjectId,
     onlineProjectIds,
@@ -692,8 +522,6 @@ export function useAppBoot(): UseAppBootResult {
     handlePaired,
     handleUnpair,
     handleSaveSettings,
-    syncSavedConversations,
-    connectToConversation,
     connectToProject,
     removeProject,
     getHostKeyByHostId,

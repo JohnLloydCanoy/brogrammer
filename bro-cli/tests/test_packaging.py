@@ -207,3 +207,25 @@ def test_runtime_self_check_cli_passes_and_reports_failures(
     monkeypatch.setitem(sys.modules, "winpty", empty_winpty)
     bundle_errors = check_runtime_bundle(platform_name="win32")
     assert any("native binaries missing" in err for err in bundle_errors)
+
+
+def test_repo_versions_are_in_sync() -> None:
+    import json
+    import re
+    import tomllib
+
+    repo_root = Path(__file__).resolve().parents[2]
+    pyproject = tomllib.loads((repo_root / "bro-cli" / "pyproject.toml").read_text(encoding="utf-8"))
+    init_text = (repo_root / "bro-cli" / "src" / "bro_cli" / "__init__.py").read_text(encoding="utf-8")
+    match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
+    assert match is not None
+    app_json = json.loads((repo_root / "bro-mobile" / "app.json").read_text(encoding="utf-8"))
+    mobile_pkg = json.loads((repo_root / "bro-mobile" / "package.json").read_text(encoding="utf-8"))
+
+    versions = {
+        "pyproject.toml": pyproject["project"]["version"],
+        "__init__.py": match.group(1),
+        "app.json": app_json["expo"]["version"],
+        "package.json": mobile_pkg["version"],
+    }
+    assert len(set(versions.values())) == 1, f"Version drift detected: {versions}"

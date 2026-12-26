@@ -5,7 +5,7 @@ import { ActionMenu, DrawerMenuButton, type ActionMenuAnchor, type ActionMenuIte
 import type { WsConnectionStatus } from "../../hooks/useBrogrammerSession";
 import { shouldShowReconnectBanner } from "../../services/network/pairingFlow";
 import type { TabViewMode } from "../../services/session/terminalChatView";
-import type { AgentMode, CommandMode, TerminalProvider } from "../../types/protocol";
+import type { TerminalProvider } from "../../types/protocol";
 import { COLORS } from "../../theme";
 
 export interface SessionHeaderProps {
@@ -22,15 +22,7 @@ export interface SessionHeaderProps {
   onOpenCliModelPicker?: () => void;
   viewMode?: TabViewMode;
   onChangeViewMode?: (mode: TabViewMode) => void;
-  // Legacy optional props kept until ChatScreen switches fully to terminal-only props.
-  mode?: CommandMode;
-  agentMode?: AgentMode;
   activeModelLabel?: string;
-  taskRunning?: boolean;
-  onOpenModelPicker?: () => void;
-  onModeChange?: (mode: CommandMode) => void;
-  onAgentModeChange?: (agentMode: AgentMode) => void;
-  onStartNewChat?: () => void;
 }
 
 function stripVendorPrefix(text: string): string {
