@@ -1,20 +1,26 @@
-# Brogrammer Design System — Obsidian Terminal
+# Brogrammer Design System — Kong Grid
 
 **Source of Truth:** [`bro-mobile/src/components/ui/tokens.ts`](bro-mobile/src/components/ui/tokens.ts)  
 **Verified By:** [`bro-mobile/src/__tests__/designTokens.test.ts`](bro-mobile/src/__tests__/designTokens.test.ts)  
-**Target Platform:** Android-first React Native (Expo) dark developer cockpit · **Density:** `8/10` (Dense / Tooling)
+**Visual Inspiration:** [`sample/Inspo/`](sample/Inspo/) ([`inspo-1-kong-pixel-grid.jpg`](sample/Inspo/inspo-1-kong-pixel-grid.jpg) · [`inspo-2-ascii-mono-editorial.jpg`](sample/Inspo/inspo-2-ascii-mono-editorial.jpg) · [`inspo-3-pixel-minesweeper-brutalist.jpg`](sample/Inspo/inspo-3-pixel-minesweeper-brutalist.jpg))  
+**Mascot:** **Pixel Gorilla** (8-bit geometric grid mark) · **Style:** Pixel-Brutalist Dark OLED · **Density:** `8/10`
 
 ---
 
-## 1. Design Direction & Principles
+## 1. Visual Direction & Gorilla Brand Identity
 
-Synthesized via `ui-ux-pro-max` (`Dark Mode (OLED)`, `Developer Mono`, `react-native` stack, Android mobile ergonomics):
+**Kong Grid** merges the three reference aesthetics in `sample/Inspo/` with the **Gorilla** mascot — strong, unbothered, built for heavy local terminal lifting:
 
-- **OLED-first dark neutrality:** Deep obsidian canvas (`#070A0F`) minimizes glare and power draw while keeping terminal output legible at night.
-- **Tonal elevation, zero heavy effects:** Hierarchy comes from monotonic luminance steps (`level0` → `level4`) and crisp single hairlines—never blur layers, glassmorphism, or Android elevation shadow stacks.
-- **High-density calm:** Compact 4dp/8dp rhythm (`Density 8/10`) fits dense logs, diffs, and tabs without shrinking tap targets below Android 48dp / iOS 44pt minimums.
-- **One-handed thumb reach:** Primary actions, composer pill, voice dock, suggestions, and sheets live in the bottom thumb arc; top chrome is compact and read-mostly.
-- **Run Emerald restraint:** `#22C55E` is reserved for primary execute CTAs, active/online indicators, and focus confirmation—never decorative borders.
+- **Matte carbon OLED surfaces (`#0B0C0B` → `#2F342F`):** Neutral charcoal-black with zero blue slate wash, inspired by the matte grid cards in Inspo #1 and brutalist contrast blocks in Inspo #3.
+- **Pixel Gorilla mascot:** A crisp, minimalist 8-bit Gorilla face silhouette rendered from sharp geometric grid squares (in `SessionHeader`, `Home` pairing hero, and empty states). Never cartoonish, never an emoji, never placed behind dense logs.
+- **Electric Kong Lime restraint (`#9CF55B`):** Reserved for primary execute CTAs, online/active indicators, focus rings, and pixel Gorilla accents—always paired with `#0B1206` dark ink (`14.16:1`).
+- **Editorial mono + clean sans rhythm:** Inspired by Inspo #2 — uppercase monospace metadata (`label`, `micro`), `tabular-nums` code/diffs, and crisp sans body copy in bone white (`#F2F2EE`).
+- **Signature micro-motifs (use sparingly):**
+  - Subtle dark pixel-grid lattice on sparse hero/empty areas **only** (never behind scrolling chat or terminal text).
+  - Bracketed monospace CTAs: `{SCAN PAIRING QR}`, `{PAIR}`, `{REVERT}`, `{RUN}`.
+  - Technical delimiters: `//` and `× × ×` (e.g., `EDIT SUMMARY // 3 FILES`, `NEARBY HOSTS // LAN`).
+  - Segmented block button pairs with `4dp` radii (`[ CHAT ][ TERMINAL ][ HOSTS ]`).
+- **Sharp architectural geometry:** `0–4dp` corners (`8dp` only on bottom-sheet top corners); `999` reserved strictly for status dots and pulse indicators.
 
 ---
 
@@ -25,31 +31,32 @@ Synthesized via `ui-ux-pro-max` (`Dark Mode (OLED)`, `Developer Mono`, `react-na
 | Styling | `StyleSheet.create` referencing `tokens.ts` constants | CSS, Tailwind/NativeWind, inline style objects in hot render paths |
 | Press feedback | `<Pressable>` with `pressed` state (`opacity: TOUCH.pressedOpacity` `0.78` or `pressedBg`), zero layout shift | `:hover`, `TouchableOpacity` in new code, scale/size transforms that shift siblings |
 | Blur & translucency | Solid `SCRIMS` + tonal `SURFACES` (`level0`–`level4`) | `BlurView`, glassmorphism, translucent backdrop blur on Android |
-| Borders | Single hairline (`1px`) on top-level cards/sheets/wells only | Nested `1px` borders (bordered box inside bordered box) |
-| Dynamic Type | Preserve `allowFontScaling`, use flexible `minHeight` (never fixed `height` on text containers) | Fixed pixel heights that clip scaled text |
-| Safe areas | Apply top/bottom safe-area insets to fixed headers, composer bars, sheets, and drawers | Interactive controls under status bar, notch, or gesture bar |
-| Motion | Short shared `MOTION` durations (`100–220 ms`), respect reduced-motion settings | Long spring choreography or blocking transitions |
+| Borders | Single `1px` hairline on top-level cards/sheets/wells only | Nested `1px` borders (bordered box inside bordered box) |
+| Texture discipline | Faint pixel grid only on sparse hero/empty backgrounds | Grid/noise patterns behind dense `FlatList` logs or `XtermView` |
+| Dynamic Type | Preserve `allowFontScaling`, use flexible `minHeight` | Fixed pixel heights that clip scaled text |
+| Safe areas | Apply top/bottom safe-area insets to headers, command bar, sheets, drawers | Interactive controls under status bar, notch, or gesture bar |
+| Motion | Short shared `MOTION` durations (`100–220 ms`), respect reduced-motion | Long spring choreography or blocking transitions |
 
 ---
 
 ## 3. Surface Elevation Hierarchy
 
-Each step increases relative luminance monotonically (`level0 < level1 < level2 < level3 < level4`).
+Monotonically increasing relative luminance across matte neutral-carbon levels (`level0 < level1 < level2 < level3 < level4`).
 
 | Level | Token | Hex | Preset (`SURFACE_STYLES`) | Component Mapping |
 |---|---|---|---|---|
-| 0 | `SURFACES.canvas` | `#070A0F` | `canvas` | Root screen background (`App`, `ChatScreen`, `Home`, `SettingsScreen`), `XtermView` canvas, OLED gutters |
-| 1 | `SURFACES.well` | `#0F141D` | `well` | Recessed code blocks, terminal/log wells, diff containers, input wells |
-| 2 | `SURFACES.card` | `#161D29` | `card`, `composerPill` | Standard cards, `SessionHeader`, `TerminalTabBar`, `InputPill` composer, `SideNavDrawer` body |
-| 3 | `SURFACES.elevated` | `#1E2736` | `elevated`, `bottomSheet` | `ModalSheet`, dialogs, `ActionMenu`, `SuggestionTray`, `LiveVoiceDock`, selected rows |
-| 4 | `SURFACES.highlight` | `#273246` | `highlight` | Pressed states, secondary button fills, active chips, keyboard accessory keys |
+| 0 | `SURFACES.canvas` | `#0B0C0B` | `canvas` | Root screen background (`App`, `ChatScreen`, `Home`, `SettingsScreen`), `XtermView` canvas, OLED gutters |
+| 1 | `SURFACES.well` | `#131513` | `well` | Recessed code blocks, terminal/log wells, diff containers, tab strip |
+| 2 | `SURFACES.card` | `#1B1E1B` | `card`, `composerPill` | Sharp modular cards (`borderRadius: 0`), `SessionHeader`, bottom command bar, `SideNavDrawer` body |
+| 3 | `SURFACES.elevated` | `#242824` | `elevated`, `bottomSheet` | `ModalSheet`, dialogs, `ActionMenu`, `SuggestionTray`, `LiveVoiceDock`, selected rows, user prompt blocks |
+| 4 | `SURFACES.highlight` | `#2F342F` | `highlight` | Pressed states, secondary button fills, active chips, keyboard accessory keys |
 
 **Scrims (`SCRIMS`):**
-- `modal`: `rgba(4, 6, 10, 0.78)` — isolates `ModalSheet` / dialogs without blur
-- `camera`: `rgba(7, 10, 15, 0.62)` — QR viewfinder framing in `ScanningScreen`
-- `pill`: `rgba(15, 20, 29, 0.88)` — floating status badges over live camera/terminal
+- `modal`: `rgba(6, 7, 6, 0.82)` — isolates `ModalSheet` / dialogs without blur
+- `camera`: `rgba(11, 12, 11, 0.64)` — QR viewfinder framing in `ScanningScreen`
+- `pill`: `rgba(19, 21, 19, 0.90)` — floating status tags over live camera/terminal
 
-**Border Rule:** Use `SURFACE_STYLES.well` or `SURFACE_STYLES.elevated` borders at most **one layer deep**. Items placed inside a bordered sheet or card rely on tonal step separation (`card` ↔ `well` ↔ `elevated` ↔ `highlight`), never a second nested `1px` border.
+**Border Rule:** Hairlines stay **one layer deep**. Elements placed inside a bordered card (`EditSummaryCard`), well, or elevated sheet differentiate via tonal fills (`canvas` ↔ `well` ↔ `card` ↔ `elevated` ↔ `highlight`), never a second nested `1px` border.
 
 ---
 
@@ -60,50 +67,50 @@ All normal text pairs and filled button pairs are mathematically verified `>= 4.
 ### Borders & Dividers
 | Token | Hex | Role & Contrast |
 |---|---|---|
-| `borderSubtle` | `#243044` | Recessed well hairlines, subtle list dividers |
-| `borderDefault` | `#334155` | Sheet top edge, composer pill border, secondary button border |
-| `borderStrong` | `#64748B` | High-emphasis non-text control boundary (`3.16:1–4.17:1` on L0–L3) |
-| `borderFocus` | `#34D399` | Focused input / active command border (`7.81:1–10.31:1` on L0–L3) |
+| `borderSubtle` | `#262A26` | Modular card frame hairlines, recessed well borders, section dividers |
+| `borderDefault` | `#383E38` | Sheet top edge, command bar border, secondary button border |
+| `borderStrong` | `#747C73` | High-emphasis non-text control boundary (`3.47:1–4.55:1` on L0–L3) |
+| `borderFocus` | `#9CF55B` | Focused input / active command border (`11.13:1–14.58:1` on L0–L3) |
 
-### Text Hierarchy
+### Text Hierarchy (Bone-White Editorial Scale)
 | Token | Hex | Contrast on L0–L3 | Contrast on L4 | Usage |
 |---|---|---|---|---|
-| `textPrimary` | `#F1F5F9` | `13.71–18.10:1` | `11.75:1` | Headings, active labels, terminal text (avoids `#FFFFFF` halation) |
-| `textSecondary` | `#CBD5E1` | `10.11–13.35:1` | `8.67:1` | Body prose, secondary values, descriptions |
-| `textMuted` | `#94A3B8` | `5.86–7.73:1` | `5.02:1` | Section labels, captions, timestamps, placeholders |
-| `textDisabled` | `#64748B` | — | — | Disabled controls only (`opacity: 0.42`) |
+| `textPrimary` | `#F2F2EE` | `13.33–17.46:1` | `11.32:1` | Headings, active labels, terminal text (no harsh `#FFFFFF` glare) |
+| `textSecondary` | `#C8CCC6` | `9.19–12.05:1` | `7.81:1` | Body prose, secondary values, descriptions |
+| `textMuted` | `#9EA49C` | `5.87–7.69:1` | `4.99:1` | Uppercase mono labels, timestamps, placeholders |
+| `textDisabled` | `#666C65` | — | — | Disabled controls only (`opacity: 0.42`) |
 
 ### Accent & Semantic Roles
 | Role | Fill / Strong | Pressed | Muted Badge Bg | Text on Surface / Muted | On Filled (`contrast`) |
 |---|---|---|---|---|---|
-| **Primary (Run Emerald)** | `accent: #22C55E` | `accentPressed: #16A34A` | `accentMuted: #123524` | `accentText: #4ADE80` (`7.72:1` on badge) | `onAccent: #04150B` (`8.25:1` / `5.70:1`) |
-| **Info (Signal Cyan)** | `info: #38BDF8` | `infoPressed: #0284C7` | `infoMuted: #0C2A3E` | `infoText: #7DD3FC` (`8.89:1` on badge) | `onInfo: #04131D` (`8.78:1`) |
-| **Success** | `success: #22C55E` | — | `successMuted: #0E2F1E` | `successText: #86EFAC` (`>= 10.69:1` on L0–L3) | `onSuccess: #04150B` (`8.25:1`) |
-| **Warning** | `warning: #F59E0B` | — | `warningMuted: #332208` | `warningText: #FCD34D` (`10.61:1` on badge) | `onWarning: #1A1002` (`8.74:1`) |
-| **Danger** | `danger: #C81E1E` | `dangerPressed: #991B1B` | `dangerMuted: #351218` | `dangerText: #FCA5A5` (`8.84:1` on badge) | `onDanger: #FEF2F2` (`5.24:1` / `7.60:1`) |
+| **Primary (Kong Lime)** | `accent: #9CF55B` | `accentPressed: #7ED93D` | `accentMuted: #1C2E14` | `accentText: #B0FA78` (`11.58:1` on badge) | `onAccent: #0B1206` (`14.16:1` / `10.77:1`) |
+| **Info (Pixel Cyan)** | `info: #5CE1E6` | `infoPressed: #26B8BF` | `infoMuted: #102B2D` | `infoText: #8CF0F4` (`11.30:1` on badge) | `onInfo: #061517` (`11.86:1`) |
+| **Success** | `success: #9CF55B` | — | `successMuted: #1C2E14` | `successText: #B8FA85` (`>= 12.14:1` on L0–L3) | `onSuccess: #0B1206` (`14.16:1`) |
+| **Warning** | `warning: #F5B73B` | — | `warningMuted: #30240C` | `warningText: #FDD26E` (`10.57:1` on badge) | `onWarning: #171003` (`10.54:1`) |
+| **Danger** | `danger: #C81E1E` | `dangerPressed: #991B1B` | `dangerMuted: #341315` | `dangerText: #FCA5A5` (`8.85:1` on badge) | `onDanger: #FEF2F2` (`5.24:1` / `7.60:1`) |
 
-> **Why `#C81E1E` instead of `#DC2626`:** `#DC2626` with `#FEF2F2` yields `4.41:1` (fails WCAG AA). `#C81E1E` achieves `5.24:1`, and pressed `#991B1B` achieves `7.60:1`.
+> **Why `#C81E1E` instead of `#DC2626`:** `#DC2626` on `#FEF2F2` is `4.41:1` (fails WCAG AA). `#C81E1E` achieves `5.24:1`, and pressed `#991B1B` achieves `7.60:1`.
 
 ### Domain Tokens (Terminal, Diff, Providers, Voice)
 | Group | Tokens |
 |---|---|
-| Terminal / Code | `terminalBg: #070A0F`, `codeBg: #0F141D`, `inlineCodeBg: #1E2736` |
-| Diff | `diffAddBg: #0E2F1E`, `diffAddText: #86EFAC`, `diffDelBg: #351218`, `diffDelText: #FCA5A5` |
-| CLI Providers | `providerShell: #7DD3FC`, `providerAgy: #A5B4FC`, `providerClaude: #FBBF24`, `providerCodex: #34D399` |
-| Voice States | `voiceListening: #22C55E`, `voiceProcessing: #A5B4FC`, `voiceSpeaking: #7DD3FC` |
+| Terminal / Code | `terminalBg: #0B0C0B`, `codeBg: #131513`, `inlineCodeBg: #242824` |
+| Diff | `diffAddBg: #162A12`, `diffAddText: #B0FA78`, `diffDelBg: #341315`, `diffDelText: #FCA5A5` |
+| CLI Providers | `providerShell: #8CF0F4`, `providerAgy: #B0FA78`, `providerClaude: #FDD26E`, `providerCodex: #C4B5FD` |
+| Voice States | `voiceListening: #9CF55B`, `voiceProcessing: #C4B5FD`, `voiceSpeaking: #8CF0F4` |
 
 ### Button Token Matrix (`BUTTON_TOKENS`)
 | Variant | `bg` | `pressedBg` | `border` | `text` |
 |---|---|---|---|---|
-| `primary` | `#22C55E` | `#16A34A` | `#22C55E` | `#04150B` |
-| `secondary` | `#273246` | `#1E2736` | `#334155` | `#F1F5F9` |
+| `primary` | `#9CF55B` | `#7ED93D` | `#9CF55B` | `#0B1206` |
+| `secondary` | `#2F342F` | `#242824` | `#383E38` | `#F2F2EE` |
 | `danger` | `#C81E1E` | `#991B1B` | `#C81E1E` | `#FEF2F2` |
-| `ghost` | `transparent` | `#273246` | `transparent` | `#4ADE80` |
+| `ghost` | `transparent` | `#2F342F` | `transparent` | `#B0FA78` |
 
 | Size | `minHeight` | `paddingVertical` | `paddingHorizontal` | `fontSize` | `borderRadius` |
 |---|---|---|---|---|---|
-| `sm` | `44` | `8` (`SPACING.sm`) | `12` (`SPACING.md`) | `13` (`FONT_SIZE.code`) | `8` (`RADII.sm`) |
-| `md` | `48` | `12` (`SPACING.md`) | `16` (`SPACING.lg`) | `14` (`FONT_SIZE.body`) | `8` (`RADII.sm`) |
+| `sm` | `44` | `8` (`SPACING.sm`) | `12` (`SPACING.md`) | `13` (`FONT_SIZE.code`) | `4` (`RADII.sm`) |
+| `md` | `48` | `12` (`SPACING.md`) | `16` (`SPACING.lg`) | `14` (`FONT_SIZE.body`) | `4` (`RADII.sm`) |
 
 ---
 
@@ -112,7 +119,7 @@ All normal text pairs and filled button pairs are mathematically verified `>= 4.
 Uses zero-latency native system families via `FONT_FAMILY` / `getFontFamilies(platformOs)`:
 - **Android (default):** `sans-serif`, `sans-serif-medium`, `monospace`
 - **iOS:** `System`, `System`, `Menlo`
-- **Optional future upgrade:** Bundling `JetBrains Mono` (code/headers) + `IBM Plex Sans` (UI copy) via `expo-font` maps directly onto `FONT_FAMILY` without changing component styles.
+- **Optional future upgrade (via `expo-font`):** `Silkscreen` or `Press Start 2P` strictly for the **Home hero wordmark**, paired with `JetBrains Mono` (code/metadata) and `IBM Plex Sans` (body prose).
 
 | Variant (`TEXT_STYLES`) | Family | Size / Line Height | Weight | Tracking | Color | Notes |
 |---|---|---|---|---|---|---|
@@ -120,38 +127,38 @@ Uses zero-latency native system families via `FONT_FAMILY` / `getFontFamilies(pl
 | `heading` | `sansMedium` | `16 / 22` | `600` | `-0.1` | `textPrimary` | Modal/section headings |
 | `body` | `sans` | `14 / 20` | `400` | `0` | `textSecondary` | Chat prose, descriptions |
 | `bodyStrong` | `sansMedium` | `14 / 20` | `600` | `0` | `textPrimary` | List row titles, emphasis |
-| `label` | `sansMedium` | `12 / 16` | `600` | `0.4` | `textMuted` | Uppercase section/field labels |
-| `caption` | `sans` | `12 / 16` | `400` | `0.1` | `textMuted` | Timestamps, helper text |
-| `micro` | `sansMedium` | `11 / 14` | `600` | `0.5` | `textMuted` | Badges, compact pills |
+| `label` | `mono` | `12 / 16` | `600` | `0.6` | `textMuted` | Uppercase section/field metadata (`//`, `×`) |
+| `caption` | `sans` | `12 / 16` | `400` | `0.1` | `textMuted` | Helper copy, timestamps |
+| `micro` | `mono` | `11 / 14` | `600` | `0.6` | `textMuted` | Badges, compact `[TAG]` chips |
 | `code` | `mono` | `13 / 19` | `400` | `0` | `textPrimary` | `tabular-nums`, code blocks, commands |
 | `codeSm` | `mono` | `12 / 17` | `400` | `0` | `textSecondary` | `tabular-nums`, diffs, logs, paths |
 
 ---
 
-## 6. Spacing & Radii Scales
+## 6. Spacing & Sharp Radii Scales
 
 Strict **4dp base / 8dp rhythm** (`SPACING`):
 
 | Token | Value | Usage |
 |---|---|---|
 | `xxs` | `2` | Optical hairline nudges only |
-| `xs` | `4` | Tight icon-to-label gap |
+| `xs` | `4` | Tight icon-to-label gap, pixel emblem cell gaps |
 | `sm` | `8` | **Minimum gap between adjacent touch targets** (`TOUCH.minGap`) |
-| `md` | `12` | Card padding, list row padding, compact vertical gaps |
+| `md` | `12` | Modular card padding, list row padding, compact vertical gaps |
 | `lg` | `16` | Screen horizontal gutter (`LAYOUT.screenPaddingX`), modal padding, section breaks |
 | `xl` | `24` | Major vertical rhythm, empty states |
-| `xxl` | `32` | Large screen / onboarding separation |
+| `xxl` | `32` | Hero/onboarding separation |
 
-Crisp technical **radii** (`RADII`):
+Sharp **pixel-brutalist radii** (`RADII`):
 
 | Token | Value | Usage |
 |---|---|---|
-| `none` | `0` | Full-bleed bars, terminal canvas |
-| `xs` | `6` | Inline code chips, status badges |
-| `sm` | `8` | Buttons, text inputs, code blocks, list rows |
-| `md` | `12` | Cards, dialogs, edit summary blocks, suggestion tray |
-| `lg` | `16` | Bottom sheet top corners, elevated panels |
-| `pill` | `999` | Composer `InputPill`, circular icon buttons, count pills, status dots |
+| `none` | `0` | Modular cards, full-bleed bars, terminal canvas, active tab blocks |
+| `xs` | `2` | Recessed code wells, diff rows, micro tags |
+| `sm` | `4` | Buttons, inputs, command bar, segmented controls (`[ A ][ B ]`) |
+| `md` | `6` | Dialogs, elevated callouts |
+| `lg` | `8` | Bottom sheet top corners only |
+| `pill` | `999` | Status dots and circular voice pulse indicators **only** |
 
 ---
 
@@ -161,9 +168,9 @@ Crisp technical **radii** (`RADII`):
 - **Compact visual icons:** Icons drawn inside a `36dp` visual box (`TOUCH.compactVisual`) **must** attach `TOUCH.hitSlopSm` (`{ top: 6, bottom: 6, left: 6, right: 6 }`) so the effective hit box is `48 × 48dp`.
 - **Adjacent spacing:** Keep at least `TOUCH.minGap` (`8dp`) between tappable controls.
 - **Thumb-zone anatomy (`LAYOUT`):**
-  1. **Top (read-mostly, `headerHeight: 52`, `tabBarHeight: 48`):** Active project/host status, tab strip, drawer toggle—avoid putting primary repeat actions here.
+  1. **Top (read-mostly, `headerHeight: 52`, `tabBarHeight: 48`):** Pixel Gorilla mark, active project/host status, tab blocks.
   2. **Middle (scrollable canvas):** `TerminalChatOverlay` (`FlatList`) or `XtermView` on `SURFACES.canvas`.
-  3. **Bottom (thumb arc, `bottomThumbZoneMaxHeight: 168`):** `InputPill` (`composerMinHeight: 52`), circular Send/Mic/Stop action, `SuggestionTray`, `LiveVoiceDock`, and bottom-anchored `ModalSheet` (`sheetMaxHeightRatio: 0.85`).
+  3. **Bottom (thumb arc, `bottomThumbZoneMaxHeight: 168`):** Sharp command bar (`composerMinHeight: 52`), square-rounded (`4dp`) Kong Lime Send/Mic button, `SuggestionTray`, `LiveVoiceDock`, and bottom-anchored `ModalSheet` (`sheetMaxHeightRatio: 0.85`).
 - **Drawer & reading measure:** `drawerWidthRatio: 0.82` capped at `drawerMaxWidth: 320`; cap prose containers at `maxReadableWidth: 640` on tablets/landscape.
 
 ---
@@ -185,23 +192,23 @@ Implementation rules:
 - Wrap row/block components in `React.memo` with primitive or stable memoized props.
 - Define `keyExtractor` and `renderItem` via `useCallback` outside JSX.
 - Hoist all styles into `StyleSheet.create(...)` at module scope—zero inline objects or arrow closures per item during streaming bursts.
-- Keep list items free of blur, elevation shadows, and deeply nested layout wrappers.
+- Keep list items free of blur, elevation shadows, pixel-grid background overlays, and deeply nested layout wrappers.
 - Pair streaming updates with structural sharing (never rebuild unchanged row objects).
 
 ---
 
 ## 9. Iconography, Motion & Accessibility
 
-- **Vector-only icons:** Use `@expo/vector-icons` (`Ionicons` / `MaterialCommunityIcons`). Never use emojis as structural UI icons.
-- **Sizing tokens (`ICON_SIZES`):** `xs: 14`, `sm: 18`, `md: 20`, `lg: 24`, `xl: 32`. Keep stroke weight and fill/outline style consistent per hierarchy layer.
-- **Non-color signaling:** Every color-coded status (online dot, diff line, guardrail banner, voice state) must pair color with an icon or text label.
-- **Accessibility labels & states:** Icon-only buttons require `accessibilityRole="button"`, descriptive `accessibilityLabel`, and `accessibilityState` (`disabled`, `selected`, `busy`, `expanded`). Decorative icons beside visible text are hidden from screen readers.
+- **Vector-only icons:** Use `@expo/vector-icons` (`Ionicons` / `MaterialCommunityIcons`) plus the geometric grid **Pixel Gorilla** emblem. Never use emojis as structural UI icons.
+- **Sizing tokens (`ICON_SIZES`):** `xs: 14`, `sm: 18`, `md: 20`, `lg: 24`, `xl: 32`.
+- **Non-color signaling:** Every color-coded status (online dot, diff row, guardrail banner, voice state) pairs color with an icon or text label (`M`, `A`, `D`, `[LIVE]`, `{PAIR}`).
+- **Accessibility labels & states:** Icon-only buttons require `accessibilityRole="button"`, descriptive `accessibilityLabel`, and `accessibilityState` (`disabled`, `selected`, `busy`, `expanded`).
 - **Timing (`MOTION`):** `pressMs: 100`, `fastMs: 150`, `normalMs: 220`, `exitMs: 160` (exits faster than enters).
 
 ---
 
 ## 10. Adoption & Scope
 
-- `bro-mobile/src/components/ui/tokens.ts` is the locked source of truth for the **Obsidian Terminal** design system.
+- `bro-mobile/src/components/ui/tokens.ts` is the locked source of truth for the **Kong Grid** design system.
 - Legacy `bro-mobile/src/theme.ts` and `bro-mobile/src/__tests__/uiTokens.test.ts` remain untouched until dedicated component/screen migration passes swap imports cleanly.
 - No files under `bro-mobile/src/hooks/` or `bro-mobile/src/services/` are coupled to or modified by this design system.
