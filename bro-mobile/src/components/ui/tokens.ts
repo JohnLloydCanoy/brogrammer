@@ -1,11 +1,13 @@
 import type { Insets, TextStyle, ViewStyle } from "react-native";
 
 /**
- * Brogrammer "Kong Grid" pixel-brutalist design system tokens.
+ * Brogrammer official design system tokens.
  *
- * Visual identity: matte neutral-carbon OLED surfaces, bone-white editorial
- * text, electric Kong Lime accent, crisp 0–4dp architectural corners, and
- * monospace metadata paired with an 8-bit pixel Gorilla mascot.
+ * Two locked dark themes share one structural system (Pixel Gorilla mascot,
+ * sharp 0–4dp pixel-brutalist geometry, 4/8dp spacing, 48dp Android targets,
+ * and fast FlatList scrolling):
+ * - **Default:** `inkGrid` (Inverted Monochrome — `sample/white/inverted/`)
+ * - **Alternate:** `kongGrid` (Acid-Lime Carbon — `sample/obsidian-terminal-preview.jpg`)
  *
  * Pure TypeScript, React Native StyleSheet-ready constants. Runtime imports
  * from `react-native` are intentionally avoided so tokens remain testable
@@ -15,7 +17,189 @@ import type { Insets, TextStyle, ViewStyle } from "react-native";
  * components are migrated in dedicated passes.
  */
 
-export const SURFACES = {
+export type ThemePresetId = "inkGrid" | "kongGrid";
+
+export const DEFAULT_THEME_ID: ThemePresetId = "inkGrid";
+
+export interface ThemeSurfaces {
+  readonly canvas: string;
+  readonly well: string;
+  readonly card: string;
+  readonly elevated: string;
+  readonly highlight: string;
+}
+
+export interface ThemeScrims {
+  readonly modal: string;
+  readonly camera: string;
+  readonly pill: string;
+}
+
+export interface ThemePalette extends ThemeSurfaces {
+  readonly scrimModal: string;
+  readonly scrimCamera: string;
+  readonly scrimPill: string;
+
+  readonly borderSubtle: string;
+  readonly borderDefault: string;
+  readonly borderStrong: string;
+  readonly borderFocus: string;
+  readonly borderAccent: string;
+
+  readonly textPrimary: string;
+  readonly textSecondary: string;
+  readonly textMuted: string;
+  readonly textDisabled: string;
+
+  readonly accent: string;
+  readonly accentPressed: string;
+  readonly accentMuted: string;
+  readonly accentText: string;
+  readonly onAccent: string;
+
+  readonly info: string;
+  readonly infoPressed: string;
+  readonly infoMuted: string;
+  readonly infoText: string;
+  readonly onInfo: string;
+
+  readonly success: string;
+  readonly successMuted: string;
+  readonly successText: string;
+  readonly onSuccess: string;
+
+  readonly warning: string;
+  readonly warningMuted: string;
+  readonly warningText: string;
+  readonly onWarning: string;
+
+  readonly danger: string;
+  readonly dangerPressed: string;
+  readonly dangerMuted: string;
+  readonly dangerBorder: string;
+  readonly dangerText: string;
+  readonly onDanger: string;
+
+  readonly terminalBg: string;
+  readonly codeBg: string;
+  readonly inlineCodeBg: string;
+  readonly diffAddBg: string;
+  readonly diffAddText: string;
+  readonly diffDelBg: string;
+  readonly diffDelText: string;
+
+  readonly providerShell: string;
+  readonly providerAgy: string;
+  readonly providerClaude: string;
+  readonly providerCodex: string;
+
+  readonly voiceListening: string;
+  readonly voiceProcessing: string;
+  readonly voiceSpeaking: string;
+}
+
+export interface ThemePreset {
+  readonly id: ThemePresetId;
+  readonly label: string;
+  readonly surfaces: ThemeSurfaces;
+  readonly scrims: ThemeScrims;
+  readonly palette: ThemePalette;
+}
+
+const INK_GRID_SURFACES: ThemeSurfaces = {
+  /** Level 0: matte carbon-black root canvas, OLED gutter. */
+  canvas: "#111111",
+  /** Level 1: recessed charcoal code blocks, tab strip, log wells. */
+  well: "#191919",
+  /** Level 2: modular neutral cards, session header, command bar, drawer body. */
+  card: "#1F1F1F",
+  /** Level 3: modal sheets, dialogs, ActionMenu, SuggestionTray, LiveVoiceDock. */
+  elevated: "#262626",
+  /** Level 4: pressed states, secondary button fills, active chips. */
+  highlight: "#303030",
+};
+
+const INK_GRID_SCRIMS: ThemeScrims = {
+  modal: "rgba(6, 6, 6, 0.80)",
+  camera: "rgba(17, 17, 17, 0.64)",
+  pill: "rgba(25, 25, 25, 0.90)",
+};
+
+const INK_GRID_PALETTE: ThemePalette = {
+  ...INK_GRID_SURFACES,
+  scrimModal: INK_GRID_SCRIMS.modal,
+  scrimCamera: INK_GRID_SCRIMS.camera,
+  scrimPill: INK_GRID_SCRIMS.pill,
+
+  // Borders — crisp architectural hairlines, never nested
+  borderSubtle: "#2B2B2B",
+  borderDefault: "#3D3D3D",
+  borderStrong: "#7A7A7A",
+  borderFocus: "#60A5FA",
+  borderAccent: "#EFEFEF",
+
+  // Text — WCAG AA (>= 4.5:1) across L0–L4
+  textPrimary: "#F0F0F0",
+  textSecondary: "#C7C7C7",
+  textMuted: "#9E9E9E",
+  textDisabled: "#666666",
+
+  // Primary accent (Chalk White — inverted monochrome hero block)
+  accent: "#EFEFEF",
+  accentPressed: "#D6D6D6",
+  accentMuted: "#262626",
+  accentText: "#EFEFEF",
+  onAccent: "#111111",
+
+  // Info (restrained focus blue)
+  info: "#60A5FA",
+  infoPressed: "#3B82F6",
+  infoMuted: "#17253D",
+  infoText: "#93C5FD",
+  onInfo: "#081426",
+
+  // Success
+  success: "#22C55E",
+  successMuted: "#122B1A",
+  successText: "#86EFAC",
+  onSuccess: "#04150B",
+
+  // Warning
+  warning: "#F5B73B",
+  warningMuted: "#33280B",
+  warningText: "#FDE047",
+  onWarning: "#171003",
+
+  // Danger (#C81E1E gives 5.24:1 on #FEF2F2; #DC2626 would fail AA at 4.41:1)
+  danger: "#C81E1E",
+  dangerPressed: "#991B1B",
+  dangerMuted: "#331414",
+  dangerBorder: "#F87171",
+  dangerText: "#FCA5A5",
+  onDanger: "#FEF2F2",
+
+  // Terminal / Code / Diff
+  terminalBg: "#0D0D0D",
+  codeBg: "#191919",
+  inlineCodeBg: "#262626",
+  diffAddBg: "#122B1A",
+  diffAddText: "#86EFAC",
+  diffDelBg: "#331414",
+  diffDelText: "#FCA5A5",
+
+  // CLI Providers
+  providerShell: "#93C5FD",
+  providerAgy: "#EFEFEF",
+  providerClaude: "#FDE047",
+  providerCodex: "#86EFAC",
+
+  // Voice Assistant States
+  voiceListening: "#EFEFEF",
+  voiceProcessing: "#93C5FD",
+  voiceSpeaking: "#86EFAC",
+};
+
+const KONG_GRID_SURFACES: ThemeSurfaces = {
   /** Level 0: matte carbon root screen background, Xterm canvas, OLED gutter. */
   canvas: "#0B0C0B",
   /** Level 1: recessed code blocks, terminal/log wells, diff containers. */
@@ -26,41 +210,26 @@ export const SURFACES = {
   elevated: "#242824",
   /** Level 4: pressed states, secondary button fills, active chip fills, keyboard keys. */
   highlight: "#2F342F",
-} as const;
+};
 
-export const SURFACE_LEVELS = {
-  level0: SURFACES.canvas,
-  level1: SURFACES.well,
-  level2: SURFACES.card,
-  level3: SURFACES.elevated,
-  level4: SURFACES.highlight,
-} as const;
-
-export const SURFACE_ORDER = [
-  SURFACES.canvas,
-  SURFACES.well,
-  SURFACES.card,
-  SURFACES.elevated,
-  SURFACES.highlight,
-] as const;
-
-export const SCRIMS = {
+const KONG_GRID_SCRIMS: ThemeScrims = {
   modal: "rgba(6, 7, 6, 0.82)",
   camera: "rgba(11, 12, 11, 0.64)",
   pill: "rgba(19, 21, 19, 0.90)",
-} as const;
+};
 
-export const PALETTE = {
-  ...SURFACES,
-  scrimModal: SCRIMS.modal,
-  scrimCamera: SCRIMS.camera,
-  scrimPill: SCRIMS.pill,
+const KONG_GRID_PALETTE: ThemePalette = {
+  ...KONG_GRID_SURFACES,
+  scrimModal: KONG_GRID_SCRIMS.modal,
+  scrimCamera: KONG_GRID_SCRIMS.camera,
+  scrimPill: KONG_GRID_SCRIMS.pill,
 
   // Borders — sharp 1px architectural hairlines, never nested
   borderSubtle: "#262A26",
   borderDefault: "#383E38",
   borderStrong: "#747C73",
   borderFocus: "#9CF55B",
+  borderAccent: "#9CF55B",
 
   // Text — bone-white editorial scale, WCAG AA (>= 4.5:1) across L0–L4
   textPrimary: "#F2F2EE",
@@ -121,7 +290,52 @@ export const PALETTE = {
   voiceListening: "#9CF55B",
   voiceProcessing: "#C4B5FD",
   voiceSpeaking: "#8CF0F4",
+};
+
+export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
+  inkGrid: {
+    id: "inkGrid",
+    label: "Ink Grid (Default)",
+    surfaces: INK_GRID_SURFACES,
+    scrims: INK_GRID_SCRIMS,
+    palette: INK_GRID_PALETTE,
+  },
+  kongGrid: {
+    id: "kongGrid",
+    label: "Kong Grid",
+    surfaces: KONG_GRID_SURFACES,
+    scrims: KONG_GRID_SCRIMS,
+    palette: KONG_GRID_PALETTE,
+  },
+};
+
+/** Resolve an official Brogrammer theme preset, defaulting to Ink Grid. */
+export function getThemePreset(id: ThemePresetId = DEFAULT_THEME_ID): ThemePreset {
+  return THEME_PRESETS[id] ?? THEME_PRESETS[DEFAULT_THEME_ID];
+}
+
+// Active default exports resolve directly to Ink Grid (inverted monochrome).
+export const SURFACES = THEME_PRESETS[DEFAULT_THEME_ID].surfaces;
+
+export const SURFACE_LEVELS = {
+  level0: SURFACES.canvas,
+  level1: SURFACES.well,
+  level2: SURFACES.card,
+  level3: SURFACES.elevated,
+  level4: SURFACES.highlight,
 } as const;
+
+export const SURFACE_ORDER = [
+  SURFACES.canvas,
+  SURFACES.well,
+  SURFACES.card,
+  SURFACES.elevated,
+  SURFACES.highlight,
+] as const;
+
+export const SCRIMS = THEME_PRESETS[DEFAULT_THEME_ID].scrims;
+
+export const PALETTE = THEME_PRESETS[DEFAULT_THEME_ID].palette;
 
 export interface FontFamilySet {
   sans: string;
@@ -346,7 +560,7 @@ export const SURFACE_STYLES: Readonly<Record<SurfaceStyleKey, ViewStyle>> = {
     backgroundColor: SURFACES.well,
     borderRadius: RADII.xs,
     borderWidth: 1,
-    borderColor: PALETTE.borderSubtle,
+    borderColor: PALETTE.borderDefault,
   },
   card: {
     backgroundColor: SURFACES.card,
@@ -368,14 +582,14 @@ export const SURFACE_STYLES: Readonly<Record<SurfaceStyleKey, ViewStyle>> = {
     backgroundColor: SURFACES.elevated,
     borderTopLeftRadius: RADII.lg,
     borderTopRightRadius: RADII.lg,
-    borderTopWidth: 1,
-    borderColor: PALETTE.borderDefault,
+    borderTopWidth: 2,
+    borderColor: PALETTE.borderAccent,
   },
   composerPill: {
     backgroundColor: SURFACES.card,
     borderRadius: RADII.sm,
     borderWidth: 1,
-    borderColor: PALETTE.borderDefault,
+    borderColor: PALETTE.borderAccent,
     minHeight: LAYOUT.composerMinHeight,
   },
 };
@@ -447,6 +661,8 @@ export const BUTTON_TOKENS: {
 };
 
 export const DESIGN_SYSTEM = {
+  defaultThemeId: DEFAULT_THEME_ID,
+  themePresets: THEME_PRESETS,
   surfaces: SURFACES,
   surfaceLevels: SURFACE_LEVELS,
   surfaceOrder: SURFACE_ORDER,
