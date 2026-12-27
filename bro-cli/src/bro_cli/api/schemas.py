@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
@@ -8,6 +9,8 @@ SHELL_MAX_CHARS = 16000
 AGENT_MAX_CHARS = 16000
 CLIENT_LOG_MAX_CHARS = 500
 TERMINAL_INPUT_MAX_CHARS = 16000
+CONVERSATION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+CONVERSATION_ID_RE = re.compile(CONVERSATION_ID_PATTERN)
 
 EffortLevel = Literal["none", "low", "medium", "high", "xhigh", "max"]
 ClientLogLevel = Literal["info", "warn", "error"]
@@ -36,7 +39,9 @@ class CommandMessage(_StrictModel):
     mode: Literal["shell", "agent"]
     agent_mode: Literal["safe", "auto"]
     text: str = Field(min_length=1, max_length=AGENT_MAX_CHARS)
-    conversation_id: str | None = Field(default=None, min_length=1)
+    conversation_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=CONVERSATION_ID_PATTERN
+    )
     tab_id: str | None = Field(default=None, min_length=1, max_length=64)
     model: str | None = Field(default=None, min_length=1, max_length=128)
     effort: EffortLevel | None = None

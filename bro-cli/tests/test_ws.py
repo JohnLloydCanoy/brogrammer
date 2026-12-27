@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from starlette.websockets import WebSocketDisconnect
 
+from bro_cli.api.auth import AuthRateLimiter
 from bro_cli.api.schemas import SHELL_MAX_CHARS
 from bro_cli.api.ws import CommandMessage, EmitFn, WsSessionManager
 from bro_cli.app import create_app
@@ -686,3 +687,84 @@ def test_ws_revert_runs_in_background_and_conflicts_with_active_task(tmp_path: P
         await tm.kill_all()
 
     asyncio.run(run())
+
+
+def test_ws_auth_rate_limit_shares_state_with_rest(tmp_path: Path) -> None:
+    key = generate_api_key()
+    limiter = AuthRateLimiter(max_failures=2, window_sec=60.0)
+    client = TestClient(create_app(tmp_path, api_key=key, auth_rate_limiter=limiter))
+
+    # First failure via REST, second via WS -> both REST and WS are now locked.
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect("/ws", headers={"Authorization": "Bearer wrong"}):
+            pass
+    assert exc_info.value.code == 1008
+    assert "too many" in (exc_info.value.reason or "").lower()
+
+    assert client.get("/health", headers={"Authorization": f"Bearer {key}"}).status_code == 429
+    with pytest.raises(WebSocketDisconnect) as exc_locked:
+        with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}):
+            pass
+    assert exc_locked.value.code == 1008
+    assert "too many" in (exc_locked.value.reason or "").lower()
+
+
+def test_ws_rejects_binary_and_oversized_frames_cleanly(tmp_path: Path) -> None:
+    key = generate_api_key()
+
+    async def ok_runner(msg: CommandMessage, emit: EmitFn) -> None:
+        await emit({"type": "done", "task_id": msg.task_id, "exit_code": 0})
+
+    client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            max_ws_message_bytes=128,
+            command_handler=ok_runner,
+        )
+    )
+    with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
+        ws.send_bytes(b"\x00\x01\x02")
+        bin_err = _assert_valid_server_frame(ws.receive_json())
+        assert bin_err["type"] == "error"
+        assert "binary" in bin_err["message"].lower()
+
+        ws.send_text("x" * 129)
+        size_err = _assert_valid_server_frame(ws.receive_json())
+        assert size_err["type"] == "error"
+        assert "128" in size_err["message"]
+
+        # Connection stays healthy for subsequent valid JSON frames.
+        ws.send_json(
+            {
+                "type": "command",
+                "task_id": "after-err",
+                "mode": "shell",
+                "agent_mode": "safe",
+                "text": "ok",
+            }
+        )
+        assert _assert_valid_server_frame(ws.receive_json())["type"] == "ack"
+        assert _assert_valid_server_frame(ws.receive_json())["type"] == "done"
+
+
+def test_ws_rejects_invalid_conversation_id(tmp_path: Path) -> None:
+    key = generate_api_key()
+    client = TestClient(create_app(tmp_path, api_key=key))
+
+    with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {key}"}) as ws:
+        for bad_id in ("../etc", "--flag"):
+            ws.send_json(
+                {
+                    "type": "command",
+                    "task_id": f"bad-{bad_id}",
+                    "mode": "agent",
+                    "agent_mode": "safe",
+                    "text": "hi",
+                    "conversation_id": bad_id,
+                }
+            )
+            err = _assert_valid_server_frame(ws.receive_json())
+            assert err["type"] == "error"
+            assert "invalid" in err["message"].lower()

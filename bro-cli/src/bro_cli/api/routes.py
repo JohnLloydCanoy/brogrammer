@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 
@@ -105,14 +106,31 @@ def build_pairing_router(state: ServerState) -> APIRouter:
 def build_rest_router(state: ServerState) -> APIRouter:
     """Build authenticated REST routes for pairing, sessions, context, models, usage, and skills."""
 
-    def require_auth(authorization: str | None = Header(default=None)) -> None:
+    def require_auth(request: Request, authorization: str | None = Header(default=None)) -> None:
+        client_ip = request.client.host if request.client else "unknown"
+        retry_after = str(max(1, int(state.auth_rate_limiter.window_sec)))
+        if state.auth_rate_limiter.is_limited(client_ip):
+            state.activity_log.log("ERR", f"Blocked rate-limited HTTP request from {client_ip}")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed authentication attempts. Try again later.",
+                headers={"Retry-After": retry_after},
+            )
         if not verify_bearer_token(authorization, state.api_key):
+            if state.auth_rate_limiter.record_failure(client_ip):
+                state.activity_log.log("ERR", f"Rate-limited HTTP auth failures from {client_ip}")
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed authentication attempts. Try again later.",
+                    headers={"Retry-After": retry_after},
+                )
             state.activity_log.log("ERR", "Rejected unauthorized HTTP request")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing Bearer token.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        state.auth_rate_limiter.reset(client_ip)
 
     router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -235,20 +253,58 @@ def register_ws_route(app: FastAPI, state: ServerState) -> None:
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
-        if not verify_bearer_token(websocket.headers.get("authorization"), state.api_key):
-            state.activity_log.log("ERR", "Rejected unauthorized WebSocket connection")
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized")
+        client_host = websocket.client.host if websocket.client else "unknown"
+        if state.auth_rate_limiter.is_limited(client_host):
+            state.activity_log.log(
+                "ERR", f"Blocked rate-limited WebSocket connection from {client_host}"
+            )
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Too many failed authentication attempts",
+            )
             return
+        if not verify_bearer_token(websocket.headers.get("authorization"), state.api_key):
+            limited = state.auth_rate_limiter.record_failure(client_host)
+            reason = "Too many failed authentication attempts" if limited else "Unauthorized"
+            state.activity_log.log(
+                "ERR", f"Rejected unauthorized WebSocket connection from {client_host}"
+            )
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=reason)
+            return
+        state.auth_rate_limiter.reset(client_host)
 
         await websocket.accept()
-        client_host = websocket.client.host if websocket.client else "unknown"
         state.activity_log.log("WS", f"Mobile connected ({client_host})")
         defer_live = websocket.query_params.get("resume") == "1"
         await state.ws_manager.attach_exclusive(websocket, defer_live=defer_live)
         try:
             while True:
+                message = await websocket.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
+                if message.get("bytes") is not None:
+                    await state.ws_manager.emit(
+                        {"type": "error", "message": "binary WebSocket frames are not supported"}
+                    )
+                    continue
+                text = message.get("text")
+                if not isinstance(text, str):
+                    await state.ws_manager.emit(
+                        {"type": "error", "message": "invalid WebSocket frame"}
+                    )
+                    continue
+                if len(text.encode("utf-8")) > state.max_ws_message_bytes:
+                    await state.ws_manager.emit(
+                        {
+                            "type": "error",
+                            "message": (
+                                f"WebSocket frame exceeds {state.max_ws_message_bytes} byte limit"
+                            ),
+                        }
+                    )
+                    continue
                 try:
-                    raw = await websocket.receive_json()
+                    raw = json.loads(text)
                 except ValueError:
                     await state.ws_manager.emit({"type": "error", "message": "invalid JSON frame"})
                     continue

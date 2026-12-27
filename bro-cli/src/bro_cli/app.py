@@ -4,12 +4,15 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bro_cli import __version__
+from bro_cli.api.auth import AuthRateLimiter
 from bro_cli.api.routes import build_pairing_router, build_rest_router, register_ws_route
 from bro_cli.api.ws import (
     CommandHandler,
@@ -30,6 +33,68 @@ from bro_cli.services.discovery import DiscoveryBroadcaster
 from bro_cli.services.git_revert import TurnChangeTracker
 from bro_cli.services.pairing import PairingPinManager
 from bro_cli.services.projects import compute_project_id, load_or_create_host_id
+
+MAX_HTTP_BODY_BYTES = 256 * 1024
+MAX_WS_MESSAGE_BYTES = 128 * 1024
+
+
+class _MaxBodySizeMiddleware:
+    """ASGI middleware capping incoming HTTP request bodies (Content-Length and streamed)."""
+
+    def __init__(self, app: ASGIApp, max_body_bytes: int = MAX_HTTP_BODY_BYTES) -> None:
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        for header_name, header_value in scope.get("headers", ()):
+            if header_name.lower() == b"content-length":
+                try:
+                    if int(header_value.decode("latin-1").strip()) > self.max_body_bytes:
+                        response = JSONResponse(
+                            {"detail": "Request body too large."},
+                            status_code=413,
+                        )
+                        await response(scope, receive, send)
+                        return
+                except ValueError:
+                    pass
+                break
+
+        received = 0
+        too_large = False
+        response_started = False
+
+        async def _limited_receive() -> Message:
+            nonlocal received, too_large
+            message = await receive()
+            if message["type"] == "http.request":
+                body = message.get("body", b"")
+                received += len(body)
+                if received > self.max_body_bytes:
+                    # Stop FastAPI from buffering more bytes; emit 413 after app unwinds.
+                    too_large = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+            return message
+
+        async def _tracking_send(message: Message) -> None:
+            nonlocal response_started
+            if too_large:
+                return
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        await self.app(scope, _limited_receive, _tracking_send)
+        if too_large and not response_started:
+            response = JSONResponse(
+                {"detail": "Request body too large."},
+                status_code=413,
+            )
+            await response(scope, receive, send)
 
 
 @dataclass
@@ -52,6 +117,8 @@ class ServerState:
     discovery_broadcaster: DiscoveryBroadcaster | None = None
     user_config_dir: Path | None = None
     tls_fingerprint: str | None = None
+    auth_rate_limiter: AuthRateLimiter = field(default_factory=AuthRateLimiter)
+    max_ws_message_bytes: int = MAX_WS_MESSAGE_BYTES
 
 
 def create_app(
@@ -79,6 +146,9 @@ def create_app(
     discovery_broadcaster: DiscoveryBroadcaster | None = None,
     terminal_manager: TerminalManager | None = None,
     tls_fingerprint: str | None = None,
+    auth_rate_limiter: AuthRateLimiter | None = None,
+    max_http_body_bytes: int = MAX_HTTP_BODY_BYTES,
+    max_ws_message_bytes: int = MAX_WS_MESSAGE_BYTES,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
     boot_id = session_boot_id or str(uuid.uuid4())
@@ -161,6 +231,8 @@ def create_app(
         discovery_broadcaster=discovery_broadcaster,
         user_config_dir=user_config_dir,
         tls_fingerprint=tls_fingerprint,
+        auth_rate_limiter=auth_rate_limiter if auth_rate_limiter is not None else AuthRateLimiter(),
+        max_ws_message_bytes=max_ws_message_bytes,
     )
 
     @asynccontextmanager
@@ -184,6 +256,7 @@ def create_app(
                 on_shutdown()
 
     app = FastAPI(title="Brogrammer Host Daemon", version=__version__, lifespan=lifespan)
+    app.add_middleware(_MaxBodySizeMiddleware, max_body_bytes=max_http_body_bytes)
     app.state.bro = state
     app.include_router(build_pairing_router(state))
     app.include_router(build_rest_router(state))

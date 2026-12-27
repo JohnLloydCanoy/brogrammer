@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from bro_cli.api.schemas import CommandMessage, EffortLevel, OrchestratorConfig
+from bro_cli.api.schemas import CONVERSATION_ID_RE, CommandMessage, EffortLevel, OrchestratorConfig
 from bro_cli.api.ws import EmitFn
 from bro_cli.services.daemon import terminate_process_tree
 from bro_cli.services.state import context_map_path, upsert_session
@@ -50,7 +50,7 @@ _PLAN_REVISION_RE = re.compile(
 _SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][A-Za-z0-9._:-]*(?:\s|$)")
 PLAN_ARTIFACT_NAME = "implementation_plan.md"
 _IGNORED_PLAN_ARTIFACTS = frozenset({"walkthrough.md"})
-_SAFE_CONVERSATION_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
+_SAFE_CONVERSATION_ID = CONVERSATION_ID_RE
 _PLAN_MTIME_TOLERANCE_SEC = 0.05
 
 AgentMode = Literal["safe", "auto"]
@@ -108,7 +108,9 @@ def build_agy_argv(
                     json.dumps({"orchestrator": orch_settings}, separators=(",", ":")),
                 ]
             )
-    if conversation_id:
+    if conversation_id is not None:
+        if _SAFE_CONVERSATION_ID.fullmatch(conversation_id) is None:
+            raise ValueError(f"Invalid conversation_id: {conversation_id!r}")
         argv.extend(["--resume", conversation_id])
     return argv
 

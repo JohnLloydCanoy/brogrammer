@@ -8,7 +8,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.api.auth import extract_bearer_token, verify_bearer_token
+from bro_cli.api.auth import AuthRateLimiter, extract_bearer_token, verify_bearer_token
 from bro_cli.app import create_app
 from bro_cli.services.agy_info import AgyInfoError, AgyInfoService
 from bro_cli.services.pairing import generate_api_key
@@ -51,7 +51,13 @@ def test_all_rest_endpoints_reject_missing_wrong_or_query_auth(
 ) -> None:
     monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
     key = generate_api_key()
-    client = TestClient(create_app(tmp_path, api_key=key))
+    client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            auth_rate_limiter=AuthRateLimiter(max_failures=100),
+        )
+    )
 
     endpoints = [
         ("GET", "/health"),
@@ -324,3 +330,66 @@ def test_pair_exchange_pin_flow_and_rate_limits(tmp_path: Path, monkeypatch) -> 
     # Disabled PIN pairing returns 410.
     disabled_client = TestClient(create_app(tmp_path, api_key=key))
     assert disabled_client.post("/pair/exchange", json={"pin": "111222"}).status_code == 410
+
+
+def test_rest_auth_rate_limiter_throttles_resets_and_recovers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    now_box = [100.0]
+    limiter = AuthRateLimiter(max_failures=3, window_sec=30.0, clock=lambda: now_box[0])
+    key = generate_api_key()
+    client = TestClient(create_app(tmp_path, api_key=key, auth_rate_limiter=limiter))
+
+    # Valid auth before lockout clears prior failures.
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/health", headers={"Authorization": f"Bearer {key}"}).status_code == 200
+
+    # Failures 1..2 return 401; 3rd triggers 429 lockout even for valid tokens.
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    locked = client.get("/health", headers={"Authorization": "Bearer wrong"})
+    assert locked.status_code == 429
+    assert locked.headers["Retry-After"] == "30"
+    assert client.get("/health", headers={"Authorization": f"Bearer {key}"}).status_code == 429
+
+    # Advancing past the sliding window unlocks the client IP.
+    now_box[0] += 30.1
+    assert client.get("/health", headers={"Authorization": f"Bearer {key}"}).status_code == 200
+
+
+def test_http_request_body_size_cap_rejects_oversized_and_chunked(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    key = generate_api_key()
+    headers = {"Authorization": f"Bearer {key}"}
+    client = TestClient(create_app(tmp_path, api_key=key, max_http_body_bytes=64))
+
+    # Small valid request passes through middleware.
+    assert client.post("/pair/verify", headers=headers, json={}).status_code == 200
+
+    # Oversized body with Content-Length header is rejected with 413.
+    big = json.dumps({"pin": "123456", "device_name": "x" * 100})
+    resp = client.post(
+        "/pair/exchange",
+        content=big.encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
+    assert "too large" in resp.json()["detail"].lower()
+
+    # Chunked streamed body without Content-Length is also rejected with 413.
+    def _chunk_stream():
+        yield b'{"pin":"123456","device_name":"'
+        yield b"a" * 40
+        yield b"b" * 40
+        yield b'"}'
+
+    chunked_resp = client.post(
+        "/pair/exchange",
+        content=_chunk_stream(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert chunked_resp.status_code == 413
+    assert "too large" in chunked_resp.json()["detail"].lower()

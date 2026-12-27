@@ -137,6 +137,24 @@ def test_build_agy_argv_modes_and_resume() -> None:
     assert "--resume" in orch_argv and "conv-456" in orch_argv
 
 
+def test_build_agy_argv_rejects_unsafe_conversation_id() -> None:
+    for valid_id in ("0dd98e4d-9140-4106-9a63-a2106a123456", "conv_1.2:3"):
+        argv = build_agy_argv("safe", conversation_id=valid_id, agy_bin="agy")
+        assert argv[-2:] == ["--resume", valid_id]
+
+    for bad_id in (
+        "",
+        "..",
+        "../evil",
+        "--dangerously-skip-permissions",
+        "conv; rm -rf /",
+        "conv id",
+        "a" * 129,
+    ):
+        with pytest.raises(ValueError, match="Invalid conversation_id"):
+            build_agy_argv("safe", conversation_id=bad_id, agy_bin="agy")
+
+
 def test_agent_runner_basic_and_multi_turn_reuse_with_context(
     tmp_path: Path, monkeypatch
 ) -> None:
