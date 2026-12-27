@@ -13,9 +13,8 @@ Both official dark themes share one structural system (same typography, 4/8dp sp
 
 | Role | Theme ID | Name | Visual Vibe | Approved Reference Files |
 |---|---|---|---|---|
-| **Default** | `inkGrid` | **Ink Grid** | Inverted monochrome — matte neutral black (`#111111`) + crisp chalk white (`#EFEFEF`), restrained `#60A5FA` focus pixel, zero neon | [`sample/white/inverted/`](sample/white/inverted/) · [`inverted-pixel-preview.jpg`](sample/white/inverted/inverted-pixel-preview.jpg) · [`preview.html`](sample/white/inverted/preview.html) · [`InvertedPixelSample.tsx`](sample/white/inverted/InvertedPixelSample.tsx) |
-| **Alternate** | `kongGrid` | **Kong Grid** | Matte neutral carbon (`#0B0C0B`) + electric Kong Lime (`#9CF55B`) pixel-brutalist terminal aesthetic | [`sample/obsidian-terminal-preview.jpg`](sample/obsidian-terminal-preview.jpg) · [`preview.html`](sample/preview.html) · [`ObsidianTerminalSample.tsx`](sample/ObsidianTerminalSample.tsx) |
-| *Optional Light Ref* | *(not default)* | *Paper Grid* | Neutral light paper (`#EFEFEF`) + jet ink (`#161616`) reference only | [`sample/white/`](sample/white/) |
+| **Default** | `inkGrid` | **Ink Grid** | Inverted monochrome — matte neutral black (`#111111`) + crisp chalk white (`#EFEFEF`), restrained `#60A5FA` focus pixel, zero neon | [`sample/inverted/`](sample/inverted/) · [`inverted-pixel-preview.jpg`](sample/inverted/inverted-pixel-preview.jpg) · [`preview.html`](sample/inverted/preview.html) · [`InvertedPixelSample.tsx`](sample/inverted/InvertedPixelSample.tsx) |
+| **Alternate** | `kongGrid` | **Kong Grid** | Matte neutral carbon (`#0B0C0B`) + electric Kong Lime (`#9CF55B`) pixel-brutalist terminal aesthetic | [`sample/green/`](sample/green/) · [`obsidian-terminal-preview.jpg`](sample/green/obsidian-terminal-preview.jpg) · [`preview.html`](sample/green/preview.html) · [`ObsidianTerminalSample.tsx`](sample/green/ObsidianTerminalSample.tsx) |
 
 **Visual Inspiration Archive:** [`sample/Inspo/`](sample/Inspo/) ([`inspo-1-kong-pixel-grid.jpg`](sample/Inspo/inspo-1-kong-pixel-grid.jpg) · [`inspo-2-ascii-mono-editorial.jpg`](sample/Inspo/inspo-2-ascii-mono-editorial.jpg) · [`inspo-3-pixel-minesweeper-brutalist.jpg`](sample/Inspo/inspo-3-pixel-minesweeper-brutalist.jpg))
 
@@ -96,7 +95,7 @@ Top-level exports (`SURFACES`, `SURFACE_LEVELS`, `SURFACE_ORDER`, `SCRIMS`, `PAL
 
 ## 5. Alternate Theme — `Kong Grid` (Acid-Lime Carbon)
 
-Available via `getThemePreset("kongGrid")` (reference: [`sample/obsidian-terminal-preview.jpg`](sample/obsidian-terminal-preview.jpg)).
+Available via `getThemePreset("kongGrid")` (reference: [`sample/green/`](sample/green/) · [`obsidian-terminal-preview.jpg`](sample/green/obsidian-terminal-preview.jpg)).
 
 ### 5.1 Surface Hierarchy (`L0 < L1 < L2 < L3 < L4`)
 | Level | Hex | Role |
@@ -174,7 +173,41 @@ Apply `FLATLIST_PERF`: `initialNumToRender: 12`, `maxToRenderPerBatch: 8`, `wind
 
 ---
 
-## 9. Adoption & Scope
+## 9. Current App Screens & Surfaces Inventory
+
+Complete inventory of live UI surfaces currently implemented in `bro-mobile/` (use this checklist when previewing or migrating screens to **Ink Grid** / **Kong Grid**).
+
+### Root Shell (`bro-mobile/App.tsx`)
+- **Booting / Pairing Check** (`App.tsx`) — Initial centered loading view while verifying saved laptop pairing.
+- **Error Boundary Recovery** (`AppErrorBoundary.tsx`) — Crash fallback with explicit recovery action.
+
+### Top-Level Screens (`bro-mobile/src/screens/`)
+| Screen | File | Role & Key Sub-Surfaces |
+|---|---|---|
+| **Home** | [`Home.tsx`](bro-mobile/src/screens/Home.tsx) | Unpaired landing screen: top bar (drawer, Resources Download, settings), pairing CTAs (QR / LAN Wi-Fi), cellular warning & download progress cards |
+| **ScanningScreen** | [`ScanningScreen.tsx`](bro-mobile/src/screens/ScanningScreen.tsx) | Fullscreen camera QR pairing scanner with dark camera scrim and alignment frame |
+| **ChatScreen** | [`ChatScreen.tsx`](bro-mobile/src/screens/ChatScreen.tsx) | Main paired workspace: `SessionHeader`, `TerminalTabBar` (up to 6 PTY tabs), **Chat View** (`TerminalChatOverlay`: `MarkdownBlocks`, `EditSummaryCard`, `ChatInteractionBlock`, `ThinkingWaveIndicator`, `TerminalUrlPopup`), **Raw Terminal View** (`XtermView`), bottom composer (`InputPill`, `SuggestionTray`), and `LiveVoiceDock` |
+| **SettingsScreen** | [`SettingsScreen.tsx`](bro-mobile/src/screens/SettingsScreen.tsx) | Fullscreen settings view: Resources Download (GGUF model manager + speech pack prep), voice/audio toggles, surface theme & thinking indicator settings, retention & reset controls |
+
+### Drawers & Modal Sheets (`bro-mobile/src/components/modals/`)
+| Modal / Drawer | File | Role |
+|---|---|---|
+| **SideNavDrawer** | [`SideNavDrawer.tsx`](bro-mobile/src/components/modals/SideNavDrawer.tsx) | Saved projects drawer with live online/offline status dots |
+| **NearbyHostsModal** | [`NearbyHostsModal.tsx`](bro-mobile/src/components/modals/NearbyHostsModal.tsx) | LAN-discovered hosts sheet |
+| **PairConfirmModal** | [`PairConfirmModal.tsx`](bro-mobile/src/components/modals/PairConfirmModal.tsx) | Host pairing & 6-digit PIN dialog |
+| **ModelPickerModal** | [`ModelPickerModal.tsx`](bro-mobile/src/components/modals/ModelPickerModal.tsx) | CLI provider model/effort picker (`agy`, `claude`, `codex`) |
+| **SlashCommandsModal** | [`SlashCommandsModal.tsx`](bro-mobile/src/components/modals/SlashCommandsModal.tsx) | Multi-provider slash commands & `agy` skill creation sheet |
+| **PlanDrawerModal** | [`PlanDrawerModal.tsx`](bro-mobile/src/components/modals/PlanDrawerModal.tsx) | Per-tab implementation plan viewer |
+| **FileTreeModal** | [`FileTreeModal.tsx`](bro-mobile/src/components/modals/FileTreeModal.tsx) | Project context-map file browser |
+| **ConfirmActionModal** | [`ConfirmActionModal.tsx`](bro-mobile/src/components/modals/ConfirmActionModal.tsx) | Destructive shell guardrail confirmation dialog |
+| **EndSessionModal** | [`EndSessionModal.tsx`](bro-mobile/src/components/modals/EndSessionModal.tsx) | End session / daemon shutdown confirmation dialog |
+
+### Shared UI Overlays (`bro-mobile/src/components/ui/`)
+- `ModalSheet`, `SideDrawer`, `ActionMenu`, `FailureModal`, `AppErrorBoundary`.
+
+---
+
+## 10. Adoption & Scope
 
 - `bro-mobile/src/components/ui/tokens.ts` is the locked source of truth (`inkGrid` default, `kongGrid` alternate).
 - Legacy `bro-mobile/src/theme.ts` and `bro-mobile/src/__tests__/uiTokens.test.ts` remain untouched until dedicated component/screen migration passes swap imports cleanly.
