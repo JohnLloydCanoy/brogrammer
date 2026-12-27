@@ -10,6 +10,7 @@ import {
   SURFACES,
   SURFACE_LEVELS,
   SURFACE_ORDER,
+  SURFACE_STYLES,
   TEXT_STYLES,
   TOUCH,
   getFontFamilies,
@@ -38,8 +39,8 @@ function contrastRatio(hexA: string, hexB: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-describe("Obsidian Terminal design tokens", () => {
-  it("defines monotonically increasing luminance across surface levels 0..4", () => {
+describe("Kong Grid design tokens", () => {
+  it("defines monotonically increasing luminance across carbon surface levels 0..4", () => {
     const luminances = SURFACE_ORDER.map(relativeLuminance);
     for (let i = 1; i < luminances.length; i += 1) {
       expect(luminances[i]).toBeGreaterThan(luminances[i - 1]);
@@ -105,7 +106,7 @@ describe("Obsidian Terminal design tokens", () => {
     }
   });
 
-  it("enforces a 4dp/8dp spacing rhythm and minimum 8dp gap between touch targets", () => {
+  it("enforces sharp pixel-brutalist radii, 4dp/8dp spacing, and >= 8dp touch gaps", () => {
     for (const [key, value] of Object.entries(SPACING)) {
       if (key === "xxs") {
         expect(value).toBe(2);
@@ -113,8 +114,15 @@ describe("Obsidian Terminal design tokens", () => {
         expect(value % 4).toBe(0);
       }
     }
-    expect(TOUCH.minGap).toBeGreaterThanOrEqual(8);
+    expect(RADII.none).toBe(0);
+    expect(RADII.xs).toBe(2);
+    expect(RADII.sm).toBe(4);
+    expect(RADII.md).toBe(6);
+    expect(RADII.lg).toBe(8);
     expect(RADII.pill).toBe(999);
+    expect(SURFACE_STYLES.card.borderRadius).toBe(RADII.none);
+    expect(SURFACE_STYLES.composerPill.borderRadius).toBe(RADII.sm);
+    expect(TOUCH.minGap).toBeGreaterThanOrEqual(8);
     expect(LAYOUT.screenPaddingX).toBe(SPACING.lg);
   });
 
@@ -130,13 +138,15 @@ describe("Obsidian Terminal design tokens", () => {
     expect(BUTTON_TOKENS.sizes.sm.minHeight).toBeGreaterThanOrEqual(44);
   });
 
-  it("defines valid typography metrics and monospace tabular numerals for code variants", () => {
+  it("uses monospace for metadata/code variants and tabular numerals for code", () => {
     for (const style of Object.values(TEXT_STYLES)) {
       expect(typeof style.fontSize).toBe("number");
       expect(typeof style.lineHeight).toBe("number");
       expect((style.lineHeight as number) >= (style.fontSize as number)).toBe(true);
     }
 
+    expect(TEXT_STYLES.label.fontFamily).toBe(FONT_FAMILY.mono);
+    expect(TEXT_STYLES.micro.fontFamily).toBe(FONT_FAMILY.mono);
     expect(TEXT_STYLES.code.fontFamily).toBe(FONT_FAMILY.mono);
     expect(TEXT_STYLES.codeSm.fontFamily).toBe(FONT_FAMILY.mono);
     expect(TEXT_STYLES.code.fontVariant).toEqual(["tabular-nums"]);

@@ -1,7 +1,11 @@
 import type { Insets, TextStyle, ViewStyle } from "react-native";
 
 /**
- * Brogrammer "Obsidian Terminal" design system tokens.
+ * Brogrammer "Kong Grid" pixel-brutalist design system tokens.
+ *
+ * Visual identity: matte neutral-carbon OLED surfaces, bone-white editorial
+ * text, electric Kong Lime accent, crisp 0–4dp architectural corners, and
+ * monospace metadata paired with an 8-bit pixel Gorilla mascot.
  *
  * Pure TypeScript, React Native StyleSheet-ready constants. Runtime imports
  * from `react-native` are intentionally avoided so tokens remain testable
@@ -12,16 +16,16 @@ import type { Insets, TextStyle, ViewStyle } from "react-native";
  */
 
 export const SURFACES = {
-  /** Level 0: root screen background, Xterm canvas, OLED gutter. */
-  canvas: "#070A0F",
-  /** Level 1: recessed panels, code blocks, input wells, log containers. */
-  well: "#0F141D",
-  /** Level 2: standard cards, session header, tab bar, bottom composer pill, drawer body. */
-  card: "#161D29",
+  /** Level 0: matte carbon root screen background, Xterm canvas, OLED gutter. */
+  canvas: "#0B0C0B",
+  /** Level 1: recessed code blocks, terminal/log wells, diff containers. */
+  well: "#131513",
+  /** Level 2: modular cards, session header, tab bar, bottom command bar, drawer body. */
+  card: "#1B1E1B",
   /** Level 3: modal sheets, dialogs, ActionMenu, SuggestionTray, LiveVoiceDock, selected rows. */
-  elevated: "#1E2736",
-  /** Level 4: pressed states, secondary button fills, active chip fills, keyboard accessory keys. */
-  highlight: "#273246",
+  elevated: "#242824",
+  /** Level 4: pressed states, secondary button fills, active chip fills, keyboard keys. */
+  highlight: "#2F342F",
 } as const;
 
 export const SURFACE_LEVELS = {
@@ -41,9 +45,9 @@ export const SURFACE_ORDER = [
 ] as const;
 
 export const SCRIMS = {
-  modal: "rgba(4, 6, 10, 0.78)",
-  camera: "rgba(7, 10, 15, 0.62)",
-  pill: "rgba(15, 20, 29, 0.88)",
+  modal: "rgba(6, 7, 6, 0.82)",
+  camera: "rgba(11, 12, 11, 0.64)",
+  pill: "rgba(19, 21, 19, 0.90)",
 } as const;
 
 export const PALETTE = {
@@ -52,71 +56,71 @@ export const PALETTE = {
   scrimCamera: SCRIMS.camera,
   scrimPill: SCRIMS.pill,
 
-  // Borders — crisp hairlines, never nested
-  borderSubtle: "#243044",
-  borderDefault: "#334155",
-  borderStrong: "#64748B",
-  borderFocus: "#34D399",
+  // Borders — sharp 1px architectural hairlines, never nested
+  borderSubtle: "#262A26",
+  borderDefault: "#383E38",
+  borderStrong: "#747C73",
+  borderFocus: "#9CF55B",
 
-  // Text — WCAG AA (>= 4.5:1) across surfaces level0–level4
-  textPrimary: "#F1F5F9",
-  textSecondary: "#CBD5E1",
-  textMuted: "#94A3B8",
-  textDisabled: "#64748B",
+  // Text — bone-white editorial scale, WCAG AA (>= 4.5:1) across L0–L4
+  textPrimary: "#F2F2EE",
+  textSecondary: "#C8CCC6",
+  textMuted: "#9EA49C",
+  textDisabled: "#666C65",
 
-  // Primary accent ("Run Emerald")
-  accent: "#22C55E",
-  accentPressed: "#16A34A",
-  accentMuted: "#123524",
-  accentText: "#4ADE80",
-  onAccent: "#04150B",
+  // Primary accent ("Kong Lime")
+  accent: "#9CF55B",
+  accentPressed: "#7ED93D",
+  accentMuted: "#1C2E14",
+  accentText: "#B0FA78",
+  onAccent: "#0B1206",
 
-  // Info ("Signal Cyan")
-  info: "#38BDF8",
-  infoPressed: "#0284C7",
-  infoMuted: "#0C2A3E",
-  infoText: "#7DD3FC",
-  onInfo: "#04131D",
+  // Info ("Pixel Cyan")
+  info: "#5CE1E6",
+  infoPressed: "#26B8BF",
+  infoMuted: "#102B2D",
+  infoText: "#8CF0F4",
+  onInfo: "#061517",
 
   // Success
-  success: "#22C55E",
-  successMuted: "#0E2F1E",
-  successText: "#86EFAC",
-  onSuccess: "#04150B",
+  success: "#9CF55B",
+  successMuted: "#1C2E14",
+  successText: "#B8FA85",
+  onSuccess: "#0B1206",
 
   // Warning
-  warning: "#F59E0B",
-  warningMuted: "#332208",
-  warningText: "#FCD34D",
-  onWarning: "#1A1002",
+  warning: "#F5B73B",
+  warningMuted: "#30240C",
+  warningText: "#FDD26E",
+  onWarning: "#171003",
 
   // Danger (#C81E1E gives 5.24:1 on #FEF2F2; #DC2626 would fail AA at 4.41:1)
   danger: "#C81E1E",
   dangerPressed: "#991B1B",
-  dangerMuted: "#351218",
+  dangerMuted: "#341315",
   dangerBorder: "#F87171",
   dangerText: "#FCA5A5",
   onDanger: "#FEF2F2",
 
   // Terminal / Code / Diff
-  terminalBg: "#070A0F",
-  codeBg: "#0F141D",
-  inlineCodeBg: "#1E2736",
-  diffAddBg: "#0E2F1E",
-  diffAddText: "#86EFAC",
-  diffDelBg: "#351218",
+  terminalBg: "#0B0C0B",
+  codeBg: "#131513",
+  inlineCodeBg: "#242824",
+  diffAddBg: "#162A12",
+  diffAddText: "#B0FA78",
+  diffDelBg: "#341315",
   diffDelText: "#FCA5A5",
 
   // CLI Providers
-  providerShell: "#7DD3FC",
-  providerAgy: "#A5B4FC",
-  providerClaude: "#FBBF24",
-  providerCodex: "#34D399",
+  providerShell: "#8CF0F4",
+  providerAgy: "#B0FA78",
+  providerClaude: "#FDD26E",
+  providerCodex: "#C4B5FD",
 
   // Voice Assistant States
-  voiceListening: "#22C55E",
-  voiceProcessing: "#A5B4FC",
-  voiceSpeaking: "#7DD3FC",
+  voiceListening: "#9CF55B",
+  voiceProcessing: "#C4B5FD",
+  voiceSpeaking: "#8CF0F4",
 } as const;
 
 export interface FontFamilySet {
@@ -174,6 +178,7 @@ export type TextVariant =
   | "code"
   | "codeSm";
 
+/** Editorial sans headings/body paired with uppercase monospace metadata and code. */
 export const TEXT_STYLES: Readonly<Record<TextVariant, TextStyle>> = {
   title: {
     fontFamily: FONT_FAMILY.sans,
@@ -208,11 +213,11 @@ export const TEXT_STYLES: Readonly<Record<TextVariant, TextStyle>> = {
     color: PALETTE.textPrimary,
   },
   label: {
-    fontFamily: FONT_FAMILY.sansMedium,
+    fontFamily: FONT_FAMILY.mono,
     fontSize: FONT_SIZE.caption,
     lineHeight: LINE_HEIGHT.caption,
     fontWeight: "600",
-    letterSpacing: 0.4,
+    letterSpacing: 0.6,
     color: PALETTE.textMuted,
   },
   caption: {
@@ -224,11 +229,11 @@ export const TEXT_STYLES: Readonly<Record<TextVariant, TextStyle>> = {
     color: PALETTE.textMuted,
   },
   micro: {
-    fontFamily: FONT_FAMILY.sansMedium,
+    fontFamily: FONT_FAMILY.mono,
     fontSize: FONT_SIZE.micro,
     lineHeight: LINE_HEIGHT.micro,
     fontWeight: "600",
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     color: PALETTE.textMuted,
   },
   code: {
@@ -249,7 +254,7 @@ export const TEXT_STYLES: Readonly<Record<TextVariant, TextStyle>> = {
   },
 };
 
-/** Strict 4dp base / 8dp rhythm tuned for Density 8/10 developer UI. */
+/** Strict 4dp base / 8dp rhythm tuned for Density 8/10 modular developer UI. */
 export const SPACING = {
   xxs: 2,
   xs: 4,
@@ -260,12 +265,13 @@ export const SPACING = {
   xxl: 32,
 } as const;
 
+/** Sharp pixel-brutalist radii; `pill` is reserved for status dots and pulse indicators. */
 export const RADII = {
   none: 0,
-  xs: 6,
-  sm: 8,
-  md: 12,
-  lg: 16,
+  xs: 2,
+  sm: 4,
+  md: 6,
+  lg: 8,
   pill: 999,
 } as const;
 
@@ -331,24 +337,26 @@ export type SurfaceStyleKey =
   | "bottomSheet"
   | "composerPill";
 
-/** Zero-blur, zero-shadow tonal surface presets for StyleSheet composition. */
+/** Zero-blur, zero-shadow modular pixel-brutalist surface presets. */
 export const SURFACE_STYLES: Readonly<Record<SurfaceStyleKey, ViewStyle>> = {
   canvas: {
     backgroundColor: SURFACES.canvas,
   },
   well: {
     backgroundColor: SURFACES.well,
-    borderRadius: RADII.sm,
+    borderRadius: RADII.xs,
     borderWidth: 1,
     borderColor: PALETTE.borderSubtle,
   },
   card: {
     backgroundColor: SURFACES.card,
-    borderRadius: RADII.md,
+    borderRadius: RADII.none,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
   },
   elevated: {
     backgroundColor: SURFACES.elevated,
-    borderRadius: RADII.md,
+    borderRadius: RADII.sm,
     borderWidth: 1,
     borderColor: PALETTE.borderDefault,
   },
@@ -365,7 +373,7 @@ export const SURFACE_STYLES: Readonly<Record<SurfaceStyleKey, ViewStyle>> = {
   },
   composerPill: {
     backgroundColor: SURFACES.card,
-    borderRadius: RADII.pill,
+    borderRadius: RADII.sm,
     borderWidth: 1,
     borderColor: PALETTE.borderDefault,
     minHeight: LAYOUT.composerMinHeight,
