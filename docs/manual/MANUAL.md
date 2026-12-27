@@ -197,7 +197,7 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 
 | Command | Flags / Defaults | Purpose |
 |---|---|---|
-| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`)<br>`--new-key` (`false`) | Start the host daemon (reusing `~/.brogrammer/host-key` unless `--new-key` is passed), rank physical LAN IPs + fallback IPs, check Windows Firewall rules, display the scrolling Live Activity Log, and print the pairing QR code. |
+| `brogrammer start` | `-b` / `--background` (`false`)<br>`--host <IP>` (auto-detect)<br>`-p` / `--port <PORT>` (`8765`, probes to `8864`)<br>`-v` / `--verbose` (`false`)<br>`--new-key` (`false`)<br>`--max-tabs <1-6>` (`6`, or `2` with `--eco`)<br>`--eco` (`false`) | Start the host daemon (reusing `~/.brogrammer/host-key` unless `--new-key` is passed) at below-normal priority, rank physical LAN IPs + fallback IPs, check Windows Firewall rules, display the scrolling Live Activity Log, and print the pairing QR code. `--eco` lowers CPU/power usage by capping default tabs at `2` and slowing idle polling and chat updates. |
 | `brogrammer stop` | *(none)* | Stop the running daemon for the current directory and clean up runtime files. |
 | `brogrammer context-map` | *(none)* | Regenerate `<project>/.brogrammer/context-map.json`. |
 | `brogrammer stats` | `-d` / `--days` (`7`)<br>`-n` / `--recent` (`10`) | Show today & multi-day prompt rollups, success rate, average duration, top models/projects, and recent turns with redacted previews. |
