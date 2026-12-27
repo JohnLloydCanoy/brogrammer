@@ -1,3 +1,4 @@
+import type { HomeThemePalette } from "../../constants/homeThemes";
 import { COLORS } from "../../theme";
 import { PairingError, parsePairingQR } from "./api";
 import type { PairingQR } from "../../types/protocol";
@@ -57,6 +58,24 @@ export interface ScanFrameVisualState {
   borderColor: string;
   fillTint: string;
   canScan: boolean;
+}
+
+export interface ThemedScanFrameVisualState {
+  borderColor: string;
+  fillTint: string;
+  scanLineColor: string;
+  showCrosshair: boolean;
+  showScanLine: boolean;
+  canScan: boolean;
+}
+
+export interface ScanScrimRects {
+  topHeight: number;
+  bottomTop: number;
+  leftWidth: number;
+  rightLeft: number;
+  middleTop: number;
+  middleHeight: number;
 }
 
 export const IDLE_QR_ALIGNMENT: QrScanAlignment = {
@@ -223,5 +242,63 @@ export function getScanFrameVisualState(
     borderColor: SCAN_BORDER_COLORS[alignment.status],
     fillTint: alignment.status === "aligned" ? SCAN_ALIGNED_TINT : "transparent",
     canScan,
+  };
+}
+
+/** Map alignment, busy/confirming state, and theme palette to viewfinder visual tokens. */
+export function getThemedScanFrameVisualState(
+  alignment: QrScanAlignment,
+  options: { busy: boolean; confirming: boolean },
+  palette: HomeThemePalette,
+): ThemedScanFrameVisualState {
+  const canScan =
+    alignment.status === "aligned" &&
+    alignment.qr !== null &&
+    !options.busy &&
+    !options.confirming;
+
+  let borderColor = palette.textPrimary;
+  let fillTint = "transparent";
+  let scanLineColor = palette.accent;
+
+  if (alignment.status === "aligned") {
+    borderColor = palette.success;
+    fillTint = palette.alignedTint;
+    scanLineColor = palette.success;
+  } else if (alignment.status === "invalid_qr") {
+    borderColor = palette.warning;
+    fillTint = palette.warningTint;
+    scanLineColor = palette.warning;
+  }
+
+  return {
+    borderColor,
+    fillTint,
+    scanLineColor,
+    showCrosshair: alignment.status !== "aligned",
+    showScanLine: !options.busy && !options.confirming,
+    canScan,
+  };
+}
+
+/** Compute the four non-overlapping dark scrim rectangles surrounding the viewfinder cutout. */
+export function computeScrimRects(
+  viewport: CameraViewportSize,
+  frame: ScanFrameRect,
+): ScanScrimRects {
+  const topHeight = Math.max(0, frame.y);
+  const bottomTop = Math.min(viewport.height, frame.y + frame.size);
+  const leftWidth = Math.max(0, frame.x);
+  const rightLeft = Math.min(viewport.width, frame.x + frame.size);
+  const middleTop = topHeight;
+  const middleHeight = Math.max(0, bottomTop - middleTop);
+
+  return {
+    topHeight,
+    bottomTop,
+    leftWidth,
+    rightLeft,
+    middleTop,
+    middleHeight,
   };
 }

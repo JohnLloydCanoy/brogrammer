@@ -48,6 +48,11 @@ export interface HomeThemePalette {
   heroGrid: string;
   vaporColor: string;
   dockFooterBg: string;
+  scrim: string;
+  cameraScrim: string;
+  cameraPill: string;
+  alignedTint: string;
+  warningTint: string;
   switchThumbOn: string;
   switchThumbOff: string;
 }
@@ -90,6 +95,11 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     heroGrid: "rgba(239, 239, 239, 0.035)",
     vaporColor: "#7A7A7A",
     dockFooterBg: "rgba(17, 17, 17, 0.90)",
+    scrim: "rgba(6, 6, 6, 0.78)",
+    cameraScrim: "rgba(10, 10, 10, 0.62)",
+    cameraPill: "rgba(17, 17, 17, 0.84)",
+    alignedTint: "rgba(34, 197, 94, 0.14)",
+    warningTint: "rgba(245, 183, 59, 0.10)",
     switchThumbOn: "#111111",
     switchThumbOff: "#F2F2F2",
   },
@@ -130,6 +140,11 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     heroGrid: "rgba(156, 245, 91, 0.065)",
     vaporColor: "#747C73",
     dockFooterBg: "rgba(11, 12, 11, 0.90)",
+    scrim: "rgba(6, 7, 6, 0.80)",
+    cameraScrim: "rgba(8, 10, 8, 0.64)",
+    cameraPill: "rgba(11, 12, 11, 0.86)",
+    alignedTint: "rgba(156, 245, 91, 0.13)",
+    warningTint: "rgba(245, 183, 59, 0.10)",
     switchThumbOn: "#0B1206",
     switchThumbOff: "#F2F2EE",
   },

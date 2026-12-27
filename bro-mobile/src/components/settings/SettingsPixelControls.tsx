@@ -15,9 +15,17 @@ import {
   SETTINGS_HORIZON_ROWS,
 } from "../../services/ui/settingsHorizon";
 
-export function SettingsGorillaMark({ color }: { color: string }) {
+export function SettingsGorillaMark({
+  color,
+  width = 20,
+  height = 22,
+}: {
+  color: string;
+  width?: number;
+  height?: number;
+}) {
   return (
-    <Svg width={20} height={22} viewBox="0 0 16 18" accessible={false}>
+    <Svg width={width} height={height} viewBox="0 0 16 18" accessible={false}>
       {LOOK_OUTLINE_RECTS.map((rect) => (
         <Rect
           key={`o-${rect.x}-${rect.y}-${rect.width}-${rect.height}`}
@@ -178,13 +186,22 @@ export function SettingsMonoButton({
   );
 }
 
-export function SettingsDockHorizon({ palette }: { palette: HomeThemePalette }) {
+export function SettingsDockHorizon({
+  palette,
+  backgroundColor,
+}: {
+  palette: HomeThemePalette;
+  backgroundColor?: string;
+}) {
   const { width } = useWindowDimensions();
   const { cols, accentRects } = buildSettingsHorizonRects(width);
 
   return (
     <View
-      style={[styles.horizonWrap, { backgroundColor: palette.canvas }]}
+      style={[
+        styles.horizonWrap,
+        { backgroundColor: backgroundColor ?? palette.canvas },
+      ]}
       pointerEvents="none"
     >
       <Svg

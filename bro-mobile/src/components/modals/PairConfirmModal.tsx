@@ -1,11 +1,20 @@
-import { StyleSheet, Text, View } from "react-native";
-import { Button, ModalSheet } from "../ui";
-import { COLORS, COMMON_UI, RADII } from "../../theme";
+import { Modal, StyleSheet, Text, View } from "react-native";
+import {
+  SettingsGorillaMark,
+  SettingsMonoButton,
+} from "../settings/SettingsPixelControls";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import type { PendingPairingTarget } from "../../services/network/pairingFlow";
 
 interface PairConfirmModalProps {
   pending: PendingPairingTarget | null;
   saving: boolean;
+  uiTheme?: UiThemeId;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -13,79 +22,183 @@ interface PairConfirmModalProps {
 export function PairConfirmModal({
   pending,
   saving,
+  uiTheme = DEFAULT_UI_THEME,
   onCancel,
   onConfirm,
 }: PairConfirmModalProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const sessionCount = pending?.host.sessions.length ?? 0;
 
   return (
-    <ModalSheet
+    <Modal
       visible={pending !== null}
-      variant="dialog"
-      title="Pair with this Device and Project"
-      onClose={onCancel}
+      transparent
+      animationType="fade"
+      onRequestClose={onCancel}
     >
-      {pending ? (
-        <View style={styles.details}>
-          <Text style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Project: </Text>
-            {pending.host.project_name}
+      <View style={[styles.scrim, { backgroundColor: palette.scrim }]}>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.elevated,
+              borderColor: palette.borderAccent,
+            },
+          ]}
+        >
+          <View style={styles.header}>
+            <SettingsGorillaMark color={palette.gorillaFill} width={20} height={22} />
+            <Text style={[styles.title, { color: palette.textPrimary }]}>
+              Pair with this Device and Project
+            </Text>
+          </View>
+
+          {pending ? (
+            <View
+              style={[
+                styles.detailList,
+                {
+                  backgroundColor: palette.well,
+                  borderColor: palette.borderSubtle,
+                },
+              ]}
+            >
+              <View style={styles.detailRow}>
+                <Text style={[styles.detailKey, { color: palette.textMuted }]}>
+                  PROJECT
+                </Text>
+                <Text
+                  style={[styles.detailValSans, { color: palette.textPrimary }]}
+                  numberOfLines={1}
+                >
+                  {pending.host.project_name}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.detailRow,
+                  { borderTopWidth: 1, borderTopColor: palette.borderSubtle },
+                ]}
+              >
+                <Text style={[styles.detailKey, { color: palette.textMuted }]}>
+                  HOST
+                </Text>
+                <Text style={[styles.detailValMono, { color: palette.textPrimary }]}>
+                  {pending.qr.ip}:{pending.qr.port}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.detailRow,
+                  { borderTopWidth: 1, borderTopColor: palette.borderSubtle },
+                ]}
+              >
+                <Text style={[styles.detailKey, { color: palette.textMuted }]}>
+                  SAVED SESSIONS
+                </Text>
+                <Text style={[styles.detailValMono, { color: palette.textPrimary }]}>
+                  {sessionCount}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          <Text style={[styles.body, { color: palette.textSecondary }]}>
+            Confirm pairing to connect over local Wi-Fi and open the workspace.
           </Text>
-          <Text style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Host: </Text>
-            {pending.qr.ip}:{pending.qr.port}
-          </Text>
-          <Text style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Saved Sessions: </Text>
-            {sessionCount}
-          </Text>
+
+          <View style={styles.actions}>
+            <SettingsMonoButton
+              label="Cancel"
+              variant="secondary"
+              size="dock"
+              flex={0.9}
+              disabled={saving}
+              onPress={onCancel}
+              palette={palette}
+            />
+            <SettingsMonoButton
+              label={saving ? "Pairing..." : "Pair"}
+              variant="primary"
+              size="dock"
+              flex={1.2}
+              loading={saving}
+              disabled={saving}
+              onPress={onConfirm}
+              palette={palette}
+            />
+          </View>
         </View>
-      ) : null}
-      <Text style={styles.body}>
-        Confirm pairing to connect over local Wi-Fi and open the workspace.
-      </Text>
-      <View style={[COMMON_UI.actionRow, styles.actionsSpacing]}>
-        <Button
-          label="Cancel"
-          variant="secondary"
-          flex
-          disabled={saving}
-          onPress={onCancel}
-        />
-        <Button
-          label={saving ? "Pairing..." : "Pair"}
-          variant="primary"
-          flex
-          loading={saving}
-          disabled={saving}
-          onPress={onConfirm}
-        />
       </View>
-    </ModalSheet>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  details: {
-    backgroundColor: COLORS.bg,
-    borderRadius: RADII.sm,
-    padding: 12,
-    gap: 6,
+  scrim: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+  },
+  card: {
+    width: "100%",
+    maxWidth: 360,
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 16,
+    gap: 12,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  title: {
+    flex: 1,
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 16,
+    lineHeight: 21,
+  },
+  detailList: {
+    borderWidth: 1,
+    borderRadius: 4,
+    overflow: "hidden",
   },
   detailRow: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
   },
-  detailLabel: {
-    color: COLORS.accent,
-    fontWeight: "600",
+  detailKey: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.6,
+  },
+  detailValSans: {
+    flexShrink: 1,
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 12,
+    textAlign: "right",
+  },
+  detailValMono: {
+    flexShrink: 1,
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 12,
+    textAlign: "right",
+    fontVariant: ["tabular-nums"],
   },
   body: {
-    color: COLORS.textSecondary,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
     lineHeight: 19,
   },
-  actionsSpacing: {
+  actions: {
+    flexDirection: "row",
+    gap: 10,
     marginTop: 2,
   },
 });
