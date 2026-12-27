@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import {
+  IBMPlexSans_400Regular,
+  IBMPlexSans_600SemiBold,
+  IBMPlexSans_700Bold,
+} from "@expo-google-fonts/ibm-plex-sans";
+import {
+  JetBrainsMono_500Medium,
+  JetBrainsMono_600SemiBold,
+  JetBrainsMono_700Bold,
+} from "@expo-google-fonts/jetbrains-mono";
+import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
 import { NearbyHostsModal } from "./src/components/modals/NearbyHostsModal";
 import { PairConfirmModal } from "./src/components/modals/PairConfirmModal";
@@ -20,6 +31,20 @@ import type { DiscoveryBeacon } from "./src/types/protocol";
 
 export default function App() {
   useEffect(() => installGlobalErrorReporter(), []);
+  const [, fontError] = useFonts({
+    IBMPlexSans_400Regular,
+    IBMPlexSans_600SemiBold,
+    IBMPlexSans_700Bold,
+    JetBrainsMono_500Medium,
+    JetBrainsMono_600SemiBold,
+    JetBrainsMono_700Bold,
+  });
+
+  useEffect(() => {
+    if (fontError) {
+      reportClientError("ui", "loadFonts", fontError, "warn");
+    }
+  }, [fontError]);
 
   return (
     <AppErrorBoundary>
@@ -137,6 +162,7 @@ function AppContent() {
         ) : (
           <Home
             localModels={localModels}
+            uiTheme={settings.uiTheme}
             error={activeError}
             onClearError={clearActiveError}
             onStartScan={() => setUnpairedView("scanner")}

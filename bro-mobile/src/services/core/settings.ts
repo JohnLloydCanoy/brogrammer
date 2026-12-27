@@ -1,5 +1,10 @@
 import * as SecureStore from "expo-secure-store";
 import {
+  DEFAULT_UI_THEME,
+  normalizeUiTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
+import {
   DEFAULT_SURFACE_THEME,
   normalizeSurfaceTheme,
   type SurfaceThemeId,
@@ -20,6 +25,7 @@ export interface AppSettings {
   liveSendMode: LiveSendMode;
   conversationRetentionHours: number;
   surfaceTheme: SurfaceThemeId;
+  uiTheme: UiThemeId;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -30,6 +36,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   liveSendMode: "auto",
   conversationRetentionHours: DEFAULT_CONVERSATION_RETENTION_HOURS,
   surfaceTheme: DEFAULT_SURFACE_THEME,
+  uiTheme: DEFAULT_UI_THEME,
 };
 
 const defaultSettingsAdapter: PairingStoreAdapter = {
@@ -88,6 +95,7 @@ export function normalizeSettings(input: Partial<AppSettings>): AppSettings {
     liveSendMode: input.liveSendMode === "safe" ? "safe" : "auto",
     conversationRetentionHours: normalizeRetentionHours(input.conversationRetentionHours),
     surfaceTheme: normalizeSurfaceTheme(input.surfaceTheme),
+    uiTheme: normalizeUiTheme(input.uiTheme),
   };
 }
 
@@ -113,6 +121,8 @@ function parseStoredProfile(raw: string): Partial<AppSettings> {
         : undefined,
     surfaceTheme:
       typeof obj.surfaceTheme === "string" ? (obj.surfaceTheme as SurfaceThemeId) : undefined,
+    uiTheme:
+      typeof obj.uiTheme === "string" ? (obj.uiTheme as UiThemeId) : undefined,
   };
 }
 
@@ -137,6 +147,7 @@ export async function saveSettings(
     liveSendMode: normalized.liveSendMode,
     conversationRetentionHours: normalized.conversationRetentionHours,
     surfaceTheme: normalized.surfaceTheme,
+    uiTheme: normalized.uiTheme,
   });
   await adapter.setItemAsync(SETTINGS_PROFILE_STORAGE_KEY, serializedProfile);
   return normalized;

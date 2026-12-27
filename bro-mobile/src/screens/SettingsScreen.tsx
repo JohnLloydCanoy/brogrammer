@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { Button, ModalSheet } from "../components/ui";
+import { UI_THEME_OPTIONS } from "../constants/homeThemes";
 import { SURFACE_THEMES } from "../constants/surfaceThemes";
 import type { WsConnectionStatus } from "../hooks/useBrogrammerSession";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
@@ -348,6 +349,43 @@ export function SettingsScreen({
             value={draft.displayName}
             onChangeText={(displayName) => patchDraft({ displayName })}
           />
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <Text style={COMMON_UI.fieldLabel}>Theme</Text>
+          <View style={styles.themeRow}>
+            {UI_THEME_OPTIONS.map((option) => {
+              const selected = draft.uiTheme === option.id;
+              return (
+                <Pressable
+                  key={option.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${option.label} theme`}
+                  onPress={() => patchDraft({ uiTheme: option.id })}
+                  style={[
+                    styles.themeChip,
+                    selected ? styles.themeChipSelected : undefined,
+                  ]}
+                >
+                  <View
+                    style={[styles.themeDot, { backgroundColor: option.swatch }]}
+                  />
+                  <Text
+                    style={[
+                      styles.themeLabel,
+                      selected ? styles.themeLabelSelected : undefined,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={COMMON_UI.helperText}>
+            Switches Home between Ink Grid and Kong Grid palettes.
+          </Text>
         </View>
 
         <View style={styles.fieldGroup}>

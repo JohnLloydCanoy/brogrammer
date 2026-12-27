@@ -1,0 +1,122 @@
+export type UiThemeId = "inkGrid" | "kongGrid";
+
+export const DEFAULT_UI_THEME: UiThemeId = "inkGrid";
+
+export const HOME_FONTS = {
+  sansRegular: "IBMPlexSans_400Regular",
+  sansSemiBold: "IBMPlexSans_600SemiBold",
+  sansBold: "IBMPlexSans_700Bold",
+  monoMedium: "JetBrainsMono_500Medium",
+  monoSemiBold: "JetBrainsMono_600SemiBold",
+  monoBold: "JetBrainsMono_700Bold",
+} as const;
+
+export interface HomeThemePalette {
+  id: UiThemeId;
+  canvas: string;
+  well: string;
+  card: string;
+  elevated: string;
+  highlight: string;
+  borderSubtle: string;
+  borderDefault: string;
+  borderStrong: string;
+  borderAccent: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  accent: string;
+  accentPressed: string;
+  onAccent: string;
+  accentText: string;
+  success: string;
+  successMuted: string;
+  successText: string;
+  dangerMuted: string;
+  dangerBorder: string;
+  dangerText: string;
+  gorillaFill: string;
+  heroGrid: string;
+  vaporColor: string;
+}
+
+export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
+  inkGrid: {
+    id: "inkGrid",
+    canvas: "#111111",
+    well: "#191919",
+    card: "#1F1F1F",
+    elevated: "#262626",
+    highlight: "#303030",
+    borderSubtle: "#2B2B2B",
+    borderDefault: "#3D3D3D",
+    borderStrong: "#7A7A7A",
+    borderAccent: "#EFEFEF",
+    textPrimary: "#F2F2F2",
+    textSecondary: "#C8C8C8",
+    textMuted: "#9A9A9A",
+    accent: "#EFEFEF",
+    accentPressed: "#D6D6D6",
+    onAccent: "#111111",
+    accentText: "#EFEFEF",
+    success: "#22C55E",
+    successMuted: "#122B1A",
+    successText: "#86EFAC",
+    dangerMuted: "#331414",
+    dangerBorder: "#F87171",
+    dangerText: "#FCA5A5",
+    gorillaFill: "#EFEFEF",
+    heroGrid: "rgba(239, 239, 239, 0.035)",
+    vaporColor: "#7A7A7A",
+  },
+  kongGrid: {
+    id: "kongGrid",
+    canvas: "#0B0C0B",
+    well: "#131513",
+    card: "#1B1E1B",
+    elevated: "#242824",
+    highlight: "#2F342F",
+    borderSubtle: "#262A26",
+    borderDefault: "#383E38",
+    borderStrong: "#747C73",
+    borderAccent: "#9CF55B",
+    textPrimary: "#F2F2EE",
+    textSecondary: "#C8CCC6",
+    textMuted: "#9EA49C",
+    accent: "#9CF55B",
+    accentPressed: "#7ED93D",
+    onAccent: "#0B1206",
+    accentText: "#B0FA78",
+    success: "#9CF55B",
+    successMuted: "#1C2E14",
+    successText: "#B8FA85",
+    dangerMuted: "#341315",
+    dangerBorder: "#F87171",
+    dangerText: "#FCA5A5",
+    gorillaFill: "#9CF55B",
+    heroGrid: "rgba(156, 245, 91, 0.065)",
+    vaporColor: "#747C73",
+  },
+};
+
+export interface UiThemeOption {
+  id: UiThemeId;
+  label: string;
+  swatch: string;
+}
+
+export const UI_THEME_OPTIONS: readonly UiThemeOption[] = [
+  { id: "inkGrid", label: "Ink Grid", swatch: "#EFEFEF" },
+  { id: "kongGrid", label: "Kong Grid", swatch: "#9CF55B" },
+];
+
+export function normalizeUiTheme(value: unknown): UiThemeId {
+  if (value === "inkGrid" || value === "kongGrid") {
+    return value;
+  }
+  return DEFAULT_UI_THEME;
+}
+
+export function resolveHomeTheme(id: UiThemeId): HomeThemePalette {
+  return HOME_THEMES[normalizeUiTheme(id)];
+}

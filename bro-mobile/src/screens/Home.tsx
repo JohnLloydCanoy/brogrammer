@@ -1,6 +1,9 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { HeroSceneLoop } from "../components/home/HeroSceneLoop";
+import { PixelGridBackground } from "../components/home/PixelGridBackground";
+import { PixelWaveDock } from "../components/home/PixelWaveDock";
 import {
   ActionMenu,
   Button,
@@ -9,12 +12,18 @@ import {
   type ActionMenuAnchor,
   type ActionMenuItem,
 } from "../components/ui";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../constants/homeThemes";
 import { useBottomInset } from "../hooks/useKeyboardVisible";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
-import { COLORS, COMMON_UI, RADII } from "../theme";
 
 export interface HomeProps {
   localModels: UseLocalModelManagerResult;
+  uiTheme?: UiThemeId;
   onStartScan: () => void;
   onFindOnWifi?: () => void;
   onOpenDrawer?: () => void;
@@ -25,6 +34,7 @@ export interface HomeProps {
 
 export function Home({
   localModels,
+  uiTheme = DEFAULT_UI_THEME,
   onStartScan,
   onFindOnWifi,
   onOpenDrawer,
@@ -32,6 +42,7 @@ export function Home({
   error = null,
   onClearError,
 }: HomeProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const { bottomInset, safeArea } = useBottomInset();
   const downloadBtnRef = useRef<ComponentRef<typeof Pressable> | null>(null);
   const [menuVisible, setMenuVisible] = useState(false);
@@ -69,20 +80,32 @@ export function Home({
     };
   });
 
+  const hasBanner =
+    localModels.downloadState === "confirming_cellular" ||
+    isBusy ||
+    (!isBusy && Boolean(localModels.speechPackStatus)) ||
+    (localModels.downloadState === "error" && Boolean(localModels.error));
+
+  const progressWidth =
+    localModels.downloadState === "downloading" && localModels.progress
+      ? (`${Math.max(0, Math.min(100, localModels.progress.percent))}%` as const)
+      : ("45%" as const);
+
   return (
-    <View
-      style={[
-        COMMON_UI.screen,
-        styles.container,
-        { paddingTop: safeArea.paddingTop + 8, paddingBottom: 16 + bottomInset },
-      ]}
-    >
-      <View style={styles.topBar}>
-        <View style={styles.topLeftActions}>
+    <View style={[styles.screen, { backgroundColor: palette.canvas }]}>
+      <PixelGridBackground lineColor={palette.heroGrid} />
+
+      <View
+        style={[
+          styles.topBar,
+          { paddingTop: safeArea.paddingTop + 6 },
+        ]}
+      >
+        <View style={styles.topLeft}>
           {onOpenDrawer ? <DrawerMenuButton onPress={onOpenDrawer} /> : null}
         </View>
 
-        <View style={styles.topRightActions}>
+        <View style={styles.topRight}>
           <Pressable
             ref={downloadBtnRef}
             onPress={handleOpenModelMenu}
@@ -90,8 +113,8 @@ export function Home({
             accessibilityLabel="Resources Download"
             hitSlop={8}
             style={({ pressed }) => [
-              styles.settingsButton,
-              pressed ? styles.pressed : undefined,
+              styles.iconBtn,
+              pressed ? { backgroundColor: palette.card } : undefined,
             ]}
           >
             <Ionicons
@@ -101,7 +124,7 @@ export function Home({
                   : "cloud-download-outline"
               }
               size={22}
-              color={localModels.activeModelId ? COLORS.success : COLORS.textPrimary}
+              color={localModels.activeModelId ? palette.successText : palette.textPrimary}
             />
           </Pressable>
 
@@ -112,108 +135,156 @@ export function Home({
               accessibilityLabel="Settings"
               hitSlop={8}
               style={({ pressed }) => [
-                styles.settingsButton,
-                pressed ? styles.pressed : undefined,
+                styles.iconBtn,
+                pressed ? { backgroundColor: palette.card } : undefined,
               ]}
             >
-              <Ionicons name="settings-outline" size={22} color={COLORS.textPrimary} />
+              <Ionicons name="settings-outline" size={22} color={palette.textPrimary} />
             </Pressable>
           ) : null}
         </View>
       </View>
 
-      {localModels.downloadState === "confirming_cellular" ? (
-        <View style={styles.statusCard}>
-          <Text style={COMMON_UI.helperText}>
-            You are on cellular data. Download resources anyway?
-          </Text>
-          <View style={styles.statusActions}>
-            <Button
-              label="Download anyway"
-              variant="primary"
-              size="sm"
-              flex
-              onPress={() => void localModels.confirmCellularDownload()}
-            />
-            <Button
-              label="Cancel"
-              variant="secondary"
-              size="sm"
-              flex
-              onPress={localModels.dismissCellularWarning}
-            />
-          </View>
-        </View>
-      ) : null}
+      {hasBanner ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.statusSlot, { top: safeArea.paddingTop + 62 }]}
+        >
+          {localModels.downloadState === "confirming_cellular" ? (
+            <View
+              style={[
+                styles.statusCard,
+                {
+                  backgroundColor: palette.elevated,
+                  borderColor: palette.borderDefault,
+                },
+              ]}
+            >
+              <Text style={[styles.statusCopy, { color: palette.textSecondary }]}>
+                You are on cellular data. Download resources anyway?
+              </Text>
+              <View style={styles.statusActions}>
+                <Button
+                  label="Download anyway"
+                  variant="primary"
+                  size="sm"
+                  flex
+                  onPress={() => void localModels.confirmCellularDownload()}
+                />
+                <Button
+                  label="Cancel"
+                  variant="secondary"
+                  size="sm"
+                  flex
+                  onPress={localModels.dismissCellularWarning}
+                />
+              </View>
+            </View>
+          ) : null}
 
-      {isBusy ? (
-        <View style={styles.statusCard}>
-          <View style={styles.progressHeader}>
-            <Text style={COMMON_UI.helperText}>
-              {localModels.downloadState === "verifying"
-                ? "Verifying resources..."
-                : localModels.downloadState === "preparing_speech"
-                  ? "Preparing English speech pack..."
-                  : "Downloading resources..."}
-            </Text>
-            <Text style={styles.progressPct}>
-              {localModels.downloadState === "preparing_speech"
-                ? "..."
-                : localModels.progress
-                  ? `${localModels.progress.percent}%`
-                  : "..."}
-            </Text>
-          </View>
-          {localModels.downloadState === "downloading" ? (
-            <Button
-              label="Cancel"
-              variant="secondary"
-              size="sm"
-              onPress={localModels.cancelDownload}
-            />
+          {isBusy ? (
+            <View
+              style={[
+                styles.statusCard,
+                {
+                  backgroundColor: palette.elevated,
+                  borderColor: palette.borderDefault,
+                },
+              ]}
+            >
+              <View style={styles.progressHeader}>
+                <Text style={[styles.statusCopy, { color: palette.textSecondary }]}>
+                  {localModels.downloadState === "verifying"
+                    ? "Verifying resources..."
+                    : localModels.downloadState === "preparing_speech"
+                      ? "Preparing English speech pack..."
+                      : "Downloading resources..."}
+                </Text>
+                <Text style={[styles.progressPct, { color: palette.accentText }]}>
+                  {localModels.downloadState === "preparing_speech"
+                    ? "..."
+                    : localModels.progress
+                      ? `${localModels.progress.percent}%`
+                      : "..."}
+                </Text>
+              </View>
+              <View style={[styles.progressTrack, { backgroundColor: palette.well }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { backgroundColor: palette.accent, width: progressWidth },
+                  ]}
+                />
+              </View>
+              {localModels.downloadState === "downloading" ? (
+                <Button
+                  label="Cancel"
+                  variant="secondary"
+                  size="sm"
+                  onPress={localModels.cancelDownload}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          {!isBusy && localModels.speechPackStatus ? (
+            <View
+              style={[
+                styles.statusCard,
+                {
+                  backgroundColor: palette.successMuted,
+                  borderColor: palette.success,
+                },
+              ]}
+            >
+              <Text style={[styles.statusCopy, { color: palette.successText }]}>
+                {localModels.speechPackStatus}
+              </Text>
+            </View>
+          ) : null}
+
+          {localModels.downloadState === "error" && localModels.error ? (
+            <View
+              style={[
+                styles.statusCard,
+                {
+                  backgroundColor: palette.dangerMuted,
+                  borderColor: palette.dangerBorder,
+                },
+              ]}
+            >
+              <Text style={[styles.statusCopy, { color: palette.dangerText }]}>
+                {localModels.error}
+              </Text>
+              <Button
+                label="Retry"
+                variant="secondary"
+                size="sm"
+                onPress={() => void localModels.retryDownload()}
+              />
+            </View>
           ) : null}
         </View>
       ) : null}
 
-      {!isBusy && localModels.speechPackStatus ? (
-        <View style={styles.statusCard}>
-          <Text style={COMMON_UI.helperText}>{localModels.speechPackStatus}</Text>
+      <View style={styles.heroStage}>
+        <HeroSceneLoop palette={palette} />
+        <View style={styles.wordmarkGroup}>
+          <Text style={[styles.wordmark, { color: palette.textPrimary }]}>
+            BROGRAMMER
+          </Text>
+          <Text style={[styles.tagline, { color: palette.textSecondary }]}>
+            Local Wi-Fi coding bridge.
+          </Text>
         </View>
-      ) : null}
-
-      {localModels.downloadState === "error" && localModels.error ? (
-        <View style={[styles.statusCard, styles.errorCard]}>
-          <Text style={COMMON_UI.errorText}>{localModels.error}</Text>
-          <Button
-            label="Retry"
-            variant="secondary"
-            size="sm"
-            onPress={() => void localModels.retryDownload()}
-          />
-        </View>
-      ) : null}
-
-      <View style={styles.center}>
-        <Pressable
-          onPress={onStartScan}
-          accessibilityRole="button"
-          accessibilityLabel="Open QR scanner"
-          style={({ pressed }) => [
-            styles.scanButton,
-            pressed ? styles.scanButtonPressed : undefined,
-          ]}
-        >
-          <Text style={styles.scanButtonText}>SCAN</Text>
-        </Pressable>
-        {onFindOnWifi ? (
-          <Button
-            label="Find on Wi-Fi"
-            variant="secondary"
-            onPress={onFindOnWifi}
-            style={styles.wifiButton}
-          />
-        ) : null}
       </View>
+
+      <PixelWaveDock
+        palette={palette}
+        bottomInset={bottomInset}
+        onStartScan={onStartScan}
+        onFindOnWifi={onFindOnWifi}
+      />
 
       <ActionMenu
         visible={menuVisible}
@@ -230,45 +301,55 @@ export function Home({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 16,
+  screen: {
+    flex: 1,
   },
   topBar: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "center",
-    minHeight: 42,
-    gap: 10,
+    paddingHorizontal: 10,
+    paddingBottom: 6,
+    minHeight: 54,
   },
-  topLeftActions: {
+  topLeft: {
     flexDirection: "row",
     alignItems: "center",
   },
-  topRightActions: {
+  topRight: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 4,
   },
-  settingsButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+  iconBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 6,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.surface,
   },
-  pressed: {
-    opacity: 0.72,
+  statusSlot: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    gap: 8,
+    zIndex: 15,
   },
   statusCard: {
-    marginTop: 10,
-    padding: 10,
-    borderRadius: RADII.md,
-    backgroundColor: COLORS.surface,
-    gap: 8,
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 12,
+    gap: 10,
+    shadowColor: "#000000",
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
   },
-  errorCard: {
-    backgroundColor: COLORS.dangerBg,
+  statusCopy: {
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 12,
+    lineHeight: 17,
   },
   statusActions: {
     flexDirection: "row",
@@ -276,38 +357,46 @@ const styles = StyleSheet.create({
   },
   progressHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
   },
   progressPct: {
-    color: COLORS.accent,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 12,
-    fontWeight: "700",
   },
-  center: {
+  progressTrack: {
+    height: 6,
+    borderRadius: 2,
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+  },
+  heroStage: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    paddingBottom: 20,
     gap: 16,
   },
-  wifiButton: {
-    paddingHorizontal: 24,
-  },
-  scanButton: {
-    width: 144,
-    height: 144,
-    borderRadius: 72,
-    backgroundColor: COLORS.accent,
+  wordmarkGroup: {
     alignItems: "center",
-    justifyContent: "center",
+    gap: 8,
+    zIndex: 3,
   },
-  scanButtonPressed: {
-    opacity: 0.82,
+  wordmark: {
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 32,
+    letterSpacing: 2.56,
+    lineHeight: 34,
   },
-  scanButtonText: {
-    color: COLORS.textOnAccent,
-    fontSize: 22,
-    fontWeight: "800",
-    letterSpacing: 1.5,
+  tagline: {
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "center",
   },
 });
