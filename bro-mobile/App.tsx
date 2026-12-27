@@ -207,6 +207,7 @@ function AppContent() {
           beacons={discovery.beacons}
           busy={discoveryPairing.busy}
           error={discoveryPairing.error}
+          uiTheme={settings.uiTheme}
           onRefresh={discovery.probe}
           onClose={() => setNearbyOpen(false)}
           onClearError={discoveryPairing.clearError}

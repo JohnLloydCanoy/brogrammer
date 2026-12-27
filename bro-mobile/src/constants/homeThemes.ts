@@ -60,6 +60,10 @@ export interface HomeThemePalette {
   cameraPill: string;
   alignedTint: string;
   warningTint: string;
+  radarRing: string;
+  radarRingOuter: string;
+  radarSweepA: string;
+  radarFill: string;
   switchThumbOn: string;
   switchThumbOff: string;
 }
@@ -112,6 +116,10 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     cameraPill: "rgba(17, 17, 17, 0.84)",
     alignedTint: "rgba(34, 197, 94, 0.14)",
     warningTint: "rgba(245, 183, 59, 0.10)",
+    radarRing: "rgba(239, 239, 239, 0.14)",
+    radarRingOuter: "rgba(239, 239, 239, 0.08)",
+    radarSweepA: "rgba(239, 239, 239, 0.22)",
+    radarFill: "rgba(239, 239, 239, 0.025)",
     switchThumbOn: "#111111",
     switchThumbOff: "#F2F2F2",
   },
@@ -162,6 +170,10 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     cameraPill: "rgba(11, 12, 11, 0.86)",
     alignedTint: "rgba(156, 245, 91, 0.13)",
     warningTint: "rgba(245, 183, 59, 0.10)",
+    radarRing: "rgba(156, 245, 91, 0.19)",
+    radarRingOuter: "rgba(156, 245, 91, 0.10)",
+    radarSweepA: "rgba(156, 245, 91, 0.25)",
+    radarFill: "rgba(156, 245, 91, 0.03)",
     switchThumbOn: "#0B1206",
     switchThumbOff: "#F2F2EE",
   },
