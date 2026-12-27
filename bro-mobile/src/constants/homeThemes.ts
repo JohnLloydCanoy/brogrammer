@@ -32,12 +32,24 @@ export interface HomeThemePalette {
   success: string;
   successMuted: string;
   successText: string;
+  info: string;
+  infoMuted: string;
+  infoText: string;
+  warning: string;
+  warningMuted: string;
+  warningText: string;
+  danger: string;
+  dangerPressed: string;
   dangerMuted: string;
   dangerBorder: string;
   dangerText: string;
+  onDanger: string;
   gorillaFill: string;
   heroGrid: string;
   vaporColor: string;
+  dockFooterBg: string;
+  switchThumbOn: string;
+  switchThumbOff: string;
 }
 
 export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
@@ -62,12 +74,24 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     success: "#22C55E",
     successMuted: "#122B1A",
     successText: "#86EFAC",
+    info: "#60A5FA",
+    infoMuted: "#17253D",
+    infoText: "#93C5FD",
+    warning: "#F5B73B",
+    warningMuted: "#33280B",
+    warningText: "#FDE047",
+    danger: "#C81E1E",
+    dangerPressed: "#991B1B",
     dangerMuted: "#331414",
     dangerBorder: "#F87171",
     dangerText: "#FCA5A5",
+    onDanger: "#FEF2F2",
     gorillaFill: "#EFEFEF",
     heroGrid: "rgba(239, 239, 239, 0.035)",
     vaporColor: "#7A7A7A",
+    dockFooterBg: "rgba(17, 17, 17, 0.90)",
+    switchThumbOn: "#111111",
+    switchThumbOff: "#F2F2F2",
   },
   kongGrid: {
     id: "kongGrid",
@@ -90,12 +114,24 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     success: "#9CF55B",
     successMuted: "#1C2E14",
     successText: "#B8FA85",
+    info: "#5CE1E6",
+    infoMuted: "#102B2D",
+    infoText: "#8CF0F4",
+    warning: "#F5B73B",
+    warningMuted: "#30240C",
+    warningText: "#FDD26E",
+    danger: "#C81E1E",
+    dangerPressed: "#991B1B",
     dangerMuted: "#341315",
     dangerBorder: "#F87171",
     dangerText: "#FCA5A5",
+    onDanger: "#FEF2F2",
     gorillaFill: "#9CF55B",
     heroGrid: "rgba(156, 245, 91, 0.065)",
     vaporColor: "#747C73",
+    dockFooterBg: "rgba(11, 12, 11, 0.90)",
+    switchThumbOn: "#0B1206",
+    switchThumbOff: "#F2F2EE",
   },
 };
 
