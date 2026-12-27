@@ -4,14 +4,17 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: jest.fn(),
 }));
 
+import { HOME_THEMES } from "../constants/homeThemes";
 import {
   IDLE_QR_ALIGNMENT,
   SCAN_ALIGNED_TINT,
   SCAN_BORDER_COLORS,
   computeScanFrameRect,
+  computeScrimRects,
   evaluateQrScanDetection,
   extractBarcodeRect,
   getScanFrameVisualState,
+  getThemedScanFrameVisualState,
   isBarcodeAlignedInFrame,
 } from "../services/network/qrScanner";
 import type { PairingQR } from "../types/protocol";
@@ -189,6 +192,116 @@ describe("getScanFrameVisualState", () => {
       borderColor: SCAN_BORDER_COLORS.invalid_qr,
       fillTint: "transparent",
       canScan: false,
+    });
+  });
+});
+
+describe("getThemedScanFrameVisualState", () => {
+  it.each([HOME_THEMES.inkGrid, HOME_THEMES.kongGrid])(
+    "maps all alignment states accurately for theme '$id'",
+    (palette) => {
+      const aligned = { status: "aligned" as const, qr: VALID_QR };
+      expect(
+        getThemedScanFrameVisualState(aligned, { busy: false, confirming: false }, palette),
+      ).toEqual({
+        borderColor: palette.success,
+        fillTint: palette.alignedTint,
+        scanLineColor: palette.success,
+        showCrosshair: false,
+        showScanLine: true,
+        canScan: true,
+      });
+
+      expect(
+        getThemedScanFrameVisualState(aligned, { busy: true, confirming: false }, palette),
+      ).toEqual({
+        borderColor: palette.success,
+        fillTint: palette.alignedTint,
+        scanLineColor: palette.success,
+        showCrosshair: false,
+        showScanLine: false,
+        canScan: false,
+      });
+
+      expect(
+        getThemedScanFrameVisualState(aligned, { busy: false, confirming: true }, palette),
+      ).toEqual({
+        borderColor: palette.success,
+        fillTint: palette.alignedTint,
+        scanLineColor: palette.success,
+        showCrosshair: false,
+        showScanLine: false,
+        canScan: false,
+      });
+
+      expect(
+        getThemedScanFrameVisualState(
+          { status: "invalid_qr", qr: null },
+          { busy: false, confirming: false },
+          palette,
+        ),
+      ).toEqual({
+        borderColor: palette.warning,
+        fillTint: palette.warningTint,
+        scanLineColor: palette.warning,
+        showCrosshair: true,
+        showScanLine: true,
+        canScan: false,
+      });
+
+      expect(
+        getThemedScanFrameVisualState(IDLE_QR_ALIGNMENT, { busy: false, confirming: false }, palette),
+      ).toEqual({
+        borderColor: palette.textPrimary,
+        fillTint: "transparent",
+        scanLineColor: palette.accent,
+        showCrosshair: true,
+        showScanLine: true,
+        canScan: false,
+      });
+
+      expect(
+        getThemedScanFrameVisualState(
+          { status: "misaligned", qr: null },
+          { busy: false, confirming: false },
+          palette,
+        ),
+      ).toEqual({
+        borderColor: palette.textPrimary,
+        fillTint: "transparent",
+        scanLineColor: palette.accent,
+        showCrosshair: true,
+        showScanLine: true,
+        canScan: false,
+      });
+    },
+  );
+});
+
+describe("computeScrimRects", () => {
+  it("computes non-overlapping portrait cutout rects", () => {
+    expect(
+      computeScrimRects({ width: 360, height: 690 }, { x: 60, y: 200, size: 240 }),
+    ).toEqual({
+      topHeight: 200,
+      bottomTop: 440,
+      leftWidth: 60,
+      rightLeft: 300,
+      middleTop: 200,
+      middleHeight: 240,
+    });
+  });
+
+  it("clamps negative or overflowing frame coordinates safely", () => {
+    expect(
+      computeScrimRects({ width: 200, height: 150 }, { x: -10, y: -20, size: 250 }),
+    ).toEqual({
+      topHeight: 0,
+      bottomTop: 150,
+      leftWidth: 0,
+      rightLeft: 200,
+      middleTop: 0,
+      middleHeight: 150,
     });
   });
 });
