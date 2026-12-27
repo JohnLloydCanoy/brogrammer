@@ -1,3 +1,4 @@
+import type { HomeThemePalette } from "../../constants/homeThemes";
 import { COLORS } from "../../theme";
 import type { ConversationPlanRecord, PlanStatus } from "../session/sessionState";
 
@@ -52,6 +53,48 @@ export function getPlanViewToggleLabel(mode: PlanViewMode): string {
 /** Return display label and colors for a stored conversation plan status. */
 export function getPlanStatusBadge(status: PlanStatus): PlanStatusBadgeMeta {
   return PLAN_STATUS_BADGES[status];
+}
+
+/** Return theme-aligned display label, foreground, background, and border colors for a plan status. */
+export function getThemedPlanStatusBadge(
+  status: PlanStatus,
+  palette: HomeThemePalette,
+): PlanStatusBadgeMeta {
+  switch (status) {
+    case "pending":
+      return {
+        label: "Pending",
+        color: palette.warning,
+        bgColor: palette.warningMuted,
+        borderColor: palette.warning,
+      };
+    case "approved":
+      return {
+        label: "Approved",
+        color: palette.success,
+        bgColor: palette.successMuted,
+        borderColor: palette.success,
+      };
+    case "changes_requested":
+      return {
+        label: "Changes Requested",
+        color: palette.infoText,
+        bgColor: palette.infoMuted,
+        borderColor: palette.info,
+      };
+    case "disregarded":
+      return {
+        label: "Disregarded",
+        color: palette.textMuted,
+        bgColor: palette.elevated,
+        borderColor: palette.borderDefault,
+      };
+  }
+}
+
+/** Format a revision badge such as "#3 · LATEST" or "#2". */
+export function formatPlanRevisionTag(revisionNumber: number, totalPlans: number): string {
+  return revisionNumber === totalPlans ? `#${revisionNumber} · LATEST` : `#${revisionNumber}`;
 }
 
 /** Format user revision feedback into a /plan revision prompt, or null when empty. */

@@ -1,9 +1,12 @@
+import { HOME_THEMES } from "../constants/homeThemes";
 import {
   PLAN_APPROVE_PROMPT,
   buildPlanRevisionPrompt,
+  formatPlanRevisionTag,
   getPlanBadgeCount,
   getPlanStatusBadge,
   getPlanViewToggleLabel,
+  getThemedPlanStatusBadge,
   selectDefaultPlanId,
   togglePlanViewMode,
 } from "../services/ui/planDrawerHelpers";
@@ -68,4 +71,39 @@ describe("planDrawerHelpers", () => {
     expect(getPlanBadgeCount([])).toBe(0);
     expect(getPlanBadgeCount(SAMPLE_PLANS)).toBe(2);
   });
+
+  it("formats revision tags with LATEST marker on the final plan", () => {
+    expect(formatPlanRevisionTag(1, 3)).toBe("#1");
+    expect(formatPlanRevisionTag(3, 3)).toBe("#3 · LATEST");
+  });
+
+  it.each([HOME_THEMES.inkGrid, HOME_THEMES.kongGrid])(
+    "resolves themed status badge colors for theme '$id'",
+    (palette) => {
+      expect(getThemedPlanStatusBadge("pending", palette)).toEqual({
+        label: "Pending",
+        color: palette.warning,
+        bgColor: palette.warningMuted,
+        borderColor: palette.warning,
+      });
+      expect(getThemedPlanStatusBadge("approved", palette)).toEqual({
+        label: "Approved",
+        color: palette.success,
+        bgColor: palette.successMuted,
+        borderColor: palette.success,
+      });
+      expect(getThemedPlanStatusBadge("changes_requested", palette)).toEqual({
+        label: "Changes Requested",
+        color: palette.infoText,
+        bgColor: palette.infoMuted,
+        borderColor: palette.info,
+      });
+      expect(getThemedPlanStatusBadge("disregarded", palette)).toEqual({
+        label: "Disregarded",
+        color: palette.textMuted,
+        bgColor: palette.elevated,
+        borderColor: palette.borderDefault,
+      });
+    },
+  );
 });

@@ -3,11 +3,18 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { useBottomInset } from "../../hooks/useKeyboardVisible";
 import {
   buildOrchestratorSelection,
@@ -19,8 +26,8 @@ import {
   type OrchestratorModelFamily,
   type StandardModelFamily,
 } from "../../services/session/models";
-import { COLORS, RADII } from "../../theme";
 import type { EffortLevel } from "../../types/protocol";
+import { SettingsMonoButton } from "../settings/SettingsPixelControls";
 
 const EFFORT_DESCRIPTIONS: Record<EffortLevel, string> = {
   none: "No extra thinking",
@@ -41,6 +48,7 @@ interface ModelPickerModalProps {
   selection: ModelSelection;
   loading: boolean;
   error: string | null;
+  uiTheme?: UiThemeId;
   onSelect: (next: ModelSelection) => void;
   onRefresh?: () => void;
   onClose: () => void;
@@ -52,10 +60,12 @@ export function ModelPickerModal({
   selection,
   loading,
   error,
+  uiTheme = DEFAULT_UI_THEME,
   onSelect,
   onRefresh,
   onClose,
 }: ModelPickerModalProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const { safeArea } = useBottomInset();
   const standardFamilies = families.filter(
     (f): f is StandardModelFamily => f.kind === "standard",
@@ -179,336 +189,578 @@ export function ModelPickerModal({
     );
   }
 
+  const showOrchestratorView =
+    orchestratorOpen && Boolean(orchestratorFamily && activePlanner && activeExecutor);
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[styles.backdrop, { backgroundColor: palette.scrim }]}
+        onPress={onClose}
+      >
         <Pressable
-          style={[styles.dropdownCard, { marginTop: safeArea.paddingTop + 48 }]}
+          style={[
+            styles.dropdownCard,
+            {
+              marginTop: safeArea.paddingTop + 48,
+              backgroundColor: palette.elevated,
+              borderColor: palette.borderAccent,
+            },
+          ]}
           onPress={() => {}}
         >
-            {error ? (
-              <View style={styles.errorRow}>
-                <Text style={[styles.errorText, styles.rowTextWrap]}>{error}</Text>
-                {onRefresh ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry loading models"
-                    onPress={onRefresh}
-                    style={styles.retryBtn}
-                  >
-                    <Text style={styles.retryText}>Retry</Text>
-                  </Pressable>
-                ) : null}
+          {showOrchestratorView ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.topBar,
+                {
+                  backgroundColor: pressed ? palette.highlight : palette.well,
+                  borderBottomColor: palette.borderSubtle,
+                },
+              ]}
+              onPress={() => setOrchestratorOpen(false)}
+            >
+              <View style={styles.backTitleRow}>
+                <Ionicons name="chevron-back" size={16} color={palette.textSecondary} />
+                <Text style={[styles.backTitleText, { color: palette.textPrimary }]}>
+                  ORCHESTRATOR
+                </Text>
               </View>
-            ) : null}
-
-            {orchestratorOpen && orchestratorFamily && activePlanner && activeExecutor ? (
-              <>
+            </Pressable>
+          ) : (
+            <View
+              style={[
+                styles.topBar,
+                {
+                  backgroundColor: palette.well,
+                  borderBottomColor: palette.borderSubtle,
+                },
+              ]}
+            >
+              <Text style={[styles.eyebrowText, { color: palette.textMuted }]}>
+                SELECT MODEL
+              </Text>
+              {onRefresh ? (
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh models"
+                  hitSlop={8}
+                  onPress={onRefresh}
                   style={({ pressed }) => [
-                    styles.sectionHeader,
-                    pressed ? styles.menuRowPressed : undefined,
+                    styles.refreshIconBtn,
+                    pressed ? { opacity: 0.65 } : undefined,
                   ]}
-                  onPress={() => setOrchestratorOpen(false)}
                 >
-                  <Ionicons name="chevron-back" size={16} color={COLORS.textSecondary} />
-                  <Text style={[styles.sectionHeaderText, styles.rowTextWrap]}>
-                    Orchestrator
+                  <Ionicons name="refresh" size={15} color={palette.textSecondary} />
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+
+          {error ? (
+            <View
+              style={[
+                styles.errorBanner,
+                {
+                  borderColor: palette.dangerBorder,
+                  backgroundColor: palette.dangerMuted,
+                },
+              ]}
+            >
+              <Text style={[styles.errorText, { color: palette.dangerText }]}>{error}</Text>
+              {onRefresh ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry loading models"
+                  onPress={onRefresh}
+                  style={({ pressed }) => [
+                    styles.retryBtn,
+                    {
+                      borderColor: palette.dangerBorder,
+                      backgroundColor: pressed ? palette.danger : "transparent",
+                    },
+                  ]}
+                >
+                  <Text style={[styles.retryText, { color: palette.dangerText }]}>
+                    RETRY
                   </Text>
                 </Pressable>
-                <View style={styles.divider} />
-                <View style={styles.orchestratorBody}>
-                  <Text style={styles.subHeading}>Planner</Text>
-                  <View style={styles.pillRow}>
-                    {planners.map((p) => (
+              ) : null}
+            </View>
+          ) : null}
+
+          <ScrollView style={styles.bodyScroll} keyboardShouldPersistTaps="handled">
+            {showOrchestratorView && activePlanner && activeExecutor ? (
+              <View style={styles.orchestratorBody}>
+                <Text style={[styles.subHeading, { color: palette.textMuted }]}>
+                  PLANNER
+                </Text>
+                <View style={styles.chipRow}>
+                  {planners.map((p) => {
+                    const selected = activePlanner.familyKey === p.familyKey;
+                    return (
                       <Pressable
                         key={`planner-${p.familyKey}`}
                         style={[
-                          styles.pill,
-                          activePlanner.familyKey === p.familyKey
-                            ? styles.pillSelected
-                            : undefined,
+                          styles.chip,
+                          selected
+                            ? {
+                                backgroundColor: palette.accent,
+                                borderColor: palette.accent,
+                              }
+                            : {
+                                backgroundColor: palette.well,
+                                borderColor: palette.borderDefault,
+                              },
                         ]}
                         onPress={() => {
                           const nextEffort = pickDefaultEffortOption(p, "medium").effort;
                           setPlannerKey(p.familyKey);
                           setPlannerEffort(nextEffort);
-                          updateOrchestratorDraft(p, nextEffort, activeExecutor, executorEffort);
+                          updateOrchestratorDraft(
+                            p,
+                            nextEffort,
+                            activeExecutor,
+                            executorEffort,
+                          );
                         }}
                       >
                         <Text
                           style={[
-                            styles.pillText,
-                            activePlanner.familyKey === p.familyKey
-                              ? styles.pillTextSelected
-                              : undefined,
+                            styles.chipText,
+                            {
+                              color: selected ? palette.onAccent : palette.textSecondary,
+                              fontFamily: selected
+                                ? HOME_FONTS.monoBold
+                                : HOME_FONTS.monoMedium,
+                            },
                           ]}
                         >
                           {p.familyLabel}
                         </Text>
                       </Pressable>
-                    ))}
-                  </View>
+                    );
+                  })}
+                </View>
 
-                  <View style={styles.pillRow}>
-                    {activePlanner.options.map((opt) => (
+                <View style={styles.chipRow}>
+                  {activePlanner.options.map((opt) => {
+                    const selected = plannerEffort === opt.effort;
+                    return (
                       <Pressable
                         key={`pe-${opt.id}`}
                         style={[
-                          styles.pill,
-                          plannerEffort === opt.effort ? styles.pillSelected : undefined,
+                          styles.chip,
+                          selected
+                            ? {
+                                backgroundColor: palette.accent,
+                                borderColor: palette.accent,
+                              }
+                            : {
+                                backgroundColor: palette.well,
+                                borderColor: palette.borderDefault,
+                              },
                         ]}
                         onPress={() => {
                           setPlannerEffort(opt.effort);
-                          updateOrchestratorDraft(activePlanner, opt.effort, activeExecutor, executorEffort);
+                          updateOrchestratorDraft(
+                            activePlanner,
+                            opt.effort,
+                            activeExecutor,
+                            executorEffort,
+                          );
                         }}
                       >
                         <Text
                           style={[
-                            styles.pillText,
-                            plannerEffort === opt.effort ? styles.pillTextSelected : undefined,
+                            styles.chipText,
+                            {
+                              color: selected ? palette.onAccent : palette.textSecondary,
+                              fontFamily: selected
+                                ? HOME_FONTS.monoBold
+                                : HOME_FONTS.monoMedium,
+                            },
                           ]}
                         >
                           {opt.effortLabel}
                         </Text>
                       </Pressable>
-                    ))}
-                  </View>
+                    );
+                  })}
+                </View>
 
-                  <Text style={styles.subHeading}>Executor</Text>
-                  <View style={styles.pillRow}>
-                    {executors.map((e) => (
+                <Text
+                  style={[
+                    styles.subHeading,
+                    styles.subHeadingSpaced,
+                    { color: palette.textMuted },
+                  ]}
+                >
+                  EXECUTOR
+                </Text>
+                <View style={styles.chipRow}>
+                  {executors.map((e) => {
+                    const selected = activeExecutor.familyKey === e.familyKey;
+                    return (
                       <Pressable
                         key={`executor-${e.familyKey}`}
                         style={[
-                          styles.pill,
-                          activeExecutor.familyKey === e.familyKey
-                            ? styles.pillSelected
-                            : undefined,
+                          styles.chip,
+                          selected
+                            ? {
+                                backgroundColor: palette.accent,
+                                borderColor: palette.accent,
+                              }
+                            : {
+                                backgroundColor: palette.well,
+                                borderColor: palette.borderDefault,
+                              },
                         ]}
                         onPress={() => {
                           const nextEffort = pickDefaultEffortOption(e, "medium").effort;
                           setExecutorKey(e.familyKey);
                           setExecutorEffort(nextEffort);
-                          updateOrchestratorDraft(activePlanner, plannerEffort, e, nextEffort);
+                          updateOrchestratorDraft(
+                            activePlanner,
+                            plannerEffort,
+                            e,
+                            nextEffort,
+                          );
                         }}
                       >
                         <Text
                           style={[
-                            styles.pillText,
-                            activeExecutor.familyKey === e.familyKey
-                              ? styles.pillTextSelected
-                              : undefined,
+                            styles.chipText,
+                            {
+                              color: selected ? palette.onAccent : palette.textSecondary,
+                              fontFamily: selected
+                                ? HOME_FONTS.monoBold
+                                : HOME_FONTS.monoMedium,
+                            },
                           ]}
                         >
                           {e.familyLabel}
                         </Text>
                       </Pressable>
-                    ))}
-                  </View>
+                    );
+                  })}
+                </View>
 
-                  <View style={styles.pillRow}>
-                    {activeExecutor.options.map((opt) => (
+                <View style={styles.chipRow}>
+                  {activeExecutor.options.map((opt) => {
+                    const selected = executorEffort === opt.effort;
+                    return (
                       <Pressable
                         key={`ee-${opt.id}`}
                         style={[
-                          styles.pill,
-                          executorEffort === opt.effort ? styles.pillSelected : undefined,
+                          styles.chip,
+                          selected
+                            ? {
+                                backgroundColor: palette.accent,
+                                borderColor: palette.accent,
+                              }
+                            : {
+                                backgroundColor: palette.well,
+                                borderColor: palette.borderDefault,
+                              },
                         ]}
                         onPress={() => {
                           setExecutorEffort(opt.effort);
-                          updateOrchestratorDraft(activePlanner, plannerEffort, activeExecutor, opt.effort);
+                          updateOrchestratorDraft(
+                            activePlanner,
+                            plannerEffort,
+                            activeExecutor,
+                            opt.effort,
+                          );
                         }}
                       >
                         <Text
                           style={[
-                            styles.pillText,
-                            executorEffort === opt.effort ? styles.pillTextSelected : undefined,
+                            styles.chipText,
+                            {
+                              color: selected ? palette.onAccent : palette.textSecondary,
+                              fontFamily: selected
+                                ? HOME_FONTS.monoBold
+                                : HOME_FONTS.monoMedium,
+                            },
                           ]}
                         >
                           {opt.effortLabel}
                         </Text>
                       </Pressable>
-                    ))}
-                  </View>
+                    );
+                  })}
                 </View>
-              </>
+              </View>
             ) : (
               <>
-            {families.length === 0 && loading ? (
-              <View style={styles.loadingRow}>
-                <ActivityIndicator size="small" color={COLORS.accent} />
-                <Text style={styles.rowSubtitle}>Fetching live models...</Text>
-              </View>
-            ) : null}
-
-            {families.length === 0 && !loading && !error ? (
-              <View style={styles.loadingRow}>
-                <Text style={[styles.rowSubtitle, styles.rowTextWrap]}>
-                  No models available.
-                </Text>
-                {onRefresh ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Reload models"
-                    onPress={onRefresh}
-                    style={styles.retryBtn}
-                  >
-                    <Text style={styles.retryText}>Retry</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-
-            {standardFamilies.map((family) => {
-              const selected =
-                pendingSelection.kind === "standard" &&
-                pendingSelection.familyKey === family.familyKey;
-              return (
-                <Pressable
-                  key={family.familyKey}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    pressed ? styles.menuRowPressed : undefined,
-                  ]}
-                  onPress={() => {
-                    const preferred =
-                      pendingSelection.kind === "standard"
-                        ? family.options.find((o) => o.effort === pendingSelection.effort)
-                        : undefined;
-                    const opt = preferred ?? pickDefaultEffortOption(family, "medium");
-                    setPendingSelection(buildStandardSelection(family, opt));
-                  }}
-                >
-                  <View style={styles.checkSlot}>
-                    {selected ? (
-                      <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
-                    ) : null}
-                  </View>
-                  <View style={styles.rowTextWrap}>
-                    <Text style={styles.rowTitle}>
-                      {formatModelDisplayLabel(family.familyLabel)}
+                {families.length === 0 && loading ? (
+                  <View style={styles.stateRow}>
+                    <ActivityIndicator size="small" color={palette.accent} />
+                    <Text style={[styles.stateText, { color: palette.textMuted }]}>
+                      Fetching live models...
                     </Text>
                   </View>
-                </Pressable>
-              );
-            })}
+                ) : null}
 
-            {orchestratorFamily && activePlanner && activeExecutor ? (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.menuRow,
-                  pressed ? styles.menuRowPressed : undefined,
-                ]}
-                onPress={() => {
-                  updateOrchestratorDraft(
-                    activePlanner,
-                    plannerEffort,
-                    activeExecutor,
-                    executorEffort,
-                  );
-                  setOrchestratorOpen(true);
-                }}
-              >
-                <View style={styles.checkSlot}>
-                  {pendingSelection.kind === "orchestrator" ? (
-                    <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
-                  ) : null}
-                </View>
-                <View style={styles.rowTextWrap}>
-                  <Text style={styles.rowTitle}>Orchestrator</Text>
-                  <Text style={styles.rowSubtitle}>Planner → Executor</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={COLORS.textSecondary} />
-              </Pressable>
-            ) : null}
+                {families.length === 0 && !loading && !error ? (
+                  <View style={styles.stateRow}>
+                    <Text
+                      style={[
+                        styles.stateText,
+                        styles.rowTextWrap,
+                        { color: palette.textMuted },
+                      ]}
+                    >
+                      No models available.
+                    </Text>
+                    {onRefresh ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Reload models"
+                        onPress={onRefresh}
+                        style={({ pressed }) => [
+                          styles.retryBtn,
+                          {
+                            borderColor: palette.borderDefault,
+                            backgroundColor: pressed ? palette.highlight : palette.well,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.retryText, { color: palette.textPrimary }]}>
+                          RETRY
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
 
-            {activeStandardFamily ? (
-              <>
-                <View style={styles.divider} />
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.sectionHeader,
-                    pressed ? styles.menuRowPressed : undefined,
-                  ]}
-                  onPress={() => setThinkingOpen((prev) => !prev)}
-                >
-                  <Text style={styles.sectionHeaderText}>Thinking</Text>
-                  <Ionicons
-                    name={thinkingOpen ? "chevron-up" : "chevron-down"}
-                    size={16}
-                    color={COLORS.textSecondary}
-                  />
-                </Pressable>
-
-                {thinkingOpen
-                  ? activeStandardFamily.options.map((opt) => {
-                      const selected =
-                        pendingSelection.kind === "standard" &&
-                        pendingSelection.modelId === opt.id;
-                      return (
-                        <Pressable
-                          key={opt.id}
-                          style={({ pressed }) => [
-                            styles.menuRow,
-                            pressed ? styles.menuRowPressed : undefined,
+                {standardFamilies.map((family) => {
+                  const selected =
+                    pendingSelection.kind === "standard" &&
+                    pendingSelection.familyKey === family.familyKey;
+                  return (
+                    <Pressable
+                      key={family.familyKey}
+                      style={({ pressed }) => [
+                        styles.menuRow,
+                        {
+                          backgroundColor: pressed
+                            ? palette.highlight
+                            : selected
+                              ? palette.card
+                              : "transparent",
+                        },
+                      ]}
+                      onPress={() => {
+                        const preferred =
+                          pendingSelection.kind === "standard"
+                            ? family.options.find(
+                                (o) => o.effort === pendingSelection.effort,
+                              )
+                            : undefined;
+                        const opt = preferred ?? pickDefaultEffortOption(family, "medium");
+                        setPendingSelection(buildStandardSelection(family, opt));
+                      }}
+                    >
+                      <View style={styles.checkSlot}>
+                        {selected ? (
+                          <Ionicons name="checkmark" size={16} color={palette.accent} />
+                        ) : null}
+                      </View>
+                      <View style={styles.rowTextWrap}>
+                        <Text
+                          style={[
+                            styles.rowTitle,
+                            {
+                              color: selected ? palette.accentText : palette.textPrimary,
+                            },
                           ]}
-                          onPress={() => {
-                            setPendingSelection(
-                              buildStandardSelection(activeStandardFamily, opt),
-                            );
-                          }}
                         >
-                          <View style={styles.checkSlot}>
-                            {selected ? (
-                              <Ionicons name="checkmark" size={18} color={COLORS.textPrimary} />
-                            ) : null}
-                          </View>
-                          <View style={styles.rowTextWrap}>
-                            <Text style={styles.rowTitle}>{opt.effortLabel}</Text>
-                            <Text style={styles.rowSubtitle}>
-                              {EFFORT_DESCRIPTIONS[opt.effort]}
-                            </Text>
-                          </View>
-                        </Pressable>
+                          {formatModelDisplayLabel(family.familyLabel)}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+
+                {orchestratorFamily && activePlanner && activeExecutor ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.menuRow,
+                      {
+                        backgroundColor: pressed
+                          ? palette.highlight
+                          : pendingSelection.kind === "orchestrator"
+                            ? palette.card
+                            : "transparent",
+                      },
+                    ]}
+                    onPress={() => {
+                      updateOrchestratorDraft(
+                        activePlanner,
+                        plannerEffort,
+                        activeExecutor,
+                        executorEffort,
                       );
-                    })
-                  : null}
-              </>
-            ) : null}
+                      setOrchestratorOpen(true);
+                    }}
+                  >
+                    <View style={styles.checkSlot}>
+                      {pendingSelection.kind === "orchestrator" ? (
+                        <Ionicons name="checkmark" size={16} color={palette.accent} />
+                      ) : null}
+                    </View>
+                    <View style={styles.rowTextWrap}>
+                      <Text
+                        style={[
+                          styles.rowTitle,
+                          {
+                            color:
+                              pendingSelection.kind === "orchestrator"
+                                ? palette.accentText
+                                : palette.textPrimary,
+                          },
+                        ]}
+                      >
+                        Orchestrator
+                      </Text>
+                      <Text style={[styles.rowSubtitle, { color: palette.textMuted }]}>
+                        Planner → Executor
+                      </Text>
+                    </View>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={palette.textSecondary}
+                    />
+                  </Pressable>
+                ) : null}
+
+                {activeStandardFamily ? (
+                  <>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.sectionHeader,
+                        {
+                          backgroundColor: pressed ? palette.highlight : palette.well,
+                          borderTopColor: palette.borderSubtle,
+                          borderBottomColor: palette.borderSubtle,
+                          borderBottomWidth: thinkingOpen ? 1 : 0,
+                        },
+                      ]}
+                      onPress={() => setThinkingOpen((prev) => !prev)}
+                    >
+                      <Text
+                        style={[
+                          styles.sectionHeaderText,
+                          { color: palette.textSecondary },
+                        ]}
+                      >
+                        THINKING
+                      </Text>
+                      <Ionicons
+                        name={thinkingOpen ? "chevron-up" : "chevron-down"}
+                        size={16}
+                        color={palette.textMuted}
+                      />
+                    </Pressable>
+
+                    {thinkingOpen
+                      ? activeStandardFamily.options.map((opt) => {
+                          const selected =
+                            pendingSelection.kind === "standard" &&
+                            pendingSelection.modelId === opt.id;
+                          return (
+                            <Pressable
+                              key={opt.id}
+                              style={({ pressed }) => [
+                                styles.menuRow,
+                                {
+                                  backgroundColor: pressed
+                                    ? palette.highlight
+                                    : selected
+                                      ? palette.card
+                                      : "transparent",
+                                },
+                              ]}
+                              onPress={() => {
+                                setPendingSelection(
+                                  buildStandardSelection(activeStandardFamily, opt),
+                                );
+                              }}
+                            >
+                              <View style={styles.checkSlot}>
+                                {selected ? (
+                                  <Ionicons
+                                    name="checkmark"
+                                    size={16}
+                                    color={palette.accent}
+                                  />
+                                ) : null}
+                              </View>
+                              <View style={styles.rowTextWrap}>
+                                <Text
+                                  style={[
+                                    styles.rowTitle,
+                                    {
+                                      color: selected
+                                        ? palette.accentText
+                                        : palette.textPrimary,
+                                    },
+                                  ]}
+                                >
+                                  {opt.effortLabel}
+                                </Text>
+                                <Text
+                                  style={[
+                                    styles.rowSubtitle,
+                                    { color: palette.textMuted },
+                                  ]}
+                                >
+                                  {EFFORT_DESCRIPTIONS[opt.effort]}
+                                </Text>
+                              </View>
+                            </Pressable>
+                          );
+                        })
+                      : null}
+                  </>
+                ) : null}
               </>
             )}
+          </ScrollView>
 
-            <View style={styles.divider} />
-            <View style={styles.footerActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Cancel model selection"
-                onPress={onClose}
-                style={({ pressed }) => [
-                  styles.cancelBtn,
-                  pressed ? styles.btnPressed : undefined,
-                ]}
-              >
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Apply model selection"
-                disabled={pendingSelection.kind === "default"}
-                onPress={() => {
-                  onSelect(pendingSelection);
-                  onClose();
-                }}
-                style={({ pressed }) => [
-                  styles.applyBtn,
-                  pendingSelection.kind === "default" ? styles.btnDisabled : undefined,
-                  pressed && pendingSelection.kind !== "default" ? styles.btnPressed : undefined,
-                ]}
-              >
-                <Text style={styles.applyBtnText}>Apply</Text>
-              </Pressable>
-            </View>
+          <View
+            style={[
+              styles.footerActions,
+              {
+                borderTopColor: palette.borderSubtle,
+                backgroundColor: palette.well,
+              },
+            ]}
+          >
+            <SettingsMonoButton
+              label="Cancel"
+              variant="secondary"
+              size="sm"
+              flex={1}
+              onPress={onClose}
+              palette={palette}
+            />
+            <SettingsMonoButton
+              label="Apply"
+              variant="primary"
+              size="sm"
+              flex={1.2}
+              disabled={pendingSelection.kind === "default"}
+              onPress={() => {
+                onSelect(pendingSelection);
+                onClose();
+              }}
+              palette={palette}
+            />
+          </View>
         </Pressable>
       </Pressable>
     </Modal>
@@ -521,158 +773,148 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   dropdownCard: {
-    backgroundColor: COLORS.surfaceCard,
-    borderRadius: RADII.md,
-    paddingVertical: 6,
-    width: "80%",
-    maxWidth: 320,
+    width: "88%",
+    maxWidth: 340,
     alignSelf: "center",
+    borderWidth: 1,
+    borderRadius: 4,
+    overflow: "hidden",
   },
-  errorRow: {
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  eyebrowText: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+  },
+  backTitleRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 14,
-    paddingBottom: 4,
+  },
+  backTitleText: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+  },
+  refreshIconBtn: {
+    padding: 2,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 12,
+    marginTop: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderRadius: 4,
   },
   errorText: {
-    color: COLORS.dangerSoft,
+    flex: 1,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 12,
+    lineHeight: 16,
   },
   retryBtn: {
+    borderWidth: 1,
+    borderRadius: 3,
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.surface,
+    paddingVertical: 4,
   },
   retryText: {
-    color: COLORS.accent,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "600",
   },
-  loadingRow: {
+  bodyScroll: {
+    maxHeight: 380,
+  },
+  stateRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 14,
+  },
+  stateText: {
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 12,
   },
   menuRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    gap: 8,
-  },
-  menuRowPressed: {
-    backgroundColor: COLORS.surfaceElevated,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
   },
   checkSlot: {
-    width: 20,
+    width: 18,
     alignItems: "center",
     justifyContent: "center",
   },
   rowTextWrap: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   rowTitle: {
-    color: COLORS.textPrimary,
+    fontFamily: HOME_FONTS.sansSemiBold,
     fontSize: 13,
-    fontWeight: "500",
   },
   rowSubtitle: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 11,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.borderSubtle,
-    marginVertical: 4,
-    marginHorizontal: 12,
   },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 6,
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 10,
+    borderTopWidth: 1,
   },
   sectionHeaderText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: "500",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
   },
   orchestratorBody: {
-    paddingHorizontal: 18,
-    paddingBottom: 10,
-    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
   },
   subHeading: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "600",
-    marginTop: 2,
+    letterSpacing: 0.7,
   },
-  pillRow: {
+  subHeadingSpaced: {
+    marginTop: 4,
+  },
+  chipRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
   },
-  pill: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.pill,
+  chip: {
+    borderWidth: 1,
+    borderRadius: 4,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
   },
-  pillSelected: {
-    backgroundColor: COLORS.surfaceAlt,
-  },
-  pillText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  pillTextSelected: {
-    color: COLORS.accent,
+  chipText: {
+    fontSize: 11,
   },
   footerActions: {
     flexDirection: "row",
-    justifyContent: "flex-end",
     gap: 8,
     paddingHorizontal: 12,
-    paddingTop: 2,
-    paddingBottom: 4,
-  },
-  cancelBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.bgCode,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-  },
-  cancelBtnText: {
-    color: COLORS.textBody,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  applyBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.accent,
-  },
-  applyBtnText: {
-    color: COLORS.textOnAccent,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  btnPressed: {
-    opacity: 0.72,
-  },
-  btnDisabled: {
-    opacity: 0.45,
+    paddingVertical: 10,
+    borderTopWidth: 1,
   },
 });

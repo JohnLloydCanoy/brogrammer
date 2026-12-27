@@ -1,29 +1,46 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
-  Button,
-  CopyButton,
-  InputPill,
-  ModalSheet,
-  SideDrawer,
-} from "../ui";
-import { COLORS, COMMON_UI, RADII } from "../../theme";
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { useBottomInset } from "../../hooks/useKeyboardVisible";
+import { getMicButtonPresentation } from "../../services/ui/composerHelpers";
+import { getKeyboardAvoidingConfig } from "../../services/ui/layout";
 import {
-  getPlanStatusBadge,
+  formatPlanRevisionTag,
+  getPlanViewToggleLabel,
+  getThemedPlanStatusBadge,
   selectDefaultPlanId,
   togglePlanViewMode,
   type PlanViewMode,
 } from "../../services/ui/planDrawerHelpers";
-import { COMPOSER_MIC_CONTROL } from "../../constants/composerControls";
-import { getMicButtonPresentation } from "../../services/ui/composerHelpers";
 import type { RecorderStatus } from "../../services/voice/voiceLifecycle";
 import type { MicStatusPill, VoiceFlowState } from "../../services/voice/voiceSignals";
 import { insertFileMentionsIntoDraft } from "../../services/session/fileTree";
 import { parsePlanMarkdown } from "../../services/session/planMarkdown";
 import type { ConversationPlanRecord } from "../../services/session/sessionState";
 import { MarkdownBlocks } from "../chat/MarkdownBlocks";
+import { PixelGridBackground } from "../home/PixelGridBackground";
+import {
+  SettingsDockHorizon,
+  SettingsGorillaMark,
+  SettingsMonoButton,
+} from "../settings/SettingsPixelControls";
+import { CopyButton, SideDrawer } from "../ui";
 
 interface PlanDrawerModalProps {
   visible: boolean;
@@ -31,6 +48,7 @@ interface PlanDrawerModalProps {
   initialPlanId?: string | null;
   projectFiles?: readonly string[];
   taskRunning: boolean;
+  uiTheme?: UiThemeId;
   micPill?: MicStatusPill;
   voiceStatus?: RecorderStatus;
   voiceFlowState?: VoiceFlowState;
@@ -49,6 +67,7 @@ export function PlanDrawerModal({
   initialPlanId = null,
   projectFiles,
   taskRunning,
+  uiTheme = DEFAULT_UI_THEME,
   micPill,
   voiceStatus = "idle",
   voiceFlowState = "normal",
@@ -60,14 +79,17 @@ export function PlanDrawerModal({
   onDisregardPlan,
   onClose,
 }: PlanDrawerModalProps) {
+  const palette = resolveHomeTheme(uiTheme);
+  const { bottomInset, safeArea } = useBottomInset();
+  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
+
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [planListOpen, setPlanListOpen] = useState(false);
   const [viewMode, setViewMode] = useState<PlanViewMode>("preview");
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
+  const [commentFocused, setCommentFocused] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const { bottomInset } = useBottomInset();
 
   useEffect(() => {
     if (!visible) {
@@ -75,6 +97,7 @@ export function PlanDrawerModal({
       setViewMode("preview");
       setCommentOpen(false);
       setCommentDraft("");
+      setCommentFocused(false);
       setActionError(null);
       return;
     }
@@ -89,6 +112,9 @@ export function PlanDrawerModal({
     () => plans.find((plan) => plan.id === selectedPlanId) ?? plans[plans.length - 1] ?? null,
     [plans, selectedPlanId],
   );
+  const selectedRevisionNumber = selectedPlan
+    ? plans.findIndex((plan) => plan.id === selectedPlan.id) + 1
+    : 0;
   const parsedBlocks = useMemo(
     () => (selectedPlan ? parsePlanMarkdown(selectedPlan.markdown) : []),
     [selectedPlan],
@@ -111,6 +137,7 @@ export function PlanDrawerModal({
     setViewMode("preview");
     setCommentOpen(false);
     setCommentDraft("");
+    setCommentFocused(false);
     setActionError(null);
   }
 
@@ -161,86 +188,175 @@ export function PlanDrawerModal({
       })
     : null;
 
-  const statusMeta = selectedPlan ? getPlanStatusBadge(selectedPlan.status) : null;
+  const statusMeta = selectedPlan
+    ? getThemedPlanStatusBadge(selectedPlan.status, palette)
+    : null;
+  const showMicButton = commentDraft.trim().length === 0 && Boolean(micView);
+  const canSendRevision = !taskRunning && commentDraft.trim().length > 0;
 
   return (
-    <ModalSheet
-      visible={visible}
-      variant="fullscreen"
-      avoidKeyboard
-      title="Plans"
-      headerStyle={styles.headerNoBorder}
-      titleAccessory={
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            pendingCount > 0 ? `Open plans list (${pendingCount} pending)` : "Open plans list"
-          }
-          hitSlop={6}
-          onPress={() => setPlanListOpen(true)}
-          style={({ pressed }) => [styles.titleExtras, pressed ? styles.pressed : undefined]}
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={[styles.root, { backgroundColor: palette.canvas }]}
+        behavior={keyboardConfig.behavior}
+        keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
+      >
+        <PixelGridBackground lineColor={palette.heroGrid} />
+
+        <View
+          style={[
+            styles.header,
+            {
+              paddingTop: safeArea.paddingTop + 6,
+              borderBottomColor: palette.borderSubtle,
+            },
+          ]}
         >
-          <Ionicons name="document-text-outline" size={20} color={COLORS.accent} />
-          {pendingCount > 0 ? (
-            <View style={styles.pendingIconBadge}>
-              <Text style={styles.pendingIconBadgeText}>{pendingCount}</Text>
-            </View>
-          ) : null}
-        </Pressable>
-      }
-      headerActions={
-        selectedPlan ? (
-          <>
-            {statusMeta ? (
-              <Text style={[styles.statusText, { color: statusMeta.color }]}>
-                {statusMeta.label}
-              </Text>
-            ) : null}
-            <CopyButton
-              text={selectedPlan.markdown}
-              showLabel={false}
-              iconSize={16}
-              accessibilityLabel="Copy plan"
-              style={styles.modeIconBtn}
-            />
+          <View style={styles.headerBrand}>
+            <SettingsGorillaMark color={palette.gorillaFill} width={20} height={22} />
+            <Text style={[styles.headerTitle, { color: palette.textPrimary }]}>Plans</Text>
             <Pressable
-              style={styles.modeIconBtn}
               accessibilityRole="button"
               accessibilityLabel={
-                viewMode === "preview"
-                  ? "Switch to raw Markdown"
-                  : "Switch to Markdown preview"
+                pendingCount > 0 ? `Open plans list (${pendingCount} pending)` : "Open plans list"
               }
               hitSlop={6}
-              onPress={() => setViewMode((cur) => togglePlanViewMode(cur))}
+              onPress={() => setPlanListOpen(true)}
+              style={({ pressed }) => [
+                styles.plansTrigger,
+                {
+                  backgroundColor: pressed ? palette.card : palette.well,
+                  borderColor: pressed ? palette.borderStrong : palette.borderDefault,
+                },
+              ]}
             >
-              <Ionicons
-                name={viewMode === "preview" ? "code-slash-outline" : "play-outline"}
-                size={18}
-                color={COLORS.textPrimary}
-              />
+              <Ionicons name="document-text-outline" size={16} color={palette.accentText} />
+              {pendingCount > 0 ? (
+                <View style={[styles.pendingBadge, { backgroundColor: palette.warning }]}>
+                  <Text style={styles.pendingBadgeText}>{pendingCount}</Text>
+                </View>
+              ) : null}
             </Pressable>
-          </>
-        ) : null
-      }
-      showCloseButton
-      onClose={onClose}
-    >
+          </View>
+
+          <View style={styles.headerActions}>
+            {selectedPlan ? (
+              <>
+                <CopyButton
+                  text={selectedPlan.markdown}
+                  showLabel={false}
+                  iconSize={16}
+                  uiTheme={uiTheme}
+                  accessibilityLabel="Copy plan"
+                  style={[
+                    styles.hdrBtn,
+                    {
+                      backgroundColor: palette.well,
+                      borderColor: palette.borderSubtle,
+                    },
+                  ]}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    viewMode === "preview"
+                      ? "Switch to raw Markdown"
+                      : "Switch to Markdown preview"
+                  }
+                  hitSlop={6}
+                  onPress={() => setViewMode((cur) => togglePlanViewMode(cur))}
+                  style={({ pressed }) => [
+                    styles.hdrBtn,
+                    {
+                      backgroundColor:
+                        viewMode === "raw" || pressed ? palette.card : palette.well,
+                      borderColor:
+                        viewMode === "raw"
+                          ? palette.borderAccent
+                          : pressed
+                            ? palette.borderDefault
+                            : palette.borderSubtle,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={viewMode === "preview" ? "code-slash-outline" : "play-outline"}
+                    size={16}
+                    color={viewMode === "raw" ? palette.accentText : palette.textPrimary}
+                  />
+                </Pressable>
+              </>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close plans modal"
+              hitSlop={6}
+              onPress={onClose}
+              style={({ pressed }) => [
+                styles.hdrBtn,
+                {
+                  backgroundColor: pressed ? palette.card : palette.well,
+                  borderColor: pressed ? palette.borderDefault : palette.borderSubtle,
+                },
+              ]}
+            >
+              <Ionicons name="close" size={18} color={palette.textPrimary} />
+            </Pressable>
+          </View>
+        </View>
+
+        {selectedPlan && statusMeta ? (
+          <View
+            style={[
+              styles.metaStrip,
+              {
+                backgroundColor: palette.well,
+                borderBottomColor: palette.borderSubtle,
+              },
+            ]}
+          >
+            <View style={styles.metaLeft}>
+              <Text style={[styles.revPill, { color: palette.textSecondary }]}>
+                {formatPlanRevisionTag(selectedRevisionNumber, plans.length)}
+              </Text>
+              <View
+                style={[
+                  styles.statusBadge,
+                  {
+                    backgroundColor: statusMeta.bgColor,
+                    borderColor: statusMeta.borderColor,
+                  },
+                ]}
+              >
+                <View style={[styles.statusPixel, { backgroundColor: statusMeta.color }]} />
+                <Text style={[styles.statusBadgeText, { color: statusMeta.color }]}>
+                  {statusMeta.label.toUpperCase()}
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.modeTag, { color: palette.textMuted }]}>
+              {getPlanViewToggleLabel(viewMode).toUpperCase()}
+            </Text>
+          </View>
+        ) : null}
 
         {!selectedPlan ? (
           <View style={styles.emptyWrap}>
-            <View style={styles.emptyCard}>
-              <Ionicons name="document-text-outline" size={44} color={COLORS.textMuted} />
-              <Text style={styles.emptyTitle}>No plans in this conversation yet</Text>
-              <Text style={styles.emptyHint}>
-                Plans generated during this chat appear here and are cleared when the session ends.
-              </Text>
-              <Button
+            <Ionicons name="document-text-outline" size={40} color={palette.textMuted} />
+            <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>
+              No plans in this conversation yet
+            </Text>
+            <Text style={[styles.emptyHint, { color: palette.textMuted }]}>
+              Plans generated during this chat appear here and are cleared when the session ends.
+            </Text>
+            <View style={styles.startPlanWrap}>
+              <SettingsMonoButton
                 label="Start a /plan"
                 variant="primary"
-                accessibilityLabel="Start a plan"
+                size="md"
+                fullWidth
                 onPress={onStartPlan}
-                style={styles.startPlanSpacing}
+                palette={palette}
               />
             </View>
           </View>
@@ -251,6 +367,7 @@ export function PlanDrawerModal({
                 <MarkdownBlocks
                   blocks={parsedBlocks}
                   projectFiles={projectFiles}
+                  uiTheme={uiTheme}
                   onMentionFile={(filePath) => {
                     setActionError(null);
                     setCommentOpen(true);
@@ -260,8 +377,16 @@ export function PlanDrawerModal({
                   }}
                 />
               ) : (
-                <View style={styles.rawBox}>
-                  <Text selectable style={styles.rawText}>
+                <View
+                  style={[
+                    styles.rawBox,
+                    {
+                      backgroundColor: palette.well,
+                      borderColor: palette.borderDefault,
+                    },
+                  ]}
+                >
+                  <Text selectable style={[styles.rawText, { color: palette.textPrimary }]}>
                     {selectedPlan.markdown}
                   </Text>
                 </View>
@@ -269,338 +394,596 @@ export function PlanDrawerModal({
             </ScrollView>
 
             {actionError ? (
-              <View style={[COMMON_UI.errorBanner, styles.errorSpacing]}>
-                <Text style={COMMON_UI.errorText}>{actionError}</Text>
+              <View
+                style={[
+                  styles.errorBanner,
+                  {
+                    backgroundColor: palette.dangerMuted,
+                    borderColor: palette.dangerBorder,
+                  },
+                ]}
+              >
+                <Ionicons name="alert-circle-outline" size={16} color={palette.dangerText} />
+                <Text style={[styles.errorText, { color: palette.dangerText }]}>
+                  {actionError}
+                </Text>
               </View>
             ) : null}
 
-            {commentOpen ? (
-              <View style={[styles.commentPanel, { paddingBottom: bottomInset + 10 }]}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Close revision input"
-                  hitSlop={6}
-                  onPress={() => {
-                    setCommentOpen(false);
-                    setCommentDraft("");
-                    setActionError(null);
-                  }}
-                  style={styles.commentBackBtn}
-                >
-                  <Ionicons name="chevron-back" size={20} color={COLORS.textMuted} />
-                </Pressable>
-                <InputPill
-                  style={styles.commentPill}
-                  value={commentDraft}
-                  onChangeText={(text) => {
-                    setActionError(null);
-                    setCommentDraft(text);
-                  }}
-                  placeholder="Describe what to change in this plan..."
-                  showClear={commentDraft.length > 0}
-                  onClear={() => {
-                    setCommentDraft("");
-                    setActionError(null);
-                  }}
-                  sendDisabled={taskRunning}
-                  sendAccessibilityLabel="Send plan revision"
-                  onSend={handleSubmitRevision}
-                  rightSlot={
-                    commentDraft.trim().length > 0 || !micView ? undefined : (
-                      <Pressable
-                        style={[
-                          styles.micCircleBtn,
-                          micView.disabled ? styles.micBtnDisabled : undefined,
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel={micView.accessibilityLabel}
-                        disabled={micView.disabled}
-                        onPress={onToggleMic}
-                      >
+            <View style={styles.dockFooter}>
+              <SettingsDockHorizon palette={palette} />
+              <View
+                style={[
+                  styles.footerBar,
+                  {
+                    backgroundColor: palette.chatDockBg,
+                    borderTopColor: palette.borderSubtle,
+                    paddingBottom: Math.max(14, bottomInset + 10),
+                  },
+                ]}
+              >
+                {commentOpen ? (
+                  <View style={styles.commentPanel}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Close revision input"
+                      hitSlop={6}
+                      onPress={() => {
+                        setCommentOpen(false);
+                        setCommentDraft("");
+                        setCommentFocused(false);
+                        setActionError(null);
+                      }}
+                      style={({ pressed }) => [
+                        styles.commentBackBtn,
+                        {
+                          backgroundColor: pressed ? palette.card : palette.well,
+                          borderColor: palette.borderSubtle,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="chevron-back" size={18} color={palette.textSecondary} />
+                    </Pressable>
+
+                    <View
+                      style={[
+                        styles.commentPill,
+                        {
+                          backgroundColor: commentFocused ? palette.card : palette.well,
+                          borderColor: commentFocused
+                            ? palette.borderAccent
+                            : palette.borderDefault,
+                        },
+                      ]}
+                    >
+                      <TextInput
+                        style={[styles.commentInput, { color: palette.textPrimary }]}
+                        value={commentDraft}
+                        onChangeText={(text) => {
+                          setActionError(null);
+                          setCommentDraft(text);
+                        }}
+                        placeholder="Describe what to change in this plan..."
+                        placeholderTextColor={palette.textMuted}
+                        multiline
+                        autoCapitalize="none"
+                        autoCorrect
+                        onFocus={() => setCommentFocused(true)}
+                        onBlur={() => setCommentFocused(false)}
+                        accessibilityLabel="Plan revision comment"
+                      />
+                      {commentDraft.length > 0 ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear revision comment"
+                          hitSlop={6}
+                          onPress={() => {
+                            setCommentDraft("");
+                            setActionError(null);
+                          }}
+                          style={({ pressed }) => [
+                            styles.commentClearBtn,
+                            pressed ? { backgroundColor: palette.elevated } : undefined,
+                          ]}
+                        >
+                          <Ionicons name="close" size={14} color={palette.textMuted} />
+                        </Pressable>
+                      ) : null}
+
+                      {showMicButton && micView ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={micView.accessibilityLabel}
+                          disabled={micView.disabled}
+                          onPress={onToggleMic}
+                          style={({ pressed }) => [
+                            styles.commentActionBtn,
+                            {
+                              backgroundColor:
+                                pressed && !micView.disabled
+                                  ? palette.accentPressed
+                                  : palette.accent,
+                              opacity: micView.disabled ? 0.45 : 1,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name={micView.iconName}
+                            size={16}
+                            color={palette.onAccent}
+                          />
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Send plan revision"
+                          disabled={!canSendRevision}
+                          onPress={handleSubmitRevision}
+                          style={({ pressed }) => [
+                            styles.commentActionBtn,
+                            {
+                              backgroundColor:
+                                pressed && canSendRevision
+                                  ? palette.accentPressed
+                                  : palette.accent,
+                              opacity: canSendRevision ? 1 : 0.45,
+                            },
+                          ]}
+                        >
+                          <Ionicons name="arrow-up" size={16} color={palette.onAccent} />
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                ) : (
+                  <View style={styles.footerActions}>
+                    <SettingsMonoButton
+                      label="Approve"
+                      variant="primary"
+                      size="md"
+                      flex={1}
+                      disabled={taskRunning || selectedPlan.status === "approved"}
+                      onPress={handleApprove}
+                      palette={palette}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Request changes to plan"
+                      disabled={taskRunning}
+                      onPress={() => {
+                        setActionError(null);
+                        setCommentOpen(true);
+                      }}
+                      style={({ pressed }) => [
+                        styles.footerIconBtn,
+                        {
+                          borderColor:
+                            pressed && !taskRunning
+                              ? palette.borderStrong
+                              : palette.borderDefault,
+                          backgroundColor: pressed && !taskRunning ? palette.card : palette.well,
+                          opacity: taskRunning ? 0.42 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="chatbubble-ellipses-outline"
+                        size={17}
+                        color={palette.textPrimary}
+                      />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Disregard plan"
+                      disabled={selectedPlan.status === "disregarded"}
+                      onPress={handleDisregard}
+                      style={({ pressed }) => [
+                        styles.footerIconBtn,
+                        {
+                          borderColor: palette.dangerBorder,
+                          backgroundColor:
+                            pressed && selectedPlan.status !== "disregarded"
+                              ? palette.danger
+                              : palette.dangerMuted,
+                          opacity: selectedPlan.status === "disregarded" ? 0.42 : 1,
+                        },
+                      ]}
+                    >
+                      {({ pressed }) => (
                         <Ionicons
-                          name={micView.iconName}
-                          size={COMPOSER_MIC_CONTROL.iconSize}
-                          color={COLORS.textOnAccent}
+                          name="trash-outline"
+                          size={17}
+                          color={
+                            pressed && selectedPlan.status !== "disregarded"
+                              ? palette.onDanger
+                              : palette.dangerText
+                          }
                         />
-                      </Pressable>
-                    )
-                  }
-                />
+                      )}
+                    </Pressable>
+                  </View>
+                )}
               </View>
-            ) : (
-              <View style={[styles.footerActions, { paddingBottom: bottomInset + 10 }]}>
-                <Button
-                  label="Approve"
-                  variant="primary"
-                  flex
-                  accessibilityLabel="Approve plan"
-                  disabled={taskRunning || selectedPlan.status === "approved"}
-                  onPress={handleApprove}
-                />
-                <Button
-                  icon="chatbubble-ellipses-outline"
-                  variant="secondary"
-                  accessibilityLabel="Request changes to plan"
-                  disabled={taskRunning}
-                  onPress={() => {
-                    setActionError(null);
-                    setCommentOpen(true);
-                  }}
-                />
-                <Button
-                  icon="trash-outline"
-                  variant="danger"
-                  accessibilityLabel="Disregard plan"
-                  disabled={selectedPlan.status === "disregarded"}
-                  onPress={handleDisregard}
-                />
-              </View>
-            )}
+            </View>
           </>
         )}
 
-      <SideDrawer
-        visible={planListOpen}
-        title="Plans"
-        useModal={false}
-        onClose={() => setPlanListOpen(false)}
-      >
-        <ScrollView style={styles.drawerList} contentContainerStyle={styles.drawerListContent}>
-          {orderedPlans.length === 0 ? (
-            <View style={styles.drawerEmpty}>
-              <Text style={styles.drawerEmptyText}>No plans in this conversation yet.</Text>
-              <Button
-                label="Start a /plan"
-                variant="primary"
-                size="sm"
-                onPress={() => {
-                  setPlanListOpen(false);
-                  onStartPlan();
-                }}
-              />
-            </View>
-          ) : (
-            orderedPlans.map(({ plan, revisionNumber }) => {
-              const active = plan.id === selectedPlan?.id;
-              const tabBadge = getPlanStatusBadge(plan.status);
-              return (
-                <Pressable
-                  key={plan.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Plan ${revisionNumber}: ${plan.title}`}
+        <SideDrawer
+          visible={planListOpen}
+          title="Plans"
+          useModal={false}
+          uiTheme={uiTheme}
+          showBrandMark
+          onClose={() => setPlanListOpen(false)}
+        >
+          <ScrollView style={styles.drawerList} contentContainerStyle={styles.drawerListContent}>
+            {orderedPlans.length === 0 ? (
+              <View
+                style={[
+                  styles.drawerEmpty,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.borderSubtle,
+                  },
+                ]}
+              >
+                <Text style={[styles.drawerEmptyText, { color: palette.textSecondary }]}>
+                  No plans in this conversation yet.
+                </Text>
+                <SettingsMonoButton
+                  label="Start a /plan"
+                  variant="primary"
+                  size="sm"
+                  fullWidth
                   onPress={() => {
-                    handleSelectRevision(plan.id);
                     setPlanListOpen(false);
+                    onStartPlan();
                   }}
-                  style={({ pressed }) => [
-                    styles.drawerPlanRow,
-                    active ? styles.drawerPlanRowActive : undefined,
-                    pressed ? styles.pressed : undefined,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.drawerPlanTitle,
-                      active ? styles.drawerPlanTitleActive : undefined,
+                  palette={palette}
+                />
+              </View>
+            ) : (
+              orderedPlans.map(({ plan, revisionNumber }) => {
+                const active = plan.id === selectedPlan?.id;
+                const tabBadge = getThemedPlanStatusBadge(plan.status, palette);
+                return (
+                  <Pressable
+                    key={plan.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Plan ${revisionNumber}: ${plan.title}`}
+                    onPress={() => {
+                      handleSelectRevision(plan.id);
+                      setPlanListOpen(false);
+                    }}
+                    style={({ pressed }) => [
+                      styles.drawerPlanRow,
+                      {
+                        backgroundColor: active || pressed ? palette.card : palette.well,
+                        borderColor: active
+                          ? palette.borderAccent
+                          : pressed
+                            ? palette.borderDefault
+                            : palette.borderSubtle,
+                      },
                     ]}
-                    numberOfLines={1}
                   >
-                    {plan.title}
-                  </Text>
-                  <View style={styles.drawerPlanMetaRow}>
-                    <Text style={styles.drawerPlanMeta}>#{revisionNumber}</Text>
-                    <Text style={[styles.drawerPlanMeta, { color: tabBadge.color }]}>
-                      {tabBadge.label}
+                    <Text
+                      style={[styles.drawerPlanTitle, { color: palette.textPrimary }]}
+                      numberOfLines={1}
+                    >
+                      {plan.title}
                     </Text>
-                  </View>
-                </Pressable>
-              );
-            })
-          )}
-        </ScrollView>
-      </SideDrawer>
-    </ModalSheet>
+                    <View style={styles.drawerPlanMetaRow}>
+                      <Text style={[styles.drawerPlanMeta, { color: palette.textMuted }]}>
+                        #{revisionNumber}
+                      </Text>
+                      <View style={styles.drawerStatusWrap}>
+                        <View
+                          style={[styles.statusPixel, { backgroundColor: tabBadge.color }]}
+                        />
+                        <Text style={[styles.drawerPlanMeta, { color: tabBadge.color }]}>
+                          {tabBadge.label}
+                        </Text>
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })
+            )}
+          </ScrollView>
+        </SideDrawer>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  titleExtras: {
-    position: "relative",
+  root: {
+    flex: 1,
+  },
+  header: {
+    minHeight: 54,
+    paddingBottom: 6,
+    paddingLeft: 14,
+    paddingRight: 10,
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  headerBrand: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  headerTitle: {
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 16,
+  },
+  plansTrigger: {
+    minWidth: 38,
+    height: 36,
+    paddingHorizontal: 8,
+    borderRadius: 4,
+    borderWidth: 1,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingRight: 2,
+    gap: 6,
   },
-  pendingIconBadge: {
-    position: "absolute",
-    top: -5,
-    right: -6,
-    minWidth: 15,
-    height: 15,
-    borderRadius: 8,
-    paddingHorizontal: 3,
-    backgroundColor: COLORS.warning,
+  pendingBadge: {
+    minWidth: 18,
+    paddingVertical: 2,
+    paddingHorizontal: 5,
+    borderRadius: 2,
     alignItems: "center",
     justifyContent: "center",
   },
-  pendingIconBadgeText: {
-    color: COLORS.textPrimary,
-    fontSize: 9,
-    fontWeight: "700",
-    lineHeight: 11,
+  pendingBadgeText: {
+    color: "#111111",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    lineHeight: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
+  },
+  hdrBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 4,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  metaStrip: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  metaLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  revPill: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.4,
+    fontVariant: ["tabular-nums"],
+  },
+  statusBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 2,
+    borderWidth: 1,
+  },
+  statusPixel: {
+    width: 6,
+    height: 6,
+  },
+  statusBadgeText: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.4,
+  },
+  modeTag: {
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
   },
   emptyWrap: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    padding: 24,
-  },
-  emptyCard: {
-    width: "100%",
-    maxWidth: 360,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    padding: 24,
-    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingVertical: 32,
     gap: 12,
   },
   emptyTitle: {
-    color: COLORS.textPrimary,
+    fontFamily: HOME_FONTS.sansBold,
     fontSize: 16,
-    fontWeight: "700",
     textAlign: "center",
   },
   emptyHint: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
     lineHeight: 19,
     textAlign: "center",
+    maxWidth: 280,
   },
-  startPlanSpacing: {
+  startPlanWrap: {
+    minWidth: 172,
     marginTop: 6,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 22,
   },
-  pressed: {
-    opacity: 0.72,
+  bodyScroll: {
+    flex: 1,
+  },
+  bodyContent: {
+    paddingHorizontal: 14,
+    paddingTop: 16,
+    paddingBottom: 20,
+    gap: 12,
+  },
+  rawBox: {
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 12,
+  },
+  rawText: {
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  errorBanner: {
+    marginHorizontal: 14,
+    marginTop: 6,
+    marginBottom: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: 4,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  errorText: {
+    flex: 1,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  dockFooter: {
+    flexShrink: 0,
+  },
+  footerBar: {
+    borderTopWidth: 1,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+  },
+  footerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  footerIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  commentPanel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  commentBackBtn: {
+    width: 34,
+    height: 44,
+    borderRadius: 4,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  commentPill: {
+    flex: 1,
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingLeft: 10,
+    paddingRight: 4,
+    paddingVertical: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  commentInput: {
+    flex: 1,
+    minWidth: 0,
+    maxHeight: 96,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    paddingVertical: 4,
+  },
+  commentClearBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 3,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  commentActionBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   drawerList: {
     flex: 1,
   },
   drawerListContent: {
-    gap: 4,
-    paddingBottom: 8,
+    gap: 6,
+    paddingBottom: 12,
   },
   drawerEmpty: {
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 12,
     gap: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 12,
     alignItems: "flex-start",
   },
   drawerEmptyText: {
-    color: COLORS.textSubtle,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
+    lineHeight: 18,
   },
   drawerPlanRow: {
-    borderRadius: RADII.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    gap: 2,
-  },
-  drawerPlanRowActive: {
-    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    gap: 4,
   },
   drawerPlanTitle: {
-    color: COLORS.textBody,
-    fontSize: 14,
-    fontWeight: "500",
-  },
-  drawerPlanTitleActive: {
-    color: COLORS.textPrimary,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 13,
   },
   drawerPlanMetaRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
+  drawerStatusWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
   drawerPlanMeta: {
-    color: COLORS.textSubtle,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "600",
-  },
-  statusText: {
-    fontSize: 12,
-    fontWeight: "700",
-    marginRight: 4,
-  },
-  bodyScroll: {
-    flex: 1,
-  },
-  bodyContent: {
-    padding: 16,
-    gap: 12,
-  },
-  rawBox: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 10,
-    padding: 12,
-  },
-  rawText: {
-    color: COLORS.textPrimary,
-    fontFamily: "monospace",
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  errorSpacing: {
-    marginHorizontal: 14,
-    marginBottom: 8,
-  },
-  commentPanel: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: COLORS.bg,
-    paddingHorizontal: 14,
-    paddingTop: 8,
-  },
-  commentPill: {
-    flex: 1,
-  },
-  commentBackBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  micCircleBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: COLORS.accent,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  micBtnDisabled: {
-    opacity: 0.45,
-  },
-  footerActions: {
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  headerNoBorder: {
-    borderBottomWidth: 0,
-  },
-  modeIconBtn: {
-    width: 32,
-    height: 30,
-    borderRadius: 6,
-    backgroundColor: COLORS.bg,
-    alignItems: "center",
-    justifyContent: "center",
+    fontVariant: ["tabular-nums"],
   },
 });

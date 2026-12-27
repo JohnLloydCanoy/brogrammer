@@ -962,6 +962,7 @@ export function ChatScreen({
       />
 
       <ConfirmActionModal
+        uiTheme={settings.uiTheme}
         request={session.pendingConfirm}
         onRespond={session.respondConfirm}
       />
@@ -979,6 +980,7 @@ export function ChatScreen({
 
       <SlashCommandsModal
         visible={activeModal.type === "slash"}
+        uiTheme={settings.uiTheme}
         provider={activeSlashProvider}
         commands={activeSlashCommands}
         loading={Boolean(session.commandsLoadingByProvider[activeSlashProvider])}
@@ -999,6 +1001,7 @@ export function ChatScreen({
 
       <PlanDrawerModal
         visible={activeModal.type === "plans"}
+        uiTheme={settings.uiTheme}
         plans={session.activePlans}
         projectFiles={session.contextFiles}
         taskRunning={taskRunning}
@@ -1046,6 +1049,7 @@ export function ChatScreen({
 
       <ModelPickerModal
         visible={activeModal.type === "models"}
+        uiTheme={settings.uiTheme}
         families={activeModelFamilies}
         selection={activeTabModelSelection}
         loading={
@@ -1073,6 +1077,7 @@ export function ChatScreen({
 
       <EndSessionModal
         visible={activeModal.type === "endSession"}
+        uiTheme={settings.uiTheme}
         projectName={paired.host.project_name}
         onCancel={closeModal}
         onConfirmEnd={() => leaveSession(true)}

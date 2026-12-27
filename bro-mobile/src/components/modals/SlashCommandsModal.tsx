@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   FlatList,
+  KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -10,8 +12,12 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, ModalSheet, SearchInput } from "../ui";
-import { COLORS, COMMON_UI, RADII, SPACING } from "../../theme";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { useBottomInset } from "../../hooks/useKeyboardVisible";
 import type { AiCliProvider } from "../../services/session/chatSuggestions";
 import {
@@ -21,12 +27,19 @@ import {
   validateCreateSkillInput,
   type SlashSourceFilter,
 } from "../../services/session/slashCommands";
+import { getKeyboardAvoidingConfig } from "../../services/ui/layout";
 import type {
   CreateSkillRequest,
   CreateSkillResponse,
   SkillScope,
   SlashCommandItem,
 } from "../../types/protocol";
+import { PixelGridBackground } from "../home/PixelGridBackground";
+import {
+  SettingsDockHorizon,
+  SettingsGorillaMark,
+  SettingsMonoButton,
+} from "../settings/SettingsPixelControls";
 
 export type SlashModalTab = "browse" | "create";
 
@@ -37,6 +50,7 @@ interface SlashCommandsModalProps {
   loading: boolean;
   loadError: string | null;
   initialTab?: SlashModalTab;
+  uiTheme?: UiThemeId;
   onRefresh: () => void;
   onSelectCommand: (trigger: string) => void;
   onCreateSkill: (req: CreateSkillRequest) => Promise<CreateSkillResponse>;
@@ -50,14 +64,17 @@ export function SlashCommandsModal({
   loading,
   loadError,
   initialTab = "browse",
+  uiTheme = DEFAULT_UI_THEME,
   onRefresh,
   onSelectCommand,
   onCreateSkill,
   onClose,
 }: SlashCommandsModalProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const canCreateSkill = provider === "agy";
   const [tab, setTab] = useState<SlashModalTab>(canCreateSkill ? initialTab : "browse");
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SlashSourceFilter>("all");
 
   const [scope, setScope] = useState<SkillScope>("workspace");
@@ -68,6 +85,7 @@ export function SlashCommandsModal({
   const [createError, setCreateError] = useState<string | null>(null);
 
   const { bottomInset } = useBottomInset();
+  const keyboardConfig = getKeyboardAvoidingConfig(Platform.OS);
 
   const sourceFilters = useMemo<ReadonlyArray<{ id: SlashSourceFilter; label: string }>>(
     () => [
@@ -87,6 +105,7 @@ export function SlashCommandsModal({
       return;
     }
     setQuery("");
+    setSearchFocused(false);
     setSourceFilter("all");
     setCreateError(null);
   }, [visible, initialTab, canCreateSkill]);
@@ -128,300 +147,660 @@ export function SlashCommandsModal({
     }
   }
 
+  const showRefresh = !canCreateSkill || tab === "browse";
+
   return (
-    <ModalSheet
-      visible={visible}
-      variant="sheet"
-      animationType="slide"
-      avoidKeyboard
-      title={canCreateSkill ? "Slash Commands & Skills" : `Slash Commands (${provider})`}
-      backgroundColor={COLORS.bg}
-      maxHeight="86%"
-      contentStyle={[styles.sheetOverride, { paddingBottom: Math.max(16, bottomInset) }]}
-      headerActions={
-        !canCreateSkill || tab === "browse" ? (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={keyboardConfig.behavior}
+        keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
+      >
+        <View style={[styles.scrim, { backgroundColor: palette.scrim }]}>
           <Pressable
-            style={styles.iconBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Refresh slash commands"
-            onPress={onRefresh}
+            style={styles.backdropTap}
+            onPress={onClose}
+            accessibilityLabel="Dismiss slash commands"
+          />
+
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: palette.canvas,
+                borderColor: palette.borderDefault,
+              },
+            ]}
           >
-            <Ionicons name="refresh" size={18} color={COLORS.accent} />
-          </Pressable>
-        ) : undefined
-      }
-      showCloseButton
-      closeLabel="Close slash commands"
-      onClose={onClose}
-    >
+            <PixelGridBackground lineColor={palette.heroGrid} />
 
-          {canCreateSkill ? (
-            <View style={styles.tabRow}>
-              <Pressable
-                style={[styles.tabBtn, tab === "browse" ? styles.tabBtnActive : undefined]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === "browse" }}
-                onPress={() => setTab("browse")}
-              >
-                <Text style={[styles.tabText, tab === "browse" ? styles.tabTextActive : undefined]}>
-                  Browse ({commands.length})
+            <View
+              style={[
+                styles.header,
+                { borderBottomColor: palette.borderSubtle },
+              ]}
+            >
+              <View style={styles.titleRow}>
+                <SettingsGorillaMark color={palette.gorillaFill} width={18} height={20} />
+                <Text
+                  style={[styles.title, { color: palette.textPrimary }]}
+                  numberOfLines={1}
+                >
+                  {canCreateSkill ? "Slash Commands & Skills" : `Slash Commands (${provider})`}
                 </Text>
-              </Pressable>
-              <Pressable
-                style={[styles.tabBtn, tab === "create" ? styles.tabBtnActive : undefined]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === "create" }}
-                onPress={() => setTab("create")}
-              >
-                <Text style={[styles.tabText, tab === "create" ? styles.tabTextActive : undefined]}>
-                  + New Skill
-                </Text>
-              </Pressable>
+              </View>
+
+              <View style={styles.headerActions}>
+                {showRefresh ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.iconSquareBtn,
+                      {
+                        borderColor: pressed ? palette.borderStrong : palette.borderDefault,
+                        backgroundColor: pressed ? palette.elevated : palette.card,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Refresh slash commands"
+                    onPress={onRefresh}
+                  >
+                    <Ionicons name="refresh" size={17} color={palette.textPrimary} />
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.iconSquareBtn,
+                    {
+                      borderColor: pressed ? palette.borderStrong : palette.borderDefault,
+                      backgroundColor: pressed ? palette.elevated : palette.card,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close slash commands"
+                  onPress={onClose}
+                >
+                  <Ionicons name="close" size={18} color={palette.textPrimary} />
+                </Pressable>
+              </View>
             </View>
-          ) : null}
 
-          {!canCreateSkill || tab === "browse" ? (
-            <>
-              <SearchInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Filter /commands or skills..."
-                clearAccessibilityLabel="Clear filter"
-              />
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
+            {canCreateSkill ? (
+              <View
+                style={[
+                  styles.tabBar,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.borderSubtle,
+                  },
+                ]}
               >
-                {sourceFilters.map((chip) => {
-                  const active = sourceFilter === chip.id;
-                  return (
+                <Pressable
+                  style={[
+                    styles.tabBtn,
+                    tab === "browse" ? { backgroundColor: palette.accent } : undefined,
+                  ]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: tab === "browse" }}
+                  onPress={() => setTab("browse")}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      {
+                        color: tab === "browse" ? palette.onAccent : palette.textSecondary,
+                        fontFamily:
+                          tab === "browse" ? HOME_FONTS.monoBold : HOME_FONTS.monoMedium,
+                      },
+                    ]}
+                  >
+                    {`BROWSE (${commands.length})`}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.tabBtn,
+                    tab === "create" ? { backgroundColor: palette.accent } : undefined,
+                  ]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: tab === "create" }}
+                  onPress={() => setTab("create")}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      {
+                        color: tab === "create" ? palette.onAccent : palette.textSecondary,
+                        fontFamily:
+                          tab === "create" ? HOME_FONTS.monoBold : HOME_FONTS.monoMedium,
+                      },
+                    ]}
+                  >
+                    + NEW SKILL
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {!canCreateSkill || tab === "browse" ? (
+              <>
+                <View
+                  style={[
+                    styles.searchBox,
+                    {
+                      backgroundColor: palette.well,
+                      borderColor: searchFocused
+                        ? palette.borderAccent
+                        : palette.borderDefault,
+                    },
+                  ]}
+                >
+                  <Ionicons name="search" size={16} color={palette.textMuted} />
+                  <TextInput
+                    style={[styles.searchInput, { color: palette.textPrimary }]}
+                    value={query}
+                    onChangeText={setQuery}
+                    onFocus={() => setSearchFocused(true)}
+                    onBlur={() => setSearchFocused(false)}
+                    placeholder="Filter /commands or skills..."
+                    placeholderTextColor={palette.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  {query.length > 0 ? (
                     <Pressable
-                      key={chip.id}
-                      style={[styles.filterChip, active ? styles.filterChipActive : undefined]}
-                      onPress={() => setSourceFilter(chip.id)}
+                      style={styles.clearBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear filter"
+                      onPress={() => setQuery("")}
+                    >
+                      <Ionicons name="close-circle" size={16} color={palette.textMuted} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.filterRow}
+                  style={styles.filterScroll}
+                >
+                  {sourceFilters.map((chip) => {
+                    const active = sourceFilter === chip.id;
+                    return (
+                      <Pressable
+                        key={chip.id}
+                        style={[
+                          styles.filterChip,
+                          active
+                            ? {
+                                backgroundColor: palette.accent,
+                                borderColor: palette.accent,
+                              }
+                            : {
+                                backgroundColor: palette.card,
+                                borderColor: palette.borderDefault,
+                              },
+                        ]}
+                        onPress={() => setSourceFilter(chip.id)}
+                      >
+                        <Text
+                          style={[
+                            styles.filterChipText,
+                            {
+                              color: active ? palette.onAccent : palette.textSecondary,
+                              fontFamily: active
+                                ? HOME_FONTS.monoBold
+                                : HOME_FONTS.monoMedium,
+                            },
+                          ]}
+                        >
+                          {chip.label.toUpperCase()}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                {loadError ? (
+                  <View
+                    style={[
+                      styles.errorBanner,
+                      {
+                        borderColor: palette.dangerBorder,
+                        backgroundColor: palette.dangerMuted,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.errorText, { color: palette.dangerText }]}>
+                      {loadError}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <FlatList
+                  data={filtered}
+                  keyExtractor={(item) => `${item.source}:${item.name}`}
+                  style={styles.list}
+                  contentContainerStyle={[
+                    styles.listContent,
+                    { paddingBottom: Math.max(16, bottomInset) },
+                  ]}
+                  keyboardShouldPersistTaps="handled"
+                  ListEmptyComponent={
+                    <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+                      {loading ? "Loading slash commands..." : "No matching commands or skills."}
+                    </Text>
+                  }
+                  renderItem={({ item }) => (
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.cmdRow,
+                        {
+                          backgroundColor: pressed ? palette.elevated : palette.card,
+                          borderColor: pressed
+                            ? palette.borderStrong
+                            : palette.borderSubtle,
+                        },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Insert ${item.trigger}`}
+                      onPress={() => onSelectCommand(item.trigger)}
+                    >
+                      <View style={styles.cmdTopRow}>
+                        <Text
+                          style={[styles.cmdTrigger, { color: palette.accentText }]}
+                          numberOfLines={1}
+                        >
+                          {item.trigger}
+                        </Text>
+                        <View
+                          style={[
+                            styles.sourceBadge,
+                            {
+                              backgroundColor: palette.well,
+                              borderColor: palette.borderDefault,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.sourceBadgeText,
+                              { color: palette.textSecondary },
+                            ]}
+                          >
+                            {formatSlashSourceLabel(item, provider).toUpperCase()}
+                          </Text>
+                        </View>
+                      </View>
+                      {item.description ? (
+                        <Text
+                          style={[styles.cmdDesc, { color: palette.textSecondary }]}
+                          numberOfLines={2}
+                        >
+                          {item.description}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  )}
+                />
+              </>
+            ) : (
+              <>
+                <ScrollView
+                  style={styles.formScroll}
+                  contentContainerStyle={styles.formContent}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {createError ? (
+                    <View
+                      style={[
+                        styles.errorBanner,
+                        styles.createErrorSpacing,
+                        {
+                          borderColor: palette.dangerBorder,
+                          backgroundColor: palette.dangerMuted,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.errorText, { color: palette.dangerText }]}>
+                        {createError}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                    SCOPE
+                  </Text>
+                  <View style={styles.scopeRow}>
+                    <Pressable
+                      style={[
+                        styles.scopeBtn,
+                        scope === "workspace"
+                          ? {
+                              borderColor: palette.borderAccent,
+                              backgroundColor: palette.elevated,
+                            }
+                          : {
+                              borderColor: palette.borderDefault,
+                              backgroundColor: palette.well,
+                            },
+                      ]}
+                      onPress={() => setScope("workspace")}
                     >
                       <Text
                         style={[
-                          styles.filterChipText,
-                          active ? styles.filterChipTextActive : undefined,
+                          styles.scopeBtnText,
+                          {
+                            color:
+                              scope === "workspace"
+                                ? palette.textPrimary
+                                : palette.textSecondary,
+                            fontFamily:
+                              scope === "workspace"
+                                ? HOME_FONTS.monoBold
+                                : HOME_FONTS.monoMedium,
+                          },
                         ]}
                       >
-                        {chip.label}
+                        Project (.agents/skills)
                       </Text>
                     </Pressable>
-                  );
-                })}
-              </ScrollView>
+                    <Pressable
+                      style={[
+                        styles.scopeBtn,
+                        scope === "user"
+                          ? {
+                              borderColor: palette.borderAccent,
+                              backgroundColor: palette.elevated,
+                            }
+                          : {
+                              borderColor: palette.borderDefault,
+                              backgroundColor: palette.well,
+                            },
+                      ]}
+                      onPress={() => setScope("user")}
+                    >
+                      <Text
+                        style={[
+                          styles.scopeBtnText,
+                          {
+                            color:
+                              scope === "user"
+                                ? palette.textPrimary
+                                : palette.textSecondary,
+                            fontFamily:
+                              scope === "user"
+                                ? HOME_FONTS.monoBold
+                                : HOME_FONTS.monoMedium,
+                          },
+                        ]}
+                      >
+                        Global (~/.gemini/config)
+                      </Text>
+                    </Pressable>
+                  </View>
 
-              {loadError ? (
-                <View style={COMMON_UI.errorBanner}>
-                  <Text style={COMMON_UI.errorText}>{loadError}</Text>
-                </View>
-              ) : null}
-
-              <FlatList
-                data={filtered}
-                keyExtractor={(item) => `${item.source}:${item.name}`}
-                style={styles.list}
-                keyboardShouldPersistTaps="handled"
-                ListEmptyComponent={
-                  <Text style={COMMON_UI.emptyText}>
-                    {loading ? "Loading slash commands..." : "No matching commands or skills."}
-                  </Text>
-                }
-                renderItem={({ item }) => (
-                  <Pressable
-                    style={styles.cmdRow}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Insert ${item.trigger}`}
-                    onPress={() => onSelectCommand(item.trigger)}
-                  >
-                    <View style={styles.cmdTopRow}>
-                      <Text style={styles.cmdTrigger}>{item.trigger}</Text>
-                      <View style={styles.sourceBadge}>
-                        <Text style={styles.sourceBadgeText}>
-                          {formatSlashSourceLabel(item, provider)}
-                        </Text>
-                      </View>
-                    </View>
-                    {item.description ? (
-                      <Text style={styles.cmdDesc} numberOfLines={2}>
-                        {item.description}
+                  <View style={styles.labelRow}>
+                    <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                      SKILL NAME
+                    </Text>
+                    {previewSlug ? (
+                      <Text style={[styles.slugPreview, { color: palette.accentText }]}>
+                        /{previewSlug}
                       </Text>
                     ) : null}
-                  </Pressable>
-                )}
-              />
-            </>
-          ) : (
-            <ScrollView style={styles.formScroll} keyboardShouldPersistTaps="handled">
-              {createError ? (
-                <View style={[COMMON_UI.errorBanner, styles.createErrorSpacing]}>
-                  <Text style={COMMON_UI.errorText}>{createError}</Text>
-                </View>
-              ) : null}
+                  </View>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      styles.monoInput,
+                      {
+                        backgroundColor: palette.well,
+                        borderColor: palette.borderDefault,
+                        color: palette.textPrimary,
+                      },
+                    ]}
+                    value={skillName}
+                    onChangeText={(val) => {
+                      setCreateError(null);
+                      setSkillName(val);
+                    }}
+                    placeholder="e.g. quick-check"
+                    placeholderTextColor={palette.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
 
-              <Text style={styles.fieldLabel}>Scope</Text>
-              <View style={styles.scopeRow}>
-                <Pressable
+                  <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                    WHEN TO USE (DESCRIPTION)
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      styles.sansInput,
+                      {
+                        backgroundColor: palette.well,
+                        borderColor: palette.borderDefault,
+                        color: palette.textPrimary,
+                      },
+                    ]}
+                    value={description}
+                    onChangeText={(val) => {
+                      setCreateError(null);
+                      setDescription(val);
+                    }}
+                    placeholder="Describe when agy should activate this skill..."
+                    placeholderTextColor={palette.textMuted}
+                    maxLength={500}
+                  />
+
+                  <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                    INSTRUCTIONS (MARKDOWN)
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      styles.monoInput,
+                      styles.multilineInput,
+                      {
+                        backgroundColor: palette.well,
+                        borderColor: palette.borderDefault,
+                        color: palette.textPrimary,
+                      },
+                    ]}
+                    value={instructions}
+                    onChangeText={(val) => {
+                      setCreateError(null);
+                      setInstructions(val);
+                    }}
+                    placeholder="Step-by-step instructions for agy..."
+                    placeholderTextColor={palette.textMuted}
+                    multiline
+                    maxLength={8000}
+                  />
+                </ScrollView>
+
+                <SettingsDockHorizon palette={palette} backgroundColor={palette.canvas} />
+                <View
                   style={[
-                    styles.scopeBtn,
-                    scope === "workspace" ? styles.scopeBtnActive : undefined,
+                    styles.formFooter,
+                    {
+                      backgroundColor: palette.dockFooterBg,
+                      paddingBottom: Math.max(12, bottomInset),
+                    },
                   ]}
-                  onPress={() => setScope("workspace")}
                 >
-                  <Text
-                    style={[
-                      styles.scopeBtnText,
-                      scope === "workspace" ? styles.scopeBtnTextActive : undefined,
-                    ]}
-                  >
-                    Project (.agents/skills)
-                  </Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.scopeBtn, scope === "user" ? styles.scopeBtnActive : undefined]}
-                  onPress={() => setScope("user")}
-                >
-                  <Text
-                    style={[
-                      styles.scopeBtnText,
-                      scope === "user" ? styles.scopeBtnTextActive : undefined,
-                    ]}
-                  >
-                    Global (~/.gemini/config)
-                  </Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.labelRow}>
-                <Text style={styles.fieldLabel}>Skill Name</Text>
-                {previewSlug ? <Text style={styles.slugPreview}>/{previewSlug}</Text> : null}
-              </View>
-              <TextInput
-                style={styles.input}
-                value={skillName}
-                onChangeText={(val) => {
-                  setCreateError(null);
-                  setSkillName(val);
-                }}
-                placeholder="e.g. quick-check"
-                placeholderTextColor={COLORS.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-
-              <Text style={styles.fieldLabel}>When to Use (Description)</Text>
-              <TextInput
-                style={styles.input}
-                value={description}
-                onChangeText={(val) => {
-                  setCreateError(null);
-                  setDescription(val);
-                }}
-                placeholder="Describe when agy should activate this skill..."
-                placeholderTextColor={COLORS.textMuted}
-                maxLength={500}
-              />
-
-              <Text style={styles.fieldLabel}>Instructions (Markdown)</Text>
-              <TextInput
-                style={[styles.input, styles.multilineInput]}
-                value={instructions}
-                onChangeText={(val) => {
-                  setCreateError(null);
-                  setInstructions(val);
-                }}
-                placeholder="Step-by-step instructions for agy..."
-                placeholderTextColor={COLORS.textMuted}
-                multiline
-                maxLength={8000}
-              />
-
-              <View style={[COMMON_UI.actionRow, styles.formActionsSpacing]}>
-                <Button label="Cancel" variant="secondary" flex onPress={onClose} />
-                <Button
-                  label="Create & Insert"
-                  variant="primary"
-                  flex
-                  loading={submitting}
-                  onPress={() => void handleSubmitSkill()}
-                />
-              </View>
-            </ScrollView>
-          )}
-    </ModalSheet>
+                  <SettingsMonoButton
+                    label="Cancel"
+                    variant="secondary"
+                    size="dock"
+                    flex={0.9}
+                    onPress={onClose}
+                    palette={palette}
+                  />
+                  <SettingsMonoButton
+                    label="Create & Insert"
+                    variant="primary"
+                    size="dock"
+                    flex={1.25}
+                    loading={submitting}
+                    onPress={() => void handleSubmitSkill()}
+                    palette={palette}
+                  />
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  sheetOverride: {
-    paddingHorizontal: SPACING.md,
-    paddingTop: SPACING.md,
+  flex: {
+    flex: 1,
   },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  scrim: {
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  backdropTap: {
+    flex: 1,
+  },
+  sheet: {
+    maxHeight: "86%",
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+    overflow: "hidden",
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  titleRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  title: {
+    flexShrink: 1,
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 16,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  iconSquareBtn: {
+    width: 40,
+    height: 40,
+    borderWidth: 1,
+    borderRadius: 4,
     alignItems: "center",
     justifyContent: "center",
   },
-  tabRow: {
+  tabBar: {
     flexDirection: "row",
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.md,
-    padding: 3,
     gap: 4,
+    marginHorizontal: 14,
+    marginTop: 12,
+    padding: 3,
+    borderWidth: 1,
+    borderRadius: 4,
   },
   tabBtn: {
     flex: 1,
     paddingVertical: 8,
-    borderRadius: RADII.sm,
+    borderRadius: 3,
     alignItems: "center",
   },
-  tabBtnActive: {
-    backgroundColor: COLORS.surfaceAlt,
-  },
   tabText: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    fontWeight: "600",
+    fontSize: 11,
   },
-  tabTextActive: {
-    color: COLORS.textPrimary,
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 14,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderRadius: 4,
+  },
+  searchInput: {
+    flex: 1,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    paddingVertical: 9,
+  },
+  clearBtn: {
+    padding: 4,
+  },
+  filterScroll: {
+    flexGrow: 0,
   },
   filterRow: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     gap: 6,
-    paddingBottom: 2,
   },
   filterChip: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  filterChipActive: {
-    backgroundColor: COLORS.accent,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   filterChipText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 11,
   },
-  filterChipTextActive: {
-    color: COLORS.textOnAccent,
+  errorBanner: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderRadius: 4,
+  },
+  createErrorSpacing: {
+    marginHorizontal: 0,
+    marginBottom: 4,
+  },
+  errorText: {
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 12,
+    lineHeight: 16,
   },
   list: {
+    flexGrow: 0,
+    flexShrink: 1,
     minHeight: 160,
   },
+  listContent: {
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  emptyText: {
+    textAlign: "center",
+    paddingVertical: 28,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+  },
   cmdRow: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.sm,
+    borderWidth: 1,
+    borderRadius: 4,
     padding: 12,
-    marginBottom: 8,
-    gap: 4,
+    gap: 6,
   },
   cmdTopRow: {
     flexDirection: "row",
@@ -430,32 +809,34 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cmdTrigger: {
-    color: COLORS.accent,
-    fontSize: 14,
-    fontWeight: "700",
-    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+    flexShrink: 1,
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 13,
   },
   sourceBadge: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingHorizontal: 7,
     paddingVertical: 2,
+    flexShrink: 0,
   },
   sourceBadgeText: {
-    color: COLORS.textSecondary,
+    fontFamily: HOME_FONTS.monoMedium,
     fontSize: 11,
-    fontWeight: "600",
   },
   cmdDesc: {
-    color: COLORS.textSecondary,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 12,
     lineHeight: 17,
   },
   formScroll: {
-    maxHeight: 440,
+    flexGrow: 0,
+    flexShrink: 1,
   },
-  createErrorSpacing: {
-    marginBottom: 8,
+  formContent: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 14,
   },
   labelRow: {
     flexDirection: "row",
@@ -463,56 +844,57 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   fieldLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: "600",
-    marginTop: 8,
-    marginBottom: 4,
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    marginTop: 10,
+    marginBottom: 5,
   },
   slugPreview: {
-    color: COLORS.accent,
-    fontSize: 12,
-    fontWeight: "600",
-    marginTop: 8,
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 11,
+    marginTop: 10,
+    marginBottom: 5,
   },
   scopeRow: {
     flexDirection: "row",
     gap: 8,
-    marginBottom: 4,
+    marginBottom: 2,
   },
   scopeBtn: {
     flex: 1,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.sm,
-    paddingVertical: 8,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingVertical: 9,
     paddingHorizontal: 10,
     alignItems: "center",
   },
-  scopeBtnActive: {
-    backgroundColor: COLORS.surfaceAlt,
-  },
   scopeBtnText: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  scopeBtnTextActive: {
-    color: COLORS.textPrimary,
+    fontSize: 11,
+    textAlign: "center",
   },
   input: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.sm,
-    color: COLORS.textPrimary,
-    fontSize: 14,
+    borderWidth: 1,
+    borderRadius: 4,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 10,
+  },
+  monoInput: {
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 13,
+  },
+  sansInput: {
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
   },
   multilineInput: {
     minHeight: 110,
     textAlignVertical: "top",
   },
-  formActionsSpacing: {
-    marginTop: 14,
-    marginBottom: 8,
+  formFooter: {
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 10,
   },
 });

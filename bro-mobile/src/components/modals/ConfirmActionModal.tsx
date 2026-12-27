@@ -1,17 +1,29 @@
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
-import { Button, ModalSheet } from "../ui";
-import { COLORS, COMMON_UI } from "../../theme";
+import { Modal, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { computeRemainingSeconds } from "../../services/ui/reviewHelpers";
 import type { ConfirmRequestMessage } from "../../types/protocol";
+import { SettingsMonoButton } from "../settings/SettingsPixelControls";
 
 interface ConfirmActionModalProps {
   request: ConfirmRequestMessage | null;
+  uiTheme?: UiThemeId;
   onRespond: (actionId: string, approved: boolean) => void;
 }
 
-export function ConfirmActionModal({ request, onRespond }: ConfirmActionModalProps) {
+export function ConfirmActionModal({
+  request,
+  uiTheme = DEFAULT_UI_THEME,
+  onRespond,
+}: ConfirmActionModalProps) {
   const [remaining, setRemaining] = useState(0);
+  const palette = resolveHomeTheme(uiTheme);
 
   useEffect(() => {
     if (!request) {
@@ -35,53 +47,140 @@ export function ConfirmActionModal({ request, onRespond }: ConfirmActionModalPro
   }
 
   const expired = remaining <= 0;
+  const statusBorder = expired ? palette.dangerBorder : palette.warning;
 
   return (
-    <ModalSheet
+    <Modal
       visible
-      variant="dialog"
-      title="Approve Destructive Action?"
-      onClose={() => onRespond(request.action_id, false)}
-      headerActions={
-        <Text style={[styles.timer, expired ? styles.timerExpired : undefined]}>
-          {remaining}s
-        </Text>
-      }
+      transparent
+      animationType="fade"
+      onRequestClose={() => onRespond(request.action_id, false)}
     >
-      <Text style={styles.reason}>{request.reason}</Text>
+      <View style={[styles.scrim, { backgroundColor: palette.scrim }]}>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.elevated,
+              borderColor: statusBorder,
+            },
+          ]}
+        >
+          <View style={styles.header}>
+            <Ionicons name="warning-outline" size={20} color={statusBorder} />
+            <Text style={[styles.title, { color: palette.textPrimary }]}>
+              Approve Destructive Action?
+            </Text>
+            <View
+              style={[
+                styles.timerBadge,
+                {
+                  backgroundColor: expired ? palette.dangerMuted : palette.warningMuted,
+                  borderColor: statusBorder,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.timerText,
+                  { color: expired ? palette.dangerText : palette.warningText },
+                ]}
+              >
+                {remaining}s
+              </Text>
+            </View>
+          </View>
 
-      <View style={COMMON_UI.actionRow}>
-        <Button
-          label="Deny"
-          variant="secondary"
-          flex
-          onPress={() => onRespond(request.action_id, false)}
-        />
-        <Button
-          label="Approve"
-          variant="danger"
-          flex
-          disabled={expired}
-          onPress={() => onRespond(request.action_id, true)}
-        />
+          <View
+            style={[
+              styles.reasonBox,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.borderSubtle,
+              },
+            ]}
+          >
+            <Text style={[styles.reasonText, { color: palette.textPrimary }]}>
+              {request.reason}
+            </Text>
+          </View>
+
+          <View style={styles.actions}>
+            <SettingsMonoButton
+              label="Deny"
+              variant="secondary"
+              size="dock"
+              flex={1}
+              onPress={() => onRespond(request.action_id, false)}
+              palette={palette}
+            />
+            <SettingsMonoButton
+              label="Approve"
+              variant="danger"
+              size="dock"
+              flex={1}
+              disabled={expired}
+              onPress={() => onRespond(request.action_id, true)}
+              palette={palette}
+            />
+          </View>
+        </View>
       </View>
-    </ModalSheet>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  timer: {
-    color: COLORS.warning,
-    fontSize: 15,
-    fontWeight: "700",
-    fontFamily: "monospace",
+  scrim: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
   },
-  timerExpired: {
-    color: COLORS.dangerSoft,
+  card: {
+    width: "100%",
+    maxWidth: 360,
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 18,
+    gap: 14,
   },
-  reason: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    lineHeight: 20,
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  title: {
+    flex: 1,
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 16,
+    lineHeight: 21,
+  },
+  timerBadge: {
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    flexShrink: 0,
+  },
+  timerText: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  reasonBox: {
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 12,
+  },
+  reasonText: {
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  actions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 2,
   },
 });
