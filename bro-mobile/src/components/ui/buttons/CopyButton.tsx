@@ -8,6 +8,12 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../../constants/homeThemes";
 import { COLORS } from "../../../theme";
 
 export interface CopyButtonProps {
@@ -15,6 +21,8 @@ export interface CopyButtonProps {
   label?: string;
   showLabel?: boolean;
   iconSize?: number;
+  uiTheme?: UiThemeId;
+  outlined?: boolean;
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
 }
@@ -26,9 +34,12 @@ export function CopyButton({
   label = "Copy",
   showLabel = true,
   iconSize = 13,
+  uiTheme = DEFAULT_UI_THEME,
+  outlined = false,
   accessibilityLabel = "Copy",
   style,
 }: CopyButtonProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -55,6 +66,14 @@ export function CopyButton({
     }, COPIED_RESET_MS);
   }
 
+  const fgColor = outlined
+    ? copied
+      ? palette.successText
+      : palette.textSecondary
+    : copied
+      ? COLORS.success
+      : COLORS.textMuted;
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -64,18 +83,33 @@ export function CopyButton({
       onPress={handlePress}
       style={({ pressed }) => [
         styles.button,
-        pressed && text ? styles.pressed : undefined,
+        outlined
+          ? [
+              styles.outlinedButton,
+              {
+                borderColor: copied ? palette.success : palette.borderSubtle,
+                backgroundColor: pressed && text ? palette.card : "transparent",
+              },
+            ]
+          : pressed && text
+            ? styles.pressed
+            : undefined,
         style,
       ]}
     >
       <Ionicons
         name={copied ? "checkmark-outline" : "copy-outline"}
         size={iconSize}
-        color={copied ? COLORS.success : COLORS.textMuted}
+        color={fgColor}
       />
       {showLabel ? (
-        <Text style={[styles.label, copied ? styles.copiedLabel : undefined]}>
-          {copied ? "Copied" : label}
+        <Text
+          style={[
+            outlined ? styles.outlinedLabel : styles.label,
+            { color: fgColor },
+          ]}
+        >
+          {outlined ? (copied ? "COPIED" : label.toUpperCase()) : copied ? "Copied" : label}
         </Text>
       ) : null}
     </Pressable>
@@ -89,13 +123,21 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 4,
   },
+  outlinedButton: {
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    gap: 5,
+  },
   label: {
-    color: COLORS.textMuted,
     fontSize: 12,
     fontWeight: "600",
   },
-  copiedLabel: {
-    color: COLORS.success,
+  outlinedLabel: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
   },
   pressed: {
     opacity: 0.72,

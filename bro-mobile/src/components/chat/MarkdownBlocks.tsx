@@ -1,22 +1,70 @@
 import { memo } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { CHAT_COLORS, COLORS } from "../../theme";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type HomeThemePalette,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { isNativeSelectionEnabledForToken } from "../../types/fileSelection";
 import type { CalloutVariant, InlineSpan, PlanBlock } from "../../services/session/planMarkdown";
 import { CopyButton } from "../ui/buttons/CopyButton";
 
-const CALLOUT_ACCENTS: Record<CalloutVariant, { border: string; bg: string; label: string }> = {
-  quote: { border: COLORS.borderMuted, bg: COLORS.surfaceDark, label: "" },
-  note: { border: COLORS.info, bg: COLORS.infoBg, label: "NOTE" },
-  tip: { border: COLORS.success, bg: COLORS.successBgDeep, label: "TIP" },
-  important: { border: COLORS.purple, bg: COLORS.purpleBg, label: "IMPORTANT" },
-  warning: { border: COLORS.warningBright, bg: COLORS.warningBg, label: "WARNING" },
-  caution: { border: COLORS.dangerBright, bg: COLORS.dangerBg, label: "CAUTION" },
-};
+function resolveCalloutColors(
+  variant: CalloutVariant,
+  palette: HomeThemePalette,
+): { border: string; bg: string; labelColor: string; label: string } {
+  switch (variant) {
+    case "note":
+      return {
+        border: palette.info,
+        bg: palette.infoMuted,
+        labelColor: palette.infoText,
+        label: "NOTE",
+      };
+    case "tip":
+      return {
+        border: palette.success,
+        bg: palette.successMuted,
+        labelColor: palette.successText,
+        label: "TIP",
+      };
+    case "important":
+      return {
+        border: palette.borderAccent,
+        bg: palette.elevated,
+        labelColor: palette.accentText,
+        label: "IMPORTANT",
+      };
+    case "warning":
+      return {
+        border: palette.warning,
+        bg: palette.warningMuted,
+        labelColor: palette.warningText,
+        label: "WARNING",
+      };
+    case "caution":
+      return {
+        border: palette.dangerBorder,
+        bg: palette.dangerMuted,
+        labelColor: palette.dangerText,
+        label: "CAUTION",
+      };
+    default:
+      return {
+        border: palette.borderDefault,
+        bg: palette.well,
+        labelColor: palette.textMuted,
+        label: "",
+      };
+  }
+}
 
 function renderInlineSpans(
   spans: readonly InlineSpan[],
   keyPrefix: string,
+  palette: HomeThemePalette,
   onFileChipPress?: (key: string, filePath: string) => void,
   projectFiles?: readonly string[],
 ) {
@@ -24,7 +72,7 @@ function renderInlineSpans(
     const key = `${keyPrefix}-${idx}`;
     if (span.type === "bold") {
       return (
-        <Text key={key} style={styles.boldText}>
+        <Text key={key} style={[styles.boldText, { color: palette.textPrimary }]}>
           {span.text}
         </Text>
       );
@@ -42,19 +90,22 @@ function renderInlineSpans(
         span.isFilePath && projectFiles && projectFiles.length > 0
           ? isNativeSelectionEnabledForToken(span.text, projectFiles)
           : undefined;
-      const chipStyle = span.isFilePath ? styles.fileInlineChip : styles.codeInline;
-      const textStyle = span.isFilePath ? styles.fileInlineChipText : styles.codeInlineText;
+      const chipBg = span.isFilePath ? palette.infoMuted : palette.well;
+      const chipFg = span.isFilePath ? palette.infoText : palette.accentText;
       if (canTap) {
         return (
           <Pressable
             key={key}
-            style={chipStyle}
+            style={[
+              styles.codeInline,
+              { backgroundColor: chipBg, borderColor: palette.borderSubtle },
+            ]}
             accessibilityRole="button"
             accessibilityLabel={span.text}
             accessibilityHint="Tap to mention file"
             onPress={() => onFileChipPress?.(key, span.text)}
           >
-            <Text style={textStyle} selectable={allowNativeSelect}>
+            <Text style={[styles.codeInlineText, { color: chipFg }]} selectable={allowNativeSelect}>
               {span.text}
             </Text>
           </Pressable>
@@ -63,7 +114,7 @@ function renderInlineSpans(
       return (
         <Text
           key={key}
-          style={span.isFilePath ? styles.fileInlinePlain : styles.codeInlinePlain}
+          style={[styles.codeInlinePlain, { backgroundColor: chipBg, color: chipFg }]}
           selectable={allowNativeSelect}
         >
           {span.text}
@@ -72,7 +123,7 @@ function renderInlineSpans(
     }
     if (span.type === "link") {
       return (
-        <Text key={key} style={styles.linkText}>
+        <Text key={key} style={[styles.linkText, { color: palette.infoText }]}>
           {span.label}
         </Text>
       );
@@ -84,26 +135,55 @@ function renderInlineSpans(
 function renderTableBlock(
   block: Extract<PlanBlock, { type: "table" }>,
   key: string,
+  palette: HomeThemePalette,
   onFileChipPress?: (key: string, filePath: string) => void,
   projectFiles?: readonly string[],
 ) {
   return (
     <ScrollView key={key} horizontal showsHorizontalScrollIndicator={false} style={styles.tableScroll}>
-      <View style={styles.table}>
-        <View style={styles.tableHeaderRow}>
+      <View
+        style={[
+          styles.table,
+          {
+            borderColor: palette.borderDefault,
+            backgroundColor: palette.well,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.tableHeaderRow,
+            {
+              backgroundColor: palette.card,
+              borderBottomColor: palette.borderDefault,
+            },
+          ]}
+        >
           {block.headers.map((cell, colIdx) => (
-            <Text key={`${key}-h-${colIdx}`} selectable style={styles.tableHeaderCell}>
-              {renderInlineSpans(cell, `${key}-h-${colIdx}`, onFileChipPress, projectFiles)}
+            <Text
+              key={`${key}-h-${colIdx}`}
+              selectable
+              style={[styles.tableHeaderCell, { color: palette.textPrimary }]}
+            >
+              {renderInlineSpans(cell, `${key}-h-${colIdx}`, palette, onFileChipPress, projectFiles)}
             </Text>
           ))}
         </View>
         {block.rows.map((row, rowIdx) => (
-          <View key={`${key}-r-${rowIdx}`} style={styles.tableRow}>
+          <View
+            key={`${key}-r-${rowIdx}`}
+            style={[styles.tableRow, { borderBottomColor: palette.borderSubtle }]}
+          >
             {row.map((cell, colIdx) => (
-              <Text key={`${key}-r-${rowIdx}-${colIdx}`} selectable style={styles.tableCell}>
+              <Text
+                key={`${key}-r-${rowIdx}-${colIdx}`}
+                selectable
+                style={[styles.tableCell, { color: palette.textSecondary }]}
+              >
                 {renderInlineSpans(
                   cell,
                   `${key}-r-${rowIdx}-${colIdx}`,
+                  palette,
                   onFileChipPress,
                   projectFiles,
                 )}
@@ -119,6 +199,8 @@ function renderTableBlock(
 function renderMarkdownBlock(
   block: PlanBlock,
   index: number,
+  palette: HomeThemePalette,
+  uiTheme: UiThemeId,
   onFileChipPress?: (key: string, filePath: string) => void,
   projectFiles?: readonly string[],
 ) {
@@ -133,31 +215,43 @@ function renderMarkdownBlock(
             ? styles.h3
             : styles.h4;
     return (
-      <Text key={key} selectable style={headingStyle}>
-        {renderInlineSpans(block.spans, key, onFileChipPress, projectFiles)}
+      <Text key={key} selectable style={[headingStyle, { color: palette.textPrimary }]}>
+        {renderInlineSpans(block.spans, key, palette, onFileChipPress, projectFiles)}
       </Text>
     );
   }
   if (block.type === "divider") {
-    return <View key={key} style={styles.divider} />;
+    return <View key={key} style={[styles.divider, { backgroundColor: palette.borderSubtle }]} />;
   }
   if (block.type === "code_block") {
     if (!block.code.trim()) {
       return null;
     }
     return (
-      <View key={key} style={styles.codeBlock}>
+      <View
+        key={key}
+        style={[
+          styles.codeBlock,
+          {
+            backgroundColor: palette.well,
+            borderColor: palette.borderSubtle,
+          },
+        ]}
+      >
         <View style={styles.codeHeader}>
-          <Text style={styles.codeLang}>{block.language ?? ""}</Text>
+          <Text style={[styles.codeLang, { color: palette.textMuted }]}>
+            {block.language ?? ""}
+          </Text>
           <CopyButton
             text={block.code}
             showLabel={false}
             iconSize={14}
+            uiTheme={uiTheme}
             accessibilityLabel="Copy code snippet"
           />
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <Text selectable style={styles.codeBlockText}>
+          <Text selectable style={[styles.codeBlockText, { color: palette.textPrimary }]}>
             {block.code}
           </Text>
         </ScrollView>
@@ -165,20 +259,22 @@ function renderMarkdownBlock(
     );
   }
   if (block.type === "callout") {
-    const accent = CALLOUT_ACCENTS[block.variant];
+    const accent = resolveCalloutColors(block.variant, palette);
     return (
       <View
         key={key}
         style={[
           styles.calloutBox,
-          { borderLeftColor: accent.border, backgroundColor: accent.bg },
+          { borderColor: accent.border, backgroundColor: accent.bg },
         ]}
       >
         {accent.label ? (
-          <Text style={[styles.calloutLabel, { color: accent.border }]}>{accent.label}</Text>
+          <Text style={[styles.calloutLabel, { color: accent.labelColor }]}>
+            {accent.label}
+          </Text>
         ) : null}
-        <Text selectable style={styles.calloutText}>
-          {renderInlineSpans(block.spans, key, onFileChipPress, projectFiles)}
+        <Text selectable style={[styles.calloutText, { color: palette.textPrimary }]}>
+          {renderInlineSpans(block.spans, key, palette, onFileChipPress, projectFiles)}
         </Text>
       </View>
     );
@@ -190,15 +286,18 @@ function renderMarkdownBlock(
           <View key={`${key}-b-${itemIdx}`} style={styles.listRow}>
             {item.checked === undefined ? (
               <View style={styles.bulletCircleWrap}>
-                <View style={styles.bulletCircle} />
+                <View style={[styles.bulletSquare, { borderColor: palette.borderStrong }]} />
               </View>
             ) : (
-              <Text style={styles.listMarker}>{item.checked ? "[x]" : "[ ]"}</Text>
+              <Text style={[styles.listMarker, { color: palette.accentText }]}>
+                {item.checked ? "[x]" : "[ ]"}
+              </Text>
             )}
-            <Text selectable style={styles.listItemText}>
+            <Text selectable style={[styles.listItemText, { color: palette.textSecondary }]}>
               {renderInlineSpans(
                 item.spans,
                 `${key}-b-${itemIdx}`,
+                palette,
                 onFileChipPress,
                 projectFiles,
               )}
@@ -213,11 +312,14 @@ function renderMarkdownBlock(
       <View key={key} style={styles.listGroup}>
         {block.items.map((item, itemIdx) => (
           <View key={`${key}-n-${itemIdx}`} style={styles.listRow}>
-            <Text style={styles.numberMarker}>{item.number}.</Text>
-            <Text selectable style={styles.listItemText}>
+            <Text style={[styles.numberMarker, { color: palette.accentText }]}>
+              {item.number}.
+            </Text>
+            <Text selectable style={[styles.listItemText, { color: palette.textSecondary }]}>
               {renderInlineSpans(
                 item.spans,
                 `${key}-n-${itemIdx}`,
+                palette,
                 onFileChipPress,
                 projectFiles,
               )}
@@ -228,11 +330,11 @@ function renderMarkdownBlock(
     );
   }
   if (block.type === "table") {
-    return renderTableBlock(block, key, onFileChipPress, projectFiles);
+    return renderTableBlock(block, key, palette, onFileChipPress, projectFiles);
   }
   return (
-    <Text key={key} selectable style={styles.paragraph}>
-      {renderInlineSpans(block.spans, key, onFileChipPress, projectFiles)}
+    <Text key={key} selectable style={[styles.paragraph, { color: palette.textSecondary }]}>
+      {renderInlineSpans(block.spans, key, palette, onFileChipPress, projectFiles)}
     </Text>
   );
 }
@@ -240,15 +342,18 @@ function renderMarkdownBlock(
 export const MarkdownBlocks = memo(function MarkdownBlocks({
   blocks,
   projectFiles,
+  uiTheme = DEFAULT_UI_THEME,
   onMentionFile,
 }: {
   blocks: readonly PlanBlock[];
   projectFiles?: readonly string[];
+  uiTheme?: UiThemeId;
   onMentionFile?: (filePath: string) => void;
 }) {
   if (blocks.length === 0) {
     return null;
   }
+  const palette = resolveHomeTheme(uiTheme);
 
   function handleFileChipPress(_key: string, filePath: string) {
     onMentionFile?.(filePath);
@@ -260,6 +365,8 @@ export const MarkdownBlocks = memo(function MarkdownBlocks({
         renderMarkdownBlock(
           block,
           idx,
+          palette,
+          uiTheme,
           onMentionFile ? handleFileChipPress : undefined,
           projectFiles,
         ),
@@ -273,91 +380,65 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   h1: {
-    color: COLORS.textPrimary,
-    fontSize: 20,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 18,
+    lineHeight: 24,
     marginTop: 4,
   },
   h2: {
-    color: COLORS.textBright,
-    fontSize: 17,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 15,
+    lineHeight: 21,
     marginTop: 6,
   },
   h3: {
-    color: COLORS.textBody,
-    fontSize: 16,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 14,
+    lineHeight: 20,
     marginTop: 4,
   },
   h4: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 13.5,
+    lineHeight: 19,
     marginTop: 2,
   },
   paragraph: {
-    color: COLORS.textBody,
-    fontSize: 15,
-    lineHeight: 22,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13.5,
+    lineHeight: 20,
   },
   boldText: {
-    color: COLORS.textPrimary,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.sansBold,
   },
   italicText: {
     fontStyle: "italic",
   },
   codeInline: {
-    backgroundColor: CHAT_COLORS.inlineCodeBg,
-    borderRadius: 5,
+    borderWidth: 1,
+    borderRadius: 3,
     paddingHorizontal: 5,
     paddingVertical: 1,
-    transform: [{ translateY: 2 }],
   },
   codeInlineText: {
-    color: CHAT_COLORS.inlineCodeText,
-    fontFamily: "monospace",
-    fontSize: 13,
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 12,
     lineHeight: 16,
   },
   codeInlinePlain: {
-    backgroundColor: CHAT_COLORS.inlineCodeBg,
-    color: CHAT_COLORS.inlineCodeText,
-    fontFamily: "monospace",
-    fontSize: 13,
-  },
-  fileInlineChip: {
-    backgroundColor: CHAT_COLORS.fileChipBg,
-    borderRadius: 5,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    transform: [{ translateY: 2 }],
-  },
-  fileInlineChipText: {
-    color: CHAT_COLORS.fileChipText,
-    fontFamily: "monospace",
-    fontSize: 13,
-    lineHeight: 16,
-  },
-  fileInlinePlain: {
-    backgroundColor: CHAT_COLORS.fileChipBg,
-    color: CHAT_COLORS.fileChipText,
-    fontFamily: "monospace",
-    fontSize: 13,
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 12,
   },
   linkText: {
-    color: CHAT_COLORS.link,
     textDecorationLine: "underline",
   },
   divider: {
     height: 1,
-    backgroundColor: CHAT_COLORS.divider,
     marginVertical: 4,
   },
   codeBlock: {
-    backgroundColor: CHAT_COLORS.codeBg,
-    borderRadius: 8,
+    borderWidth: 1,
+    borderRadius: 4,
     padding: 10,
     gap: 6,
   },
@@ -368,31 +449,32 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   codeLang: {
-    color: CHAT_COLORS.subtle,
-    fontFamily: "monospace",
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
+    letterSpacing: 0.6,
     textTransform: "uppercase",
   },
   codeBlockText: {
-    color: CHAT_COLORS.body,
-    fontFamily: "monospace",
-    fontSize: 12,
-    lineHeight: 18,
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 11.5,
+    lineHeight: 17,
+    fontVariant: ["tabular-nums"],
   },
   calloutBox: {
-    borderLeftWidth: 3,
-    borderRadius: 6,
+    borderWidth: 1,
+    borderRadius: 4,
     padding: 10,
     gap: 4,
   },
   calloutLabel: {
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "700",
+    letterSpacing: 0.6,
   },
   calloutText: {
-    color: COLORS.textBody,
-    fontSize: 14,
-    lineHeight: 20,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    lineHeight: 19,
   },
   listGroup: {
     gap: 6,
@@ -404,74 +486,65 @@ const styles = StyleSheet.create({
   },
   bulletCircleWrap: {
     width: 16,
-    height: 22,
+    height: 20,
     alignItems: "center",
     justifyContent: "center",
   },
-  bulletCircle: {
+  bulletSquare: {
     width: 6,
     height: 6,
-    borderRadius: 3,
     borderWidth: 1.5,
-    borderColor: CHAT_COLORS.bullet,
   },
   listMarker: {
-    color: CHAT_COLORS.bullet,
-    fontSize: 14,
-    fontWeight: "700",
-    minWidth: 20,
-    lineHeight: 22,
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 12,
+    minWidth: 22,
+    lineHeight: 20,
   },
   numberMarker: {
-    color: CHAT_COLORS.numberMarker,
-    fontSize: 14,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 12,
     minWidth: 20,
-    lineHeight: 22,
+    lineHeight: 20,
   },
   listItemText: {
     flexShrink: 1,
-    color: COLORS.textBody,
-    fontSize: 15,
-    lineHeight: 22,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13.5,
+    lineHeight: 20,
   },
   tableScroll: {
     marginVertical: 2,
   },
   table: {
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: 8,
+    borderRadius: 4,
     overflow: "hidden",
-    backgroundColor: COLORS.bgCode,
   },
   tableHeaderRow: {
     flexDirection: "row",
-    backgroundColor: COLORS.surfaceDark,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderSubtle,
   },
   tableRow: {
     flexDirection: "row",
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.surfaceCard,
   },
   tableHeaderCell: {
     minWidth: 110,
     maxWidth: 220,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    color: COLORS.textPrimary,
-    fontSize: 12,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.4,
   },
   tableCell: {
     minWidth: 110,
     maxWidth: 220,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    color: COLORS.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

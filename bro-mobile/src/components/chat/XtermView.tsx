@@ -51,6 +51,12 @@ import {
   applyTerminalInputChunk,
   buildTerminalReplacementPayload,
 } from "../../services/session/terminalInputDraft";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { COLORS, RADII, TYPOGRAPHY } from "../../theme";
 import type { SlashCommandItem, TerminalTabInfo } from "../../types/protocol";
 
@@ -793,6 +799,7 @@ export interface XtermViewProps {
   recentBangCommands?: readonly string[];
   onOpenSlashCommandsModal?: () => void;
   onOpenFileTreeModal?: () => void;
+  uiTheme?: UiThemeId;
 }
 
 const MENU_SEQUENCE_DELAY_MS = 20;
@@ -822,7 +829,9 @@ export const XtermView = memo(function XtermView({
   recentBangCommands = [],
   onOpenSlashCommandsModal,
   onOpenFileTreeModal,
+  uiTheme = DEFAULT_UI_THEME,
 }: XtermViewProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const WebViewComponent = useMemo(() => loadWebViewComponent(), []);
   const html = useMemo(() => buildXtermHtml(), []);
   const webViewRef = useRef<WebViewHandle | null>(null);
@@ -1228,17 +1237,17 @@ export const XtermView = memo(function XtermView({
 
   if (!activeTab) {
     return (
-      <View style={styles.emptyContainer}>
-        <Ionicons name="terminal-outline" size={32} color={COLORS.textSubtle} />
-        <Text style={styles.emptyTitle}>No open terminals</Text>
+      <View style={[styles.emptyContainer, { backgroundColor: palette.canvas }]}>
+        <Ionicons name="terminal-outline" size={32} color={palette.textMuted} />
+        <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>No open terminals</Text>
         <Pressable
-          style={styles.emptyBtn}
+          style={[styles.emptyBtn, { backgroundColor: palette.accent }]}
           accessibilityRole="button"
           accessibilityLabel="Open new shell terminal"
           onPress={onCreateTab}
         >
-          <Ionicons name="add" size={16} color={COLORS.textOnAccent} />
-          <Text style={styles.emptyBtnText}>New Shell</Text>
+          <Ionicons name="add" size={16} color={palette.onAccent} />
+          <Text style={[styles.emptyBtnText, { color: palette.onAccent }]}>NEW SHELL</Text>
         </Pressable>
       </View>
     );
@@ -1257,8 +1266,16 @@ export const XtermView = memo(function XtermView({
       pointerEvents={hidden ? "none" : "auto"}
     >
       {!noticeDismissed ? (
-        <View style={styles.noticeBanner}>
-          <Text style={styles.noticeText}>
+        <View
+          style={[
+            styles.noticeBanner,
+            {
+              backgroundColor: palette.warningMuted,
+              borderBottomColor: palette.warning,
+            },
+          ]}
+        >
+          <Text style={[styles.noticeText, { color: palette.warningText }]}>
             Direct terminal mode sends keystrokes straight to your shell on this host.
           </Text>
           <Pressable
@@ -1267,21 +1284,37 @@ export const XtermView = memo(function XtermView({
             onPress={() => setNoticeDismissed(true)}
             hitSlop={6}
           >
-            <Ionicons name="close" size={16} color={COLORS.warningSoft} />
+            <Ionicons name="close" size={16} color={palette.warningText} />
           </Pressable>
         </View>
       ) : null}
 
       {isExited ? (
-        <View style={styles.exitedBanner}>
-          <Text style={styles.exitedText}>{`Exited (code ${exitCodeLabel})`}</Text>
+        <View
+          style={[
+            styles.exitedBanner,
+            {
+              backgroundColor: palette.dangerMuted,
+              borderBottomColor: palette.dangerBorder,
+            },
+          ]}
+        >
+          <Text style={[styles.exitedText, { color: palette.dangerText }]}>
+            {`Exited (code ${exitCodeLabel})`}
+          </Text>
           <Pressable
-            style={styles.restartBtn}
+            style={[
+              styles.restartBtn,
+              {
+                backgroundColor: palette.elevated,
+                borderColor: palette.borderDefault,
+              },
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Restart terminal"
             onPress={() => onRestartTab(activeTab.tab_id)}
           >
-            <Text style={styles.restartBtnText}>Restart</Text>
+            <Text style={[styles.restartBtnText, { color: palette.textPrimary }]}>RESTART</Text>
           </Pressable>
         </View>
       ) : null}
@@ -1314,6 +1347,7 @@ export const XtermView = memo(function XtermView({
         {suggestionResolution ? (
           <View style={styles.suggestionOverlay}>
             <SuggestionTray
+              uiTheme={uiTheme}
               items={suggestionResolution.items.map((item) => ({
                 key: item.key,
                 label: item.label,
@@ -1333,7 +1367,13 @@ export const XtermView = memo(function XtermView({
             {terminalDraft.length > 0 ? (
               <ScrollView
                 ref={draftScrollRef}
-                style={styles.draftScroll}
+                style={[
+                  styles.draftScroll,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.borderDefault,
+                  },
+                ]}
                 contentContainerStyle={styles.draftScrollContent}
                 nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
@@ -1342,8 +1382,8 @@ export const XtermView = memo(function XtermView({
                   draftScrollRef.current?.scrollToEnd({ animated: false });
                 }}
               >
-                <Text style={styles.draftText}>
-                  <Text style={styles.draftPrompt}>{"> "}</Text>
+                <Text style={[styles.draftText, { color: palette.textPrimary }]}>
+                  <Text style={[styles.draftPrompt, { color: palette.accentText }]}>{"> "}</Text>
                   {terminalDraft}
                 </Text>
               </ScrollView>
@@ -1362,7 +1402,16 @@ export const XtermView = memo(function XtermView({
       {liveDockSlot ? (
         liveDockSlot
       ) : (
-        <View style={[styles.quickKeyBar, bottomInset > 0 ? { paddingBottom: 6 + bottomInset } : undefined]}>
+        <View
+          style={[
+            styles.quickKeyBar,
+            {
+              backgroundColor: palette.chatDockBg,
+              borderTopColor: palette.borderSubtle,
+              paddingBottom: Math.max(8, bottomInset + 8),
+            },
+          ]}
+        >
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -1372,7 +1421,14 @@ export const XtermView = memo(function XtermView({
             {QUICK_KEYS.map((key) => (
               <Pressable
                 key={key.id}
-                style={[styles.quickKeyBtn, isExited ? styles.quickKeyDisabled : undefined]}
+                style={({ pressed }) => [
+                  styles.quickKeyBtn,
+                  {
+                    backgroundColor: pressed && !isExited ? palette.card : palette.well,
+                    borderColor: palette.borderDefault,
+                  },
+                  isExited ? styles.quickKeyDisabled : undefined,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={key.accessibilityLabel}
                 disabled={isExited}
@@ -1381,7 +1437,9 @@ export const XtermView = memo(function XtermView({
                   onSendInput(key.data);
                 }}
               >
-                <Text style={styles.quickKeyText}>{key.label}</Text>
+                <Text style={[styles.quickKeyText, { color: palette.textPrimary }]}>
+                  {key.label}
+                </Text>
               </Pressable>
             ))}
           </ScrollView>
@@ -1415,39 +1473,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   emptyTitle: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.sansSemiBold,
     fontSize: 15,
-    fontWeight: "600",
   },
   emptyBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: COLORS.accent,
     paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
+    paddingVertical: 10,
+    borderRadius: 4,
   },
   emptyBtnText: {
-    color: COLORS.textOnAccent,
-    fontSize: 13,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 12,
+    letterSpacing: 0.5,
   },
   noticeBanner: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    backgroundColor: COLORS.warningBgAlt,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.warningStrong,
+    borderBottomWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
   },
   noticeText: {
     flex: 1,
-    color: COLORS.warningSoft,
-    fontSize: 12,
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 11.5,
     lineHeight: 16,
   },
   exitedBanner: {
@@ -1455,27 +1509,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    backgroundColor: COLORS.dangerBg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.dangerBorder,
+    borderBottomWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
   },
   exitedText: {
-    color: COLORS.dangerTint,
-    fontSize: 12,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 11,
   },
   restartBtn: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
   },
   restartBtnText: {
-    color: COLORS.textPrimary,
-    fontSize: 12,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.4,
   },
   terminalSurface: {
     flex: 1,
@@ -1513,32 +1564,26 @@ const styles = StyleSheet.create({
   },
   draftScroll: {
     maxHeight: 96,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.md,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
   },
   draftScrollContent: {
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
   draftPrompt: {
-    color: COLORS.accent,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.monoBold,
   },
   draftText: {
-    color: COLORS.textPrimary,
-    fontFamily: TYPOGRAPHY.mono,
-    fontSize: 13,
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 12.5,
     lineHeight: 18,
   },
   quickKeyBar: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: COLORS.bgDeep,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.borderSubtle,
-    paddingVertical: 6,
+    borderTopWidth: 1,
+    paddingTop: 8,
     paddingHorizontal: 10,
     gap: 8,
   },
@@ -1554,23 +1599,19 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   quickKeyBtn: {
-    height: 32,
+    height: 36,
     minWidth: 42,
     paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: COLORS.surface,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
   quickKeyDisabled: {
-    opacity: 0.4,
+    opacity: 0.42,
   },
   quickKeyText: {
-    color: COLORS.textBody,
-    fontSize: 12,
-    fontWeight: "600",
-    fontFamily: TYPOGRAPHY.mono,
+    fontSize: 11.5,
+    fontFamily: HOME_FONTS.monoSemiBold,
   },
 });

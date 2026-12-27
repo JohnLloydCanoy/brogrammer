@@ -1,12 +1,17 @@
 import { useMemo, useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { ActionMenu, DrawerMenuButton, type ActionMenuAnchor, type ActionMenuItem } from "../ui";
 import type { WsConnectionStatus } from "../../hooks/useBrogrammerSession";
 import { shouldShowReconnectBanner } from "../../services/network/pairingFlow";
 import type { TabViewMode } from "../../services/session/terminalChatView";
 import type { TerminalProvider } from "../../types/protocol";
-import { COLORS } from "../../theme";
 
 export interface SessionHeaderProps {
   topInset: number;
@@ -25,6 +30,7 @@ export interface SessionHeaderProps {
   activeModelLabel?: string;
   speakerMuted?: boolean;
   onToggleMute?: () => void;
+  uiTheme?: UiThemeId;
 }
 
 function stripVendorPrefix(text: string): string {
@@ -65,7 +71,9 @@ export function SessionHeader({
   onChangeViewMode,
   speakerMuted = false,
   onToggleMute,
+  uiTheme = DEFAULT_UI_THEME,
 }: SessionHeaderProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const showModelEffort = activeProvider !== "shell" && Boolean(onOpenCliModelPicker);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<ActionMenuAnchor | null>(null);
@@ -121,8 +129,22 @@ export function SessionHeader({
 
   return (
     <>
-      <View style={[styles.topBar, { paddingTop: topInset }]}>
-        <DrawerMenuButton onPress={onOpenMenu} accessibilityLabel="Open navigation menu" />
+      <View
+        style={[
+          styles.topBar,
+          {
+            paddingTop: topInset + 4,
+            backgroundColor: palette.canvas,
+            borderBottomColor: palette.borderSubtle,
+          },
+        ]}
+      >
+        <DrawerMenuButton
+          onPress={onOpenMenu}
+          color={palette.textPrimary}
+          accessibilityLabel="Open navigation menu"
+          style={styles.hdrIconBtn}
+        />
 
         <View style={styles.centerCluster}>
           <Pressable
@@ -131,9 +153,14 @@ export function SessionHeader({
             accessibilityLabel={`Browse files in ${projectName}`}
             onPress={onOpenFileTree}
           >
-            <Text style={styles.projectTitle} numberOfLines={1} ellipsizeMode="tail">
-              {projectName} ▾
+            <Text
+              style={[styles.projectTitle, { color: palette.textPrimary }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {projectName}
             </Text>
+            <Ionicons name="chevron-down" size={13} color={palette.textPrimary} />
           </Pressable>
 
           {showModelEffort ? (
@@ -143,68 +170,94 @@ export function SessionHeader({
               accessibilityLabel="Open model and effort picker"
               onPress={onOpenCliModelPicker}
             >
-              <Text style={styles.modelEffortLabel} numberOfLines={1} ellipsizeMode="tail">
+              <Text
+                style={[styles.modelEffortLabel, { color: palette.textMuted }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {activeModelLabel ?? "Model & Effort"}
               </Text>
-              <Ionicons name="chevron-down" size={13} color={COLORS.textMuted} />
+              <Ionicons name="chevron-down" size={11} color={palette.textMuted} />
             </Pressable>
           ) : null}
         </View>
 
-        {onToggleMute ? (
-          <Pressable
-            style={styles.modeToggle}
-            accessibilityRole="button"
-            accessibilityLabel={
-              speakerMuted ? "Speaker muted. Tap to unmute" : "Speaker on. Tap to mute"
-            }
-            accessibilityState={{ selected: speakerMuted }}
-            onPress={onToggleMute}
-            hitSlop={6}
-          >
-            <Ionicons
-              name={speakerMuted ? "volume-mute-outline" : "volume-high-outline"}
-              size={18}
-              color={speakerMuted ? COLORS.textSubtle : COLORS.textPrimary}
-            />
-          </Pressable>
-        ) : null}
-
-        {viewMode && onChangeViewMode ? (
-          <Pressable
-            style={styles.modeToggle}
-            accessibilityRole="button"
-            accessibilityLabel={
-              viewMode === "chat"
-                ? "Chat view active. Switch to Terminal view"
-                : "Terminal view active. Switch to Chat view"
-            }
-            onPress={() => onChangeViewMode(viewMode === "chat" ? "terminal" : "chat")}
-            hitSlop={6}
-          >
-            {viewMode === "chat" ? (
-              <MaterialCommunityIcons
-                name="comment-outline"
+        <View style={styles.rightCluster}>
+          {onToggleMute ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.hdrIconBtn,
+                pressed ? { backgroundColor: palette.card } : undefined,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                speakerMuted ? "Speaker muted. Tap to unmute" : "Speaker on. Tap to mute"
+              }
+              accessibilityState={{ selected: speakerMuted }}
+              onPress={onToggleMute}
+              hitSlop={6}
+            >
+              <Ionicons
+                name={speakerMuted ? "volume-mute-outline" : "volume-high-outline"}
                 size={18}
-                color={COLORS.textPrimary}
+                color={speakerMuted ? palette.textMuted : palette.textPrimary}
               />
-            ) : (
-              <Ionicons name="terminal-outline" size={18} color={COLORS.textPrimary} />
-            )}
-          </Pressable>
-        ) : null}
+            </Pressable>
+          ) : null}
 
-        <View ref={plusBtnRef} collapsable={false}>
-          <Pressable
-            style={styles.addFilesBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Open actions menu"
-            accessibilityState={{ expanded: menuOpen }}
-            onPress={handleToggleMenu}
-            hitSlop={6}
-          >
-            <Ionicons name="attach" size={22} color={COLORS.textPrimary} />
-          </Pressable>
+          {viewMode && onChangeViewMode ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.hdrIconBtn,
+                pressed ? { backgroundColor: palette.card } : undefined,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                viewMode === "chat"
+                  ? "Chat view active. Switch to Terminal view"
+                  : "Terminal view active. Switch to Chat view"
+              }
+              onPress={() => onChangeViewMode(viewMode === "chat" ? "terminal" : "chat")}
+              hitSlop={6}
+            >
+              {viewMode === "chat" ? (
+                <Ionicons name="terminal-outline" size={18} color={palette.textPrimary} />
+              ) : (
+                <MaterialCommunityIcons
+                  name="comment-outline"
+                  size={18}
+                  color={palette.textPrimary}
+                />
+              )}
+            </Pressable>
+          ) : null}
+
+          <View ref={plusBtnRef} collapsable={false}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.hdrIconBtn,
+                menuOpen
+                  ? {
+                      backgroundColor: palette.elevated,
+                      borderColor: palette.borderDefault,
+                    }
+                  : pressed
+                    ? { backgroundColor: palette.card }
+                    : undefined,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Open actions menu"
+              accessibilityState={{ expanded: menuOpen }}
+              onPress={handleToggleMenu}
+              hitSlop={6}
+            >
+              <Ionicons
+                name="attach"
+                size={19}
+                color={menuOpen ? palette.accentText : palette.textPrimary}
+              />
+            </Pressable>
+          </View>
         </View>
       </View>
 
@@ -213,18 +266,40 @@ export function SessionHeader({
         items={menuItems}
         anchor={menuAnchor}
         placement="bottom-right"
+        uiTheme={uiTheme}
         onClose={() => setMenuOpen(false)}
       />
 
       {shouldShowReconnectBanner(connectionStatus) ? (
-        <View style={styles.reconnectBanner}>
-          <Text style={styles.reconnectText}>
+        <View
+          style={[
+            styles.reconnectBanner,
+            {
+              backgroundColor: palette.warningMuted,
+              borderBottomColor: palette.warning,
+            },
+          ]}
+        >
+          <Text style={[styles.reconnectText, { color: palette.warningText }]}>
             {connectionStatus === "reconnecting"
               ? "Reconnecting to laptop host..."
               : "Disconnected from laptop host."}
           </Text>
-          <Pressable style={styles.reconnectUnpairBtn} onPress={onDisconnectLocally}>
-            <Text style={styles.reconnectUnpairText}>Disconnect Locally</Text>
+          <Pressable
+            style={[
+              styles.reconnectUnpairBtn,
+              {
+                backgroundColor: palette.dangerMuted,
+                borderColor: palette.dangerBorder,
+              },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Disconnect locally"
+            onPress={onDisconnectLocally}
+          >
+            <Text style={[styles.reconnectUnpairText, { color: palette.dangerText }]}>
+              DISCONNECT
+            </Text>
           </Pressable>
         </View>
       ) : null}
@@ -235,88 +310,83 @@ export function SessionHeader({
 const styles = StyleSheet.create({
   topBar: {
     paddingBottom: 8,
-    paddingHorizontal: 14,
-    backgroundColor: COLORS.bgDeep,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
+    gap: 8,
+  },
+  hdrIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "transparent",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   centerCluster: {
     flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 1,
     minWidth: 0,
   },
   projectBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    flexShrink: 1,
-    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    maxWidth: "100%",
   },
   projectTitle: {
-    color: COLORS.textBody,
+    fontFamily: HOME_FONTS.sansBold,
     fontSize: 14,
-    fontWeight: "600",
+    lineHeight: 17,
     flexShrink: 1,
   },
   modelEffortBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    flexShrink: 0,
-    maxWidth: 190,
+    maxWidth: "100%",
   },
   modelEffortLabel: {
-    color: COLORS.textBody,
-    fontSize: 12,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 11,
+    lineHeight: 14,
     flexShrink: 1,
   },
-  addFilesBtn: {
-    width: 38,
-    height: 38,
+  rightCluster: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  modeToggle: {
-    width: 34,
-    height: 34,
-    alignItems: "center",
-    justifyContent: "center",
+    gap: 2,
     flexShrink: 0,
   },
   reconnectBanner: {
-    backgroundColor: COLORS.warningBgAlt,
-    borderBottomColor: COLORS.warningStrong,
     borderBottomWidth: 1,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10,
+    gap: 8,
   },
   reconnectText: {
     flex: 1,
-    color: COLORS.warningSoft,
-    fontSize: 12,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 11,
+    lineHeight: 15,
   },
   reconnectUnpairBtn: {
-    backgroundColor: COLORS.dangerBgDeep,
-    borderRadius: 6,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
   },
   reconnectUnpairText: {
-    color: COLORS.dangerTint,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "700",
+    letterSpacing: 0.4,
   },
 });

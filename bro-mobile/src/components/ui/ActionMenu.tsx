@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ComponentProps, type ComponentRef } from "react";
 import { Modal, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { COLORS, COMMON_UI, RADII } from "../../theme";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 
 export type ActionMenuIconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -30,11 +35,12 @@ export interface ActionMenuProps {
   anchor?: ActionMenuAnchor | null;
   placement?: ActionMenuPlacement;
   minWidth?: number;
+  uiTheme?: UiThemeId;
   onClose: () => void;
 }
 
-const MENU_GAP = 0;
-const EDGE_MARGIN = 12;
+const MENU_GAP = 4;
+const EDGE_MARGIN = 10;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -46,9 +52,11 @@ export function ActionMenu({
   items,
   anchor = null,
   placement = "top-left",
-  minWidth = 190,
+  minWidth = 224,
+  uiTheme = DEFAULT_UI_THEME,
   onClose,
 }: ActionMenuProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const rootRef = useRef<ComponentRef<typeof View> | null>(null);
   const [containerFrame, setContainerFrame] = useState<ActionMenuAnchor | null>(null);
 
@@ -86,7 +94,7 @@ export function ActionMenu({
   } else {
     positionStyle = {
       ...(isLeft ? { left: EDGE_MARGIN } : { right: EDGE_MARGIN }),
-      ...(isTop ? { bottom: 72 } : { top: 72 }),
+      ...(isTop ? { bottom: 72 } : { top: 84 }),
       ...(anchor ? { opacity: 0 } : null),
     };
   }
@@ -105,7 +113,17 @@ export function ActionMenu({
           accessibilityLabel="Close actions menu"
           onPress={onClose}
         />
-        <View style={[styles.menuCard, { minWidth }, positionStyle]}>
+        <View
+          style={[
+            styles.menuCard,
+            {
+              minWidth,
+              backgroundColor: palette.elevated,
+              borderColor: palette.borderAccent,
+            },
+            positionStyle,
+          ]}
+        >
           {items.map((item) => {
             const disabled = Boolean(item.disabled);
             return (
@@ -117,7 +135,7 @@ export function ActionMenu({
                 accessibilityState={{ disabled }}
                 style={({ pressed }) => [
                   styles.itemRow,
-                  pressed && !disabled ? styles.itemPressed : undefined,
+                  pressed && !disabled ? { backgroundColor: palette.card } : undefined,
                   disabled ? styles.itemDisabled : undefined,
                 ]}
                 onPress={() => {
@@ -126,14 +144,27 @@ export function ActionMenu({
                 }}
               >
                 {item.icon ? (
-                  <Ionicons name={item.icon} size={18} color={COLORS.accent} />
+                  <Ionicons name={item.icon} size={17} color={palette.textPrimary} />
                 ) : null}
-                <Text style={styles.itemLabel} numberOfLines={1}>
+                <Text
+                  style={[styles.itemLabel, { color: palette.textPrimary }]}
+                  numberOfLines={1}
+                >
                   {item.label}
                 </Text>
                 {item.badgeCount !== undefined && item.badgeCount > 0 ? (
-                  <View style={COMMON_UI.countPill}>
-                    <Text style={COMMON_UI.countPillText}>{item.badgeCount}</Text>
+                  <View
+                    style={[
+                      styles.badge,
+                      {
+                        backgroundColor: palette.well,
+                        borderColor: palette.borderDefault,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.badgeText, { color: palette.accentText }]}>
+                      {item.badgeCount}
+                    </Text>
                   </View>
                 ) : null}
               </Pressable>
@@ -151,32 +182,42 @@ const styles = StyleSheet.create({
   },
   menuCard: {
     position: "absolute",
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: RADII.md,
-    paddingVertical: 4,
-    elevation: 8,
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 6,
+    gap: 4,
+    elevation: 10,
     shadowColor: "#000",
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.6,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
   },
   itemRow: {
+    minHeight: 42,
+    borderRadius: 3,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     gap: 10,
-  },
-  itemPressed: {
-    backgroundColor: COLORS.surfaceAlt,
   },
   itemDisabled: {
     opacity: 0.45,
   },
   itemLabel: {
     flex: 1,
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 13,
+  },
+  badge: {
+    borderWidth: 1,
+    borderRadius: 2,
+    paddingVertical: 2,
+    paddingHorizontal: 7,
+  },
+  badgeText: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
   },
 });

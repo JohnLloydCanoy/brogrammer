@@ -4,12 +4,21 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { CopyButton, InputPill, SuggestionTray, type SuggestionTrayFooterAction } from "../ui";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type HomeThemePalette,
+  type UiThemeId,
+} from "../../constants/homeThemes";
+import { PixelGridBackground } from "../home/PixelGridBackground";
+import { CopyButton, SuggestionTray, type SuggestionTrayFooterAction } from "../ui";
 import {
   resolveChatSuggestions,
   type AiCliProvider,
@@ -20,7 +29,6 @@ import {
   shouldShowJumpToBottom,
 } from "../../services/session/terminalChatView";
 import { parsePlanMarkdown } from "../../services/session/planMarkdown";
-import { COLORS, TYPOGRAPHY } from "../../theme";
 import type {
   ChatInteraction,
   ChatTurnBlock,
@@ -65,13 +73,16 @@ export interface TerminalChatOverlayProps {
   revertResultsByTurnId?: Readonly<Record<string, RevertResultMessage>>;
   revertingTaskIds?: ReadonlySet<string>;
   onRevertTurn?: (taskId: string) => void;
+  uiTheme?: UiThemeId;
 }
 
 const UrlChips = memo(function UrlChips({
   text,
+  palette,
   onSelectUrl,
 }: {
   text: string;
+  palette: HomeThemePalette;
   onSelectUrl: (url: string) => void;
 }) {
   const urls = useMemo(() => extractUrlsFromText(text), [text]);
@@ -86,10 +97,21 @@ const UrlChips = memo(function UrlChips({
           accessibilityRole="button"
           accessibilityLabel={`Open link actions for ${url}`}
           onPress={() => onSelectUrl(url)}
-          style={({ pressed }) => [styles.urlChip, pressed ? styles.pressed : undefined]}
+          style={({ pressed }) => [
+            styles.urlChip,
+            {
+              backgroundColor: palette.well,
+              borderColor: palette.borderDefault,
+            },
+            pressed ? styles.pressed : undefined,
+          ]}
         >
-          <Ionicons name="link-outline" size={12} color={COLORS.accent} />
-          <Text numberOfLines={1} ellipsizeMode="middle" style={styles.urlChipText}>
+          <Ionicons name="link-outline" size={12} color={palette.accentText} />
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            style={[styles.urlChipText, { color: palette.textPrimary }]}
+          >
             {url}
           </Text>
         </Pressable>
@@ -100,35 +122,61 @@ const UrlChips = memo(function UrlChips({
 
 const PlainOutputBubble = memo(function PlainOutputBubble({
   text,
+  uiTheme,
+  palette,
   onSelectUrl,
 }: {
   text: string;
+  uiTheme: UiThemeId;
+  palette: HomeThemePalette;
   onSelectUrl: (url: string) => void;
 }) {
   if (!text) {
     return null;
   }
   return (
-    <View style={styles.outputCard}>
+    <View
+      style={[
+        styles.outputCard,
+        {
+          backgroundColor: palette.well,
+          borderColor: palette.borderSubtle,
+        },
+      ]}
+    >
       <View style={styles.outputHeader}>
-        <Text style={styles.outputTag}>Output</Text>
-        <CopyButton text={text} accessibilityLabel="Copy output" />
+        <Text style={[styles.outputTag, { color: palette.textMuted }]}>OUTPUT</Text>
+        <CopyButton text={text} uiTheme={uiTheme} outlined accessibilityLabel="Copy output" />
       </View>
-      <Text selectable style={styles.outputText}>
+      <Text selectable style={[styles.outputText, { color: palette.textSecondary }]}>
         {text}
       </Text>
-      <UrlChips text={text} onSelectUrl={onSelectUrl} />
+      <UrlChips text={text} palette={palette} onSelectUrl={onSelectUrl} />
     </View>
   );
 });
 
-const StartupBubble = memo(function StartupBubble({ text }: { text: string }) {
+const StartupBubble = memo(function StartupBubble({
+  text,
+  palette,
+}: {
+  text: string;
+  palette: HomeThemePalette;
+}) {
   if (!text) {
     return null;
   }
   return (
-    <View style={styles.startupCard}>
-      <Text selectable style={styles.startupText}>
+    <View
+      style={[
+        styles.startupCard,
+        {
+          backgroundColor: palette.well,
+          borderColor: palette.borderSubtle,
+        },
+      ]}
+    >
+      <Text selectable style={[styles.startupText, { color: palette.textMuted }]}>
         {text}
       </Text>
     </View>
@@ -138,10 +186,14 @@ const StartupBubble = memo(function StartupBubble({ text }: { text: string }) {
 const MarkdownReplyBubble = memo(function MarkdownReplyBubble({
   text,
   thoughtMeta,
+  uiTheme,
+  palette,
   onSelectUrl,
 }: {
   text: string;
   thoughtMeta?: string | null;
+  uiTheme: UiThemeId;
+  palette: HomeThemePalette;
   onSelectUrl: (url: string) => void;
 }) {
   const blocks = useMemo(() => (text ? parsePlanMarkdown(text) : []), [text]);
@@ -149,22 +201,34 @@ const MarkdownReplyBubble = memo(function MarkdownReplyBubble({
     return null;
   }
   return (
-    <View style={styles.aiReplyCard}>
-      {blocks.length > 0 ? <MarkdownBlocks blocks={blocks} /> : null}
-      <UrlChips text={text} onSelectUrl={onSelectUrl} />
+    <View style={styles.aiReply}>
+      {blocks.length > 0 ? <MarkdownBlocks blocks={blocks} uiTheme={uiTheme} /> : null}
+      <UrlChips text={text} palette={palette} onSelectUrl={onSelectUrl} />
       {thoughtMeta || text ? (
         <View style={styles.aiReplyFooter}>
           {thoughtMeta ? (
-            <View style={styles.thoughtPill}>
-              <Ionicons name="sparkles-outline" size={11} color={COLORS.textMuted} />
-              <Text style={styles.thoughtPillText} numberOfLines={1}>
+            <View
+              style={[
+                styles.thoughtPill,
+                {
+                  backgroundColor: palette.well,
+                  borderColor: palette.borderSubtle,
+                },
+              ]}
+            >
+              <Text
+                style={[styles.thoughtPillText, { color: palette.textMuted }]}
+                numberOfLines={1}
+              >
                 {thoughtMeta}
               </Text>
             </View>
           ) : (
             <View />
           )}
-          {text ? <CopyButton text={text} accessibilityLabel="Copy reply" /> : null}
+          {text ? (
+            <CopyButton text={text} uiTheme={uiTheme} outlined accessibilityLabel="Copy reply" />
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -173,6 +237,8 @@ const MarkdownReplyBubble = memo(function MarkdownReplyBubble({
 
 function renderTurnBlock(
   block: ChatTurnBlock | null,
+  uiTheme: UiThemeId,
+  palette: HomeThemePalette,
   onSelectUrl: (url: string) => void,
   onOpenInTerminal: () => void,
 ) {
@@ -181,18 +247,25 @@ function renderTurnBlock(
   }
   switch (block.kind) {
     case "loading":
-      return <ThinkingWaveIndicator activity={block.activity} />;
+      return <ThinkingWaveIndicator activity={block.activity} uiTheme={uiTheme} />;
     case "startup":
-      return <StartupBubble text={block.text} />;
+      return <StartupBubble text={block.text} palette={palette} />;
     case "output":
       return block.format === "markdown" ? (
         <MarkdownReplyBubble
           text={block.text}
           thoughtMeta={block.thought_meta}
+          uiTheme={uiTheme}
+          palette={palette}
           onSelectUrl={onSelectUrl}
         />
       ) : (
-        <PlainOutputBubble text={block.text} onSelectUrl={onSelectUrl} />
+        <PlainOutputBubble
+          text={block.text}
+          uiTheme={uiTheme}
+          palette={palette}
+          onSelectUrl={onSelectUrl}
+        />
       );
     case "raw_fallback":
       return (
@@ -215,6 +288,8 @@ const ChatTurnRow = memo(function ChatTurnRow({
   editSummary,
   revertResult,
   reverting,
+  uiTheme,
+  palette,
   onRevert,
   onReusePrompt,
   onSelectUrl,
@@ -224,6 +299,8 @@ const ChatTurnRow = memo(function ChatTurnRow({
   editSummary?: EditSummaryMessage;
   revertResult?: RevertResultMessage;
   reverting: boolean;
+  uiTheme: UiThemeId;
+  palette: HomeThemePalette;
   onRevert?: (taskId: string) => void;
   onReusePrompt: (text: string) => void;
   onSelectUrl: (url: string) => void;
@@ -238,22 +315,27 @@ const ChatTurnRow = memo(function ChatTurnRow({
           onPress={() => onReusePrompt(turn.input)}
           style={({ pressed }) => [
             styles.userBubble,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.borderDefault,
+            },
             pressed ? styles.pressed : undefined,
           ]}
         >
-          <Text selectable style={styles.userText}>
+          <Text selectable style={[styles.userText, { color: palette.textPrimary }]}>
             {turn.input}
           </Text>
         </Pressable>
       </View>
 
-      {renderTurnBlock(turn.output, onSelectUrl, onOpenInTerminal)}
+      {renderTurnBlock(turn.output, uiTheme, palette, onSelectUrl, onOpenInTerminal)}
 
       {editSummary && onRevert ? (
         <EditSummaryCard
           summary={editSummary}
           revertResult={revertResult}
           reverting={reverting}
+          uiTheme={uiTheme}
           onRevert={onRevert}
         />
       ) : null}
@@ -268,6 +350,8 @@ const ChatFeedList = memo(function ChatFeedList({
   activeInteraction,
   isExited,
   projectName,
+  uiTheme,
+  palette,
   editSummariesByTurnId,
   revertResultsByTurnId,
   revertingTaskIds,
@@ -284,6 +368,8 @@ const ChatFeedList = memo(function ChatFeedList({
   activeInteraction: ChatInteraction | null;
   isExited: boolean;
   projectName: string;
+  uiTheme: UiThemeId;
+  palette: HomeThemePalette;
   editSummariesByTurnId?: Readonly<Record<string, EditSummaryMessage>>;
   revertResultsByTurnId?: Readonly<Record<string, RevertResultMessage>>;
   revertingTaskIds?: ReadonlySet<string>;
@@ -340,6 +426,8 @@ const ChatFeedList = memo(function ChatFeedList({
         editSummary={editSummariesByTurnId?.[item.id]}
         revertResult={revertResultsByTurnId?.[item.id]}
         reverting={Boolean(revertingTaskIds?.has(item.id))}
+        uiTheme={uiTheme}
+        palette={palette}
         onRevert={onRevertTurn}
         onReusePrompt={onReusePrompt}
         onSelectUrl={onSelectUrl}
@@ -350,6 +438,8 @@ const ChatFeedList = memo(function ChatFeedList({
       editSummariesByTurnId,
       revertResultsByTurnId,
       revertingTaskIds,
+      uiTheme,
+      palette,
       onRevertTurn,
       onReusePrompt,
       onSelectUrl,
@@ -357,17 +447,16 @@ const ChatFeedList = memo(function ChatFeedList({
     ],
   );
 
-  // Memoized elements (not inline functions) keep ChatInteractionBlock state mounted across updates.
   const headerElement = useMemo(() => {
     if (!leadingBlock) {
       return undefined;
     }
     return (
       <View style={turns.length > 0 ? styles.headerBlockSpaced : undefined}>
-        {renderTurnBlock(leadingBlock, onSelectUrl, onOpenInTerminal)}
+        {renderTurnBlock(leadingBlock, uiTheme, palette, onSelectUrl, onOpenInTerminal)}
       </View>
     );
-  }, [leadingBlock, turns.length, onSelectUrl, onOpenInTerminal]);
+  }, [leadingBlock, turns.length, uiTheme, palette, onSelectUrl, onOpenInTerminal]);
 
   const footerElement = useMemo(() => {
     if (!activeInteraction || isExited) {
@@ -400,14 +489,14 @@ const ChatFeedList = memo(function ChatFeedList({
     }
     return (
       <View style={styles.emptyState}>
-        <Ionicons name="chatbubbles-outline" size={28} color={COLORS.textSubtle} />
-        <Text style={styles.emptyTitle}>{projectName}</Text>
-        <Text style={styles.emptyHint}>
+        <Ionicons name="chatbubbles-outline" size={28} color={palette.textMuted} />
+        <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>{projectName}</Text>
+        <Text style={[styles.emptyHint, { color: palette.textMuted }]}>
           Run a command or send a prompt. Switch to Term anytime for full-screen tools.
         </Text>
       </View>
     );
-  }, [hasContent, projectName]);
+  }, [hasContent, projectName, palette]);
 
   return (
     <View style={styles.feedWrap}>
@@ -438,6 +527,10 @@ const ChatFeedList = memo(function ChatFeedList({
         <Pressable
           style={({ pressed }) => [
             styles.jumpToBottomBtn,
+            {
+              backgroundColor: palette.elevated,
+              borderColor: palette.borderDefault,
+            },
             pressed ? styles.pressed : undefined,
           ]}
           accessibilityRole="button"
@@ -445,7 +538,7 @@ const ChatFeedList = memo(function ChatFeedList({
           onPress={handleJumpToBottom}
           hitSlop={6}
         >
-          <Ionicons name="arrow-down" size={18} color={COLORS.textPrimary} />
+          <Ionicons name="arrow-down" size={18} color={palette.textPrimary} />
         </Pressable>
       ) : null}
     </View>
@@ -481,12 +574,16 @@ export function TerminalChatOverlay({
   revertResultsByTurnId,
   revertingTaskIds,
   onRevertTurn,
+  uiTheme = DEFAULT_UI_THEME,
 }: TerminalChatOverlayProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
+  const [inputFocused, setInputFocused] = useState(false);
 
   const isExited = activeTab.status === "exited";
   const exitCodeLabel = activeTab.exit_code ?? 0;
   const activeProvider = chatState?.meta.provider ?? activeTab.provider;
+  const canSend = !isExited && draft.trim().length > 0;
 
   const suggestionResolution = useMemo(() => {
     if (isExited) {
@@ -543,16 +640,36 @@ export function TerminalChatOverlay({
 
   return (
     <View style={[styles.container, { backgroundColor }]}>
+      <PixelGridBackground lineColor={palette.heroGrid} />
+
       {isExited ? (
-        <View style={styles.exitedBanner}>
-          <Text style={styles.exitedText}>{`Exited (code ${exitCodeLabel})`}</Text>
+        <View
+          style={[
+            styles.exitedBanner,
+            {
+              backgroundColor: palette.dangerMuted,
+              borderBottomColor: palette.dangerBorder,
+            },
+          ]}
+        >
+          <Text style={[styles.exitedText, { color: palette.dangerText }]}>
+            {`Exited (code ${exitCodeLabel})`}
+          </Text>
           <Pressable
-            style={styles.restartBtn}
+            style={[
+              styles.restartBtn,
+              {
+                backgroundColor: palette.elevated,
+                borderColor: palette.borderDefault,
+              },
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Restart terminal"
             onPress={() => onRestartTab(activeTab.tab_id)}
           >
-            <Text style={styles.restartBtnText}>Restart</Text>
+            <Text style={[styles.restartBtnText, { color: palette.textPrimary }]}>
+              RESTART
+            </Text>
           </Pressable>
         </View>
       ) : null}
@@ -565,6 +682,8 @@ export function TerminalChatOverlay({
           activeInteraction={activeInteraction}
           isExited={isExited}
           projectName={projectName}
+          uiTheme={uiTheme}
+          palette={palette}
           editSummariesByTurnId={editSummariesByTurnId}
           revertResultsByTurnId={revertResultsByTurnId}
           revertingTaskIds={revertingTaskIds}
@@ -591,7 +710,11 @@ export function TerminalChatOverlay({
         <View
           style={[
             styles.composerArea,
-            bottomInset > 0 ? { paddingBottom: 8 + bottomInset } : undefined,
+            {
+              backgroundColor: palette.chatDockBg,
+              borderTopColor: palette.borderSubtle,
+              paddingBottom: Math.max(8, bottomInset + 8),
+            },
           ]}
         >
           <View style={styles.quickActionRow}>
@@ -602,17 +725,24 @@ export function TerminalChatOverlay({
               onPress={() => onSendRawInput("\x03")}
               style={({ pressed }) => [
                 styles.stopChip,
+                {
+                  backgroundColor: palette.dangerMuted,
+                  borderColor: palette.dangerBorder,
+                },
                 isExited ? styles.disabled : undefined,
                 pressed && !isExited ? styles.pressed : undefined,
               ]}
             >
-              <Ionicons name="stop-circle-outline" size={13} color={COLORS.dangerTint} />
-              <Text style={styles.stopChipText}>Ctrl+C</Text>
+              <Ionicons name="stop-circle-outline" size={13} color={palette.dangerText} />
+              <Text style={[styles.stopChipText, { color: palette.dangerText }]}>
+                Ctrl+C
+              </Text>
             </Pressable>
           </View>
 
           {suggestionResolution ? (
             <SuggestionTray
+              uiTheme={uiTheme}
               items={suggestionResolution.items.map((item) => ({
                 key: item.key,
                 label: item.label,
@@ -637,15 +767,47 @@ export function TerminalChatOverlay({
             />
           ) : null}
 
-          <InputPill
-            value={draft}
-            onChangeText={onChangeDraft}
-            placeholder={isExited ? "Terminal exited — tap Restart" : "Type command or prompt..."}
-            leftSlot={micSlot}
-            sendDisabled={isExited}
-            sendAccessibilityLabel="Send command or prompt"
-            onSend={() => onSubmitPrompt(draft)}
-          />
+          <View style={styles.composerRow}>
+            <TextInput
+              style={[
+                styles.composerInput,
+                {
+                  backgroundColor: inputFocused ? palette.card : palette.well,
+                  borderColor: inputFocused ? palette.borderAccent : palette.borderDefault,
+                  color: palette.textPrimary,
+                },
+              ]}
+              multiline
+              placeholder={
+                isExited
+                  ? "Terminal exited — tap Restart"
+                  : `Message ${activeProvider} or type /...`
+              }
+              placeholderTextColor={palette.textMuted}
+              autoCapitalize="none"
+              autoCorrect
+              value={draft}
+              onChangeText={onChangeDraft}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+            />
+            {micSlot}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send command or prompt"
+              disabled={!canSend}
+              onPress={() => onSubmitPrompt(draft)}
+              style={({ pressed }) => [
+                styles.sendBtn,
+                {
+                  backgroundColor: pressed && canSend ? palette.accentPressed : palette.accent,
+                  opacity: canSend ? 1 : 0.42,
+                },
+              ]}
+            >
+              <Ionicons name="arrow-up" size={18} color={palette.onAccent} />
+            </Pressable>
+          </View>
         </View>
       )}
     </View>
@@ -662,27 +824,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    backgroundColor: COLORS.dangerBg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.dangerBorder,
+    borderBottomWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
   },
   exitedText: {
-    color: COLORS.dangerTint,
-    fontSize: 12,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.sansSemiBold,
+    fontSize: 11,
   },
   restartBtn: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
   },
   restartBtnText: {
-    color: COLORS.textPrimary,
-    fontSize: 12,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.4,
   },
   feedArea: {
     flex: 1,
@@ -692,17 +851,17 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
   turnSeparator: {
-    height: 12,
+    height: 14,
   },
   headerBlockSpaced: {
-    marginBottom: 12,
+    marginBottom: 14,
   },
   footerBlockSpaced: {
-    marginTop: 12,
+    marginTop: 14,
   },
   emptyScrollContent: {
     flexGrow: 1,
@@ -714,92 +873,75 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   emptyTitle: {
-    color: COLORS.textPrimary,
+    fontFamily: HOME_FONTS.sansBold,
     fontSize: 16,
-    fontWeight: "700",
   },
   emptyHint: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
-    lineHeight: 18,
+    lineHeight: 19,
     textAlign: "center",
   },
   turnBlock: {
-    gap: 8,
+    gap: 10,
   },
   userRow: {
     alignItems: "flex-end",
   },
   userBubble: {
     maxWidth: "84%",
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 16,
-    borderBottomRightRadius: 4,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   userText: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
     lineHeight: 19,
   },
   outputCard: {
     alignSelf: "flex-start",
     maxWidth: "96%",
     minWidth: 140,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderBottomLeftRadius: 4,
+    borderWidth: 1,
+    borderRadius: 4,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    gap: 6,
+    paddingVertical: 10,
+    gap: 8,
   },
   startupCard: {
     alignSelf: "flex-start",
     maxWidth: "92%",
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
+    borderWidth: 1,
+    borderRadius: 4,
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 8,
   },
   startupText: {
-    color: COLORS.textMuted,
-    fontFamily: TYPOGRAPHY.mono,
-    fontSize: 10.5,
-    lineHeight: 14,
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 11,
+    lineHeight: 15,
   },
-  aiReplyCard: {
-    alignSelf: "flex-start",
-    maxWidth: "96%",
-    minWidth: 120,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderBottomLeftRadius: 4,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    gap: 8,
+  aiReply: {
+    gap: 10,
   },
   aiReplyFooter: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10,
-    paddingTop: 2,
+    gap: 8,
   },
   thoughtPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: COLORS.bgCode,
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     flexShrink: 1,
   },
   thoughtPillText: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.monoSemiBold,
     fontSize: 11,
-    fontWeight: "600",
   },
   outputHeader: {
     flexDirection: "row",
@@ -808,16 +950,13 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   outputTag: {
-    color: COLORS.textSubtle,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
+    letterSpacing: 0.6,
   },
   outputText: {
-    color: COLORS.textBody,
-    fontFamily: TYPOGRAPHY.mono,
-    fontSize: 12,
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 11.5,
     lineHeight: 17,
   },
   urlChipRow: {
@@ -833,45 +972,64 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
     paddingHorizontal: 9,
     paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: COLORS.bgCode,
+    borderRadius: 3,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   urlChipText: {
-    color: COLORS.textPrimary,
-    fontFamily: TYPOGRAPHY.mono,
+    fontFamily: HOME_FONTS.monoMedium,
     fontSize: 11,
     flexShrink: 1,
   },
   composerArea: {
-    paddingHorizontal: 10,
-    paddingTop: 6,
-    paddingBottom: 8,
-    backgroundColor: COLORS.bgDeep,
-    gap: 6,
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 8,
   },
   quickActionRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",
-    paddingHorizontal: 4,
   },
   stopChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: COLORS.dangerBg,
+    borderRadius: 3,
     borderWidth: 1,
-    borderColor: COLORS.dangerBorder,
   },
   stopChipText: {
-    color: COLORS.dangerTint,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "700",
+    letterSpacing: 0.4,
+  },
+  composerRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 8,
+  },
+  composerInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    maxHeight: 110,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    textAlignVertical: "center",
+  },
+  sendBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   feedWrap: {
     flex: 1,
@@ -883,18 +1041,15 @@ const styles = StyleSheet.create({
     bottom: 12,
     width: 36,
     height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.border,
+    borderRadius: 4,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    elevation: 3,
   },
   pressed: {
     opacity: 0.72,
   },
   disabled: {
-    opacity: 0.45,
+    opacity: 0.42,
   },
 });

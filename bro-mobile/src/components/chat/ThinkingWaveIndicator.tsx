@@ -1,43 +1,79 @@
-import { useEffect, useRef } from "react";
-import { Animated, StyleSheet, Text, View } from "react-native";
-import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from "react-native";
 import {
-  THINKING_BOUNCE_DURATION_MS,
-  THINKING_BOUNCE_OFFSET_PX,
-  THINKING_BOUNCE_STAGGER_MS,
-  THINKING_SHAPES,
-} from "../../constants/thinking";
-import { COLORS } from "../../theme";
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
+import { reportClientError } from "../../services/core/clientLogger";
 
 export interface ThinkingWaveIndicatorProps {
   activity?: string | null;
+  uiTheme?: UiThemeId;
 }
 
-/** Single-line animated 3-sparkle wave shown in Chat mode while an AI CLI is working. */
-export function ThinkingWaveIndicator({ activity }: ThinkingWaveIndicatorProps) {
-  const shape = THINKING_SHAPES.gemini;
-  const bounceAnims = useRef([
-    new Animated.Value(0),
-    new Animated.Value(0),
-    new Animated.Value(0),
-  ]).current;
+const BAR_COUNT = 5;
+const BAR_STAGGER_MS = 120;
+const BAR_HALF_DURATION_MS = 550;
+
+/** 5-bar stepped pixel wave indicator shown in Chat mode while an AI CLI is working. */
+export function ThinkingWaveIndicator({
+  activity,
+  uiTheme = DEFAULT_UI_THEME,
+}: ThinkingWaveIndicatorProps) {
+  const palette = resolveHomeTheme(uiTheme);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const anims = useRef(
+    Array.from({ length: BAR_COUNT }, () => new Animated.Value(0)),
+  ).current;
 
   useEffect(() => {
-    const loops = bounceAnims.map((anim, idx) =>
+    let mounted = true;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) {
+          setReduceMotion(enabled);
+        }
+      })
+      .catch((err) => {
+        reportClientError("ui", "reduceMotion", err, "warn");
+      });
+    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled) => {
+      setReduceMotion(enabled);
+    });
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      anims.forEach((anim) => {
+        anim.stopAnimation();
+        anim.setValue(0.6);
+      });
+      return;
+    }
+
+    const loops = anims.map((anim, idx) =>
       Animated.loop(
         Animated.sequence([
-          Animated.delay(idx * THINKING_BOUNCE_STAGGER_MS),
+          Animated.delay(idx * BAR_STAGGER_MS),
           Animated.timing(anim, {
-            toValue: -THINKING_BOUNCE_OFFSET_PX,
-            duration: THINKING_BOUNCE_DURATION_MS,
+            toValue: 1,
+            duration: BAR_HALF_DURATION_MS,
+            easing: Easing.inOut(Easing.ease),
             useNativeDriver: true,
           }),
           Animated.timing(anim, {
             toValue: 0,
-            duration: THINKING_BOUNCE_DURATION_MS,
+            duration: BAR_HALF_DURATION_MS,
+            easing: Easing.inOut(Easing.ease),
             useNativeDriver: true,
           }),
-          Animated.delay((bounceAnims.length - 1 - idx) * THINKING_BOUNCE_STAGGER_MS),
+          Animated.delay((BAR_COUNT - 1 - idx) * BAR_STAGGER_MS),
         ]),
       ),
     );
@@ -45,24 +81,52 @@ export function ThinkingWaveIndicator({ activity }: ThinkingWaveIndicatorProps) 
     return () => {
       loops.forEach((loop) => loop.stop());
     };
-  }, [bounceAnims]);
+  }, [anims, reduceMotion]);
 
-  const label = activity ? `Thinking... ${activity}` : "Thinking...";
+  const label = activity ? activity : "Thinking...";
 
   return (
-    <View style={styles.row} accessibilityRole="progressbar" accessibilityLabel={label}>
-      <View style={styles.iconsRow}>
-        {bounceAnims.map((anim, idx) => (
-          <Animated.View key={idx} style={{ transform: [{ translateY: anim }] }}>
-            <MaterialCommunityIcons
-              name={shape.iconFamily === "material-community" ? shape.iconName : "star-four-points"}
-              size={shape.size}
-              color={shape.color}
-            />
-          </Animated.View>
+    <View
+      style={[
+        styles.row,
+        {
+          backgroundColor: palette.well,
+          borderColor: palette.borderSubtle,
+        },
+      ]}
+      accessibilityRole="progressbar"
+      accessibilityLabel={label}
+    >
+      <View style={styles.barsRow}>
+        {anims.map((anim, idx) => (
+          <Animated.View
+            key={idx}
+            style={[
+              styles.bar,
+              {
+                backgroundColor: palette.accent,
+                opacity: anim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.45, 1],
+                }),
+                transform: [
+                  {
+                    scaleY: anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.3, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          />
         ))}
       </View>
-      <Text style={styles.text} numberOfLines={1} ellipsizeMode="tail">
+      <Text
+        style={[styles.text, { color: palette.textSecondary }]}
+        numberOfLines={1}
+        ellipsizeMode="tail"
+      >
         {label}
       </Text>
     </View>
@@ -75,20 +139,26 @@ const styles = StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
     maxWidth: "96%",
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  iconsRow: {
+  barsRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-end",
     gap: 3,
-    paddingTop: 2,
+    height: 14,
+  },
+  bar: {
+    width: 4,
+    height: 14,
   },
   text: {
     flexShrink: 1,
-    color: COLORS.textMuted,
-    fontSize: 13,
-    fontWeight: "500",
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.3,
   },
 });
