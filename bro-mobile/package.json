@@ -3,6 +3,8 @@
   "version": "0.3.0",
   "main": "index.ts",
   "dependencies": {
+    "@expo-google-fonts/ibm-plex-sans": "^0.4.1",
+    "@expo-google-fonts/jetbrains-mono": "^0.4.1",
     "@expo/vector-icons": "^15.0.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
@@ -24,6 +26,7 @@
     "llama.rn": "^0.13.0",
     "react": "19.3.0",
     "react-native": "0.88.1",
+    "react-native-svg": "15.16.0",
     "react-native-udp": "^4.1.7",
     "react-native-webview": "^14.0.1"
   },
