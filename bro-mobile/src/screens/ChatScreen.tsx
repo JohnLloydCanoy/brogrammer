@@ -3,7 +3,8 @@ import { Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, 
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { COMPOSER_MIC_CONTROL } from "../constants/composerControls";
-import { resolveSurfaceBg } from "../constants/surfaceThemes";
+import { HOME_FONTS, resolveHomeTheme } from "../constants/homeThemes";
+import { DEFAULT_SURFACE_THEME, resolveSurfaceBg } from "../constants/surfaceThemes";
 import type { VoiceModalTarget } from "../constants/voiceAgentRules";
 import type { UseLocalModelManagerResult } from "../hooks/useLocalModelManager";
 import { mapChatModalToVoiceModal } from "../services/voice/voiceAppActions";
@@ -55,7 +56,7 @@ import type { SavedProjectRecord } from "../services/session/projects";
 import { getKeyboardAvoidingConfig } from "../services/ui/layout";
 import { reportClientError } from "../services/core/clientLogger";
 import type { AppSettings } from "../services/core/settings";
-import { COLORS, COMMON_UI } from "../theme";
+import { COLORS } from "../theme";
 import type { AgentMode, CommandMode, TerminalProvider } from "../types/protocol";
 import { SettingsScreen } from "./SettingsScreen";
 
@@ -148,7 +149,10 @@ export function ChatScreen({
     };
   }, []);
 
-  const surfaceBg = resolveSurfaceBg(settings.surfaceTheme);
+  const palette = resolveHomeTheme(settings.uiTheme);
+  const rawSurfaceBg = resolveSurfaceBg(settings.surfaceTheme);
+  const surfaceBg =
+    settings.surfaceTheme === DEFAULT_SURFACE_THEME ? palette.canvas : rawSurfaceBg;
   const activeTabId = session.activeTabId;
   const activeProvider = session.activeTab?.provider ?? "shell";
   const isAiCliTab = activeProvider !== "shell";
@@ -643,16 +647,25 @@ export function ChatScreen({
       style={[
         styles.bannerRow,
         banner.tone === "error"
-          ? styles.bannerError
+          ? {
+              backgroundColor: palette.dangerMuted,
+              borderTopColor: palette.dangerBorder,
+            }
           : banner.tone === "warning"
-            ? styles.bannerWarning
-            : styles.bannerNotice,
+            ? {
+                backgroundColor: palette.warningMuted,
+                borderTopColor: palette.warning,
+              }
+            : {
+                backgroundColor: palette.well,
+                borderTopColor: palette.borderSubtle,
+              },
       ]}
     >
       <Text
         style={[
           styles.bannerText,
-          banner.tone === "error" ? styles.bannerTextError : styles.bannerTextNotice,
+          { color: banner.tone === "error" ? palette.dangerText : palette.textSecondary },
         ]}
       >
         {banner.message}
@@ -662,9 +675,17 @@ export function ChatScreen({
           onPress={() => handleBannerAction(banner.actionKind!)}
           accessibilityRole="button"
           accessibilityLabel={banner.actionLabel}
-          style={styles.bannerActionBtn}
+          style={[
+            styles.bannerActionBtn,
+            {
+              backgroundColor: palette.elevated,
+              borderColor: palette.borderDefault,
+            },
+          ]}
         >
-          <Text style={styles.bannerActionText}>{banner.actionLabel}</Text>
+          <Text style={[styles.bannerActionText, { color: palette.textPrimary }]}>
+            {banner.actionLabel.toUpperCase()}
+          </Text>
         </Pressable>
       ) : null}
     </View>
@@ -672,7 +693,14 @@ export function ChatScreen({
 
   const micSlot = (
     <Pressable
-      style={[styles.micBtn, micView.disabled ? styles.micBtnDisabled : undefined]}
+      style={({ pressed }) => [
+        styles.micBtn,
+        {
+          borderColor: pressed && !micView.disabled ? palette.borderStrong : palette.borderDefault,
+          backgroundColor: pressed && !micView.disabled ? palette.card : "transparent",
+        },
+        micView.disabled ? styles.micBtnDisabled : undefined,
+      ]}
       accessibilityRole="button"
       accessibilityLabel={micView.accessibilityLabel}
       disabled={micView.disabled}
@@ -690,7 +718,7 @@ export function ChatScreen({
       <Ionicons
         name={micView.iconName}
         size={COMPOSER_MIC_CONTROL.iconSize}
-        color={COLORS.textOnAccent}
+        color={palette.textPrimary}
       />
     </Pressable>
   );
@@ -725,6 +753,7 @@ export function ChatScreen({
 
   const liveDockSlot = voice.liveSessionActive ? (
     <LiveVoiceDock
+      uiTheme={settings.uiTheme}
       statusLabel={liveStatusLabel}
       committedDraft={livePreview?.committed ?? ""}
       liveInterim={livePreview?.interim ?? ""}
@@ -762,11 +791,12 @@ export function ChatScreen({
 
   return (
     <KeyboardAvoidingView
-      style={COMMON_UI.screen}
+      style={[styles.root, { backgroundColor: palette.canvas }]}
       behavior={keyboardConfig.behavior}
       keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
     >
       <SessionHeader
+        uiTheme={settings.uiTheme}
         topInset={safeArea.paddingTop}
         projectName={paired.host.project_name}
         activeProvider={activeProvider}
@@ -786,6 +816,7 @@ export function ChatScreen({
       />
 
       <TerminalTabBar
+        uiTheme={settings.uiTheme}
         tabs={session.terminalTabs}
         activeTabId={session.activeTabId}
         onSelectTab={session.selectTerminalTab}
@@ -795,6 +826,7 @@ export function ChatScreen({
 
       <View style={[styles.workspaceArea, { backgroundColor: surfaceBg }]}>
         <XtermView
+          uiTheme={settings.uiTheme}
           activeTab={session.activeTab}
           getBufferSnapshot={session.getTerminalBufferSnapshot}
           subscribeBuffer={session.subscribeTerminalBuffer}
@@ -823,6 +855,7 @@ export function ChatScreen({
 
         {showChatOverlay && session.activeTab ? (
           <TerminalChatOverlay
+            uiTheme={settings.uiTheme}
             activeTab={session.activeTab}
             projectName={paired.host.project_name}
             chatState={activeChatState}
@@ -922,6 +955,7 @@ export function ChatScreen({
       />
 
       <FailureModal
+        uiTheme={settings.uiTheme}
         message={drawerAlertError}
         onClose={() => setDrawerAlertError(null)}
       />
@@ -1049,20 +1083,24 @@ export function ChatScreen({
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   workspaceArea: {
     flex: 1,
     position: "relative",
   },
   micBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: COLORS.accent,
+    width: 44,
+    height: 44,
+    borderRadius: 4,
+    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   micBtnDisabled: {
-    opacity: 0.45,
+    opacity: 0.42,
   },
   bannerRow: {
     flexDirection: "row",
@@ -1070,41 +1108,24 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  bannerError: {
-    backgroundColor: COLORS.dangerBg,
-    borderTopColor: COLORS.dangerBorder,
-  },
-  bannerWarning: {
-    backgroundColor: COLORS.warningBgAlt,
-    borderTopColor: COLORS.warningStrong,
-  },
-  bannerNotice: {
-    backgroundColor: COLORS.bgCode,
-    borderTopColor: COLORS.borderSubtle,
+    paddingVertical: 8,
+    borderTopWidth: 1,
   },
   bannerText: {
     flex: 1,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 12,
     lineHeight: 16,
   },
-  bannerTextError: {
-    color: COLORS.dangerTint,
-  },
-  bannerTextNotice: {
-    color: COLORS.textSecondary,
-  },
   bannerActionBtn: {
-    backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
   },
   bannerActionText: {
-    color: COLORS.textPrimary,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "700",
+    letterSpacing: 0.4,
   },
 });

@@ -1,7 +1,12 @@
 import type { ComponentProps } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { COLORS, RADII } from "../../theme";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 
 export interface SuggestionTrayItem {
   key: string;
@@ -27,11 +32,13 @@ export interface SuggestionTrayProps {
   errorText?: string | null;
   footerAction?: SuggestionTrayFooterAction;
   maxHeight?: number;
+  uiTheme?: UiThemeId;
 }
 
 function renderHighlightedLabel(
   label: string,
   highlightQuery: string,
+  highlightColor: string,
   highlightPrefix?: string,
 ) {
   const lowerLabel = label.toLowerCase();
@@ -54,13 +61,15 @@ function renderHighlightedLabel(
   return (
     <>
       {label.slice(0, matchIdx)}
-      <Text style={styles.labelMatch}>{label.slice(matchIdx, matchIdx + matchLen)}</Text>
+      <Text style={{ color: highlightColor }}>
+        {label.slice(matchIdx, matchIdx + matchLen)}
+      </Text>
       {label.slice(matchIdx + matchLen)}
     </>
   );
 }
 
-/** Reusable autocomplete tray rendered above the composer pill for `/`, `@`, or similar triggers. */
+/** Reusable autocomplete tray rendered above the composer for `/`, `@`, or similar triggers. */
 export function SuggestionTray({
   items,
   highlightQuery = "",
@@ -69,11 +78,24 @@ export function SuggestionTray({
   errorText = null,
   footerAction,
   maxHeight = 210,
+  uiTheme = DEFAULT_UI_THEME,
 }: SuggestionTrayProps) {
+  const palette = resolveHomeTheme(uiTheme);
+
   return (
-    <View style={styles.tray}>
+    <View
+      style={[
+        styles.tray,
+        {
+          backgroundColor: palette.elevated,
+          borderColor: palette.borderDefault,
+        },
+      ]}
+    >
       {items.length === 0 && emptyText ? (
-        <Text style={styles.emptyText}>{emptyText}</Text>
+        <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+          {emptyText}
+        </Text>
       ) : (
         <FlatList
           data={items}
@@ -85,44 +107,76 @@ export function SuggestionTray({
           initialNumToRender={12}
           maxToRenderPerBatch={16}
           windowSize={5}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <Pressable
-              style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : undefined]}
+              style={({ pressed }) => [
+                styles.row,
+                index > 0
+                  ? { borderTopWidth: 1, borderTopColor: palette.borderSubtle }
+                  : undefined,
+                pressed ? { backgroundColor: palette.card } : undefined,
+              ]}
               accessibilityRole="button"
               accessibilityLabel={item.accessibilityLabel ?? `Insert ${item.label}`}
               onPress={item.onPress}
             >
-              <Text style={styles.label} numberOfLines={1}>
-                {renderHighlightedLabel(item.label, highlightQuery, highlightPrefix)}
+              <Text
+                style={[styles.label, { color: palette.accentText }]}
+                numberOfLines={1}
+              >
+                {renderHighlightedLabel(
+                  item.label,
+                  highlightQuery,
+                  palette.textPrimary,
+                  highlightPrefix,
+                )}
               </Text>
               {item.description ? (
-                <Text style={styles.description} numberOfLines={1}>
+                <Text
+                  style={[styles.description, { color: palette.textSecondary }]}
+                  numberOfLines={1}
+                >
                   {item.description}
                 </Text>
               ) : null}
-              {item.meta ? <Text style={styles.meta}>{item.meta}</Text> : null}
+              {item.meta ? (
+                <Text style={[styles.meta, { color: palette.textMuted }]}>
+                  {item.meta}
+                </Text>
+              ) : null}
             </Pressable>
           )}
         />
       )}
 
       {errorText ? (
-        <Text style={styles.errorHint} numberOfLines={2}>
+        <Text
+          style={[styles.errorHint, { color: palette.dangerText }]}
+          numberOfLines={2}
+        >
           {errorText}
         </Text>
       ) : null}
 
       {footerAction ? (
         <Pressable
-          style={styles.footerRow}
+          style={({ pressed }) => [
+            styles.footerRow,
+            {
+              backgroundColor: pressed ? palette.card : palette.well,
+              borderTopColor: palette.borderSubtle,
+            },
+          ]}
           accessibilityRole="button"
           accessibilityLabel={footerAction.accessibilityLabel ?? footerAction.label}
           onPress={footerAction.onPress}
         >
           {footerAction.icon ? (
-            <Ionicons name={footerAction.icon} size={15} color={COLORS.accent} />
+            <Ionicons name={footerAction.icon} size={14} color={palette.textSecondary} />
           ) : null}
-          <Text style={styles.footerText}>{footerAction.label}</Text>
+          <Text style={[styles.footerText, { color: palette.textSecondary }]}>
+            {footerAction.label.toUpperCase()}
+          </Text>
         </Pressable>
       ) : null}
     </View>
@@ -131,65 +185,58 @@ export function SuggestionTray({
 
 const styles = StyleSheet.create({
   tray: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.md,
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-    gap: 2,
+    borderWidth: 1,
+    borderRadius: 4,
+    overflow: "hidden",
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    gap: 8,
-    borderRadius: RADII.sm,
-  },
-  rowPressed: {
-    backgroundColor: COLORS.surfaceAlt,
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
   },
   label: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: "700",
-    flexShrink: 1,
-  },
-  labelMatch: {
-    color: COLORS.accent,
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 12,
+    flexShrink: 0,
   },
   description: {
     flex: 1,
-    color: COLORS.textSecondary,
-    fontSize: 12,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 11.5,
+    textAlign: "right",
   },
   meta: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.monoMedium,
     fontSize: 11,
+    fontVariant: ["tabular-nums"],
   },
   errorHint: {
-    color: COLORS.dangerSoft,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 11,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
   emptyText: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   footerRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderTopColor: COLORS.surfaceAlt,
+    justifyContent: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     borderTopWidth: 1,
     gap: 6,
   },
   footerText: {
-    color: COLORS.accent,
-    fontSize: 12,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
   },
 });

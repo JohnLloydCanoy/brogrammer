@@ -1,3 +1,5 @@
+import type { TerminalProvider } from "../types/protocol";
+
 export type UiThemeId = "inkGrid" | "kongGrid";
 
 export const DEFAULT_UI_THEME: UiThemeId = "inkGrid";
@@ -48,6 +50,11 @@ export interface HomeThemePalette {
   heroGrid: string;
   vaporColor: string;
   dockFooterBg: string;
+  chatDockBg: string;
+  providerAgy: string;
+  providerClaude: string;
+  providerCodex: string;
+  providerShell: string;
   scrim: string;
   cameraScrim: string;
   cameraPill: string;
@@ -95,6 +102,11 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     heroGrid: "rgba(239, 239, 239, 0.035)",
     vaporColor: "#7A7A7A",
     dockFooterBg: "rgba(17, 17, 17, 0.90)",
+    chatDockBg: "rgba(17, 17, 17, 0.94)",
+    providerAgy: "#818CF8",
+    providerClaude: "#F5B73B",
+    providerCodex: "#22C55E",
+    providerShell: "#60A5FA",
     scrim: "rgba(6, 6, 6, 0.78)",
     cameraScrim: "rgba(10, 10, 10, 0.62)",
     cameraPill: "rgba(17, 17, 17, 0.84)",
@@ -140,6 +152,11 @@ export const HOME_THEMES: Record<UiThemeId, HomeThemePalette> = {
     heroGrid: "rgba(156, 245, 91, 0.065)",
     vaporColor: "#747C73",
     dockFooterBg: "rgba(11, 12, 11, 0.90)",
+    chatDockBg: "rgba(11, 12, 11, 0.94)",
+    providerAgy: "#818CF8",
+    providerClaude: "#F5B73B",
+    providerCodex: "#9CF55B",
+    providerShell: "#5CE1E6",
     scrim: "rgba(6, 7, 6, 0.80)",
     cameraScrim: "rgba(8, 10, 8, 0.64)",
     cameraPill: "rgba(11, 12, 11, 0.86)",
@@ -170,4 +187,20 @@ export function normalizeUiTheme(value: unknown): UiThemeId {
 
 export function resolveHomeTheme(id: UiThemeId): HomeThemePalette {
   return HOME_THEMES[normalizeUiTheme(id)];
+}
+
+export function resolveProviderColor(
+  provider: TerminalProvider,
+  palette: HomeThemePalette,
+): string {
+  switch (provider) {
+    case "agy":
+      return palette.providerAgy;
+    case "claude":
+      return palette.providerClaude;
+    case "codex":
+      return palette.providerCodex;
+    case "shell":
+      return palette.providerShell;
+  }
 }

@@ -5,6 +5,7 @@ import { COLORS } from "../../../theme";
 export interface DrawerMenuButtonProps {
   onPress: () => void;
   disabled?: boolean;
+  color?: string;
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
 }
@@ -12,6 +13,7 @@ export interface DrawerMenuButtonProps {
 export function DrawerMenuButton({
   onPress,
   disabled = false,
+  color = COLORS.textBody,
   accessibilityLabel = "Open navigation menu",
   style,
 }: DrawerMenuButtonProps) {
@@ -29,7 +31,7 @@ export function DrawerMenuButton({
         style,
       ]}
     >
-      <Ionicons name="menu" size={22} color={COLORS.textBody} />
+      <Ionicons name="menu" size={20} color={color} />
     </Pressable>
   );
 }
@@ -38,7 +40,7 @@ const styles = StyleSheet.create({
   button: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 6,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,

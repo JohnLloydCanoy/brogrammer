@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { CloseButton } from "../ui";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { getLivePromptBoxLayout } from "../../services/ui/layout";
 import type { LiveSendMode } from "../../services/voice/speechCleaner";
 import { computeCircularProgressAngles } from "../../services/voice/speechCleaner";
 import type { LiveRightButtonMode } from "../../services/voice/voiceMicGate";
-import { COLORS } from "../../theme";
 
 export interface LiveVoiceDockProps {
   statusLabel: string;
@@ -17,6 +21,7 @@ export interface LiveVoiceDockProps {
   isProcessing: boolean;
   isSpeaking: boolean;
   bottomInset?: number;
+  uiTheme?: UiThemeId;
   onPressOrb: () => void;
   onPressCancel?: () => void;
   cancelAccessibilityLabel?: string;
@@ -34,9 +39,9 @@ export interface LiveVoiceDockProps {
   onReleaseOrb?: () => void;
 }
 
-const ORB_SIZE = 72;
-const RING_STROKE = 4;
-const RING_SIZE = ORB_SIZE + 14;
+const ORB_SIZE = 60;
+const RING_STROKE = 3;
+const RING_SIZE = 78;
 const RING_HALF = RING_SIZE / 2;
 
 export function LiveVoiceDock({
@@ -48,6 +53,7 @@ export function LiveVoiceDock({
   isProcessing,
   isSpeaking,
   bottomInset = 0,
+  uiTheme = DEFAULT_UI_THEME,
   onPressOrb,
   onPressCancel,
   cancelAccessibilityLabel,
@@ -64,6 +70,7 @@ export function LiveVoiceDock({
   onLongPressOrb,
   onReleaseOrb,
 }: LiveVoiceDockProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [expanded, setExpanded] = useState(false);
@@ -78,7 +85,7 @@ export function LiveVoiceDock({
       return;
     }
 
-    const duration = isSpeechActive || isSpeaking ? 950 : 1500;
+    const duration = isSpeechActive || isSpeaking ? 950 : 1600;
     const loop = Animated.loop(
       Animated.timing(pulseAnim, {
         toValue: 1,
@@ -95,11 +102,11 @@ export function LiveVoiceDock({
 
   const haloScale = pulseAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, isSpeechActive || isSpeaking ? 1.48 : 1.35],
+    outputRange: [0.82, 1.16],
   });
   const haloOpacity = pulseAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.45, 0],
+    outputRange: [0.65, 0],
   });
 
   const iconName: keyof typeof Ionicons.glyphMap = isSpeaking
@@ -121,14 +128,35 @@ export function LiveVoiceDock({
   const hasPromptText = committedText.length > 0 || interimText.length > 0;
   const showLiveCaret = (isSpeechActive || interimText.length > 0) && !isProcessing;
 
+  const orbBg = isHoldRecording || isSpeaking || isSpeechActive
+    ? palette.success
+    : isPaused
+      ? palette.well
+      : palette.accent;
+  const orbIconColor =
+    isPaused && !isHoldRecording && !isSpeaking ? palette.textPrimary : palette.onAccent;
+
   return (
     <View
       style={[
         styles.dock,
-        bottomInset > 0 ? { paddingBottom: 14 + bottomInset } : undefined,
+        {
+          backgroundColor: palette.chatDockBg,
+          borderTopColor: palette.borderSubtle,
+          paddingBottom: Math.max(10, bottomInset + 10),
+        },
       ]}
     >
-      <View style={[styles.promptBox, { maxHeight: promptBoxLayout.boxMaxHeight }]}>
+      <View
+        style={[
+          styles.promptBox,
+          {
+            maxHeight: promptBoxLayout.boxMaxHeight,
+            backgroundColor: palette.well,
+            borderColor: palette.borderDefault,
+          },
+        ]}
+      >
         <ScrollView
           ref={scrollRef}
           style={[styles.promptScrollArea, { maxHeight: promptBoxLayout.scrollMaxHeight }]}
@@ -143,33 +171,41 @@ export function LiveVoiceDock({
           {isSafeMode ? (
             <>
               <TextInput
-                style={styles.safeInput}
+                style={[styles.safeInput, { color: palette.textPrimary }]}
                 multiline
                 scrollEnabled={false}
                 editable={!isProcessing}
                 autoCapitalize="none"
                 autoCorrect
                 placeholder="Speak or type your prompt…"
-                placeholderTextColor={COLORS.textSubtle}
+                placeholderTextColor={palette.textMuted}
                 value={editableText}
                 onChangeText={onChangeDraft}
               />
               {interimText.length > 0 ? (
-                <Text style={styles.safeInterimText}>
+                <Text style={[styles.safeInterimText, { color: palette.accentText }]}>
                   {interimText}
-                  {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
+                  {showLiveCaret ? (
+                    <Text style={[styles.liveCaret, { color: palette.accent }]}>{" ▍"}</Text>
+                  ) : null}
                 </Text>
               ) : null}
             </>
           ) : hasPromptText ? (
-            <Text style={styles.promptText}>
+            <Text style={[styles.promptText, { color: palette.textPrimary }]}>
               {committedText}
               {committedText && interimText ? " " : null}
-              {interimText ? <Text style={styles.interimText}>{interimText}</Text> : null}
-              {showLiveCaret ? <Text style={styles.liveCaret}>{" ▍"}</Text> : null}
+              {interimText ? (
+                <Text style={{ color: palette.accentText }}>{interimText}</Text>
+              ) : null}
+              {showLiveCaret ? (
+                <Text style={[styles.liveCaret, { color: palette.accent }]}>{" ▍"}</Text>
+              ) : null}
             </Text>
           ) : (
-            <Text style={styles.placeholderText}>Speak your prompt or command…</Text>
+            <Text style={[styles.placeholderText, { color: palette.textMuted }]}>
+              Speak your prompt or command…
+            </Text>
           )}
         </ScrollView>
 
@@ -188,7 +224,7 @@ export function LiveVoiceDock({
             <Ionicons
               name={expanded ? "contract-outline" : "expand-outline"}
               size={16}
-              color={COLORS.textSubtle}
+              color={palette.textMuted}
             />
           </Pressable>
           {isSafeMode && hasEditableText && onClearDraft ? (
@@ -202,13 +238,13 @@ export function LiveVoiceDock({
                 pressed ? styles.orbPressed : undefined,
               ]}
             >
-              <Ionicons name="close-circle" size={18} color={COLORS.textSubtle} />
+              <Ionicons name="close-circle" size={18} color={palette.textMuted} />
             </Pressable>
           ) : null}
         </View>
       </View>
 
-      <Text numberOfLines={1} style={styles.statusText}>
+      <Text numberOfLines={1} style={[styles.statusText, { color: palette.textSecondary }]}>
         {statusLabel}
       </Text>
 
@@ -227,15 +263,18 @@ export function LiveVoiceDock({
                 onPress={onToggleSendMode}
                 hitSlop={6}
                 style={({ pressed }) => [
-                  styles.modeBtn,
-                  isSafeMode ? styles.modeBtnSafe : undefined,
+                  styles.sideBtn,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: isSafeMode ? palette.borderAccent : palette.borderDefault,
+                  },
                   pressed ? styles.orbPressed : undefined,
                 ]}
               >
                 <Ionicons
                   name={isSafeMode ? "shield-checkmark-outline" : "flash-outline"}
-                  size={19}
-                  color={isSafeMode ? COLORS.accent : COLORS.textPrimary}
+                  size={18}
+                  color={isSafeMode ? palette.accentText : palette.textPrimary}
                 />
               </Pressable>
             ) : null}
@@ -243,12 +282,19 @@ export function LiveVoiceDock({
         ) : null}
         <View style={styles.orbWrap}>
           {isHoldRecording ? (
-            <View pointerEvents="none" style={styles.progressRingTrack}>
+            <View
+              pointerEvents="none"
+              style={[styles.progressRingTrack, { borderColor: palette.borderDefault }]}
+            >
               <View style={styles.ringHalfRight}>
                 <View
                   style={[
                     styles.ringHalfInnerRight,
-                    { transform: [{ rotateZ: `${ringAngles.rightDeg}deg` }] },
+                    {
+                      borderTopColor: palette.success,
+                      borderRightColor: palette.success,
+                      transform: [{ rotateZ: `${ringAngles.rightDeg}deg` }],
+                    },
                   ]}
                 />
               </View>
@@ -256,7 +302,11 @@ export function LiveVoiceDock({
                 <View
                   style={[
                     styles.ringHalfInnerLeft,
-                    { transform: [{ rotateZ: `${ringAngles.leftDeg}deg` }] },
+                    {
+                      borderBottomColor: palette.success,
+                      borderLeftColor: palette.success,
+                      transform: [{ rotateZ: `${ringAngles.leftDeg}deg` }],
+                    },
                   ]}
                 />
               </View>
@@ -265,9 +315,9 @@ export function LiveVoiceDock({
             <Animated.View
               pointerEvents="none"
               style={[
-                styles.halo,
-                isSpeaking ? styles.haloSpeaking : styles.haloListening,
+                styles.haloRing,
                 {
+                  borderColor: isSpeaking ? palette.success : palette.accent,
                   transform: [{ scale: haloScale }],
                   opacity: haloOpacity,
                 },
@@ -291,23 +341,15 @@ export function LiveVoiceDock({
             onPressOut={onReleaseOrb}
             style={({ pressed }) => [
               styles.orb,
-              isHoldRecording
-                ? styles.orbRecording
-                : isSpeaking
-                  ? styles.orbSpeaking
-                  : isPaused
-                    ? styles.orbPaused
-                    : isSpeechActive
-                      ? styles.orbActiveSpeech
-                      : undefined,
+              {
+                backgroundColor: orbBg,
+                borderWidth: isPaused && !isHoldRecording && !isSpeaking ? 1.5 : 0,
+                borderColor: palette.borderDefault,
+              },
               pressed ? styles.orbPressed : undefined,
             ]}
           >
-            <Ionicons
-              name={iconName}
-              size={30}
-              color={isPaused && !isHoldRecording && !isSpeaking ? COLORS.textPrimary : COLORS.textOnAccent}
-            />
+            <Ionicons name={iconName} size={24} color={orbIconColor} />
           </Pressable>
         </View>
         {showSideControls ? (
@@ -321,23 +363,38 @@ export function LiveVoiceDock({
                 hitSlop={6}
                 style={({ pressed }) => [
                   styles.sendBtn,
-                  isProcessing ? styles.sendBtnDisabled : undefined,
+                  {
+                    backgroundColor: palette.accent,
+                    opacity: isProcessing ? 0.45 : 1,
+                  },
                   pressed && !isProcessing ? styles.orbPressed : undefined,
                 ]}
               >
-                <Ionicons name="arrow-up" size={18} color={COLORS.textOnAccent} />
+                <Ionicons name="arrow-up" size={18} color={palette.onAccent} />
               </Pressable>
             ) : onPressCancel ? (
-              <CloseButton
-                onPress={onPressCancel}
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={cancelAccessibilityLabel ?? "Cancel current command"}
-              />
+                onPress={onPressCancel}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.sideBtn,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.borderDefault,
+                  },
+                  pressed ? styles.orbPressed : undefined,
+                ]}
+              >
+                <Ionicons name="close" size={18} color={palette.textPrimary} />
+              </Pressable>
             ) : null}
           </View>
         ) : null}
       </View>
 
-      <Text style={styles.hintText}>
+      <Text style={[styles.hintText, { color: palette.textMuted }]}>
         {isHoldRecording
           ? isSafeMode
             ? "Release to polish draft"
@@ -357,25 +414,20 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    paddingHorizontal: 20,
-    paddingTop: 14,
-    paddingBottom: 16,
-    backgroundColor: COLORS.bgCode,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.borderSubtle,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
   },
   promptBox: {
     width: "100%",
-    minHeight: 46,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 8,
-    backgroundColor: COLORS.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.borderSubtle,
-    borderRadius: 12,
+    borderWidth: 1,
+    borderRadius: 4,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   promptScrollArea: {
     flex: 1,
@@ -384,7 +436,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "flex-start",
     gap: 6,
-    paddingTop: 2,
   },
   promptActionBtn: {
     alignItems: "center",
@@ -395,85 +446,70 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   promptText: {
-    color: COLORS.textPrimary,
-    fontSize: 13.5,
-    lineHeight: 19,
-    fontWeight: "500",
-  },
-  interimText: {
-    color: COLORS.accent,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    lineHeight: 18,
   },
   liveCaret: {
-    color: COLORS.accent,
     fontWeight: "700",
   },
   placeholderText: {
-    color: COLORS.textSubtle,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
     lineHeight: 18,
     textAlign: "center",
   },
   statusText: {
     textAlign: "center",
-    color: COLORS.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: "500",
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 11,
+    letterSpacing: 0.4,
   },
   orbRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 18,
+    gap: 20,
+    paddingVertical: 2,
   },
   sideSlot: {
-    width: 36,
+    width: 40,
     alignItems: "center",
     justifyContent: "center",
   },
   safeInput: {
-    color: COLORS.textPrimary,
-    fontSize: 13.5,
-    lineHeight: 19,
-    fontWeight: "500",
-    minHeight: 28,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    lineHeight: 18,
+    minHeight: 24,
     paddingHorizontal: 0,
-    paddingVertical: 2,
+    paddingVertical: 0,
     textAlignVertical: "top",
   },
   safeInterimText: {
-    color: COLORS.accent,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 12,
     lineHeight: 16,
     marginTop: 2,
   },
-  modeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.borderSubtle,
+  sideBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 4,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-  },
-  modeBtnSafe: {
-    borderColor: COLORS.accent,
   },
   sendBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.accent,
+    width: 40,
+    height: 40,
+    borderRadius: 4,
     alignItems: "center",
     justifyContent: "center",
   },
-  sendBtnDisabled: {
-    opacity: 0.45,
-  },
   orbWrap: {
-    width: ORB_SIZE + 36,
-    height: ORB_SIZE + 36,
+    width: RING_SIZE,
+    height: RING_SIZE,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -483,7 +519,6 @@ const styles = StyleSheet.create({
     height: RING_SIZE,
     borderRadius: RING_HALF,
     borderWidth: RING_STROKE,
-    borderColor: COLORS.surfaceAlt,
   },
   ringHalfRight: {
     position: "absolute",
@@ -501,8 +536,6 @@ const styles = StyleSheet.create({
     height: RING_SIZE,
     borderRadius: RING_HALF,
     borderWidth: RING_STROKE,
-    borderTopColor: COLORS.success,
-    borderRightColor: COLORS.success,
     borderBottomColor: "transparent",
     borderLeftColor: "transparent",
   },
@@ -524,50 +557,28 @@ const styles = StyleSheet.create({
     borderWidth: RING_STROKE,
     borderTopColor: "transparent",
     borderRightColor: "transparent",
-    borderBottomColor: COLORS.success,
-    borderLeftColor: COLORS.success,
   },
-  halo: {
+  haloRing: {
     position: "absolute",
-    width: ORB_SIZE,
-    height: ORB_SIZE,
-    borderRadius: ORB_SIZE / 2,
-  },
-  haloListening: {
-    backgroundColor: COLORS.accent,
-  },
-  haloSpeaking: {
-    backgroundColor: COLORS.success,
+    width: RING_SIZE,
+    height: RING_SIZE,
+    borderRadius: RING_HALF,
+    borderWidth: 1.5,
+    backgroundColor: "transparent",
   },
   orb: {
     width: ORB_SIZE,
     height: ORB_SIZE,
     borderRadius: ORB_SIZE / 2,
-    backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
-  },
-  orbActiveSpeech: {
-    backgroundColor: COLORS.success,
-  },
-  orbSpeaking: {
-    backgroundColor: COLORS.success,
-  },
-  orbRecording: {
-    backgroundColor: COLORS.success,
-  },
-  orbPaused: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1.5,
-    borderColor: COLORS.borderSubtle,
   },
   orbPressed: {
     opacity: 0.85,
     transform: [{ scale: 0.96 }],
   },
   hintText: {
-    color: COLORS.textSubtle,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 11,
-    fontWeight: "600",
   },
 });
