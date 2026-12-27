@@ -968,6 +968,7 @@ export function ChatScreen({
 
       <FileTreeModal
         visible={activeModal.type === "fileTree"}
+        uiTheme={settings.uiTheme}
         projectName={paired.host.project_name}
         files={session.contextFiles}
         mode={isAiCliTab ? "agent" : "shell"}

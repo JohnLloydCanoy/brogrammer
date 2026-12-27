@@ -124,6 +124,10 @@ export function filterFileTree(
 }
 
 /** Toggle a path inside an immutable string Set for folder expansion or multi-select. */
+export function formatFileSelectionLabel(count: number): string {
+  return `${count} ${count === 1 ? "ITEM" : "ITEMS"} SELECTED`;
+}
+
 export function toggleTreePath(current: ReadonlySet<string>, path: string): Set<string> {
   const next = new Set(current);
   if (next.has(path)) {
