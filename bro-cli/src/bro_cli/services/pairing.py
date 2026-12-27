@@ -379,7 +379,7 @@ def render_qr_text(
 FIREWALL_RULE_NAME = "Brogrammer LAN"
 DISCOVERY_FIREWALL_RULE_NAME = "Brogrammer LAN Discovery"
 ALLOWED_FIREWALL_PROFILES = ("Private", "Public", "Private,Public")
-DEFAULT_FIREWALL_PROFILE = "Private,Public"
+DEFAULT_FIREWALL_PROFILE = "Private"
 
 
 def build_windows_firewall_command(
@@ -500,7 +500,7 @@ def check_windows_firewall_hint(
     """Inspect Windows Firewall inbound rules read-only and return an actionable status hint."""
     udp_suffix = f" and UDP port {discovery_udp_port}" if discovery_udp_port is not None else ""
     fallback = (
-        f"Windows Firewall: allow Brogrammer/Python on Private & Public networks for TCP port {port}{udp_suffix}."
+        f"Windows Firewall: allow Brogrammer/Python on Private networks for TCP port {port}{udp_suffix}."
     )
     runner = run_cmd or subprocess.run
     exe_name = Path(sys.executable).name.lower()
@@ -577,12 +577,12 @@ def check_windows_firewall_hint(
     hint = (
         f"Windows Firewall: no matching inbound rule found for TCP port {port}. "
         "If your phone cannot connect, run `brogrammer allow-firewall` (or in Admin PowerShell:\n"
-        f"  New-NetFirewallRule -DisplayName '{FIREWALL_RULE_NAME}' -Direction Inbound -Protocol TCP -LocalPort {port} -Action Allow"
+        f"  New-NetFirewallRule -DisplayName '{FIREWALL_RULE_NAME}' -Direction Inbound -Protocol TCP -LocalPort {port} -Profile Private -Action Allow"
     )
     if discovery_udp_port is not None:
         hint += (
             f"; New-NetFirewallRule -DisplayName '{DISCOVERY_FIREWALL_RULE_NAME}' "
-            f"-Direction Inbound -Protocol UDP -LocalPort {discovery_udp_port} -Action Allow"
+            f"-Direction Inbound -Protocol UDP -LocalPort {discovery_udp_port} -Profile Private -Action Allow"
         )
     return hint + ")"
 

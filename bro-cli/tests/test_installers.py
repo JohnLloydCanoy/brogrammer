@@ -129,6 +129,53 @@ def test_install_ps1_downloads_verifies_and_installs(tmp_path: Path) -> None:
     # Parameter binding succeeds (fails only because port 1 has no server).
     assert "SkipFirewall" not in (skip_fw.stdout + skip_fw.stderr)
 
+    custom_profile = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(INSTALL_PS1),
+            "-BaseUrl",
+            "http://127.0.0.1:1",
+            "-InstallDir",
+            str(install_dir),
+            "-SkipPathUpdate",
+            "-SkipFirewall",
+            "-FirewallProfile",
+            "Private,Public",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "Cannot validate argument" not in (custom_profile.stdout + custom_profile.stderr)
+
+    bad_profile = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(INSTALL_PS1),
+            "-BaseUrl",
+            "http://127.0.0.1:1",
+            "-InstallDir",
+            str(install_dir),
+            "-SkipPathUpdate",
+            "-SkipFirewall",
+            "-FirewallProfile",
+            "Domain",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_profile.returncode != 0
+    assert "FirewallProfile" in (bad_profile.stdout + bad_profile.stderr)
+
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell installer test")
 def test_install_ps1_rejects_bad_and_missing_checksum(tmp_path: Path) -> None:
@@ -241,3 +288,15 @@ def test_install_sh_downloads_verifies_and_rejects_bad_checksum(tmp_path: Path) 
         assert bad.returncode != 0
         assert "checksum mismatch" in (bad.stdout + bad.stderr).lower()
         assert not (bad_dir / "brogrammer").exists()
+
+
+def test_install_ps1_configures_tcp_and_udp_discovery_with_private_default() -> None:
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    assert 'name="Brogrammer LAN"' in text
+    assert 'name="Brogrammer LAN Discovery"' in text
+    assert "-Protocol TCP -LocalPort 8765" in text
+    assert "-Protocol UDP -LocalPort 48765" in text
+    assert "-Profile Private,Public" not in text
+    assert "-Profile $FirewallProfile" in text
+    assert 'else { "Private" }' in text
+    assert "if (-not ($hasTcpRule -and $hasUdpRule))" in text

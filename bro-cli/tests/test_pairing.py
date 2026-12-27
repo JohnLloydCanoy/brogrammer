@@ -15,6 +15,7 @@ from bro_cli.cli import app
 from bro_cli.services import pairing
 from bro_cli.services.daemon import log_file_path
 from bro_cli.services.pairing import (
+    DEFAULT_FIREWALL_PROFILE,
     DISCOVERY_FIREWALL_RULE_NAME,
     FALLBACK_IP,
     FIREWALL_RULE_NAME,
@@ -368,6 +369,12 @@ def test_build_and_apply_windows_firewall_rule() -> None:
 
 
 def test_allow_firewall_cli_dry_run_and_validation() -> None:
+    default_res = runner.invoke(app, ["allow-firewall", "--dry-run"])
+    assert default_res.exit_code == 0, default_res.output
+    assert "-Profile Private" in default_res.output
+    assert "-Profile Private,Public" not in default_res.output
+    assert "-Protocol UDP -LocalPort 48765" in default_res.output
+
     ok_res = runner.invoke(
         app,
         ["allow-firewall", "--dry-run", "--port", "8765", "--profile", "Private"],
@@ -456,10 +463,28 @@ def test_pairing_pin_manager_single_use_ttl_and_lockouts() -> None:
 def test_windows_firewall_helpers_include_optional_discovery_udp_rule() -> None:
     from types import SimpleNamespace
 
+    assert DEFAULT_FIREWALL_PROFILE == "Private"
     cmd = build_windows_firewall_command(8765, discovery_udp_port=48765)
     assert f"DisplayName '{FIREWALL_RULE_NAME}'" in cmd
     assert f"DisplayName '{DISCOVERY_FIREWALL_RULE_NAME}'" in cmd
     assert "-Protocol UDP -LocalPort 48765" in cmd
+    assert "-Profile Private" in cmd
+    assert "-Profile Private,Public" not in cmd
+
+    def _boom(*_a: object, **_kw: object) -> None:
+        raise OSError("netsh missing")
+
+    err_hint = check_windows_firewall_hint(8765, discovery_udp_port=48765, run_cmd=_boom)
+    assert "Private networks" in err_hint
+    assert "Private & Public" not in err_hint
+
+    missing_hint = check_windows_firewall_hint(
+        8765,
+        discovery_udp_port=48765,
+        run_cmd=lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout=""),
+    )
+    assert "-Protocol TCP -LocalPort 8765 -Profile Private -Action Allow" in missing_hint
+    assert "-Protocol UDP -LocalPort 48765 -Profile Private -Action Allow" in missing_hint
 
     with pytest.raises(ValueError):
         build_windows_firewall_command(8765, discovery_udp_port=0)

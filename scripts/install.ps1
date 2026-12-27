@@ -2,6 +2,8 @@ param(
     [string]$Version = $(if ($env:BROGRAMMER_VERSION) { $env:BROGRAMMER_VERSION } else { "latest" }),
     [string]$InstallDir = $(if ($env:BROGRAMMER_INSTALL_DIR) { $env:BROGRAMMER_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "brogrammer\bin" }),
     [string]$BaseUrl = $env:BROGRAMMER_BASE_URL,
+    [ValidateSet("Private", "Public", "Private,Public")]
+    [string]$FirewallProfile = $(if ($env:BROGRAMMER_FIREWALL_PROFILE) { $env:BROGRAMMER_FIREWALL_PROFILE } else { "Private" }),
     [switch]$SkipPathUpdate,
     [switch]$SkipFirewall
 )
@@ -120,26 +122,32 @@ try {
     }
 
     if (-not $SkipFirewall -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
-        $hasRule = $false
+        $hasTcpRule = $false
+        $hasUdpRule = $false
         try {
             $null = netsh advfirewall firewall show rule name="Brogrammer LAN" 2>$null
             if ($LASTEXITCODE -eq 0) {
-                $hasRule = $true
+                $hasTcpRule = $true
+            }
+            $null = netsh advfirewall firewall show rule name="Brogrammer LAN Discovery" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $hasUdpRule = $true
             }
         } catch {
-            $hasRule = $false
+            $hasTcpRule = $false
+            $hasUdpRule = $false
         }
 
-        if (-not $hasRule) {
+        if (-not ($hasTcpRule -and $hasUdpRule)) {
             $reply = Read-Host "Allow Brogrammer through Windows Firewall for LAN pairing? [Y/n]"
             if ([string]::IsNullOrWhiteSpace($reply) -or $reply.Trim() -match '^(y|yes)$') {
                 $escapedTarget = $targetPath.Replace("'", "''")
-                $fwCmd = "Remove-NetFirewallRule -DisplayName 'Brogrammer LAN' -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName 'Brogrammer LAN' -Direction Inbound -Protocol TCP -LocalPort 8765 -Program '$escapedTarget' -Profile Private,Public -Action Allow"
+                $fwCmd = "Remove-NetFirewallRule -DisplayName 'Brogrammer LAN' -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName 'Brogrammer LAN' -Direction Inbound -Protocol TCP -LocalPort 8765 -Program '$escapedTarget' -Profile $FirewallProfile -Action Allow; Remove-NetFirewallRule -DisplayName 'Brogrammer LAN Discovery' -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName 'Brogrammer LAN Discovery' -Direction Inbound -Protocol UDP -LocalPort 48765 -Program '$escapedTarget' -Profile $FirewallProfile -Action Allow"
                 $encodedFw = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($fwCmd))
                 try {
                     $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -PassThru -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $encodedFw)
                     if ($proc.ExitCode -eq 0) {
-                        Write-Host "Added Windows Firewall rule 'Brogrammer LAN' (TCP 8765)."
+                        Write-Host "Added Windows Firewall rules 'Brogrammer LAN' (TCP 8765) and 'Brogrammer LAN Discovery' (UDP 48765) on $FirewallProfile networks."
                     } else {
                         Write-Warning "Windows Firewall setup returned exit code $($proc.ExitCode). Run 'brogrammer allow-firewall' later if needed."
                     }

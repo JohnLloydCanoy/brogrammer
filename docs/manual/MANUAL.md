@@ -46,7 +46,7 @@ irm https://raw.githubusercontent.com/JohnLloydCanoy/brogrammer/main/scripts/ins
 curl -fsSL https://raw.githubusercontent.com/JohnLloydCanoy/brogrammer/main/scripts/install.sh | sh
 ```
 
-- **Windows Firewall (automatic in `install.ps1`):** `install.ps1` asks once via Windows UAC to add the `Brogrammer LAN` inbound rule (TCP `8765` on `Private,Public`; pass `-SkipFirewall` to skip), so afterwards you only need `brogrammer start`.
+- **Windows Firewall (automatic in `install.ps1`):** `install.ps1` asks once via Windows UAC to add both the `Brogrammer LAN` (TCP `8765`) and `Brogrammer LAN Discovery` (UDP `48765`) inbound rules on `Private` networks by default (pass `-FirewallProfile Private,Public` to include Public networks or `-SkipFirewall` to skip), so afterwards you only need `brogrammer start`.
 - **Pin a version:** Include the `v` prefix (`$env:BROGRAMMER_VERSION="v0.1.0"` or `BROGRAMMER_VERSION=v0.1.0`).
 - **Upgrade:** Run `brogrammer stop` first so the running executable isn't locked, then re-run the installer.
 - **CLI name:** Standalone installs provide `brogrammer` only; PyPI installs provide both `brogrammer` and `brocli`.
@@ -202,7 +202,7 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 | `brogrammer context-map` | *(none)* | Regenerate `<project>/.brogrammer/context-map.json`. |
 | `brogrammer stats` | `-d` / `--days` (`7`)<br>`-n` / `--recent` (`10`) | Show today & multi-day prompt rollups, success rate, average duration, top models/projects, and recent turns with redacted previews. |
 | `brogrammer mobile-logs` | `-n` / `--tail` (`50`)<br>`-l` / `--level` (`all` \| `info` \| `warn` \| `error`) | Inspect recent redacted mobile app errors and diagnostics saved in `<project>/.brogrammer/mobile-logs.jsonl`. |
-| `brogrammer allow-firewall` | `-p` / `--port` (`8765`)<br>`--profile` (`Private,Public`)<br>`--dry-run` (`false`) | *(Windows)* Request UAC elevation once to add an inbound `Brogrammer LAN` Windows Defender Firewall allow rule for the active Python/Brogrammer executable and TCP port. |
+| `brogrammer allow-firewall` | `-p` / `--port` (`8765`)<br>`--profile` (`Private`)<br>`--dry-run` (`false`) | *(Windows)* Request UAC elevation once to add inbound `Brogrammer LAN` (TCP `8765`) and `Brogrammer LAN Discovery` (UDP `48765`) Windows Defender Firewall allow rules for the active Python/Brogrammer executable. |
 
 ### Local Files Created
 
