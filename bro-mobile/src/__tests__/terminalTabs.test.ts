@@ -1,3 +1,4 @@
+import { HOME_THEMES, resolveProviderColor } from "../constants/homeThemes";
 import {
   MAX_TAB_BUFFER_CHARS,
   MAX_TERMINAL_TABS,
@@ -287,5 +288,20 @@ describe("terminalTabs reducers and quick keys", () => {
       "Shell 2",
       "Codex",
     ]);
+  });
+
+  it("maps terminal providers and chatDockBg cleanly for both themes", () => {
+    expect(HOME_THEMES.inkGrid.chatDockBg).toBe("rgba(17, 17, 17, 0.94)");
+    expect(HOME_THEMES.kongGrid.chatDockBg).toBe("rgba(11, 12, 11, 0.94)");
+
+    expect(resolveProviderColor("agy", HOME_THEMES.inkGrid)).toBe("#818CF8");
+    expect(resolveProviderColor("claude", HOME_THEMES.inkGrid)).toBe("#F5B73B");
+    expect(resolveProviderColor("codex", HOME_THEMES.inkGrid)).toBe("#22C55E");
+    expect(resolveProviderColor("shell", HOME_THEMES.inkGrid)).toBe("#60A5FA");
+
+    expect(resolveProviderColor("agy", HOME_THEMES.kongGrid)).toBe("#818CF8");
+    expect(resolveProviderColor("claude", HOME_THEMES.kongGrid)).toBe("#F5B73B");
+    expect(resolveProviderColor("codex", HOME_THEMES.kongGrid)).toBe("#9CF55B");
+    expect(resolveProviderColor("shell", HOME_THEMES.kongGrid)).toBe("#5CE1E6");
   });
 });
