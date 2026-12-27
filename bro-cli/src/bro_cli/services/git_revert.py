@@ -127,15 +127,35 @@ def snapshot_git_state(
     *,
     prev_snapshot: GitSnapshot | None = None,
 ) -> GitSnapshot:
-    repo_root = _resolve_git_root(project_root)
+    used_cached_root = (
+        prev_snapshot is not None
+        and prev_snapshot.is_git_repo
+        and prev_snapshot.repo_root is not None
+        and prev_snapshot.repo_root.is_dir()
+    )
+    repo_root = (
+        prev_snapshot.repo_root
+        if (used_cached_root and prev_snapshot is not None and prev_snapshot.repo_root is not None)
+        else _resolve_git_root(project_root)
+    )
     if repo_root is None:
         return GitSnapshot(is_git_repo=False)
 
     proc = _run_git(["status", "--porcelain=v1", "-uall", "-z"], repo_root)
+    if proc.returncode != 0 and used_cached_root:
+        used_cached_root = False
+        repo_root = _resolve_git_root(project_root)
+        if repo_root is None:
+            return GitSnapshot(is_git_repo=False)
+        proc = _run_git(["status", "--porcelain=v1", "-uall", "-z"], repo_root)
     if proc.returncode != 0:
         return GitSnapshot(is_git_repo=False)
 
-    has_head = _has_git_head(repo_root)
+    has_head = (
+        True
+        if (used_cached_root and prev_snapshot is not None and prev_snapshot.has_head)
+        else _has_git_head(repo_root)
+    )
     prev_entries = (
         prev_snapshot.entries
         if (prev_snapshot is not None and prev_snapshot.is_git_repo)
