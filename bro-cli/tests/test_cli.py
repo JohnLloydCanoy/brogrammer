@@ -177,3 +177,24 @@ def test_stop_daemon_refuses_to_kill_reused_pid(tmp_path: Path, monkeypatch) -> 
     assert is_brogrammer_process(4242, expected_create_time=500.5)
     assert not is_brogrammer_process(4242, expected_create_time=490.0)
 
+
+def test_start_help_and_daemon_cmd_include_eco_and_max_tabs(monkeypatch) -> None:
+    help_res = runner.invoke(app, ["start", "--help"], env=_PLAIN_ENV)
+    assert help_res.exit_code == 0
+    assert "--max-tabs" in help_res.output
+    assert "--eco" in help_res.output
+
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert _daemon_start_cmd(8765, None) == [sys.executable, "-m", "bro_cli", "start", "--port", "8765"]
+    assert _daemon_start_cmd(8765, None, max_tabs=3, eco=True) == [
+        sys.executable,
+        "-m",
+        "bro_cli",
+        "start",
+        "--port",
+        "8765",
+        "--max-tabs",
+        "3",
+        "--eco",
+    ]
+

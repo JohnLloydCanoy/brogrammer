@@ -17,6 +17,7 @@ from bro_cli.runners.terminal_manager import (
     TerminalManager,
     _with_compact_prompt_args,
     classify_provider_from_process,
+    detect_terminal_providers_batch,
     resolve_default_shell,
 )
 
@@ -538,6 +539,134 @@ def test_terminal_manager_resize_tab_offloads_backend_and_handles_edges(tmp_path
         await asyncio.sleep(0.12)
         assert not manager.list_tabs()
         assert len(frames) == frames_after_close
+
+        await manager.kill_all()
+
+    asyncio.run(_run())
+
+
+def test_detect_terminal_providers_batch_uses_single_scan_and_cache(monkeypatch) -> None:
+    import psutil
+
+    iter_calls = 0
+    cmdline_calls: list[int] = []
+
+    class _FakeProc:
+        def __init__(self, pid: int, ppid: int, name: str, ct: float, cmd: list[str]) -> None:
+            self.info = {"pid": pid, "ppid": ppid, "name": name, "create_time": ct}
+            self._pid = pid
+            self._cmd = cmd
+
+        def cmdline(self) -> list[str]:
+            cmdline_calls.append(self._pid)
+            return self._cmd
+
+    snapshot = [
+        _FakeProc(100, 1, "pwsh.exe", 10.0, ["pwsh.exe"]),
+        _FakeProc(101, 100, "claude.exe", 11.0, ["claude.exe"]),
+        _FakeProc(200, 1, "pwsh.exe", 12.0, ["pwsh.exe"]),
+        _FakeProc(
+            201,
+            200,
+            "node.exe",
+            13.0,
+            ["node.exe", "/usr/local/lib/node_modules/@openai/codex/bin/codex.js"],
+        ),
+        _FakeProc(300, 1, "pwsh.exe", 14.0, ["pwsh.exe"]),
+        _FakeProc(301, 300, "python.exe", 15.0, ["python.exe", "script.py"]),
+    ]
+
+    def _fake_iter(_attrs: list[str]) -> list[_FakeProc]:
+        nonlocal iter_calls
+        iter_calls += 1
+        return list(snapshot)
+
+    monkeypatch.setattr(psutil, "process_iter", _fake_iter)
+    cache: dict[tuple[int, float], Any] = {}
+
+    first = detect_terminal_providers_batch([100, 200, 300], cache=cache)
+    assert first == {100: "claude", 200: "codex", 300: "shell"}
+    assert iter_calls == 1
+    # Native claude.exe is classified by name alone; only wrapper binaries call cmdline().
+    assert 101 not in cmdline_calls
+    assert set(cmdline_calls) == {201, 301}
+
+    # Second pass reuses cached wrapper results with zero extra cmdline() calls.
+    cmdline_calls.clear()
+    second = detect_terminal_providers_batch([100, 200, 300], cache=cache)
+    assert second == {100: "claude", 200: "codex", 300: "shell"}
+    assert iter_calls == 2
+    assert cmdline_calls == []
+
+    # Prunes exited PIDs from cache.
+    snapshot.pop()  # remove pid 301
+    detect_terminal_providers_batch([100, 200, 300], cache=cache)
+    assert (301, 15.0) not in cache
+
+
+def test_terminal_manager_coalesces_output_and_pauses_when_disconnected(tmp_path: Path) -> None:
+    async def _run() -> None:
+        frames, emit = _make_emitter()
+        created: list[FakeBackend] = []
+        detect_calls = 0
+
+        def _factory(argv: list[str], cwd: Path, cols: int, rows: int) -> FakeBackend:
+            b = FakeBackend(argv, cwd, cols, rows, pid=7000 + len(created))
+            created.append(b)
+            return b
+
+        def _detector(_pid: int | None) -> Any:
+            nonlocal detect_calls
+            detect_calls += 1
+            return "shell"
+
+        manager = TerminalManager(
+            tmp_path,
+            emit=emit,
+            backend_factory=_factory,
+            provider_detector=_detector,
+            shell_resolver=lambda: ["fake-shell"],
+            provider_poll_sec=0.05,
+            output_coalesce_sec=0.05,
+        )
+
+        tab = await manager.create_tab(title="coal", cols=80, rows=24)
+        tab_id = tab["tab_id"]
+        backend = created[0]
+
+        # Rapid small chunks coalesce into fewer frames with intact order.
+        for i in range(10):
+            backend.push(f"c{i};")
+        await asyncio.sleep(0.14)
+        out_frames = [f for f in frames if f["type"] == "terminal_output" and f["tab_id"] == tab_id]
+        assert 1 <= len(out_frames) < 10
+        assert "".join(f["data"] for f in out_frames) == "".join(f"c{i};" for i in range(10))
+
+        # Disconnect pauses raw emits and provider polling while keeping replay buffer intact.
+        frames.clear()
+        manager.set_client_connected(False)
+        await asyncio.sleep(0.06)
+        calls_while_disconnected = detect_calls
+        backend.push("offline-chunk;")
+        await asyncio.sleep(0.18)
+        assert detect_calls == calls_while_disconnected
+        assert not [f for f in frames if f["type"] == "terminal_output"]
+        assert "offline-chunk;" in manager.get_replay_data(tab_id)
+
+        # Reconnect wakes shared monitor immediately.
+        manager.set_client_connected(True)
+        await asyncio.sleep(0.08)
+        assert detect_calls > calls_while_disconnected
+
+        # Trailing buffered output flushes before terminal_exited.
+        frames.clear()
+        backend.push("bye!")
+        backend.finish(exit_code=0)
+        await asyncio.sleep(0.15)
+        types = [f["type"] for f in frames if f.get("tab_id") == tab_id]
+        assert "terminal_output" in types and "terminal_exited" in types
+        assert types.index("terminal_output") < types.index("terminal_exited")
+        assert any("bye!" in f.get("data", "") for f in frames if f["type"] == "terminal_output")
 
         await manager.kill_all()
 

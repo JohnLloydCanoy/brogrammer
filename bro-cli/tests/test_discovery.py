@@ -171,3 +171,76 @@ def test_discovery_broadcaster_broadcasts_and_replies_to_probe() -> None:
     assert decoded["project_id"] == "proj-456"
     assert "key" not in decoded
     assert "pin" not in decoded
+
+
+def test_discovery_broadcaster_slows_when_connected_and_still_replies_to_probes() -> None:
+    class FakeUdpSocket:
+        def __init__(self) -> None:
+            self.sent: list[tuple[bytes, tuple[str, int]]] = []
+            self._probe_ready = False
+            self.closed = False
+
+        def trigger_probe(self) -> None:
+            self._probe_ready = True
+
+        def setsockopt(self, _level: int, _optname: int, _value: int) -> None:
+            return None
+
+        def bind(self, _addr: tuple[str, int]) -> None:
+            return None
+
+        def settimeout(self, _timeout: float) -> None:
+            return None
+
+        def sendto(self, data: bytes, addr: tuple[str, int]) -> int:
+            self.sent.append((data, addr))
+            return len(data)
+
+        def recvfrom(self, _bufsize: int) -> tuple[bytes, tuple[str, int]]:
+            if self._probe_ready:
+                self._probe_ready = False
+                return (DISCOVERY_REQUEST_MAGIC.encode("utf-8"), ("192.168.1.99", 51234))
+            time.sleep(0.02)
+            raise TimeoutError
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_sock = FakeUdpSocket()
+    broadcaster = DiscoveryBroadcaster(
+        api_key=TEST_KEY,
+        host_id="host-123",
+        host_name="Laptop",
+        project_id="proj-456",
+        project_name="brogrammer",
+        advertise_host="192.168.1.42",
+        port=8765,
+        session_boot_id="boot-789",
+        udp_port=DISCOVERY_UDP_PORT,
+        interval_sec=0.08,
+        connected_interval_sec=10.0,
+        socket_factory=lambda: fake_sock,  # type: ignore[arg-type,return-value]
+    )
+    broadcaster.set_client_connected(True)
+    assert broadcaster.start() is True
+    try:
+        # Only the initial beacon fires while connected (10s interval).
+        time.sleep(0.22)
+        assert len(fake_sock.sent) == 1
+
+        # Probes still receive immediate replies while connected.
+        fake_sock.trigger_probe()
+        deadline = time.monotonic() + 1.0
+        while len(fake_sock.sent) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(fake_sock.sent) == 2
+        assert fake_sock.sent[1][1] == ("192.168.1.99", 51234)
+
+        # Disconnecting immediately resumes fast 0.08s broadcasts.
+        broadcaster.set_client_connected(False)
+        deadline = time.monotonic() + 1.0
+        while len(fake_sock.sent) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(fake_sock.sent) >= 4
+    finally:
+        broadcaster.stop()
