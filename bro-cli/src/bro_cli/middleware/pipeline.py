@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import uuid
 from typing import Any
 
@@ -34,6 +35,7 @@ class TabChatMiddleware:
         rows: int = 24,
         provider: TerminalProvider = "shell",
     ) -> None:
+        self._lock = threading.RLock()
         self.tab_id = tab_id
         self.provider: TerminalProvider = provider
         self.screen = VirtualTerminalScreen(cols=cols, rows=rows)
@@ -43,122 +45,132 @@ class TabChatMiddleware:
         self._last_state: TerminalChatStatePayload | None = None
 
     def feed_output(self, chunk: str) -> None:
-        self.screen.feed(chunk)
+        with self._lock:
+            self.screen.feed(chunk)
 
     def resize(self, cols: int, rows: int) -> None:
-        self.screen.resize(cols, rows)
+        with self._lock:
+            self.screen.resize(cols, rows)
 
     def set_provider(self, provider: TerminalProvider) -> None:
-        if provider == self.provider:
-            return
-        if self.provider != "shell" and provider == "shell":
-            last_is_exit = bool(
-                self._turns and self._turns[-1].prompt.strip().lower() in _EXIT_COMMANDS
-            )
-            freeze_until = len(self._turns) - 1 if last_is_exit else len(self._turns)
-            for turn in self._turns[:freeze_until]:
-                turn.frozen = True
-            if last_is_exit:
-                self._shell_resume_line = self._turns[-1].start_line
-            else:
-                base_line, plain_lines, _total = self.screen.snapshot_lines()
-                self._shell_resume_line = resolve_shell_next_start_line(base_line, plain_lines)
-        self.provider = provider
+        with self._lock:
+            if provider == self.provider:
+                return
+            if self.provider != "shell" and provider == "shell":
+                last_is_exit = bool(
+                    self._turns and self._turns[-1].prompt.strip().lower() in _EXIT_COMMANDS
+                )
+                freeze_until = len(self._turns) - 1 if last_is_exit else len(self._turns)
+                for turn in self._turns[:freeze_until]:
+                    turn.frozen = True
+                if last_is_exit:
+                    self._shell_resume_line = self._turns[-1].start_line
+                else:
+                    base_line, plain_lines, _total = self.screen.snapshot_lines()
+                    self._shell_resume_line = resolve_shell_next_start_line(base_line, plain_lines)
+            self.provider = provider
 
     def reset(self, cols: int | None = None, rows: int | None = None) -> None:
-        self.screen.reset(cols=cols, rows=rows)
-        self._turns.clear()
-        self._turn_seq = 0
-        self._shell_resume_line = 0
-        self._last_state = None
+        with self._lock:
+            self.screen.reset(cols=cols, rows=rows)
+            self._turns.clear()
+            self._turn_seq = 0
+            self._shell_resume_line = 0
+            self._last_state = None
 
     @property
     def last_state(self) -> TerminalChatStatePayload | None:
-        return self._last_state
+        with self._lock:
+            return self._last_state
 
     def record_chat_submit(self, text: str, *, sensitive: bool = False) -> TrackedTurn | None:
-        if sensitive:
-            return None
-        clean = text.strip()
-        if not clean:
-            return None
-        # Meta-only CLI commands (`/model`, `/effort`) update ChatMeta, not chat history.
-        if self.provider != "shell" and is_silent_system_prompt(clean):
-            return None
-        base_line, plain_lines, _total = self.screen.snapshot_lines()
-        start_line = resolve_shell_next_start_line(base_line, plain_lines)
-        self._turn_seq += 1
-        turn = TrackedTurn(
-            id=f"turn-{self._turn_seq}-{uuid.uuid4().hex[:6]}",
-            prompt=clean,
-            start_line=start_line,
-            origin="chat",
-            provider=self.provider,
-            is_startup=is_cli_launch_prompt(clean, self.provider),
-        )
-        self._turns.append(turn)
-        return turn
+        with self._lock:
+            if sensitive:
+                return None
+            clean = text.strip()
+            if not clean:
+                return None
+            # Meta-only CLI commands (`/model`, `/effort`) update ChatMeta, not chat history.
+            if self.provider != "shell" and is_silent_system_prompt(clean):
+                return None
+            base_line, plain_lines, _total = self.screen.snapshot_lines()
+            start_line = resolve_shell_next_start_line(base_line, plain_lines)
+            self._turn_seq += 1
+            turn = TrackedTurn(
+                id=f"turn-{self._turn_seq}-{uuid.uuid4().hex[:6]}",
+                prompt=clean,
+                start_line=start_line,
+                origin="chat",
+                provider=self.provider,
+                is_startup=is_cli_launch_prompt(clean, self.provider),
+            )
+            self._turns.append(turn)
+            return turn
 
     def build_state(self) -> TerminalChatStatePayload:
-        base_line, plain_lines, styled_lines, total_lines = self.screen.snapshot_styled_lines()
-        try:
+        with self._lock:
+            base_line, plain_lines, styled_lines, total_lines = self.screen.snapshot_styled_lines()
+            try:
+                if self.provider == "shell":
+                    leading, entries, interaction = parse_shell_state(
+                        base_line,
+                        plain_lines,
+                        total_lines,
+                        self._turns,
+                        shell_resume_line=self._shell_resume_line,
+                    )
+                elif self.provider == "agy":
+                    leading, entries, interaction = parse_agy_state(
+                        plain_lines, styled_lines, self._turns
+                    )
+                else:
+                    leading, entries, interaction = parse_generic_cli_state(
+                        plain_lines, styled_lines, self._turns, provider=self.provider
+                    )
+            except Exception as exc:
+                fallback_text = "\n".join(plain_lines[-40:]).strip()
+                leading = None
+                entries = []
+                interaction = ChatRawFallbackBlock(text=fallback_text, reason=f"adapter_error: {exc}")
+
             if self.provider == "shell":
-                leading, entries, interaction = parse_shell_state(
-                    base_line,
-                    plain_lines,
-                    total_lines,
-                    self._turns,
-                    shell_resume_line=self._shell_resume_line,
-                )
-            elif self.provider == "agy":
-                leading, entries, interaction = parse_agy_state(
-                    plain_lines, styled_lines, self._turns
+                meta = ChatMeta(
+                    provider="shell",
+                    is_alternate_buffer=self.screen.is_alternate_buffer,
                 )
             else:
-                leading, entries, interaction = parse_generic_cli_state(
-                    plain_lines, styled_lines, self._turns, provider=self.provider
+                meta = extract_cli_meta(
+                    plain_lines,
+                    self.provider,
+                    is_alternate_buffer=self.screen.is_alternate_buffer,
                 )
-        except Exception as exc:
-            fallback_text = "\n".join(plain_lines[-40:]).strip()
-            leading = None
-            entries = []
-            interaction = ChatRawFallbackBlock(text=fallback_text, reason=f"adapter_error: {exc}")
 
-        if self.provider == "shell":
-            meta = ChatMeta(
-                provider="shell",
-                is_alternate_buffer=self.screen.is_alternate_buffer,
+            return TerminalChatStatePayload(
+                tab_id=self.tab_id,
+                meta=meta,
+                leading_block=leading,
+                turns=entries,
+                active_interaction=interaction,
             )
-        else:
-            meta = extract_cli_meta(
-                plain_lines,
-                self.provider,
-                is_alternate_buffer=self.screen.is_alternate_buffer,
-            )
-
-        return TerminalChatStatePayload(
-            tab_id=self.tab_id,
-            meta=meta,
-            leading_block=leading,
-            turns=entries,
-            active_interaction=interaction,
-        )
 
     def build_state_frame(self) -> dict[str, Any]:
-        return self.build_state().to_frame()
+        with self._lock:
+            return self.build_state().to_frame()
 
     def sync_state_frame(self) -> dict[str, Any]:
-        state = self.build_state()
-        self._last_state = state
-        return state.to_frame()
-
-    def build_state_if_changed(self) -> dict[str, Any] | None:
-        state = self.build_state()
-        if self._last_state is None:
+        with self._lock:
+            state = self.build_state()
             self._last_state = state
             return state.to_frame()
-        frame = build_chat_patch_frame(self._last_state, state)
-        if frame is None:
-            return None
-        self._last_state = state
-        return frame
+
+    def build_state_if_changed(self) -> dict[str, Any] | None:
+        with self._lock:
+            state = self.build_state()
+            if self._last_state is None:
+                self._last_state = state
+                return state.to_frame()
+            frame = build_chat_patch_frame(self._last_state, state)
+            if frame is None:
+                return None
+            self._last_state = state
+            return frame

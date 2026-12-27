@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Literal
 
@@ -809,5 +810,63 @@ def test_build_state_if_changed_emits_incremental_patches_and_sync_resets_baseli
     assert fallback_full is not None
     assert fallback_full["type"] == "terminal_chat_state"
     _validate_state_frame(fallback_full)
+
+
+def test_middleware_concurrent_feed_resize_and_snapshot_is_thread_safe() -> None:
+    mw = TabChatMiddleware("tab-race", cols=80, rows=24, provider="shell")
+    barrier = threading.Barrier(3)
+    errors: list[BaseException] = []
+    errors_lock = threading.Lock()
+    sizes = [(40, 12), (80, 24), (120, 36), (55, 18)]
+
+    def _record_error(exc: BaseException) -> None:
+        with errors_lock:
+            errors.append(exc)
+
+    def _writer() -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            for i in range(250):
+                if i % 50 == 0:
+                    mw.feed_output("\x1b[?1049halt-line\r\n")
+                elif i % 50 == 25:
+                    mw.feed_output("\x1b[?1049lmain-line\r\n")
+                else:
+                    mw.feed_output(f"stream line {i} payload\r\n")
+        except BaseException as exc:
+            _record_error(exc)
+
+    def _resizer() -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            for i in range(250):
+                cols, rows = sizes[i % len(sizes)]
+                mw.resize(cols, rows)
+        except BaseException as exc:
+            _record_error(exc)
+
+    def _reader() -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            for _ in range(250):
+                mw.build_state_if_changed()
+                mw.screen.snapshot_styled_lines()
+        except BaseException as exc:
+            _record_error(exc)
+
+    threads = [
+        threading.Thread(target=_writer),
+        threading.Thread(target=_resizer),
+        threading.Thread(target=_reader),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+        assert not t.is_alive(), "concurrent middleware thread deadlocked"
+
+    assert errors == []
+    final_frame = mw.build_state_frame()
+    _validate_state_frame(final_frame)
 
 

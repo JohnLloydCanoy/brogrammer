@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import queue
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -470,5 +471,76 @@ def test_pty_ws_guardrails_git_revert_and_plan_capture(tmp_path: Path) -> None:
         assert plan_frame["source"] == "artifact"
         assert "Auth Fix" in plan_frame["markdown"]
         assert len(manager.get_tab_plans(tab_id)) == 1
+
+
+def test_terminal_manager_resize_tab_offloads_backend_and_handles_edges(tmp_path: Path) -> None:
+    async def _run() -> None:
+        frames, emit = _make_emitter()
+        created: list[FakeBackend] = []
+        resize_started = threading.Event()
+        release_resize = threading.Event()
+
+        class BlockingResizeBackend(FakeBackend):
+            def resize(self, cols: int, rows: int) -> None:
+                if cols == 100 and rows == 35:
+                    resize_started.set()
+                    release_resize.wait(timeout=5.0)
+                super().resize(cols, rows)
+
+        def _factory(argv: list[str], cwd: Path, cols: int, rows: int) -> BlockingResizeBackend:
+            backend = BlockingResizeBackend(argv, cwd, cols, rows, pid=9000 + len(created))
+            created.append(backend)
+            return backend
+
+        manager = TerminalManager(
+            tmp_path,
+            emit=emit,
+            backend_factory=_factory,
+            provider_detector=lambda _pid: "shell",
+            shell_resolver=lambda: ["fake-shell"],
+            provider_poll_sec=10.0,
+        )
+
+        with pytest.raises(KeyError, match="missing-tab"):
+            await manager.resize_tab("missing-tab", 80, 24)
+
+        tab = await manager.create_tab(title="resize-test", cols=80, rows=24)
+        tab_id = tab["tab_id"]
+        backend = created[0]
+
+        # Updates dimensions and skips duplicate size.
+        await manager.resize_tab(tab_id, 110, 32)
+        await manager.resize_tab(tab_id, 110, 32)
+        assert backend.resizes == [(110, 32)]
+        assert manager.get_chat_state(tab_id)["tab_id"] == tab_id
+        assert manager._tabs[tab_id].chat_middleware.screen.cols == 110
+        assert manager._tabs[tab_id].chat_middleware.screen.rows == 32
+
+        # Concurrent resize_tab calls while streaming output complete cleanly.
+        for i in range(40):
+            backend.push(f"chunk-{i}\r\n")
+        await asyncio.gather(
+            manager.resize_tab(tab_id, 60, 20),
+            manager.resize_tab(tab_id, 90, 28),
+            manager.resize_tab(tab_id, 70, 22),
+        )
+        await asyncio.sleep(0.1)
+        assert manager._tabs[tab_id].cols == 70
+        assert manager._tabs[tab_id].rows == 22
+
+        # Closing a tab while backend.resize is in flight finishes cleanly without error.
+        resize_task = asyncio.create_task(manager.resize_tab(tab_id, 100, 35))
+        assert await asyncio.to_thread(resize_started.wait, 2.0)
+        assert await manager.close_tab(tab_id) is True
+        frames_after_close = len(frames)
+        release_resize.set()
+        await resize_task
+        await asyncio.sleep(0.12)
+        assert not manager.list_tabs()
+        assert len(frames) == frames_after_close
+
+        await manager.kill_all()
+
+    asyncio.run(_run())
 
 

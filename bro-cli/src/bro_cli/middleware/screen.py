@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 
 import pyte
 
@@ -101,91 +102,101 @@ class VirtualTerminalScreen:
         rows: int = 24,
         history: int = DEFAULT_MAX_HISTORY,
     ) -> None:
+        self._lock = threading.RLock()
         self.cols = max(10, min(500, cols))
         self.rows = max(2, min(200, rows))
         self.history_limit = history
-        self.is_alternate_buffer = False
+        self._is_alternate_buffer = False
         self._screen = _SafeHistoryScreen(self.cols, self.rows, history=self.history_limit)
         self._stream = pyte.Stream(self._screen)
         # Map id(row_dict) -> (row_dict, plain, styled) so evicted rows are pruned each pass.
         self._history_row_cache: dict[int, tuple[object, str, str]] = {}
 
+    @property
+    def is_alternate_buffer(self) -> bool:
+        with self._lock:
+            return self._is_alternate_buffer
+
     def feed(self, chunk: str) -> None:
         if not chunk:
             return
-        # Track DEC alternate screen buffer transitions in stream order.
-        enter_pos = -1
-        for match in _ALT_ENTER_RE.finditer(chunk):
-            enter_pos = match.start()
-        exit_pos = -1
-        for match in _ALT_EXIT_RE.finditer(chunk):
-            exit_pos = match.start()
-        if enter_pos > exit_pos:
-            self.is_alternate_buffer = True
-        elif exit_pos > enter_pos:
-            self.is_alternate_buffer = False
+        with self._lock:
+            # Track DEC alternate screen buffer transitions in stream order.
+            enter_pos = -1
+            for match in _ALT_ENTER_RE.finditer(chunk):
+                enter_pos = match.start()
+            exit_pos = -1
+            for match in _ALT_EXIT_RE.finditer(chunk):
+                exit_pos = match.start()
+            if enter_pos > exit_pos:
+                self._is_alternate_buffer = True
+            elif exit_pos > enter_pos:
+                self._is_alternate_buffer = False
 
-        cleaned = _SYNC_UPDATE_RE.sub("", chunk)
-        try:
-            self._stream.feed(cleaned)
-        except Exception as exc:
-            logger.debug("pyte stream feed skipped malformed sequence: %s", exc)
+            cleaned = _SYNC_UPDATE_RE.sub("", chunk)
+            try:
+                self._stream.feed(cleaned)
+            except Exception as exc:
+                logger.debug("pyte stream feed skipped malformed sequence: %s", exc)
 
     def resize(self, cols: int, rows: int) -> None:
-        next_cols = max(10, min(500, cols))
-        next_rows = max(2, min(200, rows))
-        if next_cols == self.cols and next_rows == self.rows:
-            return
-        self.cols = next_cols
-        self.rows = next_rows
-        self._history_row_cache.clear()
-        self._screen.resize(lines=next_rows, columns=next_cols)
+        with self._lock:
+            next_cols = max(10, min(500, cols))
+            next_rows = max(2, min(200, rows))
+            if next_cols == self.cols and next_rows == self.rows:
+                return
+            self.cols = next_cols
+            self.rows = next_rows
+            self._history_row_cache.clear()
+            self._screen.resize(lines=next_rows, columns=next_cols)
 
     def reset(self, cols: int | None = None, rows: int | None = None) -> None:
-        if cols is not None:
-            self.cols = max(10, min(500, cols))
-        if rows is not None:
-            self.rows = max(2, min(200, rows))
-        self.is_alternate_buffer = False
-        self._history_row_cache.clear()
-        self._screen = _SafeHistoryScreen(self.cols, self.rows, history=self.history_limit)
-        self._stream = pyte.Stream(self._screen)
+        with self._lock:
+            if cols is not None:
+                self.cols = max(10, min(500, cols))
+            if rows is not None:
+                self.rows = max(2, min(200, rows))
+            self._is_alternate_buffer = False
+            self._history_row_cache.clear()
+            self._screen = _SafeHistoryScreen(self.cols, self.rows, history=self.history_limit)
+            self._stream = pyte.Stream(self._screen)
 
     def _collect_rows(self) -> tuple[int, list[str], list[str], int]:
-        all_plain: list[str] = []
-        all_styled: list[str] = []
+        with self._lock:
+            all_plain: list[str] = []
+            all_styled: list[str] = []
 
-        if not self.is_alternate_buffer:
-            next_cache: dict[int, tuple[object, str, str]] = {}
-            for hist_row in self._screen.history.top:
-                row_id = id(hist_row)
-                cached = self._history_row_cache.get(row_id)
-                if cached is not None and cached[0] is hist_row:
-                    plain, styled = cached[1], cached[2]
-                    next_cache[row_id] = cached
-                else:
-                    plain, styled = _row_to_plain_and_styled(hist_row, self.cols)
-                    next_cache[row_id] = (hist_row, plain, styled)
+            if not self._is_alternate_buffer:
+                next_cache: dict[int, tuple[object, str, str]] = {}
+                for hist_row in self._screen.history.top:
+                    row_id = id(hist_row)
+                    cached = self._history_row_cache.get(row_id)
+                    if cached is not None and cached[0] is hist_row:
+                        plain, styled = cached[1], cached[2]
+                        next_cache[row_id] = cached
+                    else:
+                        plain, styled = _row_to_plain_and_styled(hist_row, self.cols)
+                        next_cache[row_id] = (hist_row, plain, styled)
+                    all_plain.append(plain)
+                    all_styled.append(styled)
+                self._history_row_cache = next_cache
+
+            for row_idx in range(self._screen.lines):
+                row_map: dict[int, pyte.screens.Char] = self._screen.buffer.get(row_idx, {})
+                plain, styled = _row_to_plain_and_styled(row_map, self.cols)
                 all_plain.append(plain)
                 all_styled.append(styled)
-            self._history_row_cache = next_cache
 
-        for row_idx in range(self._screen.lines):
-            row_map: dict[int, pyte.screens.Char] = self._screen.buffer.get(row_idx, {})
-            plain, styled = _row_to_plain_and_styled(row_map, self.cols)
-            all_plain.append(plain)
-            all_styled.append(styled)
+            while all_plain and all_plain[-1] == "":
+                all_plain.pop()
+                all_styled.pop()
 
-        while all_plain and all_plain[-1] == "":
-            all_plain.pop()
-            all_styled.pop()
-
-        total_lines = len(all_plain)
-        base_line = max(0, total_lines - self.history_limit)
-        if base_line > 0:
-            all_plain = all_plain[base_line:]
-            all_styled = all_styled[base_line:]
-        return base_line, all_plain, all_styled, total_lines
+            total_lines = len(all_plain)
+            base_line = max(0, total_lines - self.history_limit)
+            if base_line > 0:
+                all_plain = all_plain[base_line:]
+                all_styled = all_styled[base_line:]
+            return base_line, all_plain, all_styled, total_lines
 
     def snapshot_lines(self) -> tuple[int, list[str], int]:
         base_line, plain, _styled, total_lines = self._collect_rows()

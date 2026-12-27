@@ -619,9 +619,7 @@ class WsSessionManager:
             )
             return
         try:
-            await asyncio.to_thread(
-                self._terminal_manager.resize, msg.tab_id, msg.cols, msg.rows
-            )
+            await self._terminal_manager.resize_tab(msg.tab_id, msg.cols, msg.rows)
         except (KeyError, RuntimeError, OSError) as exc:
             await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
 

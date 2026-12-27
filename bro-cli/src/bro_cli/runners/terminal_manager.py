@@ -972,6 +972,21 @@ class TerminalManager:
             tab.backend.resize(cols, rows)
         self._schedule_chat_emit(tab)
 
+    async def resize_tab(self, tab_id: str, cols: int, rows: int) -> None:
+        tab = self._tabs.get(tab_id)
+        if tab is None:
+            raise KeyError(f"terminal tab not found: {tab_id}")
+        if tab.cols == cols and tab.rows == rows:
+            return
+        tab.cols = cols
+        tab.rows = rows
+        tab.chat_middleware.resize(cols, rows)
+        backend = tab.backend if tab.status == "running" else None
+        if backend is not None:
+            await asyncio.to_thread(backend.resize, cols, rows)
+        if tab_id in self._tabs:
+            self._schedule_chat_emit(tab)
+
     async def kill_all(self) -> None:
         tabs = list(self._tabs.values())
         self._tabs.clear()
