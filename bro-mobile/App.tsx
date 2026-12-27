@@ -12,13 +12,15 @@ import {
 } from "@expo-google-fonts/jetbrains-mono";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
+import { PixelGridBackground } from "./src/components/home/PixelGridBackground";
 import { NearbyHostsModal } from "./src/components/modals/NearbyHostsModal";
 import { PairConfirmModal } from "./src/components/modals/PairConfirmModal";
 import { SideNavDrawer } from "./src/components/modals/SideNavDrawer";
+import { SettingsGorillaMark } from "./src/components/settings/SettingsPixelControls";
 import { AppErrorBoundary } from "./src/components/ui";
+import { HOME_FONTS, resolveHomeTheme } from "./src/constants/homeThemes";
 import { installGlobalErrorReporter, reportClientError } from "./src/services/core/clientLogger";
 import { findVerifiedBeaconProjectUpdates } from "./src/services/network/discovery";
-import { COLORS, COMMON_UI } from "./src/theme";
 import { useAppBoot } from "./src/hooks/useAppBoot";
 import { useLanDiscovery } from "./src/hooks/useLanDiscovery";
 import { useLocalModelManager } from "./src/hooks/useLocalModelManager";
@@ -133,10 +135,20 @@ function AppContent() {
   };
 
   if (booting) {
+    const palette = resolveHomeTheme(settings.uiTheme);
     return (
-      <View style={COMMON_UI.centeredScreen}>
-        <ActivityIndicator size="large" color={COLORS.info} />
-        <Text style={styles.subtitle}>Checking saved laptop pairing...</Text>
+      <View style={[styles.bootScreen, { backgroundColor: palette.canvas }]}>
+        <PixelGridBackground lineColor={palette.heroGrid} />
+        <SettingsGorillaMark color={palette.gorillaFill} width={44} height={48} />
+        <Text style={[styles.bootBrand, { color: palette.textPrimary }]}>
+          BROGRAMMER
+        </Text>
+        <View style={styles.bootStatusRow}>
+          <ActivityIndicator size="small" color={palette.accent} />
+          <Text style={[styles.bootSubtitle, { color: palette.textSecondary }]}>
+            Checking saved laptop pairing...
+          </Text>
+        </View>
         <StatusBar style="light" />
       </View>
     );
@@ -266,9 +278,26 @@ function AppContent() {
 }
 
 const styles = StyleSheet.create({
-  subtitle: {
-    color: COLORS.textMuted,
-    fontSize: 14,
-    textAlign: "center",
+  bootScreen: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 14,
+    paddingHorizontal: 24,
+  },
+  bootBrand: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 13,
+    letterSpacing: 3,
+  },
+  bootStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 6,
+  },
+  bootSubtitle: {
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 12,
   },
 });

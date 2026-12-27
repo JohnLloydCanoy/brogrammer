@@ -271,6 +271,7 @@ function renderTurnBlock(
       return (
         <ChatInteractionBlock
           interaction={block}
+          uiTheme={uiTheme}
           onSendSequences={() => {}}
           onSubmitWriteIn={() => {}}
           onOpenInTerminal={onOpenInTerminal}
@@ -466,6 +467,7 @@ const ChatFeedList = memo(function ChatFeedList({
       <View style={turns.length > 0 || leadingBlock ? styles.footerBlockSpaced : undefined}>
         <ChatInteractionBlock
           interaction={activeInteraction}
+          uiTheme={uiTheme}
           disabled={isExited}
           onSendSequences={onSendMenuSequences}
           onSubmitWriteIn={onSubmitWriteIn}
@@ -475,6 +477,7 @@ const ChatFeedList = memo(function ChatFeedList({
     );
   }, [
     activeInteraction,
+    uiTheme,
     isExited,
     turns.length,
     leadingBlock,
@@ -698,6 +701,7 @@ export function TerminalChatOverlay({
         <TerminalUrlPopup
           url={selectedUrl}
           hostIp={hostIp}
+          uiTheme={uiTheme}
           onClose={() => setSelectedUrl(null)}
         />
       </View>

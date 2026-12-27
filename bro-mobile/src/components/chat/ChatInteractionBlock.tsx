@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import type { ChatInteraction } from "../../types/protocol";
-import { COLORS, RADII, TYPOGRAPHY } from "../../theme";
+import { SettingsMonoButton } from "../settings/SettingsPixelControls";
 
 const TAP_LOCK_MS = 400;
 
@@ -12,6 +18,7 @@ function formatInteractionTitle(raw: string): string {
 
 export interface ChatInteractionBlockProps {
   interaction: ChatInteraction;
+  uiTheme?: UiThemeId;
   disabled?: boolean;
   onSendSequences: (sequences: string[]) => void;
   onSubmitWriteIn: (text: string, masked: boolean) => void;
@@ -21,11 +28,13 @@ export interface ChatInteractionBlockProps {
 /** Renders host-normalized interactive Chat blocks with a 400ms anti-double-tap dim lock. */
 export function ChatInteractionBlock({
   interaction,
+  uiTheme = DEFAULT_UI_THEME,
   disabled = false,
   onSendSequences,
   onSubmitWriteIn,
   onOpenInTerminal,
 }: ChatInteractionBlockProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const [tapLocked, setTapLocked] = useState(false);
   const [writeDraft, setWriteDraft] = useState("");
   const lockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -58,26 +67,50 @@ export function ChatInteractionBlock({
   }
 
   const busy = disabled || tapLocked;
+  const cardSurface = {
+    backgroundColor: palette.card,
+    borderColor: palette.borderDefault,
+  };
 
   if (interaction.kind === "raw_fallback") {
     return (
-      <View style={styles.card}>
+      <View style={[styles.card, cardSurface]}>
         <View style={styles.header}>
-          <Text style={styles.title}>Interactive screen</Text>
+          <Text style={[styles.title, { color: palette.textPrimary }]}>
+            Interactive screen
+          </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open in Terminal"
             onPress={onOpenInTerminal}
-            style={({ pressed }) => [styles.terminalBtn, pressed ? styles.pressed : undefined]}
+            style={({ pressed }) => [
+              styles.terminalBtn,
+              {
+                backgroundColor: pressed ? palette.elevated : palette.well,
+                borderColor: palette.borderAccent,
+              },
+            ]}
           >
-            <Ionicons name="terminal-outline" size={13} color={COLORS.accent} />
-            <Text style={styles.terminalBtnText}>Open in Terminal</Text>
+            <Ionicons name="terminal-outline" size={13} color={palette.accentText} />
+            <Text style={[styles.terminalBtnText, { color: palette.accentText }]}>
+              OPEN IN TERMINAL
+            </Text>
           </Pressable>
         </View>
         {interaction.text ? (
-          <Text selectable style={styles.fallbackText}>
-            {interaction.text}
-          </Text>
+          <View
+            style={[
+              styles.fallbackWell,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.borderSubtle,
+              },
+            ]}
+          >
+            <Text selectable style={[styles.fallbackText, { color: palette.textSecondary }]}>
+              {interaction.text}
+            </Text>
+          </View>
         ) : null}
       </View>
     );
@@ -86,9 +119,11 @@ export function ChatInteractionBlock({
   if (interaction.kind === "write_in") {
     const canSubmit = !busy && writeDraft.length > 0;
     return (
-      <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
+      <View style={[styles.card, cardSurface, tapLocked ? styles.locked : undefined]}>
         <View style={styles.header}>
-          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
+          <Text style={[styles.title, { color: palette.textPrimary }]}>
+            {formatInteractionTitle(interaction.title)}
+          </Text>
           {interaction.dismiss_sequence ? (
             <Pressable
               accessibilityRole="button"
@@ -97,24 +132,33 @@ export function ChatInteractionBlock({
               onPress={() => runWithLock(() => onSendSequences([interaction.dismiss_sequence!]))}
               hitSlop={8}
             >
-              <Ionicons name="close" size={18} color={COLORS.textMuted} />
+              <Ionicons name="close" size={18} color={palette.textMuted} />
             </Pressable>
           ) : null}
         </View>
         {interaction.prompt_text ? (
-          <Text style={styles.promptText}>{interaction.prompt_text}</Text>
+          <Text style={[styles.promptText, { color: palette.textSecondary }]}>
+            {interaction.prompt_text}
+          </Text>
         ) : null}
         <View style={styles.writeRow}>
           <TextInput
             value={writeDraft}
             onChangeText={setWriteDraft}
             placeholder={interaction.placeholder ?? "Type your response..."}
-            placeholderTextColor={COLORS.textMuted}
+            placeholderTextColor={palette.textMuted}
             secureTextEntry={interaction.masked}
             autoCapitalize="none"
             autoCorrect={!interaction.masked}
             editable={!busy}
-            style={styles.writeInput}
+            style={[
+              styles.writeInput,
+              {
+                backgroundColor: palette.well,
+                color: palette.textPrimary,
+                borderColor: palette.borderDefault,
+              },
+            ]}
             onSubmitEditing={() => {
               if (canSubmit) {
                 const value = writeDraft;
@@ -123,23 +167,18 @@ export function ChatInteractionBlock({
               }
             }}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Submit input"
+          <SettingsMonoButton
+            label="Submit"
+            variant="primary"
+            size="sm"
             disabled={!canSubmit}
             onPress={() => {
               const value = writeDraft;
               setWriteDraft("");
               runWithLock(() => onSubmitWriteIn(value, interaction.masked));
             }}
-            style={({ pressed }) => [
-              styles.applyBtn,
-              !canSubmit ? styles.disabled : undefined,
-              pressed && canSubmit ? styles.pressed : undefined,
-            ]}
-          >
-            <Text style={styles.applyBtnText}>Submit</Text>
-          </Pressable>
+            palette={palette}
+          />
         </View>
       </View>
     );
@@ -147,9 +186,11 @@ export function ChatInteractionBlock({
 
   if (interaction.kind === "choice") {
     return (
-      <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
+      <View style={[styles.card, cardSurface, tapLocked ? styles.locked : undefined]}>
         <View style={styles.header}>
-          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
+          <Text style={[styles.title, { color: palette.textPrimary }]}>
+            {formatInteractionTitle(interaction.title)}
+          </Text>
           {interaction.dismiss_sequence ? (
             <Pressable
               accessibilityRole="button"
@@ -158,7 +199,7 @@ export function ChatInteractionBlock({
               onPress={() => runWithLock(() => onSendSequences([interaction.dismiss_sequence!]))}
               hitSlop={8}
             >
-              <Ionicons name="close" size={18} color={COLORS.textMuted} />
+              <Ionicons name="close" size={18} color={palette.textMuted} />
             </Pressable>
           ) : null}
         </View>
@@ -170,26 +211,42 @@ export function ChatInteractionBlock({
               accessibilityLabel={opt.label}
               disabled={busy}
               onPress={() => {
-              if (opt.sequences.length === 0) {
-                return;
-              }
-              runWithLock(() => onSendSequences(opt.sequences));
-            }}
+                if (opt.sequences.length === 0) {
+                  return;
+                }
+                runWithLock(() => onSendSequences(opt.sequences));
+              }}
               style={({ pressed }) => [
                 styles.optionRow,
-                opt.selected ? styles.optionRowHighlighted : undefined,
+                {
+                  backgroundColor: opt.selected ? palette.elevated : palette.well,
+                  borderColor: opt.selected ? palette.borderAccent : palette.borderSubtle,
+                },
                 pressed && !busy ? styles.pressed : undefined,
               ]}
             >
               <Text
-                style={[styles.optionLabel, opt.selected ? styles.optionLabelHighlighted : undefined]}
+                style={[
+                  styles.optionLabel,
+                  { color: opt.selected ? palette.accentText : palette.textPrimary },
+                ]}
                 numberOfLines={3}
               >
                 {opt.label}
               </Text>
               {opt.current ? (
-                <View style={styles.currentBadge}>
-                  <Text style={styles.currentBadgeText}>Current</Text>
+                <View
+                  style={[
+                    styles.currentBadge,
+                    {
+                      backgroundColor: palette.well,
+                      borderColor: palette.borderDefault,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.currentBadgeText, { color: palette.textSecondary }]}>
+                    CURRENT
+                  </Text>
                 </View>
               ) : null}
             </Pressable>
@@ -201,9 +258,11 @@ export function ChatInteractionBlock({
 
   if (interaction.kind === "multi_choice") {
     return (
-      <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
+      <View style={[styles.card, cardSurface, tapLocked ? styles.locked : undefined]}>
         <View style={styles.header}>
-          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
+          <Text style={[styles.title, { color: palette.textPrimary }]}>
+            {formatInteractionTitle(interaction.title)}
+          </Text>
           {interaction.dismiss_sequence ? (
             <Pressable
               accessibilityRole="button"
@@ -212,7 +271,7 @@ export function ChatInteractionBlock({
               onPress={() => runWithLock(() => onSendSequences([interaction.dismiss_sequence!]))}
               hitSlop={8}
             >
-              <Ionicons name="close" size={18} color={COLORS.textMuted} />
+              <Ionicons name="close" size={18} color={palette.textMuted} />
             </Pressable>
           ) : null}
         </View>
@@ -227,7 +286,10 @@ export function ChatInteractionBlock({
               onPress={() => runWithLock(() => onSendSequences(opt.toggle_sequences))}
               style={({ pressed }) => [
                 styles.optionRow,
-                opt.highlighted ? styles.optionRowHighlighted : undefined,
+                {
+                  backgroundColor: opt.highlighted ? palette.elevated : palette.well,
+                  borderColor: opt.highlighted ? palette.borderAccent : palette.borderSubtle,
+                },
                 pressed && !busy ? styles.pressed : undefined,
               ]}
             >
@@ -235,9 +297,15 @@ export function ChatInteractionBlock({
                 <Ionicons
                   name={opt.checked ? "checkbox" : "square-outline"}
                   size={17}
-                  color={opt.checked ? COLORS.accent : COLORS.textMuted}
+                  color={opt.checked ? palette.accent : palette.textMuted}
                 />
-                <Text style={styles.optionLabel} numberOfLines={3}>
+                <Text
+                  style={[
+                    styles.optionLabel,
+                    { color: opt.highlighted ? palette.accentText : palette.textPrimary },
+                  ]}
+                  numberOfLines={3}
+                >
                   {opt.label}
                 </Text>
               </View>
@@ -246,25 +314,23 @@ export function ChatInteractionBlock({
         </View>
         <View style={styles.footerActions}>
           {interaction.dismiss_sequence ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Cancel selection"
+            <SettingsMonoButton
+              label="Cancel"
+              variant="secondary"
+              size="sm"
               disabled={busy}
               onPress={() => runWithLock(() => onSendSequences([interaction.dismiss_sequence!]))}
-              style={styles.cancelBtn}
-            >
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </Pressable>
+              palette={palette}
+            />
           ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Confirm selection"
+          <SettingsMonoButton
+            label="Confirm"
+            variant="primary"
+            size="sm"
             disabled={busy}
             onPress={() => runWithLock(() => onSendSequences([interaction.confirm_sequence]))}
-            style={styles.applyBtn}
-          >
-            <Text style={styles.applyBtnText}>Confirm</Text>
-          </Pressable>
+            palette={palette}
+          />
         </View>
       </View>
     );
@@ -272,12 +338,16 @@ export function ChatInteractionBlock({
 
   // recurring_choice
   return (
-    <View style={[styles.card, tapLocked ? styles.locked : undefined]}>
+    <View style={[styles.card, cardSurface, tapLocked ? styles.locked : undefined]}>
       <View style={styles.header}>
         <View style={styles.titleGroup}>
-          <Text style={styles.title}>{formatInteractionTitle(interaction.title)}</Text>
+          <Text style={[styles.title, { color: palette.textPrimary }]}>
+            {formatInteractionTitle(interaction.title)}
+          </Text>
           {interaction.step_label ? (
-            <Text style={styles.stepLabel}>{interaction.step_label}</Text>
+            <Text style={[styles.stepLabel, { color: palette.textMuted }]}>
+              {interaction.step_label}
+            </Text>
           ) : null}
         </View>
         {interaction.dismiss_sequence ? (
@@ -288,7 +358,7 @@ export function ChatInteractionBlock({
             onPress={() => runWithLock(() => onSendSequences([interaction.dismiss_sequence!]))}
             hitSlop={8}
           >
-            <Ionicons name="close" size={18} color={COLORS.textMuted} />
+            <Ionicons name="close" size={18} color={palette.textMuted} />
           </Pressable>
         ) : null}
       </View>
@@ -308,7 +378,10 @@ export function ChatInteractionBlock({
             }}
             style={({ pressed }) => [
               styles.optionRow,
-              opt.highlighted ? styles.optionRowHighlighted : undefined,
+              {
+                backgroundColor: opt.highlighted ? palette.elevated : palette.well,
+                borderColor: opt.highlighted ? palette.borderAccent : palette.borderSubtle,
+              },
               pressed && !busy ? styles.pressed : undefined,
             ]}
           >
@@ -316,12 +389,12 @@ export function ChatInteractionBlock({
               <Ionicons
                 name={opt.highlighted ? "chevron-forward" : "ellipse-outline"}
                 size={opt.highlighted ? 14 : 8}
-                color={opt.highlighted ? COLORS.accent : COLORS.textSubtle}
+                color={opt.highlighted ? palette.accent : palette.textMuted}
               />
               <Text
                 style={[
                   styles.optionLabel,
-                  opt.highlighted ? styles.optionLabelHighlighted : undefined,
+                  { color: opt.highlighted ? palette.accentText : palette.textPrimary },
                 ]}
                 numberOfLines={3}
               >
@@ -329,8 +402,18 @@ export function ChatInteractionBlock({
               </Text>
             </View>
             {opt.current ? (
-              <View style={styles.currentBadge}>
-                <Text style={styles.currentBadgeText}>Current</Text>
+              <View
+                style={[
+                  styles.currentBadge,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.borderDefault,
+                  },
+                ]}
+              >
+                <Text style={[styles.currentBadgeText, { color: palette.textSecondary }]}>
+                  CURRENT
+                </Text>
               </View>
             ) : null}
           </Pressable>
@@ -338,27 +421,44 @@ export function ChatInteractionBlock({
       </View>
 
       {interaction.controls.length > 0 ? (
-        <View style={styles.controlsSection}>
+        <View style={[styles.controlsSection, { borderTopColor: palette.borderSubtle }]}>
           {interaction.controls.map((field) => (
             <View key={field.id} style={styles.controlRow}>
-              <Text style={styles.controlLabel} numberOfLines={1}>
+              <Text
+                style={[styles.controlLabel, { color: palette.textMuted }]}
+                numberOfLines={1}
+              >
                 {field.label}
               </Text>
-              <View style={styles.stepper}>
+              <View
+                style={[
+                  styles.stepper,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.borderDefault,
+                  },
+                ]}
+              >
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Previous ${field.label}`}
                   disabled={busy}
                   onPress={() => runWithLock(() => onSendSequences(field.prev_sequences))}
                   hitSlop={6}
-                  style={styles.stepperBtn}
+                  style={[
+                    styles.stepperBtn,
+                    {
+                      backgroundColor: palette.card,
+                      borderColor: palette.borderSubtle,
+                    },
+                  ]}
                 >
-                  <Ionicons name="chevron-back" size={14} color={COLORS.textPrimary} />
+                  <Ionicons name="chevron-back" size={14} color={palette.textPrimary} />
                 </Pressable>
                 <Text
                   style={[
                     styles.controlValue,
-                    field.focused ? styles.controlValueFocused : undefined,
+                    { color: field.focused ? palette.accentText : palette.textPrimary },
                   ]}
                   numberOfLines={1}
                 >
@@ -370,9 +470,15 @@ export function ChatInteractionBlock({
                   disabled={busy}
                   onPress={() => runWithLock(() => onSendSequences(field.next_sequences))}
                   hitSlop={6}
-                  style={styles.stepperBtn}
+                  style={[
+                    styles.stepperBtn,
+                    {
+                      backgroundColor: palette.card,
+                      borderColor: palette.borderSubtle,
+                    },
+                  ]}
                 >
-                  <Ionicons name="chevron-forward" size={14} color={COLORS.textPrimary} />
+                  <Ionicons name="chevron-forward" size={14} color={palette.textPrimary} />
                 </Pressable>
               </View>
             </View>
@@ -382,25 +488,23 @@ export function ChatInteractionBlock({
 
       <View style={styles.footerActions}>
         {interaction.dismiss_sequence ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Cancel dialog"
+          <SettingsMonoButton
+            label="Cancel"
+            variant="secondary"
+            size="sm"
             disabled={busy}
             onPress={() => runWithLock(() => onSendSequences([interaction.dismiss_sequence!]))}
-            style={styles.cancelBtn}
-          >
-            <Text style={styles.cancelBtnText}>Cancel</Text>
-          </Pressable>
+            palette={palette}
+          />
         ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Apply selection"
+        <SettingsMonoButton
+          label="Apply"
+          variant="primary"
+          size="sm"
           disabled={busy}
           onPress={() => runWithLock(() => onSendSequences([interaction.confirm_sequence]))}
-          style={styles.applyBtn}
-        >
-          <Text style={styles.applyBtnText}>Apply</Text>
-        </Pressable>
+          palette={palette}
+        />
       </View>
     </View>
   );
@@ -409,11 +513,9 @@ export function ChatInteractionBlock({
 const styles = StyleSheet.create({
   card: {
     alignSelf: "stretch",
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.md,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 12,
+    padding: 14,
     gap: 10,
   },
   locked: {
@@ -430,26 +532,29 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   title: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: "700",
-    letterSpacing: 0.2,
+    flexShrink: 1,
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 14,
+    lineHeight: 19,
   },
   stepLabel: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.monoMedium,
     fontSize: 11,
-    fontWeight: "600",
   },
   promptText: {
-    color: COLORS.textBody,
-    fontSize: 12,
-    lineHeight: 17,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  fallbackWell: {
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 10,
   },
   fallbackText: {
-    color: COLORS.textBody,
-    fontFamily: TYPOGRAPHY.mono,
-    fontSize: 11.5,
-    lineHeight: 16,
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 12,
+    lineHeight: 17,
   },
   terminalBtn: {
     flexDirection: "row",
@@ -457,15 +562,14 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 9,
     paddingVertical: 5,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.bgCode,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.accent,
+    flexShrink: 0,
   },
   terminalBtnText: {
-    color: COLORS.accent,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "700",
+    letterSpacing: 0.4,
   },
   writeRow: {
     flexDirection: "row",
@@ -474,13 +578,11 @@ const styles = StyleSheet.create({
   },
   writeInput: {
     flex: 1,
-    backgroundColor: COLORS.bgCode,
-    color: COLORS.textPrimary,
-    borderRadius: RADII.sm,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 9,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
   },
   optionList: {
@@ -491,15 +593,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.bgCode,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-  },
-  optionRowHighlighted: {
-    borderColor: COLORS.accent,
   },
   optionLabelGroup: {
     flex: 1,
@@ -509,32 +606,25 @@ const styles = StyleSheet.create({
   },
   optionLabel: {
     flexShrink: 1,
-    color: COLORS.textBody,
+    fontFamily: HOME_FONTS.sansSemiBold,
     fontSize: 13,
-    fontWeight: "600",
-  },
-  optionLabelHighlighted: {
-    color: COLORS.accent,
-    fontWeight: "700",
   },
   currentBadge: {
     paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 3,
+    borderWidth: 1,
+    flexShrink: 0,
   },
   currentBadgeText: {
-    color: COLORS.textPrimary,
-    fontSize: 10,
-    fontWeight: "700",
-    textTransform: "uppercase",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
     letterSpacing: 0.3,
   },
   controlsSection: {
     gap: 8,
-    paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.border,
+    paddingTop: 10,
+    borderTopWidth: 1,
   },
   controlRow: {
     flexDirection: "row",
@@ -543,9 +633,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   controlLabel: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 11,
     minWidth: 84,
   },
   stepper: {
@@ -553,33 +642,26 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: COLORS.bgCode,
-    borderRadius: RADII.sm,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
     paddingHorizontal: 4,
-    paddingVertical: 3,
+    paddingVertical: 4,
     gap: 6,
   },
   stepperBtn: {
-    width: 26,
-    height: 26,
+    width: 28,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 6,
-    backgroundColor: COLORS.surface,
+    borderRadius: 3,
+    borderWidth: 1,
   },
   controlValue: {
     flex: 1,
     textAlign: "center",
-    color: COLORS.textBody,
-    fontFamily: TYPOGRAPHY.mono,
+    fontFamily: HOME_FONTS.monoSemiBold,
     fontSize: 12,
-    fontWeight: "600",
-  },
-  controlValueFocused: {
-    color: COLORS.accent,
-    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   footerActions: {
     flexDirection: "row",
@@ -587,34 +669,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingTop: 4,
   },
-  cancelBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.bgCode,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-  },
-  cancelBtnText: {
-    color: COLORS.textBody,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  applyBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.accent,
-  },
-  applyBtnText: {
-    color: COLORS.textOnAccent,
-    fontSize: 12,
-    fontWeight: "700",
-  },
   pressed: {
     opacity: 0.72,
-  },
-  disabled: {
-    opacity: 0.45,
   },
 });

@@ -1393,6 +1393,7 @@ export const XtermView = memo(function XtermView({
         <TerminalUrlPopup
           url={tappedUrl}
           hostIp={hostIp}
+          uiTheme={uiTheme}
           onClose={() => setTappedUrl(null)}
         />
       </View>

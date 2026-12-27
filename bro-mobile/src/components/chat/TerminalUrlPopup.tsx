@@ -1,18 +1,30 @@
 import { useEffect, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { CopyButton } from "../ui";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { rewriteLocalhostUrlForHost } from "../../services/session/terminalUrls";
-import { COLORS, TYPOGRAPHY } from "../../theme";
+import { CopyButton } from "../ui";
 
 export interface TerminalUrlPopupProps {
   url: string | null;
   hostIp?: string;
+  uiTheme?: UiThemeId;
   onClose: () => void;
 }
 
 /** Floating overlay card for a tapped terminal URL (zero layout impact on xterm). */
-export function TerminalUrlPopup({ url, hostIp, onClose }: TerminalUrlPopupProps) {
+export function TerminalUrlPopup({
+  url,
+  hostIp,
+  uiTheme = DEFAULT_UI_THEME,
+  onClose,
+}: TerminalUrlPopupProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const [openError, setOpenError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -39,10 +51,23 @@ export function TerminalUrlPopup({ url, hostIp, onClose }: TerminalUrlPopupProps
   }
 
   return (
-    <View style={styles.card} accessibilityRole="summary">
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: palette.elevated,
+          borderColor: palette.borderAccent,
+        },
+      ]}
+      accessibilityRole="summary"
+    >
       <View style={styles.headerRow}>
-        <Ionicons name="link-outline" size={16} color={COLORS.accent} />
-        <Text numberOfLines={2} ellipsizeMode="tail" style={styles.urlText}>
+        <Ionicons name="link-outline" size={16} color={palette.accent} />
+        <Text
+          numberOfLines={2}
+          ellipsizeMode="tail"
+          style={[styles.urlText, { color: palette.textPrimary }]}
+        >
           {url}
         </Text>
         <Pressable
@@ -52,28 +77,38 @@ export function TerminalUrlPopup({ url, hostIp, onClose }: TerminalUrlPopupProps
           onPress={onClose}
           style={({ pressed }) => [styles.closeBtn, pressed ? styles.pressed : undefined]}
         >
-          <Ionicons name="close" size={18} color={COLORS.textMuted} />
+          <Ionicons name="close" size={18} color={palette.textMuted} />
         </Pressable>
       </View>
 
-      {openError ? <Text style={styles.errorText}>{openError}</Text> : null}
+      {openError ? (
+        <Text style={[styles.errorText, { color: palette.dangerText }]}>{openError}</Text>
+      ) : null}
 
       <View style={styles.actionsRow}>
         <CopyButton
           text={url}
           label="Copy"
+          outlined
+          uiTheme={uiTheme}
           accessibilityLabel="Copy link"
-          style={styles.actionChip}
+          style={styles.copyChip}
         />
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Open link"
           onPress={() => void handleOpen(url)}
-          style={({ pressed }) => [styles.actionChip, styles.openChip, pressed ? styles.pressed : undefined]}
+          style={({ pressed }) => [
+            styles.actionChip,
+            {
+              backgroundColor: pressed ? palette.accentPressed : palette.accent,
+              borderColor: palette.accent,
+            },
+          ]}
         >
-          <Ionicons name="open-outline" size={13} color={COLORS.textOnAccent} />
-          <Text style={styles.openText}>Open</Text>
+          <Ionicons name="open-outline" size={13} color={palette.onAccent} />
+          <Text style={[styles.chipText, { color: palette.onAccent }]}>OPEN</Text>
         </Pressable>
 
         {lanUrl ? (
@@ -81,10 +116,19 @@ export function TerminalUrlPopup({ url, hostIp, onClose }: TerminalUrlPopupProps
             accessibilityRole="button"
             accessibilityLabel="Open link via PC IP"
             onPress={() => void handleOpen(lanUrl)}
-            style={({ pressed }) => [styles.actionChip, pressed ? styles.pressed : undefined]}
+            style={({ pressed }) => [
+              styles.actionChip,
+              {
+                backgroundColor: palette.infoMuted,
+                borderColor: palette.info,
+              },
+              pressed ? styles.pressed : undefined,
+            ]}
           >
-            <Ionicons name="laptop-outline" size={13} color={COLORS.info} />
-            <Text style={styles.lanText}>Open via PC IP</Text>
+            <Ionicons name="laptop-outline" size={13} color={palette.infoText} />
+            <Text style={[styles.chipText, { color: palette.infoText }]}>
+              OPEN VIA PC IP
+            </Text>
           </Pressable>
         ) : null}
       </View>
@@ -100,12 +144,10 @@ const styles = StyleSheet.create({
     bottom: 10,
     zIndex: 30,
     elevation: 6,
-    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    padding: 10,
-    gap: 8,
+    borderRadius: 4,
+    padding: 12,
+    gap: 10,
   },
   headerRow: {
     flexDirection: "row",
@@ -114,24 +156,28 @@ const styles = StyleSheet.create({
   },
   urlText: {
     flex: 1,
-    color: COLORS.textPrimary,
-    fontFamily: TYPOGRAPHY.mono,
+    fontFamily: HOME_FONTS.monoMedium,
     fontSize: 12,
-    lineHeight: 16,
+    lineHeight: 17,
   },
   closeBtn: {
     padding: 2,
   },
   errorText: {
-    color: COLORS.dangerTint,
-    fontSize: 11,
-    lineHeight: 15,
+    fontFamily: HOME_FONTS.sansRegular,
+    fontSize: 12,
+    lineHeight: 16,
   },
   actionsRow: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
     gap: 8,
+  },
+  copyChip: {
+    borderRadius: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   actionChip: {
     flexDirection: "row",
@@ -140,24 +186,13 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: COLORS.bgCode,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
   },
-  openChip: {
-    backgroundColor: COLORS.accent,
-    borderColor: COLORS.accent,
-  },
-  openText: {
-    color: COLORS.textOnAccent,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  lanText: {
-    color: COLORS.info,
-    fontSize: 12,
-    fontWeight: "600",
+  chipText: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.5,
   },
   pressed: {
     opacity: 0.72,

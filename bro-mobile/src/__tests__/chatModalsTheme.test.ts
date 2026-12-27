@@ -54,6 +54,8 @@ describe("chat modals theme and WCAG contrast", () => {
         ["dangerMuted / dangerText", palette.dangerMuted, palette.dangerText],
         ["danger / onDanger", palette.danger, palette.onDanger],
         ["accent / onAccent", palette.accent, palette.onAccent],
+        ["infoMuted / infoText", palette.infoMuted, palette.infoText],
+        ["canvas / textSecondary", palette.canvas, palette.textSecondary],
       ];
 
       for (const [label, bg, fg] of pairs) {

@@ -1,8 +1,14 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+} from "../../constants/homeThemes";
 import { reportClientError } from "../../services/core/clientLogger";
-import { COLORS, COMMON_UI } from "../../theme";
-import { Button } from "./buttons/Button";
+import { PixelGridBackground } from "../home/PixelGridBackground";
+import { SettingsMonoButton } from "../settings/SettingsPixelControls";
 
 export interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -43,13 +49,55 @@ export class AppErrorBoundary extends Component<
       return this.props.children;
     }
 
+    const palette = resolveHomeTheme(DEFAULT_UI_THEME);
+
     return (
-      <View style={[COMMON_UI.centeredScreen, styles.container]}>
-        <Text style={styles.title}>Something went wrong</Text>
-        <Text style={styles.detail} numberOfLines={4}>
-          {this.state.error.message || "Unexpected UI error."}
-        </Text>
-        <Button label="Try Again" variant="primary" onPress={this.handleReset} />
+      <View style={[styles.container, { backgroundColor: palette.canvas }]}>
+        <PixelGridBackground lineColor={palette.heroGrid} />
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.elevated,
+              borderColor: palette.dangerBorder,
+            },
+          ]}
+        >
+          <View style={styles.header}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={20}
+              color={palette.dangerBorder}
+            />
+            <Text style={[styles.title, { color: palette.textPrimary }]}>
+              Something went wrong
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.detailBox,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.borderSubtle,
+              },
+            ]}
+          >
+            <Text
+              style={[styles.detail, { color: palette.textSecondary }]}
+              numberOfLines={4}
+            >
+              {this.state.error.message || "Unexpected UI error."}
+            </Text>
+          </View>
+          <SettingsMonoButton
+            label="Try Again"
+            variant="primary"
+            size="dock"
+            fullWidth
+            onPress={this.handleReset}
+            palette={palette}
+          />
+        </View>
       </View>
     );
   }
@@ -57,18 +105,38 @@ export class AppErrorBoundary extends Component<
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 24,
-    gap: 12,
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  card: {
+    width: "100%",
+    maxWidth: 360,
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 18,
+    gap: 14,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
   },
   title: {
-    color: COLORS.textPrimary,
-    fontSize: 18,
-    fontWeight: "700",
-    textAlign: "center",
+    flex: 1,
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 16,
+    lineHeight: 21,
+  },
+  detailBox: {
+    borderWidth: 1,
+    borderRadius: 4,
+    padding: 12,
   },
   detail: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    textAlign: "center",
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 12,
+    lineHeight: 17,
   },
 });
