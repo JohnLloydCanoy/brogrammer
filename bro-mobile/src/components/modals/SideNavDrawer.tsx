@@ -1,16 +1,26 @@
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Button, SideDrawer } from "../ui";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type HomeThemePalette,
+  type UiThemeId,
+} from "../../constants/homeThemes";
+import { useBottomInset } from "../../hooks/useKeyboardVisible";
 import {
   isProjectOnline,
   type SavedProjectRecord,
 } from "../../services/session/projects";
+import { clampQuotaPercent, resolveQuotaTone } from "../../services/ui/quotaTone";
 import type { TerminalTabInfo, UsageResponse, UsageWindow } from "../../types/protocol";
-import { COLORS, RADII } from "../../theme";
+import { SettingsMonoButton } from "../settings/SettingsPixelControls";
+import { SideDrawer } from "../ui";
 
 export interface SideNavDrawerProps {
   visible: boolean;
   displayName: string;
+  uiTheme?: UiThemeId;
   onOpenSettings: () => void;
   onClose: () => void;
   projects?: readonly SavedProjectRecord[];
@@ -31,30 +41,28 @@ export interface SideNavDrawerProps {
   onCreateTerminal?: () => void;
 }
 
-function quotaColor(percent: number): string {
-  if (percent < 10) {
-    return COLORS.dangerLight;
-  }
-  if (percent < 25) {
-    return COLORS.warningBright;
-  }
-  return COLORS.success;
-}
-
-function CompactQuotaBar({ label, win }: { label: string; win: UsageWindow | null }) {
+function CompactQuotaBar({
+  label,
+  win,
+  palette,
+}: {
+  label: string;
+  win: UsageWindow | null;
+  palette: HomeThemePalette;
+}) {
   if (!win) {
     return null;
   }
-  const pct = Math.max(0, Math.min(100, Math.round(win.remaining_percent)));
-  const color = quotaColor(pct);
+  const pct = clampQuotaPercent(win.remaining_percent);
+  const tone = resolveQuotaTone(pct, palette);
   return (
     <View style={styles.quotaBarCol}>
       <View style={styles.quotaBarHeader}>
-        <Text style={styles.quotaBarLabel}>{label}</Text>
-        <Text style={[styles.quotaBarPct, { color }]}>{pct}%</Text>
+        <Text style={[styles.quotaBarLabel, { color: palette.textMuted }]}>{label}</Text>
+        <Text style={[styles.quotaBarPct, { color: tone.textColor }]}>{pct}%</Text>
       </View>
-      <View style={styles.quotaTrack}>
-        <View style={[styles.quotaFill, { width: `${pct}%`, backgroundColor: color }]} />
+      <View style={[styles.quotaTrack, { backgroundColor: palette.canvas }]}>
+        <View style={[styles.quotaFill, { width: `${pct}%`, backgroundColor: tone.barColor }]} />
       </View>
     </View>
   );
@@ -63,6 +71,7 @@ function CompactQuotaBar({ label, win }: { label: string; win: UsageWindow | nul
 export function SideNavDrawer({
   visible,
   displayName,
+  uiTheme = DEFAULT_UI_THEME,
   onOpenSettings,
   onClose,
   projects = [],
@@ -79,6 +88,8 @@ export function SideNavDrawer({
   onRemoveProject,
   onCreateTerminal,
 }: SideNavDrawerProps) {
+  const palette = resolveHomeTheme(uiTheme);
+  const { bottomInset } = useBottomInset();
   const isConnecting = connectingProjectId !== null;
   const profileLabel = displayName.trim() || "Profile & Settings";
   const showSessionControls = Boolean(onRequestEndSession || onRefreshUsage || usage);
@@ -86,17 +97,39 @@ export function SideNavDrawer({
   return (
     <SideDrawer
       visible={visible}
-      title="Brogrammer"
+      title="BROGRAMMER"
+      uppercaseTitle
+      showBrandMark
+      uiTheme={uiTheme}
       disabled={isConnecting}
       onClose={onClose}
       footer={
-        <View style={styles.footerStack}>
+        <View
+          style={[
+            styles.footerStack,
+            {
+              backgroundColor: palette.canvas,
+              borderTopColor: palette.borderSubtle,
+              paddingBottom: Math.max(12, bottomInset + 8),
+            },
+          ]}
+        >
           {showSessionControls ? (
             <View style={styles.sessionFooterBlock}>
               {onRefreshUsage || usage || usageError ? (
-                <View style={styles.quotaCompactCard}>
+                <View
+                  style={[
+                    styles.quotaCompactCard,
+                    {
+                      backgroundColor: palette.well,
+                      borderColor: palette.borderSubtle,
+                    },
+                  ]}
+                >
                   <View style={styles.quotaHeaderRow}>
-                    <Text style={styles.quotaTitle}>AGY Quota</Text>
+                    <Text style={[styles.quotaTitle, { color: palette.textMuted }]}>
+                      AGY QUOTA
+                    </Text>
                     {onRefreshUsage ? (
                       <Pressable
                         accessibilityRole="button"
@@ -104,32 +137,43 @@ export function SideNavDrawer({
                         hitSlop={6}
                         disabled={usageLoading}
                         onPress={onRefreshUsage}
+                        style={({ pressed }) => [
+                          styles.refreshBtn,
+                          pressed && !usageLoading ? { backgroundColor: palette.card } : undefined,
+                          usageLoading ? styles.rowDisabled : undefined,
+                        ]}
                       >
                         <Ionicons
                           name="refresh"
                           size={14}
-                          color={usageLoading ? COLORS.textSubtle : COLORS.textMuted}
+                          color={usageLoading ? palette.textMuted : palette.textSecondary}
                         />
                       </Pressable>
                     ) : null}
                   </View>
                   {usageError ? (
-                    <Text style={styles.quotaHint} numberOfLines={1}>
+                    <Text
+                      style={[styles.quotaHint, { color: palette.dangerText }]}
+                      numberOfLines={2}
+                    >
                       {usageError}
                     </Text>
                   ) : !usage || usage.buckets.length === 0 ? (
-                    <Text style={styles.quotaHint}>
+                    <Text style={[styles.quotaHint, { color: palette.textMuted }]}>
                       {usageLoading ? "Checking quota..." : "No quota data yet."}
                     </Text>
                   ) : (
                     usage.buckets.map((bucket) => (
                       <View key={bucket.group} style={styles.quotaBucket}>
-                        <Text style={styles.quotaBucketName} numberOfLines={1}>
+                        <Text
+                          style={[styles.quotaBucketName, { color: palette.textSecondary }]}
+                          numberOfLines={1}
+                        >
                           {bucket.group}
                         </Text>
                         <View style={styles.quotaBarRow}>
-                          <CompactQuotaBar label="5h" win={bucket.five_hour} />
-                          <CompactQuotaBar label="Wk" win={bucket.weekly} />
+                          <CompactQuotaBar label="5h" win={bucket.five_hour} palette={palette} />
+                          <CompactQuotaBar label="Wk" win={bucket.weekly} palette={palette} />
                         </View>
                       </View>
                     ))
@@ -138,7 +182,7 @@ export function SideNavDrawer({
               ) : null}
 
               {onRequestEndSession ? (
-                <Button
+                <SettingsMonoButton
                   label="End Session"
                   variant="danger"
                   size="sm"
@@ -148,6 +192,7 @@ export function SideNavDrawer({
                     onClose();
                     onRequestEndSession();
                   }}
+                  palette={palette}
                 />
               ) : null}
             </View>
@@ -163,20 +208,28 @@ export function SideNavDrawer({
             }}
             style={({ pressed }) => [
               styles.profileRow,
-              pressed && !isConnecting ? styles.rowPressed : undefined,
-              isConnecting ? styles.rowDisabled : undefined,
+              {
+                backgroundColor: pressed && !isConnecting ? palette.card : palette.well,
+                borderColor: pressed && !isConnecting ? palette.borderStrong : palette.borderDefault,
+                opacity: isConnecting ? 0.42 : 1,
+              },
             ]}
           >
-            <Ionicons name="person-circle-outline" size={24} color={COLORS.textSecondary} />
+            <Ionicons name="person-circle-outline" size={22} color={palette.textSecondary} />
             <View style={styles.profileCopy}>
-              <Text style={styles.profileTitle} numberOfLines={1}>
+              <Text
+                style={[styles.profileTitle, { color: palette.textPrimary }]}
+                numberOfLines={1}
+              >
                 {profileLabel}
               </Text>
               {displayName.trim() ? (
-                <Text style={styles.profileSubtitle}>Settings & preferences</Text>
+                <Text style={[styles.profileSubtitle, { color: palette.textMuted }]}>
+                  Settings & preferences
+                </Text>
               ) : null}
             </View>
-            <Ionicons name="settings-outline" size={18} color={COLORS.textMuted} />
+            <Ionicons name="settings-outline" size={18} color={palette.textMuted} />
           </Pressable>
         </View>
       }
@@ -191,21 +244,33 @@ export function SideNavDrawer({
             onCreateTerminal();
           }}
           style={({ pressed }) => [
-            styles.newTerminalRow,
-            pressed && !isConnecting ? styles.rowPressed : undefined,
-            isConnecting ? styles.rowDisabled : undefined,
+            styles.newTerminalBtn,
+            {
+              backgroundColor: pressed && !isConnecting ? palette.card : palette.well,
+              borderColor: pressed && !isConnecting ? palette.borderAccent : palette.borderDefault,
+              opacity: isConnecting ? 0.42 : 1,
+            },
           ]}
         >
-          <Ionicons name="add-circle-outline" size={20} color={COLORS.accent} />
-          <Text style={styles.newTerminalText}>New Terminal</Text>
+          <Ionicons name="add" size={16} color={palette.textPrimary} />
+          <Text style={[styles.newTerminalText, { color: palette.textPrimary }]}>
+            NEW TERMINAL
+          </Text>
         </Pressable>
       ) : null}
 
-      <Text style={styles.sectionLabel}>Projects</Text>
+      <View style={[styles.sectionHead, { marginTop: onCreateTerminal ? 12 : 2 }]}>
+        <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>PROJECTS</Text>
+        <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>
+          {projects.length}
+        </Text>
+      </View>
 
       <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
         {projects.length === 0 ? (
-          <Text style={styles.emptyText}>No saved projects yet.</Text>
+          <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+            No saved projects yet.
+          </Text>
         ) : (
           projects.map((project) => {
             const isActive =
@@ -221,57 +286,79 @@ export function SideNavDrawer({
             const isItemConnecting = connectingProjectId === project.projectId;
 
             return (
-              <View key={project.projectId} style={styles.projectGroup}>
-                <View style={[styles.projectRow, isActive ? styles.projectRowActive : undefined]}>
+              <View
+                key={project.projectId}
+                style={[
+                  styles.projectRow,
+                  {
+                    backgroundColor: isActive ? palette.card : "transparent",
+                    borderColor: isActive ? palette.borderAccent : "transparent",
+                  },
+                ]}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${project.projectName}, ${isOnline ? "online" : "offline"}`}
+                  disabled={isConnecting}
+                  onPress={() => onSelectProject?.(project.projectId)}
+                  style={({ pressed }) => [
+                    styles.projectMainPress,
+                    pressed && !isConnecting ? { opacity: 0.78 } : undefined,
+                    isConnecting && !isItemConnecting ? styles.rowDisabled : undefined,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.projectStatusPixel,
+                      {
+                        backgroundColor: isOnline ? palette.success : palette.borderStrong,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.projectTitle,
+                      {
+                        fontFamily: isActive ? HOME_FONTS.sansBold : HOME_FONTS.sansRegular,
+                        color: isActive ? palette.textPrimary : palette.textSecondary,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {project.projectName}
+                  </Text>
+                </Pressable>
+
+                {isItemConnecting ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={palette.accent}
+                    style={styles.spinnerSpacing}
+                  />
+                ) : onRemoveProject ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`${project.projectName}, ${isOnline ? "online" : "offline"}`}
+                    accessibilityLabel={`Remove ${project.projectName}`}
+                    hitSlop={6}
                     disabled={isConnecting}
-                    onPress={() => onSelectProject?.(project.projectId)}
+                    onPress={() => onRemoveProject(project.projectId)}
                     style={({ pressed }) => [
-                      styles.projectMainPress,
-                      pressed && !isConnecting ? styles.rowPressed : undefined,
-                      isConnecting && !isItemConnecting ? styles.rowDisabled : undefined,
+                      styles.removeBtn,
+                      pressed && !isConnecting
+                        ? { backgroundColor: palette.dangerMuted }
+                        : undefined,
+                      isConnecting ? styles.rowDisabled : undefined,
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.projectStatusDot,
-                        isOnline ? styles.projectStatusDotOnline : styles.projectStatusDotOffline,
-                      ]}
-                    />
-                    <View style={styles.projectCopy}>
-                      <Text
-                        style={[
-                          styles.projectTitle,
-                          isActive ? styles.projectTitleActive : undefined,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {project.projectName}
-                      </Text>
-                    </View>
+                    {({ pressed }) => (
+                      <Ionicons
+                        name="trash-outline"
+                        size={15}
+                        color={pressed && !isConnecting ? palette.dangerText : palette.textMuted}
+                      />
+                    )}
                   </Pressable>
-
-                  {isItemConnecting ? (
-                    <ActivityIndicator size="small" color={COLORS.accent} />
-                  ) : onRemoveProject ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${project.projectName}`}
-                      hitSlop={6}
-                      disabled={isConnecting}
-                      onPress={() => onRemoveProject(project.projectId)}
-                      style={({ pressed }) => [
-                        styles.removeBtn,
-                        pressed && !isConnecting ? styles.rowPressed : undefined,
-                        isConnecting ? styles.rowDisabled : undefined,
-                      ]}
-                    >
-                      <Ionicons name="trash-outline" size={16} color={COLORS.textMuted} />
-                    </Pressable>
-                  ) : null}
-                </View>
+                ) : null}
               </View>
             );
           })
@@ -282,125 +369,133 @@ export function SideNavDrawer({
 }
 
 const styles = StyleSheet.create({
-  newTerminalRow: {
+  newTerminalBtn: {
+    width: "100%",
+    minHeight: 44,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: RADII.md,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+    justifyContent: "center",
+    gap: 8,
   },
   newTerminalText: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.7,
+  },
+  sectionHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+    marginBottom: 8,
   },
   sectionLabel: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
-    paddingHorizontal: 6,
-    marginTop: 12,
-    marginBottom: 8,
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    fontVariant: ["tabular-nums"],
   },
   list: {
     flex: 1,
   },
   listContent: {
-    gap: 4,
+    gap: 6,
     paddingBottom: 8,
   },
   emptyText: {
-    color: COLORS.textSubtle,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
-    paddingHorizontal: 6,
-    paddingVertical: 12,
-  },
-  projectGroup: {
-    gap: 2,
+    paddingHorizontal: 4,
+    paddingVertical: 10,
   },
   projectRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    borderRadius: RADII.sm,
+    gap: 4,
+    borderRadius: 4,
+    borderWidth: 1,
     paddingRight: 6,
-  },
-  projectRowActive: {
-    backgroundColor: COLORS.border,
   },
   projectMainPress: {
     flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    paddingLeft: 10,
+    paddingRight: 8,
+    paddingVertical: 10,
   },
-  projectStatusDot: {
+  projectStatusPixel: {
     width: 8,
     height: 8,
-    borderRadius: 4,
+    borderRadius: 1,
     flexShrink: 0,
   },
-  projectStatusDotOnline: {
-    backgroundColor: COLORS.success,
-  },
-  projectStatusDotOffline: {
-    backgroundColor: COLORS.textSubtle,
-  },
-  projectCopy: {
-    flex: 1,
-    gap: 2,
-  },
   projectTitle: {
-    color: COLORS.textBody,
+    flex: 1,
     fontSize: 14,
-    fontWeight: "500",
   },
-  projectTitleActive: {
-    color: COLORS.textPrimary,
-    fontWeight: "600",
+  spinnerSpacing: {
+    marginRight: 6,
   },
   removeBtn: {
-    padding: 6,
-    borderRadius: RADII.sm,
+    width: 34,
+    height: 34,
+    borderRadius: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   footerStack: {
-    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    gap: 8,
   },
   sessionFooterBlock: {
     gap: 8,
   },
   quotaCompactCard: {
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.bgCode,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
   },
   quotaHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
   quotaTitle: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
-    fontWeight: "600",
+    letterSpacing: 0.8,
+  },
+  refreshBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 4,
+    alignItems: "center",
+    justifyContent: "center",
   },
   quotaHint: {
-    color: COLORS.textSubtle,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 11,
+    lineHeight: 15,
   },
   quotaBucket: {
-    gap: 3,
+    gap: 4,
   },
   quotaBucketName: {
-    color: COLORS.textSecondary,
+    fontFamily: HOME_FONTS.sansSemiBold,
     fontSize: 11,
-    fontWeight: "500",
   },
   quotaBarRow: {
     flexDirection: "row",
@@ -408,56 +503,55 @@ const styles = StyleSheet.create({
   },
   quotaBarCol: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
   quotaBarHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "baseline",
   },
   quotaBarLabel: {
-    color: COLORS.textSubtle,
-    fontSize: 10,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 11,
   },
   quotaBarPct: {
-    fontSize: 10,
-    fontWeight: "700",
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
   },
   quotaTrack: {
-    height: 4,
+    height: 5,
     borderRadius: 2,
-    backgroundColor: COLORS.bg,
     overflow: "hidden",
   },
   quotaFill: {
     height: "100%",
-    borderRadius: 2,
   },
   profileRow: {
+    width: "100%",
+    minHeight: 52,
+    borderRadius: 4,
+    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    borderRadius: RADII.md,
-    paddingHorizontal: 8,
+    paddingHorizontal: 12,
     paddingVertical: 10,
   },
   profileCopy: {
     flex: 1,
+    minWidth: 0,
     gap: 1,
   },
   profileTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: "600",
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 13,
   },
   profileSubtitle: {
-    color: COLORS.textMuted,
+    fontFamily: HOME_FONTS.sansRegular,
     fontSize: 11,
   },
-  rowPressed: {
-    opacity: 0.72,
-  },
   rowDisabled: {
-    opacity: 0.45,
+    opacity: 0.42,
   },
 });

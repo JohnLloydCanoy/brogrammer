@@ -34,7 +34,11 @@ export function PairConfirmModal({
       visible={pending !== null}
       transparent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={() => {
+        if (!saving) {
+          onCancel();
+        }
+      }}
     >
       <View style={[styles.scrim, { backgroundColor: palette.scrim }]}>
         <View
@@ -70,6 +74,7 @@ export function PairConfirmModal({
                 <Text
                   style={[styles.detailValSans, { color: palette.textPrimary }]}
                   numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   {pending.host.project_name}
                 </Text>
@@ -83,7 +88,11 @@ export function PairConfirmModal({
                 <Text style={[styles.detailKey, { color: palette.textMuted }]}>
                   HOST
                 </Text>
-                <Text style={[styles.detailValMono, { color: palette.textPrimary }]}>
+                <Text
+                  style={[styles.detailValMono, { color: palette.textPrimary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {pending.qr.ip}:{pending.qr.port}
                 </Text>
               </View>
@@ -96,7 +105,11 @@ export function PairConfirmModal({
                 <Text style={[styles.detailKey, { color: palette.textMuted }]}>
                   SAVED SESSIONS
                 </Text>
-                <Text style={[styles.detailValMono, { color: palette.textPrimary }]}>
+                <Text
+                  style={[styles.detailValMono, { color: palette.textPrimary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {sessionCount}
                 </Text>
               </View>
@@ -121,7 +134,7 @@ export function PairConfirmModal({
               label={saving ? "Pairing..." : "Pair"}
               variant="primary"
               size="dock"
-              flex={1.2}
+              flex={1.25}
               loading={saving}
               disabled={saving}
               onPress={onConfirm}
@@ -146,8 +159,8 @@ const styles = StyleSheet.create({
     maxWidth: 360,
     borderWidth: 1,
     borderRadius: 4,
-    padding: 16,
-    gap: 12,
+    padding: 18,
+    gap: 14,
   },
   header: {
     flexDirection: "row",
@@ -170,24 +183,25 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    paddingVertical: 9,
+    paddingVertical: 10,
     paddingHorizontal: 12,
   },
   detailKey: {
     fontFamily: HOME_FONTS.monoBold,
     fontSize: 11,
     letterSpacing: 0.6,
+    flexShrink: 0,
   },
   detailValSans: {
     flexShrink: 1,
     fontFamily: HOME_FONTS.sansSemiBold,
-    fontSize: 12,
+    fontSize: 13,
     textAlign: "right",
   },
   detailValMono: {
     flexShrink: 1,
     fontFamily: HOME_FONTS.monoSemiBold,
-    fontSize: 12,
+    fontSize: 13,
     textAlign: "right",
     fontVariant: ["tabular-nums"],
   },

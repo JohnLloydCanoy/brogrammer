@@ -10,14 +10,24 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { Octicons } from "@expo/vector-icons";
+import {
+  DEFAULT_UI_THEME,
+  HOME_FONTS,
+  resolveHomeTheme,
+  type UiThemeId,
+} from "../../constants/homeThemes";
 import { useBottomInset } from "../../hooks/useKeyboardVisible";
-import { COLORS } from "../../theme";
+import { PixelGridBackground } from "../home/PixelGridBackground";
+import { SettingsGorillaMark } from "../settings/SettingsPixelControls";
 
 export interface SideDrawerProps {
   visible: boolean;
   title: string;
   disabled?: boolean;
   useModal?: boolean;
+  uiTheme?: UiThemeId;
+  showBrandMark?: boolean;
+  uppercaseTitle?: boolean;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
@@ -29,13 +39,17 @@ export function SideDrawer({
   title,
   disabled = false,
   useModal = true,
+  uiTheme = DEFAULT_UI_THEME,
+  showBrandMark = true,
+  uppercaseTitle = false,
   onClose,
   children,
   footer,
 }: SideDrawerProps) {
+  const palette = resolveHomeTheme(uiTheme);
   const { bottomInset, safeArea } = useBottomInset();
   const { width: windowWidth } = useWindowDimensions();
-  const drawerWidth = Math.min(windowWidth * 0.8, 320);
+  const drawerWidth = Math.min(windowWidth * 0.8, 300);
 
   const [mounted, setMounted] = useState(visible);
   const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
@@ -70,7 +84,12 @@ export function SideDrawer({
 
   const overlayNode = (
     <>
-      <Animated.View style={[styles.backdrop, { opacity: progress }]}>
+      <Animated.View
+        style={[
+          styles.backdrop,
+          { backgroundColor: palette.scrim, opacity: progress },
+        ]}
+      >
         <Pressable
           style={styles.backdropPress}
           accessibilityRole="button"
@@ -85,16 +104,37 @@ export function SideDrawer({
           styles.drawer,
           {
             width: drawerWidth,
+            backgroundColor: palette.canvas,
+            borderRightColor: palette.borderDefault,
             transform: [{ translateX }],
-            paddingTop: safeArea.paddingTop + 10,
-            paddingBottom: bottomInset + 12,
           },
         ]}
       >
-        <View style={styles.headerRow}>
-          <Text style={styles.title} numberOfLines={1}>
-            {title}
-          </Text>
+        <PixelGridBackground lineColor={palette.heroGrid} />
+
+        <View
+          style={[
+            styles.headerRow,
+            {
+              paddingTop: safeArea.paddingTop + 6,
+              borderBottomColor: palette.borderSubtle,
+            },
+          ]}
+        >
+          <View style={styles.brandGroup}>
+            {showBrandMark ? (
+              <SettingsGorillaMark color={palette.gorillaFill} width={20} height={22} />
+            ) : null}
+            <Text
+              style={[
+                uppercaseTitle ? styles.titleMono : styles.titleSans,
+                { color: palette.textPrimary },
+              ]}
+              numberOfLines={1}
+            >
+              {uppercaseTitle ? title.toUpperCase() : title}
+            </Text>
+          </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close sidebar"
@@ -103,15 +143,29 @@ export function SideDrawer({
             onPress={onClose}
             style={({ pressed }) => [
               styles.closeBtn,
-              pressed && !disabled ? styles.pressed : undefined,
-              disabled ? styles.disabled : undefined,
+              {
+                borderColor: pressed && !disabled ? palette.borderDefault : palette.borderSubtle,
+                backgroundColor: pressed && !disabled ? palette.card : "transparent",
+                opacity: disabled ? 0.42 : 1,
+              },
             ]}
           >
-            <Octicons name="sidebar-collapse" size={20} color={COLORS.textMuted} />
+            <Octicons
+              name="sidebar-collapse"
+              size={18}
+              color={palette.textSecondary}
+            />
           </Pressable>
         </View>
 
-        <View style={styles.body}>{children}</View>
+        <View
+          style={[
+            styles.body,
+            !footer ? { paddingBottom: bottomInset + 12 } : undefined,
+          ]}
+        >
+          {children}
+        </View>
 
         {footer}
       </Animated.View>
@@ -164,7 +218,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: COLORS.backdrop,
   },
   backdropPress: {
     flex: 1,
@@ -174,36 +227,50 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: COLORS.surfaceDark,
-    paddingHorizontal: 14,
+    borderRightWidth: 1,
+    overflow: "hidden",
   },
   headerRow: {
+    minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 6,
-    paddingBottom: 12,
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
   },
-  title: {
+  brandGroup: {
     flex: 1,
-    color: COLORS.textPrimary,
-    fontSize: 18,
-    fontWeight: "700",
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  titleMono: {
+    flexShrink: 1,
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 15,
+    letterSpacing: 0.9,
+  },
+  titleSans: {
+    flexShrink: 1,
+    fontFamily: HOME_FONTS.sansBold,
+    fontSize: 16,
   },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 40,
+    height: 40,
+    borderRadius: 6,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   body: {
     flex: 1,
-  },
-  pressed: {
-    opacity: 0.72,
-  },
-  disabled: {
-    opacity: 0.45,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 8,
   },
 });

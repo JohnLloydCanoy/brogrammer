@@ -891,6 +891,7 @@ export function ChatScreen({
 
       <SideNavDrawer
         visible={activeModal.type === "sessions"}
+        uiTheme={settings.uiTheme}
         projects={savedProjects}
         activeProjectId={activeProjectId}
         activeProjectName={paired.host.project_name}

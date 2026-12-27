@@ -180,6 +180,7 @@ function AppContent() {
         )}
         <SideNavDrawer
           visible={drawerOpen}
+          uiTheme={settings.uiTheme}
           projects={savedProjects}
           activeProjectId={activeProjectId}
           activeProjectName={null}
