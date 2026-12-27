@@ -149,6 +149,7 @@ function AppContent() {
           <ScanningScreen
             initialError={bootError}
             retentionHours={settings.conversationRetentionHours}
+            uiTheme={settings.uiTheme}
             onBack={() => setUnpairedView("home")}
             onOpenSettings={() => setSettingsOpen(true)}
             onPaired={(qr, host, options) => {
@@ -215,6 +216,7 @@ function AppContent() {
         <PairConfirmModal
           pending={discoveryPairing.pendingPair}
           saving={discoveryPairing.confirming}
+          uiTheme={settings.uiTheme}
           onCancel={discoveryPairing.cancelPendingPair}
           onConfirm={() => void discoveryPairing.confirmPendingPair()}
         />
