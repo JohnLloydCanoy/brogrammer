@@ -43,6 +43,7 @@ describe("storage and settings persistence", () => {
       DEFAULT_CONVERSATION_RETENTION_HOURS,
     );
     expect(DEFAULT_APP_SETTINGS.surfaceTheme).toBe("forest");
+    expect(DEFAULT_APP_SETTINGS.uiTheme).toBe("inkGrid");
   });
 
   it("roundtrips clean settings and ignores legacy Gemini fields on load", async () => {
@@ -61,6 +62,7 @@ describe("storage and settings persistence", () => {
         autoReviseBeforeSend: true,
         liveSendMode: "bogus",
         surfaceTheme: "invalid-theme",
+        uiTheme: "invalid-ui-theme",
       }),
     );
 
@@ -72,6 +74,7 @@ describe("storage and settings persistence", () => {
       liveSendMode: "auto",
       conversationRetentionHours: 48,
       surfaceTheme: "forest",
+      uiTheme: "inkGrid",
     });
 
     await saveSettings(
@@ -83,6 +86,7 @@ describe("storage and settings persistence", () => {
         liveSendMode: "safe",
         conversationRetentionHours: 72,
         surfaceTheme: "navy",
+        uiTheme: "kongGrid",
       },
       store,
     );
@@ -98,10 +102,12 @@ describe("storage and settings persistence", () => {
       "requireOfflineSpeech",
       "spokenReadback",
       "surfaceTheme",
+      "uiTheme",
     ]);
     expect(storedJson.liveSendMode).toBe("safe");
     expect(storedJson.requireOfflineSpeech).toBe(true);
     expect(storedJson.surfaceTheme).toBe("navy");
+    expect(storedJson.uiTheme).toBe("kongGrid");
   });
 
   it("normalizes and validates conversation retention hours", () => {

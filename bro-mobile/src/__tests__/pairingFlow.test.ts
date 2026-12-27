@@ -181,6 +181,7 @@ describe("disconnectSessionLocally escape hatch", () => {
       liveSendMode: "auto" as const,
       conversationRetentionHours: 24,
       surfaceTheme: "forest" as const,
+      uiTheme: "inkGrid" as const,
     };
 
     await savePairing(VALID_QR, store);
