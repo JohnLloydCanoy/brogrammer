@@ -35,6 +35,7 @@ from bro_cli.runners.model_switcher import switch_terminal_model
 from bro_cli.services.activity_log import ActivityLog
 from bro_cli.services.daemon import terminate_process_tree
 from bro_cli.services.git_revert import TurnChangeTracker
+from bro_cli.services.process_control import get_default_process_job
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +43,16 @@ _ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _MAX_PENDING_LINE_CHARS = 16_000
 
 MAX_TABS = 6
+ECO_MAX_TABS = 2
 TAB_BUFFER_BYTES = 262_144
-PROVIDER_POLL_SEC = 0.75
-CHAT_STATE_DEBOUNCE_SEC = 0.08
+PROVIDER_POLL_SEC = 1.0
+IDLE_PROVIDER_POLL_SEC = 5.0
+ECO_IDLE_PROVIDER_POLL_SEC = 8.0
+IDLE_BACKOFF_AFTER_SEC = 10.0
+CHAT_STATE_DEBOUNCE_SEC = 0.15
+ECO_CHAT_STATE_DEBOUNCE_SEC = 0.25
+OUTPUT_COALESCE_SEC = 0.025
+OUTPUT_COALESCE_MAX_CHARS = 16_384
 DEFAULT_COLS = 80
 DEFAULT_ROWS = 24
 
@@ -55,6 +63,25 @@ ShellResolver = Callable[[], list[str]]
 _CLAUDE_NAMES = frozenset({"claude", "claude.exe", "claude.cmd", "claude.ps1"})
 _CODEX_NAMES = frozenset({"codex", "codex.exe", "codex.cmd", "codex.ps1"})
 _AGY_NAMES = frozenset({"agy", "agy.exe", "agy.cmd", "agy.ps1"})
+_WRAPPER_PROCESS_NAMES = frozenset(
+    {
+        "node",
+        "node.exe",
+        "python",
+        "python.exe",
+        "python3",
+        "python3.exe",
+        "cmd",
+        "cmd.exe",
+        "pwsh",
+        "pwsh.exe",
+        "powershell",
+        "powershell.exe",
+        "sh",
+        "bash",
+        "zsh",
+    }
+)
 
 
 def resolve_default_shell() -> list[str]:
@@ -95,6 +122,87 @@ def classify_provider_from_process(
         if base in _AGY_NAMES or "antigravity-cli" in normalized:
             return "agy"
     return None
+
+
+def detect_terminal_providers_batch(
+    root_pids: Sequence[int],
+    *,
+    cache: dict[tuple[int, float], TerminalProvider | None] | None = None,
+) -> dict[int, TerminalProvider]:
+    """Detect CLI providers for all tab root PIDs using a single OS process snapshot."""
+    if not root_pids:
+        return {}
+
+    children_by_ppid: dict[int, list[tuple[int, psutil.Process]]] = {}
+    info_by_pid: dict[int, tuple[str, float]] = {}
+    live_keys: set[tuple[int, float]] = set()
+
+    for proc in psutil.process_iter(["pid", "ppid", "name", "create_time"]):
+        try:
+            info = proc.info
+            pid = info.get("pid")
+            ppid = info.get("ppid")
+            if not isinstance(pid, int):
+                continue
+            name = str(info.get("name") or "")
+            raw_ct = info.get("create_time")
+            create_time = float(raw_ct) if isinstance(raw_ct, (int, float)) else 0.0
+            info_by_pid[pid] = (name, create_time)
+            live_keys.add((pid, create_time))
+            if isinstance(ppid, int):
+                children_by_ppid.setdefault(ppid, []).append((pid, proc))
+        except psutil.Error:
+            continue
+
+    if cache is not None:
+        stale_keys = [key for key in cache if key not in live_keys]
+        for key in stale_keys:
+            del cache[key]
+
+    results: dict[int, TerminalProvider] = {}
+    for root_pid in root_pids:
+        descendants: list[tuple[int, psutil.Process]] = []
+        visited = {root_pid}
+        frontier = list(children_by_ppid.get(root_pid, ()))
+        while frontier:
+            next_frontier: list[tuple[int, psutil.Process]] = []
+            for child_pid, child_proc in frontier:
+                if child_pid in visited:
+                    continue
+                visited.add(child_pid)
+                descendants.append((child_pid, child_proc))
+                next_frontier.extend(children_by_ppid.get(child_pid, ()))
+            frontier = next_frontier
+
+        detected: TerminalProvider = "shell"
+        # Check deepest/newest descendants first so nested CLI tools override parent shells.
+        for child_pid, child_proc in reversed(descendants):
+            name, create_time = info_by_pid.get(child_pid, ("", 0.0))
+            provider = classify_provider_from_process(name)
+            if provider is not None:
+                detected = provider
+                break
+            if name.strip().lower() not in _WRAPPER_PROCESS_NAMES:
+                continue
+            cache_key = (child_pid, create_time)
+            if cache is not None and cache_key in cache:
+                cached = cache[cache_key]
+                if cached is not None:
+                    detected = cached
+                    break
+                continue
+            try:
+                proc_cmdline = child_proc.cmdline()
+            except psutil.Error:
+                continue
+            provider = classify_provider_from_process(name, proc_cmdline)
+            if cache is not None:
+                cache[cache_key] = provider
+            if provider is not None:
+                detected = provider
+                break
+        results[root_pid] = detected
+    return results
 
 
 def detect_terminal_provider(pid: int | None) -> TerminalProvider:
@@ -194,6 +302,9 @@ class WinPtyBackend:
             cwd=str(cwd),
             dimensions=(rows, cols),
         )
+        proc_pid = self.pid
+        if proc_pid is not None:
+            get_default_process_job().assign_pid(proc_pid)
 
     @property
     def pid(self) -> int | None:
@@ -351,9 +462,12 @@ class _TerminalTab:
     status: str = "running"
     exit_code: int | None = None
     reader_task: asyncio.Task[None] | None = field(default=None, repr=False)
-    monitor_task: asyncio.Task[None] | None = field(default=None, repr=False)
     chat_emit_task: asyncio.Task[None] | None = field(default=None, repr=False)
     guard_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    output_flush_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    pending_output: list[str] = field(default_factory=list, repr=False)
+    pending_output_chars: int = 0
+    last_activity_at: float = field(default_factory=time.monotonic)
     chat_dirty: bool = False
     pending_input_line: str = ""
     active_git_turn_id: str | None = None
@@ -422,6 +536,9 @@ class TerminalManager:
         provider_detector: ProviderDetector | None = None,
         shell_resolver: ShellResolver | None = None,
         provider_poll_sec: float = PROVIDER_POLL_SEC,
+        idle_provider_poll_sec: float = IDLE_PROVIDER_POLL_SEC,
+        chat_debounce_sec: float = CHAT_STATE_DEBOUNCE_SEC,
+        output_coalesce_sec: float = OUTPUT_COALESCE_SEC,
         confirm_manager: ConfirmationManager | None = None,
         change_tracker: TurnChangeTracker | None = None,
         activity_log: ActivityLog | None = None,
@@ -432,18 +549,40 @@ class TerminalManager:
         self._backend_factory = backend_factory or default_backend_factory
         self.max_tabs = max_tabs
         self.buffer_bytes = buffer_bytes
+        self._uses_default_detector = provider_detector is None
         self._provider_detector = provider_detector or detect_terminal_provider
         self._shell_resolver = shell_resolver or resolve_default_shell
         self._provider_poll_sec = provider_poll_sec
+        self._idle_provider_poll_sec = max(provider_poll_sec, idle_provider_poll_sec)
+        self._chat_debounce_sec = max(0.01, chat_debounce_sec)
+        self._output_coalesce_sec = max(0.0, output_coalesce_sec)
         self._confirm_manager = confirm_manager
         self._change_tracker = change_tracker
         self._activity_log = activity_log if activity_log is not None else ActivityLog(enabled=False)
         self._agy_brain_dir = agy_brain_dir or (Path.home() / ".gemini" / "antigravity-cli" / "brain")
         self._tabs: dict[str, _TerminalTab] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._monitor_task: asyncio.Task[None] | None = None
+        self._provider_cache: dict[tuple[int, float], TerminalProvider | None] = {}
+        self._client_connected = True
+        self._client_connected_event: asyncio.Event | None = None
 
     def set_emit(self, emit: EmitFn | None) -> None:
         self._emit = emit
+
+    def set_client_connected(self, connected: bool) -> None:
+        self._client_connected = connected
+        if self._client_connected_event is not None:
+            if connected:
+                self._client_connected_event.set()
+            else:
+                self._client_connected_event.clear()
+        if connected and any(tab.status == "running" for tab in self._tabs.values()):
+            try:
+                self._loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            self._ensure_monitor_task()
 
     async def _safe_emit(self, frame: dict[str, Any]) -> None:
         if self._emit is not None:
@@ -451,6 +590,12 @@ class TerminalManager:
 
     def _schedule_chat_emit(self, tab: _TerminalTab) -> None:
         if self._emit is None:
+            return
+        if (
+            not self._client_connected
+            and tab.active_git_turn_id is None
+            and tab.active_plan_turn is None
+        ):
             return
         loop = self._loop
         if loop is None or loop.is_closed():
@@ -477,11 +622,17 @@ class TerminalManager:
         try:
             while tab.chat_dirty:
                 tab.chat_dirty = False
-                await asyncio.sleep(CHAT_STATE_DEBOUNCE_SEC)
+                await asyncio.sleep(self._chat_debounce_sec)
                 if tab.tab_id not in self._tabs:
                     return
+                if (
+                    not self._client_connected
+                    and tab.active_git_turn_id is None
+                    and tab.active_plan_turn is None
+                ):
+                    return
                 frame = tab.chat_middleware.build_state_if_changed()
-                if frame is not None:
+                if frame is not None and self._client_connected:
                     await self._safe_emit(frame)
                 state = tab.chat_middleware.last_state
                 if state is not None:
@@ -491,6 +642,42 @@ class TerminalManager:
             raise
         except Exception:
             logger.exception("Chat middleware emit failed for tab %s", tab.tab_id)
+
+    async def _flush_output(self, tab: _TerminalTab) -> None:
+        if not tab.pending_output:
+            return
+        joined = "".join(tab.pending_output)
+        tab.pending_output.clear()
+        tab.pending_output_chars = 0
+        if joined and self._client_connected:
+            await self._safe_emit(
+                {"type": "terminal_output", "tab_id": tab.tab_id, "data": joined}
+            )
+
+    async def _flush_output_delayed(self, tab: _TerminalTab) -> None:
+        try:
+            await asyncio.sleep(self._output_coalesce_sec)
+            if tab.tab_id not in self._tabs:
+                return
+            await self._flush_output(tab)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Terminal output flush failed for tab %s", tab.tab_id)
+        finally:
+            if tab.output_flush_task is asyncio.current_task():
+                tab.output_flush_task = None
+
+    def _enqueue_output(self, tab: _TerminalTab, chunk: str) -> bool:
+        tab.pending_output.append(chunk)
+        tab.pending_output_chars += len(chunk)
+        if self._output_coalesce_sec <= 0 or tab.pending_output_chars >= OUTPUT_COALESCE_MAX_CHARS:
+            return True
+        if tab.output_flush_task is None or tab.output_flush_task.done():
+            loop = self._loop
+            if loop is not None and not loop.is_closed():
+                tab.output_flush_task = loop.create_task(self._flush_output_delayed(tab))
+        return False
 
     def _resolve_tab_cwd(self, tab: _TerminalTab) -> Path:
         pid = tab.backend.pid
@@ -572,8 +759,7 @@ class TerminalManager:
             if entry is not None and isinstance(entry.output, ChatOutputBlock):
                 await self._settle_git_turn(tab, entry.output.text)
             return
-        _base, plain_lines, _total = tab.chat_middleware.screen.snapshot_lines()
-        last_line = next((line for line in reversed(plain_lines) if line.strip()), "")
+        last_line = tab.chat_middleware.last_non_empty_line
         if last_line and is_bare_prompt_line(last_line):
             response = entry.output.text if entry and isinstance(entry.output, ChatOutputBlock) else ""
             await self._settle_git_turn(tab, response)
@@ -628,25 +814,42 @@ class TerminalManager:
         backend = self._backend_factory(argv, self.project_root, cols, rows)
         return argv, backend
 
+    def _ensure_monitor_task(self) -> None:
+        if self._monitor_task is not None and not self._monitor_task.done():
+            return
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        self._monitor_task = loop.create_task(self._shared_monitor_loop())
+
     def _start_tasks(self, tab: _TerminalTab) -> None:
         backend = tab.backend
         tab.reader_task = asyncio.create_task(self._read_loop(tab, backend))
-        tab.monitor_task = asyncio.create_task(self._monitor_loop(tab, backend))
+        self._ensure_monitor_task()
 
     async def _stop_tasks(self, tab: _TerminalTab) -> None:
         tasks = [
             t
-            for t in (tab.reader_task, tab.monitor_task, tab.chat_emit_task, tab.guard_task)
+            for t in (tab.reader_task, tab.chat_emit_task, tab.guard_task, tab.output_flush_task)
             if t is not None and not t.done()
         ]
         tab.reader_task = None
-        tab.monitor_task = None
         tab.chat_emit_task = None
         tab.guard_task = None
+        tab.output_flush_task = None
+        tab.pending_output.clear()
+        tab.pending_output_chars = 0
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _stop_monitor_task(self) -> None:
+        task = self._monitor_task
+        self._monitor_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def create_tab(
         self,
@@ -717,6 +920,8 @@ class TerminalManager:
             return False
         await self._stop_tasks(tab)
         self._reset_tab_tracking(tab)
+        if not any(t.status == "running" for t in self._tabs.values()):
+            await self._stop_monitor_task()
         await asyncio.to_thread(tab.backend.close)
         return True
 
@@ -779,6 +984,7 @@ class TerminalManager:
             ):
                 tab.active_plan_turn = (turn.id, turn.prompt, time.time())
         tab.pending_input_line = ""
+        tab.last_activity_at = time.monotonic()
         await asyncio.to_thread(tab.backend.write, f"{text}\r")
         if not sensitive:
             self._schedule_chat_emit(tab)
@@ -789,6 +995,7 @@ class TerminalManager:
             raise KeyError(f"terminal tab not found: {tab_id}")
         if tab.status != "running":
             raise RuntimeError("terminal has exited; restart tab to continue")
+        tab.last_activity_at = time.monotonic()
         if tab.guard_task is not None and not tab.guard_task.done():
             await self._safe_emit(
                 {
@@ -871,6 +1078,7 @@ class TerminalManager:
             raise KeyError(f"terminal tab not found: {tab_id}")
         if tab.status != "running":
             raise RuntimeError("terminal has exited; restart tab to continue")
+        tab.last_activity_at = time.monotonic()
         if tab.guard_task is not None and not tab.guard_task.done():
             await self._safe_emit(
                 {
@@ -920,6 +1128,7 @@ class TerminalManager:
             raise KeyError(f"terminal tab not found: {tab_id}")
         if tab.status != "running":
             raise RuntimeError("terminal has exited; restart tab to continue")
+        tab.last_activity_at = time.monotonic()
         tab.backend.write(data)
 
     def submit_chat_prompt(self, tab_id: str, text: str, *, sensitive: bool = False) -> None:
@@ -928,6 +1137,7 @@ class TerminalManager:
             raise KeyError(f"terminal tab not found: {tab_id}")
         if tab.status != "running":
             raise RuntimeError("terminal has exited; restart tab to continue")
+        tab.last_activity_at = time.monotonic()
         tab.chat_middleware.record_chat_submit(text, sensitive=sensitive)
         tab.backend.write(f"{text}\r")
         if not sensitive:
@@ -990,6 +1200,7 @@ class TerminalManager:
     async def kill_all(self) -> None:
         tabs = list(self._tabs.values())
         self._tabs.clear()
+        await self._stop_monitor_task()
         for tab in tabs:
             await self._stop_tasks(tab)
             self._reset_tab_tracking(tab)
@@ -1003,11 +1214,13 @@ class TerminalManager:
                 if tab.backend is not backend:
                     return
                 if chunk:
+                    tab.last_activity_at = time.monotonic()
                     tab.buffer.append(chunk)
                     tab.chat_middleware.feed_output(chunk)
-                    await self._safe_emit(
-                        {"type": "terminal_output", "tab_id": tab.tab_id, "data": chunk}
-                    )
+                    if self._client_connected:
+                        should_flush = self._enqueue_output(tab, chunk)
+                        if should_flush:
+                            await self._flush_output(tab)
                     self._schedule_chat_emit(tab)
                     continue
                 if not backend.is_alive():
@@ -1016,6 +1229,13 @@ class TerminalManager:
 
             if tab.backend is not backend:
                 return
+            flush_task = tab.output_flush_task
+            tab.output_flush_task = None
+            if flush_task is not None and not flush_task.done():
+                flush_task.cancel()
+                await asyncio.gather(flush_task, return_exceptions=True)
+            await self._flush_output(tab)
+
             exit_code = backend.exit_status()
             resolved_code = exit_code if exit_code is not None else 0
             tab.status = "exited"
@@ -1031,9 +1251,6 @@ class TerminalManager:
                     }
                 )
                 self._schedule_chat_emit(tab)
-            monitor = tab.monitor_task
-            if monitor is not None and not monitor.done() and monitor is not asyncio.current_task():
-                monitor.cancel()
             await self._safe_emit(
                 {
                     "type": "terminal_exited",
@@ -1052,27 +1269,78 @@ class TerminalManager:
                     {"type": "terminal_exited", "tab_id": tab.tab_id, "exit_code": -1}
                 )
 
-    async def _monitor_loop(self, tab: _TerminalTab, backend: TerminalBackend) -> None:
+    def _compute_provider_poll_delay(self, running_tabs: Sequence[_TerminalTab]) -> float:
+        if self._provider_poll_sec < 0.5:
+            return self._provider_poll_sec
+        now = time.monotonic()
+        if any((now - tab.last_activity_at) < IDLE_BACKOFF_AFTER_SEC for tab in running_tabs):
+            return self._provider_poll_sec
+        return self._idle_provider_poll_sec
+
+    async def _shared_monitor_loop(self) -> None:
         try:
-            while tab.backend is backend and tab.status == "running":
-                await asyncio.sleep(self._provider_poll_sec)
-                if tab.backend is not backend or tab.status != "running":
+            while True:
+                running_tabs = [t for t in self._tabs.values() if t.status == "running"]
+                if not running_tabs:
                     return
-                detected = await asyncio.to_thread(self._provider_detector, backend.pid)
-                if tab.backend is not backend or tab.status != "running":
-                    return
-                if detected != tab.provider:
-                    tab.provider = detected
-                    tab.chat_middleware.set_provider(detected)
-                    await self._safe_emit(
-                        {
-                            "type": "terminal_provider_changed",
-                            "tab_id": tab.tab_id,
-                            "provider": detected,
-                        }
+                if not self._client_connected:
+                    if self._client_connected_event is None:
+                        self._client_connected_event = asyncio.Event()
+                    if not self._client_connected:
+                        self._client_connected_event.clear()
+                        await self._client_connected_event.wait()
+                    running_tabs = [t for t in self._tabs.values() if t.status == "running"]
+                    if not running_tabs:
+                        return
+                else:
+                    await asyncio.sleep(self._compute_provider_poll_delay(running_tabs))
+                    if not self._client_connected:
+                        continue
+                    running_tabs = [t for t in self._tabs.values() if t.status == "running"]
+                    if not running_tabs:
+                        return
+
+                snapshot = [(tab, tab.backend) for tab in running_tabs]
+                if self._uses_default_detector:
+                    pid_list = [b.pid for _t, b in snapshot if b.pid is not None]
+                    by_pid = await asyncio.to_thread(
+                        detect_terminal_providers_batch,
+                        pid_list,
+                        cache=self._provider_cache,
                     )
-                    self._schedule_chat_emit(tab)
+                    detected_pairs: list[tuple[_TerminalTab, TerminalBackend, TerminalProvider]] = [
+                        (tab, backend, by_pid.get(backend.pid, "shell") if backend.pid is not None else "shell")
+                        for tab, backend in snapshot
+                    ]
+                else:
+                    def _detect_custom(
+                        items: list[tuple[_TerminalTab, TerminalBackend]],
+                    ) -> list[tuple[_TerminalTab, TerminalBackend, TerminalProvider]]:
+                        return [
+                            (tab, backend, self._provider_detector(backend.pid))
+                            for tab, backend in items
+                        ]
+
+                    detected_pairs = await asyncio.to_thread(_detect_custom, snapshot)
+
+                for tab, backend, detected in detected_pairs:
+                    if tab.tab_id not in self._tabs or tab.backend is not backend or tab.status != "running":
+                        continue
+                    if detected != tab.provider:
+                        tab.provider = detected
+                        tab.chat_middleware.set_provider(detected)
+                        await self._safe_emit(
+                            {
+                                "type": "terminal_provider_changed",
+                                "tab_id": tab.tab_id,
+                                "provider": detected,
+                            }
+                        )
+                        self._schedule_chat_emit(tab)
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Terminal provider monitor failed for tab %s", tab.tab_id)
+            logger.exception("Shared terminal provider monitor failed")
+        finally:
+            if self._monitor_task is asyncio.current_task():
+                self._monitor_task = None

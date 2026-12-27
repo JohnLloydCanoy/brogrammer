@@ -20,6 +20,14 @@ from bro_cli.monitor import (
     mobile_logs_path,
     read_mobile_logs,
 )
+from bro_cli.runners.terminal_manager import (
+    CHAT_STATE_DEBOUNCE_SEC,
+    ECO_CHAT_STATE_DEBOUNCE_SEC,
+    ECO_IDLE_PROVIDER_POLL_SEC,
+    ECO_MAX_TABS,
+    IDLE_PROVIDER_POLL_SEC,
+    MAX_TABS,
+)
 from bro_cli.services.activity_log import ActivityLog, configure_verbose_logging
 from bro_cli.services.checks import check_prerequisites, check_runtime_bundle
 from bro_cli.services.context_map import generate_context_map, install_pre_commit_hook
@@ -45,6 +53,7 @@ from bro_cli.services.pairing import (
     pick_available_port,
     select_best_lan_ips,
 )
+from bro_cli.services.process_control import apply_low_priority
 from bro_cli.services.projects import compute_project_id, load_or_create_host_id
 from bro_cli.services.state import (
     init_global_state,
@@ -79,6 +88,8 @@ def _daemon_start_cmd(
     verbose: bool = False,
     no_broadcast: bool = False,
     no_tls: bool = False,
+    max_tabs: int | None = None,
+    eco: bool = False,
 ) -> list[str]:
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "start", "--port", str(port)]
@@ -92,6 +103,10 @@ def _daemon_start_cmd(
         cmd.append("--no-broadcast")
     if no_tls:
         cmd.append("--no-tls")
+    if max_tabs is not None:
+        cmd.extend(["--max-tabs", str(max_tabs)])
+    if eco:
+        cmd.append("--eco")
     return cmd
 
 
@@ -130,9 +145,15 @@ def _run_server(
     enable_broadcast: bool = True,
     initial_pin: str | None = None,
     tls_cert: HostTlsCert | None = None,
+    max_tabs: int | None = None,
+    eco: bool = False,
 ) -> None:
     activity_log = ActivityLog(secrets=(api_key,))
     configure_verbose_logging(verbose, secrets=(api_key,))
+    apply_low_priority()
+    resolved_max_tabs = max_tabs if max_tabs is not None else (ECO_MAX_TABS if eco else MAX_TABS)
+    chat_debounce_sec = ECO_CHAT_STATE_DEBOUNCE_SEC if eco else CHAT_STATE_DEBOUNCE_SEC
+    idle_provider_poll_sec = ECO_IDLE_PROVIDER_POLL_SEC if eco else IDLE_PROVIDER_POLL_SEC
     host_id = load_or_create_host_id()
     project_id = compute_project_id(project_root)
     boot_id = str(uuid.uuid4())
@@ -165,7 +186,8 @@ def _run_server(
         activity_log.log(
             "HOST",
             f"Brogrammer v{__version__} listening on {scheme}://{advertise_host}:{port} "
-            f"(project: {project_root.name}, PID: {os.getpid()})",
+            f"(project: {project_root.name}, PID: {os.getpid()}"
+            f"{', eco' if eco else ''}, max_tabs={resolved_max_tabs})",
         )
         if tls_cert is None:
             typer.echo(
@@ -255,6 +277,9 @@ def _run_server(
         pairing_pin_manager=pin_manager,
         discovery_broadcaster=discovery_broadcaster,
         tls_fingerprint=tls_fp,
+        max_tabs=resolved_max_tabs,
+        chat_debounce_sec=chat_debounce_sec,
+        idle_provider_poll_sec=idle_provider_poll_sec,
     )
     config = build_uvicorn_config(
         fast_app,
@@ -316,6 +341,21 @@ def start(
         "--no-tls",
         help="Disable self-signed LAN TLS (plaintext http/ws fallback for legacy clients).",
     ),
+    max_tabs: int | None = typer.Option(
+        None,
+        "--max-tabs",
+        min=1,
+        max=MAX_TABS,
+        help=f"Maximum concurrent terminal tabs (1-{MAX_TABS}; default: {MAX_TABS}, or {ECO_MAX_TABS} with --eco).",
+    ),
+    eco: bool = typer.Option(
+        False,
+        "--eco",
+        help=(
+            f"Lower CPU/power usage (caps default tabs at {ECO_MAX_TABS}, "
+            "slower idle polling and chat updates)."
+        ),
+    ),
 ) -> None:
     """Start the Brogrammer host daemon in the current project directory."""
     report = check_prerequisites()
@@ -357,6 +397,8 @@ def start(
             verbose=verbose,
             no_broadcast=no_broadcast,
             no_tls=no_tls,
+            max_tabs=max_tabs,
+            eco=eco,
         )
         child_env = {**os.environ, _API_KEY_ENV: api_key, _DAEMON_CHILD_ENV: "1"}
         if bg_pin is not None:
@@ -433,6 +475,8 @@ def start(
         enable_broadcast=not no_broadcast,
         initial_pin=initial_pin,
         tls_cert=tls_cert,
+        max_tabs=max_tabs,
+        eco=eco,
     )
 
 

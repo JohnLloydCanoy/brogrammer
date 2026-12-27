@@ -26,7 +26,12 @@ from bro_cli.runners.agent_runner import AgentRunner
 from bro_cli.runners.dispatcher import TurnDispatcher
 from bro_cli.runners.guardrails import DEFAULT_CONFIRM_TIMEOUT_SEC, ConfirmationManager
 from bro_cli.runners.shell_runner import ShellRunner
-from bro_cli.runners.terminal_manager import TerminalManager
+from bro_cli.runners.terminal_manager import (
+    CHAT_STATE_DEBOUNCE_SEC,
+    IDLE_PROVIDER_POLL_SEC,
+    MAX_TABS,
+    TerminalManager,
+)
 from bro_cli.services.activity_log import ActivityLog
 from bro_cli.services.agy_info import AgyInfoService
 from bro_cli.services.discovery import DiscoveryBroadcaster
@@ -149,6 +154,9 @@ def create_app(
     auth_rate_limiter: AuthRateLimiter | None = None,
     max_http_body_bytes: int = MAX_HTTP_BODY_BYTES,
     max_ws_message_bytes: int = MAX_WS_MESSAGE_BYTES,
+    max_tabs: int = MAX_TABS,
+    chat_debounce_sec: float = CHAT_STATE_DEBOUNCE_SEC,
+    idle_provider_poll_sec: float = IDLE_PROVIDER_POLL_SEC,
 ) -> FastAPI:
     resolved_root = project_root.resolve()
     boot_id = session_boot_id or str(uuid.uuid4())
@@ -163,6 +171,9 @@ def create_app(
     active_agent_runner = agent_runner or AgentRunner(project_root=resolved_root)
     active_terminal_manager = terminal_manager or TerminalManager(
         project_root=resolved_root,
+        max_tabs=max_tabs,
+        chat_debounce_sec=chat_debounce_sec,
+        idle_provider_poll_sec=idle_provider_poll_sec,
         confirm_manager=confirm_manager,
         change_tracker=change_tracker,
         activity_log=log,
@@ -211,6 +222,11 @@ def create_app(
         on_end_session=_handle_session_end,
         activity_log=log,
         terminal_manager=active_terminal_manager,
+        on_client_connection_change=(
+            discovery_broadcaster.set_client_connected
+            if discovery_broadcaster is not None
+            else None
+        ),
     )
     state = ServerState(
         project_root=resolved_root,

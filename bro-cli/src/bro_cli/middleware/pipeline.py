@@ -43,6 +43,7 @@ class TabChatMiddleware:
         self._turn_seq = 0
         self._shell_resume_line = 0
         self._last_state: TerminalChatStatePayload | None = None
+        self._last_non_empty_line: str = ""
 
     def feed_output(self, chunk: str) -> None:
         with self._lock:
@@ -77,11 +78,17 @@ class TabChatMiddleware:
             self._turn_seq = 0
             self._shell_resume_line = 0
             self._last_state = None
+            self._last_non_empty_line = ""
 
     @property
     def last_state(self) -> TerminalChatStatePayload | None:
         with self._lock:
             return self._last_state
+
+    @property
+    def last_non_empty_line(self) -> str:
+        with self._lock:
+            return self._last_non_empty_line
 
     def record_chat_submit(self, text: str, *, sensitive: bool = False) -> TrackedTurn | None:
         with self._lock:
@@ -110,6 +117,9 @@ class TabChatMiddleware:
     def build_state(self) -> TerminalChatStatePayload:
         with self._lock:
             base_line, plain_lines, styled_lines, total_lines = self.screen.snapshot_styled_lines()
+            self._last_non_empty_line = next(
+                (line for line in reversed(plain_lines) if line.strip()), ""
+            )
             try:
                 if self.provider == "shell":
                     leading, entries, interaction = parse_shell_state(

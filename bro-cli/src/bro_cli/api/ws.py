@@ -82,6 +82,7 @@ class WsSessionManager:
         on_end_session: EndSessionCallback | None = None,
         activity_log: ActivityLog | None = None,
         terminal_manager: TerminalManager | None = None,
+        on_client_connection_change: Callable[[bool], None] | None = None,
     ) -> None:
         self.session_boot_id = session_boot_id
         self._seq = 0
@@ -102,8 +103,16 @@ class WsSessionManager:
         self._on_end_session = on_end_session
         self._activity_log = activity_log if activity_log is not None else ActivityLog(enabled=False)
         self._terminal_manager = terminal_manager
+        self._on_client_connection_change = on_client_connection_change
         if self._terminal_manager is not None:
             self._terminal_manager.set_emit(self.emit)
+        self._notify_client_connected(False)
+
+    def _notify_client_connected(self, connected: bool) -> None:
+        if self._terminal_manager is not None:
+            self._terminal_manager.set_client_connected(connected)
+        if self._on_client_connection_change is not None:
+            self._on_client_connection_change(connected)
 
     @property
     def current_seq(self) -> int:
@@ -144,6 +153,7 @@ class WsSessionManager:
         self._cancel_writer(conn)
         if self._conn is conn:
             self._conn = None
+            self._notify_client_connected(False)
         close_task = asyncio.create_task(
             self._close_socket_safely(conn.websocket, code=1008, reason=reason)
         )
@@ -163,6 +173,7 @@ class WsSessionManager:
                 conn.closed = True
                 if self._conn is conn:
                     self._conn = None
+                    self._notify_client_connected(False)
                 await self._close_socket_safely(
                     conn.websocket, code=1001, reason="Send timeout or disconnect"
                 )
@@ -195,6 +206,7 @@ class WsSessionManager:
     def attach(self, websocket: WebSocket) -> None:
         previous = self._conn
         self._conn = self._start_connection(websocket, awaiting_resume=False)
+        self._notify_client_connected(True)
         if previous is not None and previous.websocket is not websocket:
             self._cancel_writer(previous)
 
@@ -205,6 +217,7 @@ class WsSessionManager:
         async with self._send_lock:
             previous = self._conn
             self._conn = self._start_connection(websocket, awaiting_resume=defer_live)
+        self._notify_client_connected(True)
         if previous is not None and previous.websocket is not websocket:
             self._cancel_writer(previous)
             await self._close_socket_safely(
@@ -242,6 +255,7 @@ class WsSessionManager:
         if self._conn is not None and self._conn.websocket is websocket:
             conn = self._conn
             self._conn = None
+            self._notify_client_connected(False)
             self._cancel_writer(conn)
 
     def _log_outbound_frame(self, frame: dict[str, Any]) -> None:

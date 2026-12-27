@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 DISCOVERY_UDP_PORT = 48765
 BEACON_INTERVAL_SEC = 2.0
+CONNECTED_BEACON_INTERVAL_SEC = 15.0
 DISCOVERY_REQUEST_MAGIC = "BROGRAMMER_DISCOVER_V1"
 BEACON_VERSION = 1
 
@@ -140,6 +141,7 @@ class DiscoveryBroadcaster:
         tls_fp: str | None = None,
         udp_port: int = DISCOVERY_UDP_PORT,
         interval_sec: float = BEACON_INTERVAL_SEC,
+        connected_interval_sec: float = CONNECTED_BEACON_INTERVAL_SEC,
         activity_log: ActivityLog | None = None,
         socket_factory: Callable[[], socket.socket] | None = None,
     ) -> None:
@@ -155,6 +157,8 @@ class DiscoveryBroadcaster:
         self._tls_fp = tls_fp
         self._udp_port = udp_port
         self._interval_sec = max(0.05, float(interval_sec))
+        self._connected_interval_sec = max(self._interval_sec, float(connected_interval_sec))
+        self._client_connected = False
         self._activity_log = activity_log
         self._socket_factory = socket_factory
         self._broadcast_addr = subnet_broadcast_address(self._advertise_host)
@@ -163,6 +167,11 @@ class DiscoveryBroadcaster:
         self._stop_event = threading.Event()
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
+
+    def set_client_connected(self, connected: bool) -> None:
+        """Slow periodic beacons while a phone is attached; resume fast beacons on disconnect."""
+        with self._lock:
+            self._client_connected = connected
 
     def _warn(self, message: str) -> None:
         logger.warning("%s", message)
@@ -202,7 +211,7 @@ class DiscoveryBroadcaster:
                 exc,
             )
             sock.bind(("", self._udp_port))
-        sock.settimeout(min(0.5, self._interval_sec))
+        sock.settimeout(min(2.0, self._interval_sec))
 
     def _send_beacon(self, sock: socket.socket, target: tuple[str, int]) -> None:
         try:
@@ -214,10 +223,17 @@ class DiscoveryBroadcaster:
         next_broadcast = 0.0
         target = (self._broadcast_addr, self._udp_port)
         while not self._stop_event.is_set():
+            with self._lock:
+                active_interval = (
+                    self._connected_interval_sec if self._client_connected else self._interval_sec
+                )
             now = time.monotonic()
+            # Cap next_broadcast so disconnecting immediately resumes fast beacons.
+            if next_broadcast > now + active_interval:
+                next_broadcast = now
             if now >= next_broadcast:
                 self._send_beacon(sock, target)
-                next_broadcast = now + self._interval_sec
+                next_broadcast = now + active_interval
 
             try:
                 data, addr = sock.recvfrom(1024)
