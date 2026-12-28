@@ -115,14 +115,14 @@
     </style>
   </head>
   <body>
-    <main class="shell">
+    <main class="shell no-box">
       <header class="topbar">
         <h1>// Brogrammer Banner Preview (SVG unchanged)</h1>
         <div class="controls" role="group" aria-label="Theme switcher">
           <button type="button" data-theme="loop" aria-pressed="true">Loop (Ink ↔ Kong)</button>
           <button type="button" data-theme="inkGrid" aria-pressed="false">Ink Grid</button>
           <button type="button" data-theme="kongGrid" aria-pressed="false">Kong Grid</button>
-          <button type="button" id="toggle-box" aria-pressed="true">Gorilla Box: ON</button>
+          <button type="button" id="toggle-box" aria-pressed="false">Gorilla Box: OFF</button>
         </div>
       </header>
 
@@ -2151,7 +2151,7 @@
 
       <p class="note">
         Once approved, update <code>docs/brogrammer/banner.svg</code> with:
-        <code id="apply-cmd">node docs/brogrammer/generate-banner.mjs</code>
+        <code id="apply-cmd">node docs/brogrammer/generate-banner.mjs --no-box</code>
       </p>
     </main>
 
@@ -2162,7 +2162,7 @@
       const toggleBox = document.getElementById("toggle-box");
       const applyCmd = document.getElementById("apply-cmd");
       let activeTheme = "loop";
-      let showBox = true;
+      let showBox = false;
 
       function updateApplyCmd() {
         const parts = ["node docs/brogrammer/generate-banner.mjs"];

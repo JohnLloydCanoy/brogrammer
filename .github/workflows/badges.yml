@@ -1,0 +1,42 @@
+name: Update Repo Badges
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  badges:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Generate stars and commits badge SVGs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          COMMITS=$(git rev-list --count HEAD)
+          STARS=$(gh api "repos/${REPO}" --jq '.stargazers_count')
+          node docs/brogrammer/stats/generate-badges.mjs --stars "$STARS" --commits "$COMMITS"
+
+      - name: Commit updated badges if changed
+        run: |
+          if [ -n "$(git status --porcelain docs/brogrammer/stats/stars.svg docs/brogrammer/stats/commits.svg)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/brogrammer/stats/stars.svg docs/brogrammer/stats/commits.svg
+            git commit -m "chore: update repo stats badges [skip ci]"
+            git push
+          fi
