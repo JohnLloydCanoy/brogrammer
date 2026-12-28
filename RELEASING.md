@@ -97,7 +97,7 @@ Before merging to `main` or tagging a release, test the exact CI-built Android A
    - Click **Run workflow** (~5–10 minutes for EAS + PyInstaller).
 3. **What runs during a dry-run:**
    - Runs `verify` (`pytest`, `tsc`, `jest` — tag-version check is skipped automatically because no `v*` tag is present).
-   - Builds `brogrammer-mobile.apk` via EAS (`--profile production`, using your repository `BROGRAMMER_TOKEN` secret and the same production signing key) and builds the Windows/Linux/macOS standalone binaries.
+   - Builds `brogrammer-mobile.apk` via `eas build --local` directly on GitHub Actions (`--profile production`, using your repository `BROGRAMMER_TOKEN` secret only to fetch remote production signing credentials—zero EAS cloud build quota consumed) and builds the Windows/Linux/macOS standalone binaries.
    - **Skips** PyPI publishing and **skips** creating a public GitHub Release; all outputs stay private inside the workflow run's **Artifacts**.
 4. **Download & install on Android:**
    - Open the finished green **Release** run → scroll down to **Artifacts** → download **`brogrammer-mobile.apk`** (GitHub wraps artifacts in a `.zip`; extract it to get the `.apk`).
@@ -133,7 +133,7 @@ Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/
    - `brogrammer-windows-amd64.exe`
    - `brogrammer-linux-amd64`
    - `brogrammer-macos-arm64`
-4. **Android APK:** Runs `eas build --platform android --profile production`, downloads `brogrammer-mobile.apk`, and validates the archive.
+4. **Android APK:** Runs `eas build --platform android --profile production --local` on GitHub Actions (fetching remote signing credentials via `BROGRAMMER_TOKEN`) and validates `brogrammer-mobile.apk`.
 5. **GitHub Release:** Computes `SHA256SUMS.txt` and creates the GitHub Release with all binaries, the APK, and the contents of `docs/release/<YEAR>/vX.Y.Z.md` (falling back to auto-generated release notes if no matching file exists).
 
 ---

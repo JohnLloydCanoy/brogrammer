@@ -3,7 +3,7 @@ import {
   computeRemainingSeconds,
   fileStatusBadge,
   shouldRenderEditSummary,
-} from "../services/reviewHelpers";
+} from "../services/ui/reviewHelpers";
 import type { EditSummaryMessage, RevertResultMessage } from "../types/protocol";
 
 const SAMPLE_SUMMARY: EditSummaryMessage = {

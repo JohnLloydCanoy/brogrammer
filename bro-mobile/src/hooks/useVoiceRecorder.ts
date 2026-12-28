@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_RECORDING_MS } from "../services/stt";
-import { VoiceSessionController, type RecorderStatus } from "../services/voiceLifecycle";
+import { reportClientLog } from "../services/core/clientLogger";
+import {
+  checkOfflineEnglishSpeechPack,
+  triggerOfflineSpeechPackInstall,
+  type OfflinePackInstallResult,
+  type SttTranscriptionResult,
+} from "../services/speech/stt";
+import { VoiceSessionController, type RecorderStatus } from "../services/voice/voiceLifecycle";
 
-export type { RecorderStatus } from "../services/voiceLifecycle";
+export type { RecorderStatus } from "../services/voice/voiceLifecycle";
 
 export interface UseVoiceRecorderOptions {
   continuous?: boolean;
-  getPrompt?: () => string;
+  requireOfflineSpeech?: boolean;
+  onSttFallback?: (message: string) => void;
 }
 
 export interface UseVoiceRecorderResult {
@@ -14,130 +21,205 @@ export interface UseVoiceRecorderResult {
   isListening: boolean;
   isPaused: boolean;
   isSpeechActive: boolean;
-  elapsedMs: number;
-  maxMs: number;
+  interimTranscript: string;
   error: string | null;
+  offlinePackMissing: boolean;
+  offlinePackReason: "unsupported" | "pack_missing" | null;
+  offlinePackStatus: string | null;
   start: () => Promise<void>;
-  pause: () => Promise<void>;
-  resume: () => Promise<void>;
+  pause: () => Promise<boolean>;
+  resume: () => Promise<boolean>;
   stop: () => Promise<string | null>;
   cancel: () => void;
   setMutedForTts: (muted: boolean) => void;
+  setPausedForProcessing: (paused: boolean) => void;
+  installOfflineSpeechPack: () => Promise<OfflinePackInstallResult>;
+  recheckOfflinePack: () => Promise<boolean>;
 }
 
 export function useVoiceRecorder(
-  onTranscribed?: (text: string) => void,
+  onTranscribed?: (result: SttTranscriptionResult) => void,
   options: UseVoiceRecorderOptions = {},
 ): UseVoiceRecorderResult {
-  const continuous = Boolean(options.continuous);
+  const continuous = options.continuous ?? true;
+  const requireOfflineSpeech = options.requireOfflineSpeech ?? false;
   const onTranscribedRef = useRef(onTranscribed);
   onTranscribedRef.current = onTranscribed;
-  const getPromptRef = useRef(options.getPrompt);
-  getPromptRef.current = options.getPrompt;
+  const onSttFallbackRef = useRef(options.onSttFallback);
+  onSttFallbackRef.current = options.onSttFallback;
 
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startedAtRef = useRef<number>(0);
   const controllerRef = useRef<VoiceSessionController | null>(null);
-  const stopRef = useRef<() => Promise<string | null>>(async () => null);
-
   const [status, setStatus] = useState<RecorderStatus>("idle");
   const [isSpeechActive, setIsSpeechActive] = useState(false);
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const [interimTranscript, setInterimTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
-
-  const clearTick = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
+  const [offlinePackMissing, setOfflinePackMissing] = useState(false);
+  const [offlinePackReason, setOfflinePackReason] = useState<
+    "unsupported" | "pack_missing" | null
+  >(null);
+  const [offlinePackStatus, setOfflinePackStatus] = useState<string | null>(null);
 
   if (!controllerRef.current) {
     controllerRef.current = new VoiceSessionController(
       {
         onStatusChange: setStatus,
-        onTranscribed: (text) => {
-          onTranscribedRef.current?.(text);
+        onTranscribed: (result) => {
+          setInterimTranscript("");
+          reportClientLog(
+            "info",
+            "stt",
+            `Heard (${result.confidence.toFixed(2)}): ${result.text}`,
+          );
+          onTranscribedRef.current?.(result);
         },
-        onError: setError,
+        onInterimTranscript: setInterimTranscript,
+        onLowConfidenceDropped: (result) => {
+          setInterimTranscript("");
+          reportClientLog(
+            "warn",
+            "stt",
+            `Dropped low-confidence speech (${result.confidence.toFixed(2)}): ${result.text}`,
+          );
+        },
+        onError: (msg) => {
+          setError(msg);
+          if (msg) {
+            reportClientLog("error", "stt", msg);
+          }
+        },
         onSpeechStateChange: setIsSpeechActive,
-        onAutoStop: () => {
-          void stopRef.current();
+        onOfflinePackMissing: (message, reason) => {
+          setOfflinePackMissing(true);
+          setOfflinePackReason(reason ?? "pack_missing");
+          setOfflinePackStatus(null);
+          reportClientLog(
+            "warn",
+            "stt",
+            `Offline speech pack ${reason ?? "pack_missing"}: ${message}`,
+          );
+        },
+        onSttFallback: (_reason, message) => {
+          reportClientLog("warn", "stt", message);
+          onSttFallbackRef.current?.(message);
         },
       },
-      {
-        getPrompt: () => getPromptRef.current?.() ?? "",
-      },
+      { requireOfflineSpeech },
     );
   }
 
+  useEffect(() => {
+    controllerRef.current?.setRequireOfflineSpeech(requireOfflineSpeech);
+    if (!requireOfflineSpeech) {
+      setOfflinePackMissing(false);
+      setOfflinePackReason(null);
+      setOfflinePackStatus(null);
+    }
+  }, [requireOfflineSpeech]);
+
   const stop = useCallback(async (): Promise<string | null> => {
-    clearTick();
-    setElapsedMs(0);
     const controller = controllerRef.current;
     if (!controller) {
       return null;
     }
     return controller.stop();
-  }, [clearTick]);
-  stopRef.current = stop;
+  }, []);
 
   const start = useCallback(async () => {
     const controller = controllerRef.current;
     if (!controller || (status !== "idle" && status !== "paused")) {
       return;
     }
-    await controller.start(continuous, () => {
-      void stopRef.current();
-    });
-    if (!continuous && controller.currentStatus === "recording") {
-      startedAtRef.current = Date.now();
-      setElapsedMs(0);
-      timerRef.current = setInterval(() => {
-        setElapsedMs(Math.min(MAX_RECORDING_MS, Date.now() - startedAtRef.current));
-      }, 100);
-    }
+    setOfflinePackMissing(false);
+    setOfflinePackReason(null);
+    setOfflinePackStatus(null);
+    await controller.start(continuous);
   }, [continuous, status]);
 
-  const pause = useCallback(async () => {
-    clearTick();
-    await controllerRef.current?.pause();
-  }, [clearTick]);
+  const pause = useCallback(async (): Promise<boolean> => {
+    return (await controllerRef.current?.pause()) ?? false;
+  }, []);
 
-  const resume = useCallback(async () => {
-    await controllerRef.current?.resume();
+  const resume = useCallback(async (): Promise<boolean> => {
+    setOfflinePackMissing(false);
+    setOfflinePackReason(null);
+    setOfflinePackStatus(null);
+    return (await controllerRef.current?.resume()) ?? false;
   }, []);
 
   const cancel = useCallback(() => {
-    clearTick();
-    setElapsedMs(0);
     void controllerRef.current?.cancel();
-  }, [clearTick]);
+  }, []);
 
   const setMutedForTts = useCallback((muted: boolean) => {
     controllerRef.current?.setMutedForTts(muted);
   }, []);
 
+  const setPausedForProcessing = useCallback((paused: boolean) => {
+    controllerRef.current?.setPausedForProcessing(paused);
+  }, []);
+
+  const recheckOfflinePack = useCallback(async (): Promise<boolean> => {
+    const check = await checkOfflineEnglishSpeechPack();
+    if (check.ok) {
+      setOfflinePackMissing(false);
+      setOfflinePackReason(null);
+      setOfflinePackStatus(null);
+      return true;
+    }
+    setOfflinePackMissing(true);
+    setOfflinePackReason(check.reason);
+    return false;
+  }, []);
+
+  const installOfflineSpeechPack = useCallback(async () => {
+    setOfflinePackStatus("Opening offline speech-pack installer...");
+    const res = await triggerOfflineSpeechPackInstall(
+      undefined,
+      undefined,
+      undefined,
+      { openSettingsOnly: offlinePackReason === "unsupported" },
+    );
+    if (res.ok) {
+      if (res.method === "android_download" && res.status === "download_success") {
+        const installedNow = await recheckOfflinePack();
+        if (!installedNow) {
+          setOfflinePackStatus(res.message);
+        }
+      } else {
+        setOfflinePackStatus(res.message);
+      }
+    } else {
+      setOfflinePackStatus(res.error);
+      reportClientLog("error", "stt", `installOfflineSpeechPack: ${res.error}`);
+    }
+    return res;
+  }, [offlinePackReason, recheckOfflinePack]);
+
   useEffect(() => {
     return () => {
-      clearTick();
       void controllerRef.current?.release();
     };
-  }, [clearTick]);
+  }, []);
 
   return {
     status,
-    isListening: status === "listening" || status === "recording" || status === "transcribing",
+    isListening:
+      status === "listening" || status === "recording" || status === "transcribing",
     isPaused: status === "paused",
     isSpeechActive,
-    elapsedMs,
-    maxMs: MAX_RECORDING_MS,
+    interimTranscript,
     error,
+    offlinePackMissing,
+    offlinePackReason,
+    offlinePackStatus,
     start,
     pause,
     resume,
     stop,
     cancel,
     setMutedForTts,
+    setPausedForProcessing,
+    installOfflineSpeechPack,
+    recheckOfflinePack,
   };
 }

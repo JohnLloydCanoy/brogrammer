@@ -14,6 +14,13 @@ on:
         description: "Skip EAS Android APK build"
         type: boolean
         default: false
+      apk_profile:
+        description: "EAS Android APK profile (development for Expo Dev Client, production for release)"
+        type: choice
+        default: production
+        options:
+          - production
+          - development
 
 jobs:
   verify:
@@ -32,7 +39,7 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           python - <<'PY'
-          import os, re, tomllib
+          import json, os, re, tomllib
           from pathlib import Path
 
           tag_version = os.environ["TAG_NAME"].lstrip("v")
@@ -42,23 +49,39 @@ jobs:
           match = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
           assert match, "__version__ not found in bro_cli/__init__.py"
           init_version = match.group(1)
+          app_json = json.loads(Path("bro-mobile/app.json").read_text(encoding="utf-8"))
+          app_version = app_json["expo"]["version"]
+          mobile_pkg = json.loads(Path("bro-mobile/package.json").read_text(encoding="utf-8"))
+          mobile_pkg_version = mobile_pkg["version"]
+          mobile_lock = json.loads(Path("bro-mobile/package-lock.json").read_text(encoding="utf-8"))
 
-          if pkg_version != tag_version or init_version != tag_version:
-              raise SystemExit(
-                  f"Version mismatch: tag={tag_version}, pyproject={pkg_version}, __init__={init_version}"
-              )
+          versions = {
+              "tag": tag_version,
+              "pyproject.toml": pkg_version,
+              "__init__.py": init_version,
+              "app.json": app_version,
+              "package.json": mobile_pkg_version,
+              "package-lock.json": mobile_lock["version"],
+              "package-lock.json[root]": mobile_lock["packages"][""]["version"],
+          }
+          if len(set(versions.values())) != 1:
+              raise SystemExit(f"Version mismatch: {versions}")
           print(f"Verified version {tag_version}")
           PY
 
-      - name: Run bro-cli tests
+      - name: Lint, typecheck, and test bro-cli
         run: |
           python -m pip install --upgrade pip
           pip install -e "./bro-cli[dev]"
+          ruff check --config bro-cli/pyproject.toml bro-cli/src bro-cli/tests
+          mypy --config-file bro-cli/pyproject.toml --platform linux bro-cli/src/bro_cli
+          mypy --config-file bro-cli/pyproject.toml --platform win32 bro-cli/src/bro_cli
           pytest bro-cli/tests -q
+          brogrammer self-check
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: bro-mobile/package-lock.json
 
@@ -134,6 +157,7 @@ jobs:
         run: |
           ./dist-bin/${{ matrix.built_name }} --help
           ./dist-bin/${{ matrix.built_name }} start --help
+          ./dist-bin/${{ matrix.built_name }} self-check
           mkdir -p release-assets
           cp "./dist-bin/${{ matrix.built_name }}" "release-assets/${{ matrix.asset_name }}"
 
@@ -145,18 +169,52 @@ jobs:
           if-no-files-found: error
 
   build-android-apk:
-    name: Build Android APK (EAS)
+    name: Build Android APK (EAS Local)
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v') || inputs.skip_apk != true
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
+      - name: Free disk space for Android build
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/julia* \
+            /usr/local/share/powershell \
+            /usr/share/miniconda \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/az \
+            /usr/local/lib/android/sdk/ndk-bundle \
+            /usr/local/lib/android/sdk/system-images
+          docker image prune --all --force || true
+          sudo apt-get clean || true
+          df -h
+
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: bro-mobile/package-lock.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('bro-mobile/package-lock.json', 'bro-mobile/app.json') }}
+          restore-keys: ${{ runner.os }}-gradle-
 
       - name: Install EAS CLI
         run: npm install -g eas-cli
@@ -165,39 +223,27 @@ jobs:
         working-directory: bro-mobile
         run: npm ci
 
-      - name: Build production Android APK via EAS
+      - name: Build Android APK locally via EAS
         working-directory: bro-mobile
         env:
           EXPO_TOKEN: ${{ secrets.BROGRAMMER_TOKEN }}
-        run: eas build --platform android --profile production --non-interactive --wait --json > ../eas-build.json
-
-      - name: Download and verify APK artifact
-        env:
-          EXPO_TOKEN: ${{ secrets.BROGRAMMER_TOKEN }}
+          APK_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'production' || inputs.apk_profile || 'production' }}
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
+          ORG_GRADLE_PROJECT_rnllamaVariants: rnllama,rnllama_v8_2_dotprod,rnllama_v8_2_dotprod_i8mm
         run: |
-          APK_URL="$(python - <<'PY'
-          import json
-          from pathlib import Path
+          mkdir -p ../release-assets
+          eas build --platform android --profile "$APK_PROFILE" --local --non-interactive --output ../release-assets/brogrammer-mobile.apk
 
-          data = json.loads(Path("eas-build.json").read_text(encoding="utf-8"))
-          entry = data[0] if isinstance(data, list) else data
-          url = (entry.get("artifacts") or {}).get("buildUrl")
-          if not url:
-              raise SystemExit(f"EAS build output missing artifacts.buildUrl: {entry}")
-          print(url)
-          PY
-          )"
-          mkdir -p release-assets
-          curl -fsSL "$APK_URL" -o release-assets/brogrammer-mobile.apk || \
-            curl -fsSL -H "Authorization: Bearer $EXPO_TOKEN" "$APK_URL" -o release-assets/brogrammer-mobile.apk
+      - name: Verify APK artifact
+        run: |
           python - <<'PY'
           import zipfile
           from pathlib import Path
 
           apk_path = Path("release-assets/brogrammer-mobile.apk")
           if not apk_path.exists() or apk_path.stat().st_size < 1_000_000 or not zipfile.is_zipfile(apk_path):
-              raise SystemExit(f"Downloaded APK failed integrity check: {apk_path}")
-          print(f"Downloaded {apk_path} ({apk_path.stat().st_size / (1024 * 1024):.1f} MB)")
+              raise SystemExit(f"Built APK failed integrity check: {apk_path}")
+          print(f"Built {apk_path} ({apk_path.stat().st_size / (1024 * 1024):.1f} MB)")
           PY
 
       - name: Upload APK artifact

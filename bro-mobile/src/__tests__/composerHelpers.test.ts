@@ -1,10 +1,12 @@
 import {
   getMicButtonPresentation,
-  shouldShowBottomMicBar,
+  getPlansButtonAccessibilityLabel,
+  shouldShowCharCounter,
   shouldShowDraftActions,
+  shouldShowVoiceStatusRow,
   trySubmitComposerDraft,
-} from "../services/composerHelpers";
-import { getMicStatusPill } from "../services/voiceSignals";
+} from "../services/ui/composerHelpers";
+import { getMicStatusPill } from "../services/voice/voiceSignals";
 
 describe("composerHelpers", () => {
   it("shows Clear (X) and Send whenever draft has non-whitespace text and no task is running", () => {
@@ -14,9 +16,28 @@ describe("composerHelpers", () => {
     expect(shouldShowDraftActions("check git status", true)).toBe(false);
   });
 
-  it("hides the bottom circular mic bar while the keyboard is open", () => {
-    expect(shouldShowBottomMicBar(false)).toBe(true);
-    expect(shouldShowBottomMicBar(true)).toBe(false);
+  it("shows the character counter only when approaching or exceeding maxChars", () => {
+    expect(shouldShowCharCounter(0, 500)).toBe(false);
+    expect(shouldShowCharCounter(399, 500)).toBe(false);
+    expect(shouldShowCharCounter(400, 500)).toBe(true);
+    expect(shouldShowCharCounter(520, 500)).toBe(true);
+    expect(shouldShowCharCounter(3199, 4000)).toBe(false);
+    expect(shouldShowCharCounter(3200, 4000)).toBe(true);
+    expect(shouldShowCharCounter(10, 0)).toBe(false);
+  });
+
+  it("shows the live voice status row whenever recorder or flow state is active", () => {
+    expect(shouldShowVoiceStatusRow("idle", "normal", false)).toBe(false);
+    expect(shouldShowVoiceStatusRow("listening", "normal", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("paused", "normal", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("loading_model", "normal", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("idle", "confirm_send", false)).toBe(true);
+    expect(shouldShowVoiceStatusRow("idle", "normal", true)).toBe(true);
+  });
+
+  it("formats accessible labels for the icon-only + plans button", () => {
+    expect(getPlansButtonAccessibilityLabel(0)).toBe("Open conversation plans");
+    expect(getPlansButtonAccessibilityLabel(3)).toBe("Open conversation plans (3)");
   });
 
   it("clears draft only when onSend returns true and preserves it on failure or validation error", () => {
@@ -143,7 +164,7 @@ describe("composerHelpers", () => {
 
     const confirmStopPill = getMicStatusPill({
       recorderStatus: "listening",
-      flowState: "confirm_stop",
+      flowState: "confirm_end_session",
       speaking: false,
       remainingSec: 5,
     });
@@ -151,13 +172,14 @@ describe("composerHelpers", () => {
       getMicButtonPresentation({
         micPill: confirmStopPill,
         voiceStatus: "listening",
-        flowState: "confirm_stop",
+        flowState: "confirm_end_session",
         speaking: false,
         hasToggleHandler: true,
       }),
     ).toMatchObject({
       iconName: "hand-left",
-      label: "Confirm Stop (5s)",
+      label: "Confirm End (5s)",
+      accessibilityLabel: "Tap to confirm ending session",
       accentColor: "#FB7185",
       disabled: false,
     });
@@ -177,68 +199,10 @@ describe("composerHelpers", () => {
         hasToggleHandler: true,
       }),
     ).toMatchObject({
-      iconName: "volume-high",
+      iconName: "mic",
       label: "Speaking",
-      accessibilityLabel: "Tap to stop speaking",
+      accessibilityLabel: "Pause Mic",
       disabled: false,
-    });
-
-    const polishingPill = getMicStatusPill({
-      recorderStatus: "listening",
-      flowState: "polishing_send",
-      speaking: false,
-      remainingSec: 0,
-      polishing: true,
-    });
-    expect(
-      getMicButtonPresentation({
-        micPill: polishingPill,
-        voiceStatus: "listening",
-        flowState: "polishing_send",
-        speaking: false,
-        hasToggleHandler: true,
-      }),
-    ).toMatchObject({
-      iconName: "sparkles",
-      label: "Polishing...",
-    });
-
-    const editPill = getMicStatusPill({
-      recorderStatus: "listening",
-      flowState: "edit_instruction",
-      speaking: false,
-      remainingSec: 0,
-    });
-    expect(
-      getMicButtonPresentation({
-        micPill: editPill,
-        voiceStatus: "listening",
-        flowState: "edit_instruction",
-        speaking: false,
-        hasToggleHandler: true,
-      }),
-    ).toMatchObject({
-      iconName: "create",
-      label: "Edit Mode",
-    });
-
-    const modelMenuPill = getMicStatusPill({
-      recorderStatus: "listening",
-      flowState: "select_model",
-      speaking: false,
-      remainingSec: 6,
-    });
-    expect(
-      getMicButtonPresentation({
-        micPill: modelMenuPill,
-        voiceStatus: "listening",
-        flowState: "select_model",
-        speaking: false,
-        hasToggleHandler: true,
-      }),
-    ).toMatchObject({
-      iconName: "options",
-      label: "Pick Model (6s)",
     });
 
     const loadingPill = getMicStatusPill({

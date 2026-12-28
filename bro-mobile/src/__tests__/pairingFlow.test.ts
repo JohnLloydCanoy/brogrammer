@@ -4,17 +4,18 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: jest.fn(),
 }));
 
-import { probePairingHost } from "../services/api";
+import { probePairingHost } from "../services/network/api";
+import { computeBeaconAuthTag, verifyBeaconHmac } from "../services/network/discovery";
 import {
   confirmPendingPairing,
   disconnectSessionLocally,
   shouldAutoStartListening,
   shouldShowReconnectBanner,
-} from "../services/pairingFlow";
-import { loadSettings, saveSettings } from "../services/settings";
-import { clearPairing, loadPairing, savePairing, type PairingStoreAdapter } from "../services/storage";
-import { BrogrammerWsClient, type WsConnectionStatus, type WsLike } from "../services/wsClient";
-import type { PairingQR } from "../types/protocol";
+} from "../services/network/pairingFlow";
+import { loadSettings, saveSettings } from "../services/core/settings";
+import { clearPairing, loadPairing, savePairing, type PairingStoreAdapter } from "../services/core/storage";
+import { BrogrammerWsClient, type WsConnectionStatus, type WsLike } from "../services/network/wsClient";
+import type { DiscoveryBeacon, PairingQR } from "../types/protocol";
 
 const VALID_QR: PairingQR = {
   ip: "192.168.1.53",
@@ -170,18 +171,17 @@ describe("disconnectSessionLocally escape hatch", () => {
     expect(await loadPairing(store)).toBeNull();
   });
 
-  it("preserves user Settings and Gemini API key during local unpair", async () => {
+  it("preserves user Settings during local unpair", async () => {
     const store = createMemoryStore();
     const userSettings = {
       displayName: "Alex",
-      geminiApiKey: "AIzaPreserveAcrossLocalUnpair",
-      geminiBackupApiKey: "",
-      geminiModelId: "gemini-3.5-flash-lite",
-      geminiFallbackModelId: "gemini-2.5-flash-lite",
       autoListen: true,
       spokenReadback: true,
-      autoReviseBeforeSend: true,
+      requireOfflineSpeech: false,
+      liveSendMode: "auto" as const,
       conversationRetentionHours: 24,
+      surfaceTheme: "forest" as const,
+      uiTheme: "inkGrid" as const,
     };
 
     await savePairing(VALID_QR, store);
@@ -211,5 +211,35 @@ describe("auto-listen trigger and reconnect banner helpers", () => {
     expect(shouldShowReconnectBanner("connecting")).toBe(false);
     expect(shouldShowReconnectBanner("connected")).toBe(false);
     expect(shouldShowReconnectBanner("ended")).toBe(false);
+  });
+});
+
+describe("discovered host HMAC gate", () => {
+  it("rejects spoofed beacons before reusing a saved host key", () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const base: Omit<DiscoveryBeacon, "auth_tag"> = {
+      v: 1,
+      app: "brogrammer",
+      host_id: "host-1",
+      host_name: "Laptop",
+      project_id: "proj-1",
+      project_name: "brogrammer",
+      ip: "192.168.1.53",
+      port: 8765,
+      session_boot_id: "boot-1",
+      ts: nowSec,
+    };
+    const genuine: DiscoveryBeacon = {
+      ...base,
+      auth_tag: computeBeaconAuthTag(base, VALID_QR.key),
+    };
+    const spoofed: DiscoveryBeacon = {
+      ...base,
+      ip: "192.168.1.99",
+      auth_tag: genuine.auth_tag,
+    };
+
+    expect(verifyBeaconHmac(genuine, VALID_QR.key, nowSec)).toBe(true);
+    expect(verifyBeaconHmac(spoofed, VALID_QR.key, nowSec)).toBe(false);
   });
 });

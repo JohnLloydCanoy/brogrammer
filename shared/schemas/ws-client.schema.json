@@ -8,7 +8,15 @@
     { "$ref": "#/$defs/RevertChangesMessage" },
     { "$ref": "#/$defs/CancelMessage" },
     { "$ref": "#/$defs/EndSessionMessage" },
-    { "$ref": "#/$defs/ResumeStreamMessage" }
+    { "$ref": "#/$defs/ResumeStreamMessage" },
+    { "$ref": "#/$defs/ClientLogMessage" },
+    { "$ref": "#/$defs/CreateTerminalMessage" },
+    { "$ref": "#/$defs/RestartTerminalMessage" },
+    { "$ref": "#/$defs/CloseTerminalMessage" },
+    { "$ref": "#/$defs/TerminalInputMessage" },
+    { "$ref": "#/$defs/TerminalResizeMessage" },
+    { "$ref": "#/$defs/TerminalChatSubmitMessage" },
+    { "$ref": "#/$defs/TerminalSetModelMessage" }
   ],
   "$defs": {
     "CommandMessage": {
@@ -20,8 +28,14 @@
         "task_id": { "type": "string", "minLength": 1 },
         "mode": { "type": "string", "enum": ["shell", "agent"] },
         "agent_mode": { "type": "string", "enum": ["safe", "auto"] },
-        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
-        "conversation_id": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "model": { "type": "string", "minLength": 1, "maxLength": 128 },
         "effort": {
           "type": "string",
@@ -64,7 +78,8 @@
       "required": ["type", "task_id"],
       "properties": {
         "type": { "const": "cancel" },
-        "task_id": { "type": "string", "minLength": 1 }
+        "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
       }
     },
     "EndSessionMessage": {
@@ -81,7 +96,102 @@
       "required": ["type", "last_seq"],
       "properties": {
         "type": { "const": "resume_stream" },
-        "last_seq": { "type": "integer", "minimum": 0 }
+        "last_seq": { "type": "integer", "minimum": 0 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "ClientLogMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "level", "source", "message"],
+      "properties": {
+        "type": { "const": "client_log" },
+        "level": { "type": "string", "enum": ["info", "warn", "error"] },
+        "source": {
+          "type": "string",
+          "enum": ["stt", "llm", "voice", "model", "ui", "network", "storage"]
+        },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "timestamp": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "CreateTerminalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "create_terminal" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 }
+      }
+    },
+    "RestartTerminalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id"],
+      "properties": {
+        "type": { "const": "restart_terminal" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 }
+      }
+    },
+    "CloseTerminalMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id"],
+      "properties": {
+        "type": { "const": "close_terminal" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "TerminalInputMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id", "data"],
+      "properties": {
+        "type": { "const": "terminal_input" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "data": { "type": "string", "minLength": 1, "maxLength": 16000 }
+      }
+    },
+    "TerminalResizeMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id", "cols", "rows"],
+      "properties": {
+        "type": { "const": "terminal_resize" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 }
+      }
+    },
+    "TerminalChatSubmitMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id", "text"],
+      "properties": {
+        "type": { "const": "terminal_chat_submit" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "sensitive": { "type": "boolean" }
+      }
+    },
+    "TerminalSetModelMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "tab_id"],
+      "properties": {
+        "type": { "const": "terminal_set_model" },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "effort": {
+          "type": "string",
+          "enum": ["none", "low", "medium", "high", "xhigh", "max"]
+        },
+        "orchestrator": { "$ref": "#/$defs/OrchestratorConfig" }
       }
     }
   }

@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.agy_info import AgyInfoError, AgyInfoService
-from bro_cli.auth import extract_bearer_token, verify_bearer_token
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
-from bro_cli.state import SESSIONS_FILE_NAME, context_map_path, init_global_state, load_sessions, upsert_session
+from bro_cli.api.auth import AuthRateLimiter, extract_bearer_token, verify_bearer_token
+from bro_cli.app import create_app
+from bro_cli.services.agy_info import AgyInfoError, AgyInfoService
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.services.state import (
+    SESSIONS_FILE_NAME,
+    context_map_path,
+    init_global_state,
+    load_sessions,
+    upsert_session,
+)
 
 REST_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "rest.schema.json"
 
@@ -45,15 +51,24 @@ def test_all_rest_endpoints_reject_missing_wrong_or_query_auth(
 ) -> None:
     monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
     key = generate_api_key()
-    client = TestClient(create_app(tmp_path, api_key=key))
+    client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            auth_rate_limiter=AuthRateLimiter(max_failures=100),
+        )
+    )
 
     endpoints = [
         ("GET", "/health"),
         ("POST", "/pair/verify"),
         ("GET", "/sessions"),
+        ("GET", "/terminals"),
         ("GET", "/context-map"),
         ("GET", "/models"),
         ("GET", "/usage"),
+        ("GET", "/commands"),
+        ("POST", "/skills"),
     ]
     for method, path in endpoints:
         assert client.request(method, path).status_code == 401
@@ -88,9 +103,17 @@ def test_rest_endpoints_return_schema_valid_payloads(tmp_path: Path, monkeypatch
     verify_body = verify.json()
     _validate_rest_def("PairVerifyResponse", verify_body)
     assert verify_body["project_name"] == tmp_path.name
+    assert isinstance(verify_body.get("host_id"), str) and verify_body["host_id"]
+    assert isinstance(verify_body.get("project_id"), str) and verify_body["project_id"]
     assert verify_body["session_boot_id"] == "boot-test-1"
     assert len(verify_body["sessions"]) == 1
     assert verify_body["sessions"][0]["conversation_id"] == "conv-abc"
+
+    terminals = client.get("/terminals", headers=headers)
+    assert terminals.status_code == 200
+    terminals_body = terminals.json()
+    _validate_rest_def("TerminalsResponse", terminals_body)
+    assert terminals_body == {"terminals": []}
 
     sessions = client.get("/sessions", headers=headers)
     assert sessions.status_code == 200
@@ -106,6 +129,14 @@ def test_rest_endpoints_return_schema_valid_payloads(tmp_path: Path, monkeypatch
     _validate_rest_def("ContextMapResponse", ctx_body)
     assert "hello.py" in ctx_body["files"]
     assert context_map_path(tmp_path).exists()
+
+    # Corrupted context-map.json regenerates cleanly without 500 error.
+    context_map_path(tmp_path).write_text("{corrupt-json", encoding="utf-8")
+    repaired = client.get("/context-map", headers=headers)
+    assert repaired.status_code == 200
+    repaired_body = repaired.json()
+    _validate_rest_def("ContextMapResponse", repaired_body)
+    assert "hello.py" in repaired_body["files"]
 
 
 def test_models_and_usage_rest_endpoints_schema_and_error_handling(
@@ -164,6 +195,13 @@ def test_models_and_usage_rest_endpoints_schema_and_error_handling(
     )
     assert failing_client.get("/models", headers=headers).status_code == 503
     assert failing_client.get("/usage", headers=headers).status_code == 503
+    assert failing_client.get("/usage?provider=agy", headers=headers).status_code == 503
+    for non_agy in ("claude", "codex", "shell"):
+        empty_usage = failing_client.get(f"/usage?provider={non_agy}", headers=headers)
+        assert empty_usage.status_code == 200
+        body = empty_usage.json()
+        _validate_rest_def("UsageResponse", body)
+        assert body["buckets"] == []
 
 
 def test_sessions_and_pair_verify_prune_expired_conversations(
@@ -173,7 +211,7 @@ def test_sessions_and_pair_verify_prune_expired_conversations(
     monkeypatch.setenv("BROGRAMMER_HOME", str(bro_home))
     init_global_state()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ts_30h = (now - timedelta(hours=30)).isoformat().replace("+00:00", "Z")
     ts_3h = (now - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
     ts_10m = (now - timedelta(minutes=10)).isoformat().replace("+00:00", "Z")
@@ -225,3 +263,133 @@ def test_sessions_and_pair_verify_prune_expired_conversations(
 
     assert client.get("/sessions?max_age_hours=-1", headers=headers).status_code == 422
     assert client.post("/pair/verify?max_age_hours=9000", headers=headers).status_code == 422
+
+
+def test_pair_exchange_pin_flow_and_rate_limits(tmp_path: Path, monkeypatch) -> None:
+    from bro_cli.services.pairing import PairingPinManager
+
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    key = generate_api_key()
+    now_box = [100.0]
+    pin_manager = PairingPinManager(
+        ttl_sec=300.0,
+        max_attempts_per_ip=5,
+        max_global_attempts=15,
+        clock=lambda: now_box[0],
+        initial_pin="482917",
+    )
+    client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            session_boot_id="boot-pin-1",
+            pairing_pin_manager=pin_manager,
+        )
+    )
+
+    # Validation rejects non-6-digit PINs.
+    assert client.post("/pair/exchange", json={"pin": "12345"}).status_code == 422
+
+    # 4 invalid tries return 403; 5th returns 429 and locks that client IP.
+    for _ in range(4):
+        assert client.post("/pair/exchange", json={"pin": "000000"}).status_code == 403
+    assert client.post("/pair/exchange", json={"pin": "000000"}).status_code == 429
+    assert client.post("/pair/exchange", json={"pin": "482917"}).status_code == 429
+
+    # Fresh manager verifies happy path + single-use 410 on replay.
+    ok_manager = PairingPinManager(initial_pin="654321", clock=lambda: now_box[0])
+    ok_client = TestClient(
+        create_app(
+            tmp_path,
+            api_key=key,
+            session_boot_id="boot-pin-2",
+            pairing_pin_manager=ok_manager,
+        )
+    )
+    ok_resp = ok_client.post("/pair/exchange", json={"pin": "654321", "device_name": "Pixel 9"})
+    assert ok_resp.status_code == 200
+    body = ok_resp.json()
+    _validate_rest_def("PairExchangeResponse", body)
+    assert body["key"] == key
+    assert body["project_name"] == tmp_path.name
+    assert body["session_boot_id"] == "boot-pin-2"
+    assert isinstance(body["host_id"], str) and body["host_id"]
+    assert isinstance(body["project_id"], str) and body["project_id"]
+
+    # Reusing a consumed PIN returns 410.
+    assert ok_client.post("/pair/exchange", json={"pin": "654321"}).status_code == 410
+
+    # Expired PIN returns 410.
+    exp_manager = PairingPinManager(ttl_sec=10.0, initial_pin="111222", clock=lambda: now_box[0])
+    exp_client = TestClient(
+        create_app(tmp_path, api_key=key, pairing_pin_manager=exp_manager)
+    )
+    now_box[0] += 11.0
+    assert exp_client.post("/pair/exchange", json={"pin": "111222"}).status_code == 410
+
+    # Disabled PIN pairing returns 410.
+    disabled_client = TestClient(create_app(tmp_path, api_key=key))
+    assert disabled_client.post("/pair/exchange", json={"pin": "111222"}).status_code == 410
+
+
+def test_rest_auth_rate_limiter_throttles_resets_and_recovers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    now_box = [100.0]
+    limiter = AuthRateLimiter(max_failures=3, window_sec=30.0, clock=lambda: now_box[0])
+    key = generate_api_key()
+    client = TestClient(create_app(tmp_path, api_key=key, auth_rate_limiter=limiter))
+
+    # Valid auth before lockout clears prior failures.
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/health", headers={"Authorization": f"Bearer {key}"}).status_code == 200
+
+    # Failures 1..2 return 401; 3rd triggers 429 lockout even for valid tokens.
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    locked = client.get("/health", headers={"Authorization": "Bearer wrong"})
+    assert locked.status_code == 429
+    assert locked.headers["Retry-After"] == "30"
+    assert client.get("/health", headers={"Authorization": f"Bearer {key}"}).status_code == 429
+
+    # Advancing past the sliding window unlocks the client IP.
+    now_box[0] += 30.1
+    assert client.get("/health", headers={"Authorization": f"Bearer {key}"}).status_code == 200
+
+
+def test_http_request_body_size_cap_rejects_oversized_and_chunked(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    key = generate_api_key()
+    headers = {"Authorization": f"Bearer {key}"}
+    client = TestClient(create_app(tmp_path, api_key=key, max_http_body_bytes=64))
+
+    # Small valid request passes through middleware.
+    assert client.post("/pair/verify", headers=headers, json={}).status_code == 200
+
+    # Oversized body with Content-Length header is rejected with 413.
+    big = json.dumps({"pin": "123456", "device_name": "x" * 100})
+    resp = client.post(
+        "/pair/exchange",
+        content=big.encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
+    assert "too large" in resp.json()["detail"].lower()
+
+    # Chunked streamed body without Content-Length is also rejected with 413.
+    def _chunk_stream():
+        yield b'{"pin":"123456","device_name":"'
+        yield b"a" * 40
+        yield b"b" * 40
+        yield b'"}'
+
+    chunked_resp = client.post(
+        "/pair/exchange",
+        content=_chunk_stream(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert chunked_resp.status_code == 413
+    assert "too large" in chunked_resp.json()["detail"].lower()

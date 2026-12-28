@@ -55,13 +55,13 @@ def test_protocol_samples_match_shared_schemas() -> None:
             server_validator.validate(msg)
 
 
-def test_command_text_max_length_is_4000_chars() -> None:
+def test_command_text_max_length_is_16000_chars() -> None:
     client_schema = json.loads((SCHEMAS_DIR / "ws-client.schema.json").read_text(encoding="utf-8"))
     validator = Draft202012Validator(client_schema)
     base = {"type": "command", "task_id": "limit", "mode": "agent", "agent_mode": "safe"}
-    validator.validate({**base, "text": "x" * 4000})
+    validator.validate({**base, "text": "x" * 16000})
     with pytest.raises(ValidationError):
-        validator.validate({**base, "text": "x" * 4001})
+        validator.validate({**base, "text": "x" * 16001})
 
 
 def test_command_model_effort_and_orchestrator_constraints() -> None:
@@ -193,3 +193,22 @@ def test_agy_ndjson_fixtures_are_valid_and_sanitized() -> None:
         for line in lines:
             parsed = json.loads(line)
             assert "event" in parsed
+
+
+def test_command_conversation_id_constraints() -> None:
+    client_schema = json.loads((SCHEMAS_DIR / "ws-client.schema.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(client_schema)
+    base = {
+        "type": "command",
+        "task_id": "cid-check",
+        "mode": "agent",
+        "agent_mode": "safe",
+        "text": "hello",
+    }
+
+    for valid_id in ("0dd98e4d-9140-4106-9a63-a2106a123456", "conv_1.2:3", "a" * 128):
+        validator.validate({**base, "conversation_id": valid_id})
+
+    for bad_id in ("", "..", "../etc", "--flag", "conv;ls", "conv id", ".hidden", "a" * 129):
+        with pytest.raises(ValidationError):
+            validator.validate({**base, "conversation_id": bad_id})

@@ -6,7 +6,7 @@ import {
   ECHO_RESUME_BUFFER_MS,
   EchoGuardedSpeaker,
   type SpeechEngineAdapter,
-} from "../services/speechCue";
+} from "../services/voice/speechCue";
 
 describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
   beforeEach(() => {
@@ -169,5 +169,70 @@ describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
     expect(micMuted).toBe(false);
     await jest.advanceTimersByTimeAsync(ECHO_RESUME_BUFFER_MS * 2);
     expect(finishedC).not.toHaveBeenCalled();
+  });
+
+  it("keeps mic unmuted, tracks currentSpokenText, and interrupts immediately when allowBargeIn is true", async () => {
+    let lastOpts: SpeechOptions | undefined;
+    const stopMock = jest.fn(async () => {});
+    const setMutedMock = jest.fn();
+    const onFinished = jest.fn();
+
+    const speaker = new EchoGuardedSpeaker({
+      speech: {
+        speak: (_text, opts) => {
+          lastOpts = opts;
+        },
+        stop: stopMock,
+      },
+      setMicMutedForTts: setMutedMock,
+    });
+
+    await speaker.speak("All tests passed cleanly.", {
+      allowBargeIn: true,
+      onFinished,
+    });
+    expect(setMutedMock).not.toHaveBeenCalled();
+    expect(speaker.isSpeaking).toBe(true);
+    expect(speaker.currentSpokenText).toBe("All tests passed cleanly.");
+
+    await speaker.interrupt();
+    expect(stopMock).toHaveBeenCalled();
+    expect(speaker.isSpeaking).toBe(false);
+    expect(speaker.currentSpokenText).toBe("");
+    expect(setMutedMock).not.toHaveBeenCalled();
+    expect(onFinished).toHaveBeenCalledTimes(1);
+
+    // Normal completion also clears currentSpokenText and calls onFinished immediately.
+    const onDoneFinished = jest.fn();
+    await speaker.speak("Ready for next command.", {
+      allowBargeIn: true,
+      onFinished: onDoneFinished,
+    });
+    expect(speaker.currentSpokenText).toBe("Ready for next command.");
+    lastOpts?.onDone?.();
+    expect(speaker.currentSpokenText).toBe("");
+    expect(onDoneFinished).toHaveBeenCalledTimes(1);
+
+    // interrupt({ flushMic: true }) synchronously mutes for 200ms to flush Android STT buffer.
+    const flushedFinished = jest.fn();
+    await speaker.speak("Flushing mixed buffer.", {
+      allowBargeIn: true,
+      onFinished: flushedFinished,
+    });
+    expect(setMutedMock).not.toHaveBeenCalled();
+
+    await speaker.interrupt({ flushMic: true });
+    expect(speaker.isSpeaking).toBe(false);
+    expect(speaker.currentSpokenText).toBe("");
+    expect(setMutedMock).toHaveBeenNthCalledWith(1, true);
+    expect(flushedFinished).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(ECHO_INTERRUPT_BUFFER_MS - 1);
+    expect(setMutedMock).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(setMutedMock).toHaveBeenNthCalledWith(2, false);
+    expect(flushedFinished).toHaveBeenCalledTimes(1);
+
+    await speaker.dispose();
   });
 });

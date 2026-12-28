@@ -1,61 +1,60 @@
 # Brogrammer System Architecture
 
 **Current Version:** `v0.3.0`  
-**Last Audited:** `2026-12-11`  
-**Stack:** Python `>= 3.11` (FastAPI / Uvicorn / Typer / Pydantic / psutil) · React Native `0.88.1` (Expo `~58.1.1` / React `19.3.0` / `@expo/vector-icons` `^15.0.2` / `whisper.rn` `^0.7.4` / `expo-speech` `~58.0.4` / `expo-keep-awake` `~58.0.4`) · JSON Schema Draft `2020-12`  
+**Last Audited:** `2026-12-26`  
+**Stack:** Python `>= 3.11` (FastAPI / Uvicorn / Typer / Pydantic / psutil / pyte / pywinpty / cryptography) · React Native `0.88.1` (Expo `~58.1.1` / React `19.3.0` / `@xterm/xterm` `^6.0.0` / `react-native-webview` `^14.0.1` / `react-native-udp` `^4.1.7` / `llama.rn` `^0.13.0` / `expo-speech-recognition` `^58.2.0`) · JSON Schema Draft `2020-12`  
 **Companion Docs:** [User Manual](./MANUAL.md) · [Update Plans](../update/TEMPLATE.md) · [Release Notes](../release/TEMPLATE.md) · [Releasing Guide](../../RELEASING.md)
 
 ---
 
 ## 1. Topology & Architectural Invariants
 
-- **LAN-Only Transport:** Direct local Wi-Fi REST + WebSocket (`http://` / `ws://`); zero cloud relay or public ports.
-- **Offline STT:** On-device Hybrid VAD + Silero VAD + Whisper transcription in `bro-mobile`; zero audio leaves the phone.
-- **Optional Direct Gemini Flash-Lite:** Text-only mode-aware Auto-Revise prompt polishing (`2s` quiet pause or pre-send fallback), `"Edit"` draft revisions, and CLI reply readback summaries can call Google's Gemini REST API over HTTPS (`x-goog-api-key`) directly from `bro-mobile` when the user provides an API key in Settings; core LAN execution and offline STT do not depend on cloud calls.
-- **Single Active Execution:** `WsSessionManager` executes at most one command or Agent turn at a time per daemon.
-- **Project-Scoped Safety:** Shell `cd`/guardrails constrain operations to `project_root`; Agent turns use pre/post Git snapshots for scoped rollback.
+- **LAN-Only Encrypted Transport:** Direct local Wi-Fi HTTPS + WSS by default using a self-signed certificate and SHA-256 fingerprint pinning (`tls.py`, `withBrogrammerTlsPinning`, `usesCleartextTraffic: false`). Plaintext `--no-tls` exists only as an explicit fallback for legacy clients. Zero cloud relay or public ports.
+- **Project-Based Pairing & RFC1918 Discovery:** Hosts persist a 32-hex `host_id` and derive a deterministic 16-hex `project_id`. HMAC-signed UDP beacons (`48765`) advertise only private RFC1918 IPs (`10.*`, `172.16–31.*`, `192.168.*`), never secrets; `POST /pair/exchange` is the sole unauthenticated mutation route (single-use 6-digit PIN). QR pairing remains available as fallback.
+- **Concurrent Direct PTY Workspace + Exclusive WS:** `WsSessionManager.attach_exclusive()` enforces at most one active mobile client per daemon. `TerminalManager` runs up to `6` concurrent PTY tabs per project (`pywinpty` ConPTY on Windows, stdlib `pty` on POSIX) with a `256 KB` ring buffer and a live Chat Middleware view (`terminal_chat_state`, incremental `terminal_chat_patch`, and `terminal_plan_document`).
+- **Project-Scoped Safety:** Both Direct PTY input (`send_input_guarded` / `submit_chat_prompt_guarded`) and legacy shell commands pass through hardened `guardrails.py` (`\n`, `|`, `(...)`, `--flag=/abs`, `~`/`$HOME`/`%USERPROFILE%`, relative symlink escapes, destructive git checks). Per-turn Git snapshots (`git_revert.py`) support scoped rollback.
+- **On-Device Voice & LLM:** Adaptive native OS speech recognition (`expo-speech-recognition`) + lazy-loaded GBNF-constrained `llama.rn` (`n_ctx: 1536`, `q8_0` KV cache) with a `60 s` background unload grace window (`createLlmBackgroundUnloadScheduler`) and zero cloud LLM calls.
 
 ```mermaid
 flowchart LR
     subgraph Mobile["bro-mobile (Android Expo / RN)"]
-        QR["QrScannerScreen + PairConfirmModal"]
-        Voice["Hybrid VAD + Silero + whisper.rn"]
-        Signals["voiceSignals.ts (9 Signal Words)"]
-        UI["SessionWorkspace + PlanDrawerModal + FileTreeModal + SettingsModal"]
-        TTS["EchoGuardedSpeaker (expo-speech + KeepAwake)"]
-        Gemini["Direct Gemini Flash-Lite (Optional HTTPS)"]
-        Store["expo-secure-store (Pairing + Settings)"]
-        Net["api.ts + wsClient.ts"]
+        Boot["App.tsx + useAppBoot + SideNavDrawer"]
+        Pair["Home + ScanningScreen + NearbyHostsModal + PairConfirmModal"]
+        Workspace["ChatScreen + TerminalTabBar + TerminalChatOverlay + XtermView"]
+        Modals["ModelPickerModal + SlashCommandsModal + PlanDrawerModal + FileTreeModal"]
+        Voice["useVoiceAssistant + stt.ts + localLlm.ts + voiceFastRouter.ts"]
+        Net["api.ts (Happy-Eyeballs) + wsClient.ts (30s backoff/pause) + tlsPinning.ts"]
     end
 
     subgraph Host["bro-cli (FastAPI / Uvicorn)"]
         Auth["auth.py (Bearer Auth)"]
-        Rest["REST Endpoints"]
-        WsMgr["WsSessionManager"]
-        Log["activity_log.py (Scrolling Stream)"]
-        Guard["guardrails.py"]
-        Shell["shell_runner.py"]
-        Agent["agent_runner.py (agy + /plan)"]
-        Revert["git_revert.py"]
-        Ctx["context_map.py"]
-        Disk["~/.brogrammer & .brogrammer"]
+        Rest["api/routes.py (REST Endpoints)"]
+        WsMgr["api/ws.py (WsSessionManager)"]
+        PTY["runners/terminal_manager.py (PTY Tabs <= 6)"]
+        MW["middleware/ (Screen + Chat Diffs + Plans)"]
+        Guard["runners/guardrails.py"]
+        Revert["services/git_revert.py"]
+        Models["services/cli_models.py + runners/model_switcher.py"]
+        Legacy["Legacy Headless: TurnDispatcher + ShellRunner + AgentRunner"]
+        Mon["monitor/mobile_logs.py (async O(1) JSONL)"]
+        Disk["~/.brogrammer & <project>/.brogrammer"]
     end
 
-    QR --> Net
-    Voice --> Signals --> UI
-    UI --> TTS
-    UI <--> Gemini
-    Store --> UI
-    Store --> Net
-    Net -- "LAN HTTP + WS" --> Auth
+    Boot --> Pair --> Net
+    Workspace --> Modals
+    Workspace --> Voice
+    Voice --> Net
+    Net -- "LAN HTTPS + WSS (pinned)" --> Auth
     Auth --> Rest
     Auth --> WsMgr
-    WsMgr --> Log
-    WsMgr --> Guard --> Shell
-    WsMgr --> Agent --> Revert
+    WsMgr --> PTY --> MW
+    PTY --> Guard
+    PTY --> Revert
+    PTY --> Models
+    WsMgr --> Legacy
+    WsMgr --> Mon --> Disk
     Rest --> Disk
-    Agent --> Disk
-    Ctx --> Disk
+    Rest --> Models
 ```
 
 ---
@@ -64,238 +63,127 @@ flowchart LR
 
 | Area | Path | Responsibility |
 |---|---|---|
-| **Host (`bro-cli`)** | [`bro-cli/src/bro_cli/cli.py`](../../bro-cli/src/bro_cli/cli.py) | Typer CLI (`start`, `stop`, `context-map`, `stats`), `--verbose` flag, foreground/background launch |
-| | [`bro-cli/src/bro_cli/activity_log.py`](../../bro-cli/src/bro_cli/activity_log.py) | Timestamped color-coded scrolling stream (`HOST`..`QUOTA`..`ERR`), token/secret redaction |
-| | [`bro-cli/src/bro_cli/agy_info.py`](../../bro-cli/src/bro_cli/agy_info.py) | Async `agy models` (`300s` TTL cache + `refresh`) and `agy usage` parsers, `[QUOTA]` formatter |
-| | [`bro-cli/src/bro_cli/daemon.py`](../../bro-cli/src/bro_cli/daemon.py) | PID helpers, detached child spawn, `psutil` process-tree termination |
-| | [`bro-cli/src/bro_cli/checks.py`](../../bro-cli/src/bro_cli/checks.py) | Startup prerequisite checks (`git` fatal; `agy` + profile warning) |
-| | [`bro-cli/src/bro_cli/pairing.py`](../../bro-cli/src/bro_cli/pairing.py) | Keygen, LAN IP detection, port probing, terminal QR rendering |
-| | [`bro-cli/src/bro_cli/auth.py`](../../bro-cli/src/bro_cli/auth.py) | Bearer header parser + constant-time `secrets.compare_digest` |
-| | [`bro-cli/src/bro_cli/server.py`](../../bro-cli/src/bro_cli/server.py) | FastAPI app factory, REST routes (`/pair/verify`, `/sessions`, `/models`, `/usage`, optional `?max_age_hours=`), `/ws` route, turn accounting & `[QUOTA]` logging |
-| | [`bro-cli/src/bro_cli/ws.py`](../../bro-cli/src/bro_cli/ws.py) | Strict Pydantic schemas (`500` Shell / `4,000` Agent + optional `model`/`effort`/`orchestrator`), `WsSessionManager`, `seq` replay |
-| | [`bro-cli/src/bro_cli/shell_runner.py`](../../bro-cli/src/bro_cli/shell_runner.py) | OS shell runner, persistent `cwd`, stdout/stderr pumps, timeout & tree cancel |
-| | [`bro-cli/src/bro_cli/agent_runner.py`](../../bro-cli/src/bro_cli/agent_runner.py) | Headless `agy` `stream-json` runner, `/plan` artifacts, `--model`/`--effort`/`--settings` switching & `--resume` |
-| | [`bro-cli/src/bro_cli/guardrails.py`](../../bro-cli/src/bro_cli/guardrails.py) | Shell command classifier (`allow`/`confirm`/`block`) and `ConfirmationManager` |
-| | [`bro-cli/src/bro_cli/git_revert.py`](../../bro-cli/src/bro_cli/git_revert.py) | Pre/post `git status` + SHA-256 diffing and scoped turn rollback |
-| | [`bro-cli/src/bro_cli/context_map.py`](../../bro-cli/src/bro_cli/context_map.py) | Repo file indexer (`git ls-files` / `os.walk`) and Git `pre-commit` hook chainer |
-| | [`bro-cli/src/bro_cli/state.py`](../../bro-cli/src/bro_cli/state.py) | Atomic persistence & `prune_expired_sessions` (`24h` default) for `~/.brogrammer/` (`sessions.json`, `usage-log.jsonl`) and `<project>/.brogrammer/` |
-| **Mobile (`bro-mobile`)** | [`bro-mobile/App.tsx`](../../bro-mobile/App.tsx) | Screen navigation (Booting → QR Scanner → Minimalist Paired Workspace), voice/Gemini/TTS/model/plan/file-tree wiring |
-| | [`bro-mobile/src/hooks/useBrogrammerSession.ts`](../../bro-mobile/src/hooks/useBrogrammerSession.ts) & [`sessionState.ts`](../../bro-mobile/src/services/sessionState.ts) | Feed state, chunk coalescing, session-scoped `plansByConversation` store (flushed on end), chat switch reset, live `models`/`usage`, revert/local disconnect |
-| | [`bro-mobile/src/hooks/useVoiceRecorder.ts`](../../bro-mobile/src/hooks/useVoiceRecorder.ts) & [`voiceLifecycle.ts`](../../bro-mobile/src/services/voiceLifecycle.ts) | Continuous voice state machine (`start`/`pause`/`resume`/`stop`) + `expo-keep-awake` |
-| | [`bro-mobile/src/services/stt.ts`](../../bro-mobile/src/services/stt.ts), [`vadFraming.ts`](../../bro-mobile/src/services/vadFraming.ts), & [`wav.ts`](../../bro-mobile/src/services/wav.ts) | Awaited PCM stream, `0.5s` ring buffer, RMS framing, Silero VAD gate, direct `transcribeData` |
-| | [`bro-mobile/src/services/voiceSignals.ts`](../../bro-mobile/src/services/voiceSignals.ts) & [`speechCue.ts`](../../bro-mobile/src/services/speechCue.ts) | Signal-word (`"Start a plan"`, confirm variants) & `"Change Model"` / `"Effort"` parser, calm mic pill tokens, `10s` timed steps, echo-guarded `expo-speech` playback |
-| | [`bro-mobile/src/services/models.ts`](../../bro-mobile/src/services/models.ts) & [`sessions.ts`](../../bro-mobile/src/services/sessions.ts) | Model family grouping, Orchestrator pickers, quota formatting, local `24h` / configurable session retention filtering |
-| | [`bro-mobile/src/services/settings.ts`](../../bro-mobile/src/services/settings.ts) & [`gemini.ts`](../../bro-mobile/src/services/gemini.ts) | Isolated settings (`conversationRetentionHours`) + Backup key failover (`60s` cooldown), Auto-Revise, `[tool]`-stripped reply & fallback readback |
-| | [`bro-mobile/src/services/pairingFlow.ts`](../../bro-mobile/src/services/pairingFlow.ts), [`planMarkdown.ts`](../../bro-mobile/src/services/planMarkdown.ts), [`planDrawerHelpers.ts`](../../bro-mobile/src/services/planDrawerHelpers.ts), [`fileTree.ts`](../../bro-mobile/src/services/fileTree.ts) | QR pairing confirm, Markdown/table/`[tool]` parser, Plans drawer status/mode helpers, searchable file tree & `@path` mentions |
-| | [`bro-mobile/src/services/feedHelpers.ts`](../../bro-mobile/src/services/feedHelpers.ts), [`composerHelpers.ts`](../../bro-mobile/src/services/composerHelpers.ts), [`reviewHelpers.ts`](../../bro-mobile/src/services/reviewHelpers.ts), [`layout.ts`](../../bro-mobile/src/services/layout.ts) | Feed tool-pill/scroll/`Thinking... Ns`/read-aloud helpers, unified mic & safe send helpers, edit-summary suppression, keyboard-safe layout |
-| | [`bro-mobile/src/hooks/useKeyboardVisible.ts`](../../bro-mobile/src/hooks/useKeyboardVisible.ts) & [`validation.ts`](../../bro-mobile/src/services/validation.ts) | Android soft-keyboard listener & mode-aware limits (`500` Shell / `4,000` Agent) |
-| | [`bro-mobile/src/services/api.ts`](../../bro-mobile/src/services/api.ts) & [`wsClient.ts`](../../bro-mobile/src/services/wsClient.ts) | QR validation, host probing, REST client (`/pair/verify`, `/sessions`, `/models`, `/usage`), WS client with reconnect & `resume_stream` |
-| | [`bro-mobile/src/services/storage.ts`](../../bro-mobile/src/services/storage.ts) | Android Keystore-backed pairing persistence (`expo-secure-store`) |
-| | [`bro-mobile/src/components/`](../../bro-mobile/src/components/) | `QrScannerScreen`, `PairConfirmModal`, `SettingsModal`, `ModelPickerModal`, `OutputStreamView`, `MarkdownBlocks`, `PlanCard`, `PlanDrawerModal`, `FileTreeModal`, `CommandComposer`, `EditSummaryCard`, modals |
+| **Host (`bro-cli`)** | [`bro-cli/src/bro_cli/cli.py`](../../bro-cli/src/bro_cli/cli.py) | Typer CLI (`start`, `stop`, `context-map`, `stats`, `mobile-logs`, `allow-firewall`, `self-check`), non-blocking startup firewall probe |
+| | [`bro-cli/src/bro_cli/app.py`](../../bro-cli/src/bro_cli/app.py) | FastAPI app factory, sync/async lifespan hooks, `ServerState` wiring |
+| | [`bro-cli/src/bro_cli/common.py`](../../bro-cli/src/bro_cli/common.py) | Shared constants, UTC helpers, unique-temp `write_json_atomic()` with Windows replace retry |
+| | [`bro-cli/src/bro_cli/api/auth.py`](../../bro-cli/src/bro_cli/api/auth.py) | Bearer header parser + constant-time `secrets.compare_digest` |
+| | [`bro-cli/src/bro_cli/api/schemas.py`](../../bro-cli/src/bro_cli/api/schemas.py) | Strict Pydantic v2 REST/WS schemas (`extra="forbid"`) |
+| | [`bro-cli/src/bro_cli/api/routes.py`](../../bro-cli/src/bro_cli/api/routes.py) | `/pair/exchange` + authenticated REST routes (`/health`, `/pair/verify`, `/terminals`, `/sessions`, `/context-map`, `/models`, `/usage`, `/commands`, `/skills`) |
+| | [`bro-cli/src/bro_cli/api/ws.py`](../../bro-cli/src/bro_cli/api/ws.py) | `WsSessionManager`, `attach_exclusive()`, bounded outbound queue, `seq` replay, terminal/confirm/revert routing |
+| | [`bro-cli/src/bro_cli/runners/terminal_manager.py`](../../bro-cli/src/bro_cli/runners/terminal_manager.py) | Concurrent PTY tab lifecycle (up to `6`, `2` default with `--eco`), shared adaptive batch provider monitor (paused when disconnected), `25 ms` output coalescing, guarded input/submit, per-turn Git snapshots, trailing-burst `chat_dirty` emits |
+| | [`bro-cli/src/bro_cli/runners/model_switcher.py`](../../bro-cli/src/bro_cli/runners/model_switcher.py) | Verified `/model` TUI state machine (`agy`, `claude`, `codex`) with Escape dismissal & cancellation cleanup |
+| | [`bro-cli/src/bro_cli/runners/guardrails.py`](../../bro-cli/src/bro_cli/runners/guardrails.py) | Shell classifier (`allow`/`confirm`/`block`) with newline/pipe/symlink/tilde/env checks + `ConfirmationManager` |
+| | [`bro-cli/src/bro_cli/runners/dispatcher.py`](../../bro-cli/src/bro_cli/runners/dispatcher.py), [`shell_runner.py`](../../bro-cli/src/bro_cli/runners/shell_runner.py), [`agent_runner.py`](../../bro-cli/src/bro_cli/runners/agent_runner.py) | Legacy headless `command` path (`AgentRunner` includes wall-clock `turn_timeout_sec`, `akill_active()`, offloaded I/O, and pipe/line-limit recovery) |
+| | [`bro-cli/src/bro_cli/middleware/`](../../bro-cli/src/bro_cli/middleware/) | `pyte` virtual screen with immutable `history.top` caching, provider adapters (`agy`, `claude`, `codex`), `terminal_chat_patch` diffs, `terminal_plan_document` capture |
+| | [`bro-cli/src/bro_cli/monitor/mobile_logs.py`](../../bro-cli/src/bro_cli/monitor/mobile_logs.py) | `MobileLogMonitor` (`record_async()`, deque-cached O(1) JSONL append & atomic cap compaction, secret redaction) |
+| | [`bro-cli/src/bro_cli/services/`](../../bro-cli/src/bro_cli/services/) | `activity_log.py`, `agy_info.py`, `checks.py` (`check_runtime_bundle()`), `cli_models.py` (dynamic cache/config discovery), `context_map.py` (`load_or_generate_context_map()` + safe POSIX exit-code-preserving hook), `daemon.py` (PID reuse checks + `NoSuchProcess`-safe kill), `discovery.py` (adaptive `2s`/`15s` beacons), `git_revert.py` (symlink-safe + post-turn edit guard + `discard_turn()`), `pairing.py`, `process_control.py` (Windows `KILL_ON_JOB_CLOSE` Job Object + low priority), `projects.py`, `skills.py`, `state.py` (cross-process locked `sessions.json` + `create_time`), `stats.py`, `tls.py` |
+| **Mobile (`bro-mobile`)** | [`bro-mobile/App.tsx`](../../bro-mobile/App.tsx) | Root state (Booting → Home/Scanning → Paired `ChatScreen`), beacon IP/`ips`/`tls_fp` sync, drawer online refresh |
+| | [`bro-mobile/src/screens/`](../../bro-mobile/src/screens/) | `Home.tsx`, `ScanningScreen.tsx`, `ChatScreen.tsx`, `SettingsScreen.tsx` |
+| | [`bro-mobile/src/hooks/`](../../bro-mobile/src/hooks/) | `useAppBoot.ts`, `useAsyncResource.ts`, `useBrogrammerSession.ts`, `useKeyboardVisible.ts`, `useLocalModelManager.ts`, `usePairingFlow.ts`, `useVoiceAssistant.ts`, `useVoiceRecorder.ts` |
+| | [`bro-mobile/src/components/chat/`](../../bro-mobile/src/components/chat/) | `SessionHeader.tsx`, `TerminalTabBar.tsx`, `TerminalChatOverlay.tsx` (`FlatList` + memoized cards), `XtermView.tsx` (hidden-suspended WebView + 16 ms batch writes), `ChatInteractionBlock.tsx`, `EditSummaryCard.tsx`, `MarkdownBlocks.tsx`, `TerminalUrlPopup.tsx`, `ThinkingWaveIndicator.tsx` |
+| | [`bro-mobile/src/components/modals/`](../../bro-mobile/src/components/modals/) | `SideNavDrawer.tsx` (live online status dots), `NearbyHostsModal.tsx`, `PairConfirmModal.tsx`, `ModelPickerModal.tsx`, `SlashCommandsModal.tsx` (multi-provider), `PlanDrawerModal.tsx`, `FileTreeModal.tsx`, `ConfirmActionModal.tsx`, `EndSessionModal.tsx`, `LiveModeConfirmModal.tsx` |
+| | [`bro-mobile/src/components/ui/`](../../bro-mobile/src/components/ui/) & [`voice/`](../../bro-mobile/src/components/voice/) | Palette/layout primitives, `ActionMenu`, `InputPill`, `ModalSheet`, `SideDrawer`, `SuggestionTray`, `LiveVoiceDock` |
+| | [`bro-mobile/src/services/core/`](../../bro-mobile/src/services/core/) | `clientLogger.ts`, `settings.ts`, `storage.ts` (persists `PairingQR.ips[]`, `tls_fp`, `hostId` keys, `SavedProjectRecord`s) |
+| | [`bro-mobile/src/services/network/`](../../bro-mobile/src/services/network/) | `api.ts` (Happy-Eyeballs staggered `/health` racing + `rotatePairingQrPrimary()`), `wsClient.ts` (`500 ms → 30 s` jittered backoff, background pause/resume, fallback failover), `discovery.ts`, `http.ts`, `pairingFlow.ts`, `qrScanner.ts`, `tlsPinning.ts` |
+| | [`bro-mobile/src/services/session/`](../../bro-mobile/src/services/session/) | `projects.ts` (`isProjectOnline()`, `probeOnlineProjectIds()`), `terminalTabs.ts` (ref-backed buffer store), `terminalChatView.ts` (`applyTerminalChatPatch()`, `resolveWebViewSyncAction()`), `chatSuggestions.ts`, `slashCommands.ts`, `models.ts`, `planMarkdown.ts`, `fileTree.ts`, `sessions.ts`, `sessionState.ts`, `chatCache.ts`, `terminalInputDraft.ts`, `terminalMenuTap.ts`, `terminalUrls.ts` |
+| | [`bro-mobile/src/services/speech/`](../../bro-mobile/src/services/speech/) & [`voice/`](../../bro-mobile/src/services/voice/) | `localLlm.ts` (`60 s` background unload scheduler), `localModelStorage.ts`, `stt.ts`, `voiceMicGate.ts` (`resolveAutoListenDecision()`), `speechCleaner.ts`, `speechCue.ts`, `voiceFastRouter.ts`, `voiceAgentParser.ts`, `voiceAppActions.ts`, `voiceLifecycle.ts`, `voiceSignals.ts`, `replyReadback.ts` |
+| | [`bro-mobile/src/services/ui/`](../../bro-mobile/src/services/ui/) | `composerHelpers.ts`, `layout.ts`, `planDrawerHelpers.ts`, `reviewHelpers.ts`, `validation.ts` |
 | **Shared & Ops** | [`shared/schemas/`](../../shared/schemas/) | JSON Schema Draft `2020-12` (`rest`, `ws-client`, `ws-server`) & fixtures |
-| | [`shared/documentation/agy-stream-json-spec.md`](../../shared/documentation/agy-stream-json-spec.md) | Headless `agy` NDJSON wire contract |
 | | [`scripts/`](../../scripts/) & [`.github/workflows/`](../../.github/workflows/) | `install.ps1`, `install.sh`, `e2e_lan_verify.py`, `ci.yml`, `release.yml` |
 
 ---
 
 ## 3. Host Daemon Internals (`bro-cli`)
 
-### 3.1 Startup, Discovery & Lifecycle
-- **Checks (`checks.py:21-51`, `cli.py:131-143`):** Exits `1` if `git` is missing; warns if `agy` or `~/.gemini/antigravity-cli/installation_id` is absent. Initializes state dirs, builds `context-map.json`, chains `.git/hooks/pre-commit`, and rejects duplicate daemons via `daemon.pid` + `psutil.pid_exists()` (excluding `STATUS_ZOMBIE`).
-- **Network binding (`pairing.py:48-105`, `cli.py:183-189`):** Binds to `--host` if set, else `"0.0.0.0"` and advertises the routing IP from a UDP `connect(("8.8.8.8", 80))` probe (fallbacks: `gethostbyname(gethostname())`, then `127.0.0.1`). Probes ports starting at `--port` (`SO_EXCLUSIVEADDRUSE` on Windows).
-- **Foreground vs `--background` & Live Activity Log (`cli.py`, `activity_log.py`, `daemon.py`, `server.py`):** Generates a 256-bit key (`secrets.token_hex(32)`), writes `runtime.json` before `daemon.pid`, suppresses raw Uvicorn access/info logs by default (`access_log=verbose`, `log_level="debug" if verbose else "warning"`), and renders QR JSON `{"ip","port","key"}`. `ActivityLog` writes timestamped, color-coded single-line events (`[HH:MM:SS] [TAG] message` for `HOST`, `PAIR`, `WS`, `SESS`, `IN`, `RUN`, `GUARD`, `OUT`, `QUOTA`, `ERR`) directly to the scrolling console stream, including active `model/effort`, turn duration, files changed, and best-effort post-turn `[QUOTA]` snapshots after Agent turns. Passing `--verbose` (`-v`) reveals Uvicorn/debug output, and `redact_secrets()` + `SecretRedactingFilter` mask pairing tokens, Bearer/auth headers, query secrets, provider keys, and 64-hex secrets from all log lines and `usage-log.jsonl` previews. `brogrammer stats` (`--days`, `--recent`) renders Today and 7-day usage rollups plus recent turns from `~/.brogrammer/usage-log.jsonl`. In `-b` mode, passes `BROGRAMMER_API_KEY` + `BROGRAMMER_DAEMON_CHILD=1` to a detached child logging to `.brogrammer/daemon.log`, polling for `daemon.pid` up to `5.0s`.
-- **Shutdown:** Remote `end_session` cancels active tasks (`2.0s` grace), emits `session_ended`, kills active runner trees, sets `server.should_exit = True`, closes WS (`1000`), and deletes `daemon.pid`/`runtime.json`. Local `brogrammer stop` runs `terminate_process_tree(pid, timeout=5.0)` — graceful `SIGTERM` on POSIX, hard Win32 `TerminateProcess` on Windows.
+### 3.1 Startup, Identity, Safety & Lifecycle
+- **Checks & Packaging (`checks.py`, `brogrammer.spec`, `cli.py`):** Exits `1` if `git` is missing; warns if `agy` or `~/.gemini/antigravity-cli/installation_id` is absent. `brogrammer self-check` verifies bundled `pyte`, `wcwidth`, and Windows `winpty` native binaries (`conpty.dll`, `OpenConsole.exe`, `_winpty*.pyd`).
+- **TLS, Keys & Discovery (`tls.py`, `pairing.py`, `discovery.py`, `projects.py`):** Persists a 256-bit Bearer key (`~/.brogrammer/host-key`), 32-hex `host_id` (`~/.brogrammer/host-id`), deterministic 16-hex `project_id`, and self-signed TLS cert (`tls_fp` SHA-256). `select_best_lan_ips()` ranks active physical RFC1918 LAN IPs and embeds up to `4` fallback `ips[]`. `DiscoveryBroadcaster` sends HMAC-signed UDP beacons (`48765`, `2.0s` interval) on private LAN IPs only.
+- **Non-Blocking Startup Firewall Check (`cli.py`, `pairing.py`):** Prints QR, target URL, and PIN immediately without waiting on `netsh`. On Windows, runs `check_windows_firewall_hint()` in a tracked background task (querying named Brogrammer rule(s) first before falling back to `name=all`) and cancels pending startup tasks on shutdown.
+- **PID Reuse Protection & Safe Hook (`daemon.py`, `state.py`, `context_map.py`):** `write_runtime_info()` records process `create_time`; `is_brogrammer_process()` / `is_daemon_running()` verify liveness, `create_time` (`±2.0s`), and cmdline/name before `stop_daemon()` terminates a process or `start` rejects duplicates. `install_pre_commit_hook()` skips symlinks, binary files, non-POSIX shebangs, hook managers (`pre-commit`, `husky`, `lefthook`), and `exec`-ending scripts, writes atomically, and preserves existing hook `$?` exit codes.
+- **Locked Global State (`state.py`, `common.py`):** `write_json_atomic()` uses unique per-call sibling temp files with bounded Windows `PermissionError` retry. `sessions.json` reads/writes/pruning are serialized across threads and processes via `_sessions_file_lock()` (`threading.RLock` + `msvcrt.locking` on Windows / `fcntl.flock` on POSIX).
 
 ### 3.2 REST API & Authentication
-All HTTP routes and `/ws` require `Authorization: Bearer <64-hex-key>` verified with `secrets.compare_digest` (`auth.py:6-19`). Failures return HTTP `401` or pre-accept WS close `1008`. No TLS or CORS middleware is enabled.
+All routes except `POST /pair/exchange` require `Authorization: Bearer <64-hex-key>` verified with `secrets.compare_digest`.
 
 | Endpoint | Method | Response Fields | Notes |
 |---|---|---|---|
-| `/health` | `GET` | `status: "ok"`, `session_boot_id` (UUID4) | Used by mobile reconnect to detect restarts |
-| `/pair/verify` | `POST` | `project_name`, `session_boot_id`, `sessions[]` | Pairing handshake & pruned initial session list (optional `?max_age_hours=`, default `24.0`, `0` = off) |
-| `/sessions` | `GET` | `sessions[]` | Reads project slice of `~/.brogrammer/sessions.json` after `prune_expired_sessions` (`?max_age_hours=`) |
-| `/context-map` | `GET` | `project_root`, `generated_at`, `files[]` | Reads `.brogrammer/context-map.json` (generates if missing) |
-| `/models` | `GET` | `fetched_at`, `models[]` (`id`, `display_name`) | Async `agy models` (`300s` TTL cache; `?refresh=true` bypasses cache; `8.0s` timeout; HTTP `503` on `AgyInfoError`) |
-| `/usage` | `GET` | `fetched_at`, `buckets[]` (`group`, `five_hour`, `weekly`, nullable `reset_at`) | Async `agy usage` (`reset_at` null when `100%` Full; `8.0s` timeout; HTTP `503` on `AgyInfoError`) |
+| `/health` | `GET` | `status: "ok"`, `session_boot_id` | Used by boot, Happy-Eyeballs probing, drawer online check, and WS reconnect |
+| `/pair/exchange` | `POST` | `key`, `host_id`, `project_id`, `project_name`, `session_boot_id`, `sessions[]`, `tls_fp?` | Sole unauthenticated mutation route; single-use 6-digit PIN (`5m` TTL, `429` per-IP / `410` global) |
+| `/pair/verify` | `POST` | `host_id`, `project_id`, `project_name`, `session_boot_id`, `sessions[]` | Verifies pairing & prunes expired sessions (`?max_age_hours=`, default `24.0`) |
+| `/terminals` | `GET` | `terminals[]` | Lists active/exited PTY tabs |
+| `/sessions` | `GET` | `sessions[]` | Reads locked project slice of `~/.brogrammer/sessions.json` |
+| `/context-map` | `GET` | `project_root`, `generated_at`, `files[]` | Offloaded via `asyncio.to_thread(load_or_generate_context_map, ...)`; regenerates if missing/corrupt |
+| `/models` | `GET` | `fetched_at`, `models[]` | `provider=agy|claude|codex`; dynamic local discovery for Claude (`settings.json`/`settings.local.json`/`availableModels`/env) and Codex (`models_cache.json`/`config.toml` profiles/env) |
+| `/usage` | `GET` | `fetched_at`, `buckets[]` | Async `agy usage` (`8.0s` timeout; `503` on error) |
+| `/commands` | `GET` | `fetched_at`, `commands[]` | Multi-provider slash/skill discovery (`agy`, `claude`, `codex`) |
+| `/skills` | `POST` | `command`, `path` | Creates `agy` `SKILL.md` (`workspace` or `user` scope) atomically |
 
-### 3.3 WebSocket Manager, Execution & Safety
-- **Session Manager (`ws.py`, `server.py`):** Validates inbound JSON with strict Pydantic (`extra="forbid"`), enforcing mode-aware length caps via `@model_validator` (`SHELL_MAX_CHARS = 500` for Shell Mode; `AGENT_MAX_CHARS = 4000` for Agent Mode) and optional `model` (`1..128`), `effort`, and `orchestrator` (`planner`/`executor`, non-empty) fields on `CommandMessage`. Clears `_active_task_id` immediately upon terminal frame (`done`/`error`) emission, while `_default_dispatch` holds the terminal frame until turn accounting (`usage-log.jsonl`) and post-turn `[QUOTA]` logging finish to prevent sequential-turn races. Outbound `emit()` acquires `_send_lock`, increments `_seq`, stamps `"seq"`, appends to `deque(maxlen=500)`, logs summaries via `ActivityLog`, and sends to `_socket`. `resume_stream(last_seq)` replays frames with `seq > last_seq`. Overlapping `command` frames receive `error: "task already running"`.
-- **Shell Runner (`shell_runner.py:1-174`):** Runs `powershell.exe -NoProfile -NonInteractive -Command <wrapped>` (with `$?`/`$LASTEXITCODE` guard) on Windows or `/bin/bash -c` (`/bin/sh -c` fallback) on POSIX. Intercepts standalone `cd`/`set-location`/`sl`/`chdir` to maintain `self.cwd` inside `project_root`. Subprocesses run with `stdin=DEVNULL`, `4096`-byte `stdout`/`stderr` reads, and process-tree kill on timeout/cancel.
-- **Agent Runner (`agent_runner.py`):** Invokes `agy --input-format stream-json --output-format stream-json --print-timeout 5m` with `--mode accept-edits` (`safe`) or `--dangerously-skip-permissions --sandbox` (`auto`), plus `--model <id>`, non-redundant `--effort <effort>` (omitted when encoded in `model`), session-only `--settings '{"orchestrator":{...}}'` when Planner/Executor overrides are set, and `--resume <conversation_id>` when continuing a chat. Reuses the live `agy` process only when `(agent_mode, model, effort, planner, executor)` and `conversation_id` all match; otherwise respawns with `--resume <conversation_id>`. On turn 1 of a new chat, injects up to 100 paths from `context-map.json` (keeping `/plan` prompts first and appending `[Project files]` after so slash command dispatch stays intact). Maps `init` → `upsert_session()`, `step_update` → `output_chunk`, `result` → `TurnChangeTracker.finish_turn` → `edit_summary`. For `/plan` turns, `_resolve_plan_document()` scans `~/.gemini/antigravity-cli/brain/<conversation_id>/` for in-turn modified `*.md` artifacts (ignoring `walkthrough.md`, preferring `implementation_plan.md`) and falls back to `turn_result.response`, attaching it as optional `plan_document` on `done`.
-- **Shell Guardrails (`guardrails.py:1-176`):** Applied to Shell Mode only in order: (1) control chars → `block`, (2) external absolute paths outside `project_root` → `block`, (3) destructive `git` flags (`push --force/-f/--force-with-lease`, `reset --hard`, `clean -*f`) → `confirm`, (4) destructive verbs (`rm`, `del`, `rmdir`, `rd`, `ri`, `remove-item`, `erase`, `chmod`, `chown`, `sudo`, `su`) after start or `;`/`&&`/`||`/`|` → `confirm`, (5) operators (`>>`, `>`, `&&`, `||`, `;`, `$(`, `` ` ``) → `confirm`, (6) `..` traversal → `block` for escaping `cd`, `confirm` otherwise. `ConfirmationManager` awaits `confirm_response` via an `asyncio.Future`.
-- **Scoped Git Revert (`git_revert.py:1-231`):** Snapshots `git status --porcelain=v1 -uall -z` + full-file SHA-256 pre/post Agent turn (`15s` git timeout). Rollback restores only files clean pre-turn (`git restore --staged --worktree --source=HEAD` for tracked edits; `git reset -q HEAD` + `unlink()` for newly added files) and skips pre-dirty files with `pre_dirty_warning`.
-- **Context Map & Hook (`context_map.py:1-121`):** Indexes files via `git ls-files --cached --others --exclude-standard -z` (`10s` timeout) or `os.walk` fallback, and appends `# >>> brogrammer context-map >>>` block to `.git/hooks/pre-commit`.
-
-### 3.4 On-Disk State Schemas
-- **Global (`$BROGRAMMER_HOME` or `~/.brogrammer/`):** `config.json` (`{ version: 1, default_port: 8765 }`, currently unread), `sessions.json` (`{ projects: { "<root>": [{ conversation_id, created_at, updated_at, last_prompt? }] } }`), and `usage-log.jsonl` (append-only per-turn JSONL records with `timestamp`, `project`, `project_root`, `mode`, `agent_mode`, `model`, `effort`, `orchestrator`, `conversation_id`, `duration_ms`, `status`, `exit_code`, `files_changed`, and `<= 100`-char `redact_secrets()`-scrubbed `prompt_preview`).
-- **Per-Project (`<project>/.brogrammer/`):** `daemon.pid` (int), `runtime.json` (`{ host, port, pid, started_at }`), `daemon.log` (append-only `-b` log), `context-map.json` (`{ project_root, generated_at, files[] }`).
+### 3.3 Direct PTY, Chat Middleware, Model Switching & Legacy Headless Stack
+- **Primary Workspace (`terminal_manager.py`, `middleware/`, `process_control.py`):** Manages up to `6` concurrent PTY tabs (`2` default with `--eco`), attaches Windows ConPTY children to a `KILL_ON_JOB_CLOSE` Job Object (`process_control.py`), runs the daemon at below-normal OS priority, detects active CLI providers (`shell` | `agy` | `claude` | `codex`) via a single shared adaptive batch snapshot (paused when no client is attached), coalesces raw `terminal_output` over `25 ms`, caches immutable `pyte` `history.top` rows, emits incremental `terminal_chat_patch` diffs (`150 ms` debounce, `250 ms` in `--eco`), enforces `guardrails.py` on PTY inputs/submits, records automatic per-turn Git snapshots (`edit_summary` with `tab_id` + `discard_turn()`), and captures `terminal_plan_document` artifacts for reconnect replay.
+- **Verified `/model` Switcher (`model_switcher.py`):** Drives `/model` in `agy`/`claude`/`codex`, verifies effort/orchestrator targets before pressing Enter, confirms picker closure, and sends `\x1b` cleanly on mismatch, timeout, or `asyncio.CancelledError`.
+- **Non-Blocking Mobile Diagnostics (`monitor/mobile_logs.py`):** `MobileLogMonitor.record_async()` runs in a worker thread with a lazily hydrated `deque(maxlen=500)` for O(1) appends and zero-re-read atomic compaction.
+- **Legacy Headless Stack (`dispatcher.py`, `shell_runner.py`, `agent_runner.py`):** Retained for protocol compatibility and `scripts/e2e_lan_verify.py`. `AgentRunner` enforces wall-clock `turn_timeout_sec` (`print_timeout + 15s`), offloads file I/O and `akill_active()`, and recovers cleanly from broken pipes and `>1 MiB` NDJSON line overruns.
 
 ---
 
 ## 4. Mobile Client Internals (`bro-mobile`)
 
-### 4.1 App States, Minimalist Workspace, Unified `≡` Drawer, Plans Drawer & File Tree
-- **Screens & Minimalist Header ([`App.tsx`](../../bro-mobile/App.tsx), [`pairingFlow.ts`](../../bro-mobile/src/services/pairingFlow.ts)):** Conditional rendering moves through **Booting** (`loadPairing` + `POST /pair/verify`) → **Unpaired** (`QrScannerScreen`) → **Paired** (`SessionWorkspace`, defaulting to **Agent Mode** via `mode = "agent"` and `createVoiceState("agent")`). Scanning a QR code opens `PairConfirmModal` (`"Pair with this Device and Project"`). The workspace top bar contains three clean controls: **`≡` (Menu/Settings drawer)** left, a centered **`[Model & Effort ▾]`** dropdown pill (`ModelPickerModal`) or non-tappable **`Shell Mode`** label center, and **`+` (New Chat)** right, with a borderless floating **`<project> ▾`** label centered underneath to open `FileTreeModal`. `ModeToolbar` retains only compact `Shell | Agent` and `Safe | Full-Auto` toggles.
-- **Disconnect Locally & Conversation Retention ([`useBrogrammerSession.ts`](../../bro-mobile/src/hooks/useBrogrammerSession.ts), [`EndSessionModal.tsx`](../../bro-mobile/src/components/EndSessionModal.tsx), [`state.py`](../../bro-cli/src/bro_cli/state.py), [`sessions.ts`](../../bro-mobile/src/services/sessions.ts)):** Both `EndSessionModal` (inside `≡`) and the workspace reconnect banner expose **Disconnect Locally**, tearing down mic/TTS/wake-lock/plan store and clearing pairing storage (preserving Settings). Both `bro-cli` (`prune_expired_sessions` with atomic `os.replace`) and `bro-mobile` prune conversations whose `updated_at` exceeds `conversationRetentionHours` (`24h` default, `0` = off, whole hours `1..8760`), without touching `agy` internal files.
-- **Unified `≡` Drawer & Isolated Settings ([`settings.ts`](../../bro-mobile/src/services/settings.ts), [`SettingsModal.tsx`](../../bro-mobile/src/components/SettingsModal.tsx)):** `SettingsModal` acts as the unified `≡` drawer: when paired, it shows **Host IP/Port + Connection Status**, **Speaker On / Muted** toggle, **Live 5h & Weekly Quota** bars + reset timestamps (`ModelPickerModal` still sets session-scoped `Host Default`/Orchestrator choices), **Active Chat & Switcher** (`SessionPickerModal`), and **End Session** alongside persistent settings (`displayName`, Gemini models + primary/backup keys, `autoListen`, `spokenReadback`, `autoReviseBeforeSend`, `conversationRetentionHours`), hiding paired-only sections when opened from `QrScannerScreen`.
-- **Gemini-Style Feed, Markdown Blocks, Tools Pill & Empty Edit Suppression ([`OutputStreamView.tsx`](../../bro-mobile/src/components/OutputStreamView.tsx), [`MarkdownBlocks.tsx`](../../bro-mobile/src/components/MarkdownBlocks.tsx), [`feedHelpers.ts`](../../bro-mobile/src/services/feedHelpers.ts), [`EditSummaryCard.tsx`](../../bro-mobile/src/components/EditSummaryCard.tsx)):** Starting `+ New Chat` or switching chats clears visible entries back to `Ask away, <DisplayName>!`. Consecutive same-stream `output_chunk` deltas coalesce smoothly (`sessionState.ts`). User prompts render in right-aligned rounded bubbles (`Reuse` + `Retry` on errors); Agent replies render left-aligned proportional Markdown (`h1`–`h6`, GFM tables, lists, callouts, `file:///` stripping, native `selectable` text without Copy buttons), separating `[tool]` calls into a collapsible 10–20 word `"Using tools..."` pill above the reply, showing a pulsing `Thinking... Ns` timer while running, suppressing `Exited with code 0` on normal Agent turns, rendering voice `"Change Model"` menus (`localSystem`) as centered collapsible dropdown cards, providing smart sticky auto-scroll + floating `↓` jump pill, toggling instant `Read Aloud ↔ Stop`, and suppressing `EditSummaryCard` when `summary.files.length === 0`.
-- **Session-Scoped Plans Drawer & `PlanCard` ([`PlanDrawerModal.tsx`](../../bro-mobile/src/components/PlanDrawerModal.tsx), [`PlanCard.tsx`](../../bro-mobile/src/components/PlanCard.tsx), [`planDrawerHelpers.ts`](../../bro-mobile/src/services/planDrawerHelpers.ts)):** Completed `/plan` entries store `ConversationPlanRecord` entries keyed by `conversation_id` across chat switches and flush completely on session end (`endSession`, `disconnectLocally`, `session_ended`). Both inline `PlanCard` readers and `PlanDrawerModal` (opened via the left-slot circular `Plans` button in Agent Mode) include a header **`Preview` ↔ `Raw MD`** capsule toggle; empty conversations offer **`Start a /plan`** (closes modal, sets `/plan `, focuses input), while populated chats open on the newest plan with revision tabs, status badges (`Pending`, `Approved`, `Changes Requested`, `Disregarded`), **Approve**, **Change**, and **Disregard**.
-- **Project File Structure Modal ([`FileTreeModal.tsx`](../../bro-mobile/src/components/FileTreeModal.tsx), [`fileTree.ts`](../../bro-mobile/src/services/fileTree.ts)):** Opened from `<project> ▾` or the composer's `@`/folder button; builds an expandable, searchable tree from `session.contextFiles` (`/context-map`) with single/multi-select checkboxes and **`Add to prompt`**, **`Explain`**, and **`Check`** actions (`@path` in Agent Mode, bare paths in Shell Mode).
-- **Keyboard Safety ([`layout.ts`](../../bro-mobile/src/services/layout.ts)):** `app.json` configures `softwareKeyboardLayoutMode: "resize"`, paired with `KeyboardAvoidingView` (`behavior="padding"`) and `useKeyboardVisible` across modals, composer, and `QrScannerScreen`.
-
-### 4.2 Hybrid VAD Continuous STT, Signal Words, Zero-Quota Voice Model Menu, Gemini & Echo-Guarded TTS
-
-```mermaid
-flowchart LR
-    Mic["AudioRecord (stays warm)\n16kHz Mono PCM16"]
-    Gate["setMutedForTts + muteEpoch\n(drop PCM & stale queued audio)"]
-    Ring["PcmRingBuffer (0.5s)\n+ RMS Framer (120ms min / 1.2s silence / 15s cap)"]
-    Silero["Silero VAD\n(ggml-silero-v6.2.0.bin)"]
-    Whisper["whisper.rn C++ JSI\ntranscribeData + state prompt + echo filter"]
-    Signals["voiceSignals.ts\n(Aliases, Number Menu & Post-TTS 10s Confirm)"]
-    Composer["CommandComposer + 2s/Pre-Send Auto-Revise\n-> EchoGuardedSpeaker (expo-speech)"]
-
-    Mic --> Gate --> Ring --> Silero --> Whisper --> Signals --> Composer
-```
-
-- **Capture, Mute Gate & Framing (`stt.ts`, `vadFraming.ts`):** `await audioStream.init()` precedes capture (`VOICE_RECOGNITION = 6`, `4096 B` ≈ `128 ms/chunk`). `HybridUtteranceFramer` maintains a `0.5s` `PcmRingBuffer` (`16,000 B`) so opening syllables are preserved, accepts crisp `>= 120 ms` (`MIN_UTTERANCE_MS`) utterances, segments on `1.2s` trailing silence (`DEFAULT_RMS_THRESHOLD = 0.015`) or `15s` max cap, and gates candidates through `whisper.rn`'s `initWhisperVad()` + `detectSpeechData()` (`ggml-silero-v6.2.0.bin`, `~864 KB`). `OfflineSttEngine` exposes synchronous `setMutedForTts(muted)` + monotonic `muteEpoch` (also bumped on `pauseContinuous()`/`cancelRecording()`) to drop incoming PCM chunks and discard stale queued/in-flight candidates without tearing down `AudioRecord`, and wires a state-aware `getPrompt()` callback + `isWhisperPromptEcho()` hallucination filter into `whisperCtx.transcribeData()`.
-- **Wake Lock, Unified Mic/Status Button & Smart Composer (`voiceLifecycle.ts`, `useVoiceRecorder.ts`, `CommandComposer.tsx`, `composerHelpers.ts`):** `VoiceSessionController` activates `expo-keep-awake` (`VOICE_KEEP_AWAKE_TAG`) during active listening (`loading_model`/`listening`/`recording`/`transcribing`) and releases it immediately on `pause()`, `stop()`, or unmount/unpair, while forwarding `isSpeechActive` and `setMutedForTts`. `useVoiceRecorder` includes `"transcribing"` in `isListening`. `CommandComposer` shows the `@`/folder button + character counter, **`X` (Clear)** + **`Send`** whenever `draft.trim()` is non-empty and `!taskRunning` (preserving `draft` if `sendCommand` returns `false`), neutral `voiceNotice` banners separate from red error banners, and a 3-slot bottom bar (`Plans` left in Agent Mode, dead-center `64×64` circular Mic button with calm `getMicStatusPill()` colors/rings + status caption, `Cancel` right when running) that collapses while the soft keyboard is open.
-- **Voice Signal Words, Zero-Quota `"Change Model"` Menu & Confirmation Safety (`voiceSignals.ts`, `models.ts`):** `stripWhisperNoiseTags()` removes `[BLANK_AUDIO]`/`(...)` tags before draft/signal handling; `stripSignalPrefix()` strips conversational prefixes (`okay`/`ok`/`please`/`switch to`/`go to`) strictly during signal matching and inside `handlePlanModeSignal`. Recognizes 2-word triggers and safe `tiny.en` aliases (`"send"`/`"sent"`/`"sen"`/`"send it"`/`"send command"`/`"send now"` → `"yes i want to send"`/`"yes i want to send that"`/`"yes send that"`/`"yes i wanna send"`/`"yes send it"`/`"confirm send"`, `"shall/show/sell/shelf mode"`, `"asian/aging mode"`, **`"start a plan"`** plus `"plan mode"`/`"plain/plant mode"` aliases, `"clear draft"`, `"never mind"`), `"Effort <level>"` shortcuts (clamping to family max), and zero-quota `"Change Model"` (`"change model"`/`"switch model"`). Saying `"Change Model"` calls `GET /models?refresh=true`, posts numbered collapsible `localSystem` `MODEL` dropdown cards (ignored by Gemini readback), biases Whisper strictly to `"One, two, ... nine, cancel."`, and parses spoken digits/ordinals/accent variants via `parseSpokenChoiceNumber()` (for `Orchestrator`, walks 4 steps defaulting on `10s` expiry to `Gemini 4 Neon` / `Medium` / `Gemini 4 Hydrogen` / `Medium`). Zero voice commands dispatch without explicit confirmation.
-- **Fault-Tolerant Direct Gemini Flash-Lite (`gemini.ts`):** Uses built-in `fetch` + `AbortController` (`x-goog-api-key`, `POST .../models/{modelId}:generateContent`) with a deduplicated 4-step failover chain: `(primaryKey, primaryModel)` → `(primaryKey, fallbackModel)` → `(backupKey, primaryModel)` → `(backupKey, fallbackModel)`. Rate-limited (`429`/`503`) endpoints cool down for `60s` (`GEMINI_RATE_LIMIT_COOLDOWN_MS`), rejected keys (`401`/`403`) are skipped until `resetGeminiFailoverState()` (on Settings save/clear), and failovers emit quiet visual notices without interrupting TTS. Mode-aware `polishDraftForSend()` (`6s` timeout, `AbortSignal`, `selectRelevantContextFiles()` capped at `<= 100` paths) applies `AGENT_POLISH_SYSTEM_PROMPT` (`4,000`-char cap, force-preserving `/plan `) or `SHELL_POLISH_SYSTEM_PROMPT` (`NO_COMMAND` filter, `500`-char cap) on both the `2.0s` quiet-pause Auto-Revise and pre-send fallback; Flow B `"Edit"` (`12s` timeout) rewrites drafts cleanly; completed CLI entries strip `[tool]` lines (`buildReplyInputForGemini()`) and summarize via `REPLY_SUMMARY_SYSTEM_PROMPT` into 1–2 spoken sentences with `buildFallbackSpokenSummary()` (opening 1–2 meaningful sentences) and instant `buildDirectReadAloudText()` manual playback.
-- **Echo-Guarded TTS (`speechCue.ts`):** `EchoGuardedSpeaker` routes local signal cues, personalized pairing greetings, `"Edit"` update notices, model confirmation cues, and CLI reply readbacks through `expo-speech`. Before playback, it calls synchronous `setMicMutedForTts(true)` unconditionally (keeping `AudioRecord` warm and the Mic button unaffected), waits `600 ms` (`ECHO_RESUME_BUFFER_MS`) after `onDone`/`onStopped`/`onError` — or `200 ms` (`ECHO_INTERRUPT_BUFFER_MS`) when `interrupt()` is triggered via tapping the `Speaking` circular button or inline `Stop` button — before unmuting and invoking `SpeakOptions.onFinished` (which fires immediately when muted).
-
-### 4.3 Networking, Storage & Android Build
-- **REST & WS (`api.ts`, `wsClient.ts`):** `AbortController` timeouts (`2s` `/health`, `10s` `/models` & `/usage`, `3s` others), RN 3-arg `WebSocket` with Bearer header, unlimited reconnect backoff (`500 ms → 1000 ms → 2000 ms`, no jitter/heartbeat). Reconnect checks `/health` `session_boot_id` to choose `resume_stream(last_seq)` (deduping `seq <= lastSeq`) vs `onDaemonRestarted` reset.
-- **Storage, Model Setup & Build (`storage.ts`, `settings.ts`, `download-whisper-model.mjs`, `app.json`):** `expo-secure-store` encrypts pairing credentials (`PairingQR`), isolated user settings (`brogrammer_user_settings`), and both Gemini API keys (`brogrammer_gemini_api_key`, `brogrammer_gemini_backup_api_key`) in Android Keystore. `download-whisper-model.mjs` (invoked by `npm run setup:whisper` / `eas-build-pre-install`) idempotently downloads both `ggml-tiny.en-q5_1.bin` (`30.68 MB`) and `ggml-silero-v6.2.0.bin` (`~864 KB`). Expo SDK 58 defaults (`minSdkVersion = 24`, `compileSdkVersion = targetSdkVersion = 36`), `softwareKeyboardLayoutMode: "resize"`, global `usesCleartextTraffic: true`.
+- **Project-Based Pairing & Drawer (`useAppBoot.ts`, `projects.ts`, `SideNavDrawer.tsx`):** Saves `SavedProjectRecord` entries (`projectId`-keyed) plus `hostId`-keyed Bearer keys in `expo-secure-store`. Opening `SideNavDrawer` triggers a non-blocking `/health` probe (`1500 ms` timeout, `Promise.allSettled`) to render live online/offline dots across Home and ChatScreen.
+- **Dual-Mode Terminal & Chat Workspace (`ChatScreen.tsx`, `TerminalChatOverlay.tsx`, `XtermView.tsx`):** Stores raw PTY output in a ref-backed store (`createTerminalBufferStore()`), applies structural-sharing `reconcileTerminalChatState()` / `applyTerminalChatPatch()`, virtualizes Chat View via `FlatList` + `React.memo`, and suspends hidden `XtermView` output/blink with `16 ms` batched writes.
+- **Multi-Provider Modals & Plans (`SlashCommandsModal.tsx`, `PlanDrawerModal.tsx`, `SessionHeader.tsx`):** Dead no-op `Image`/`File` buttons are removed. `SlashCommandsModal` and `/` autocomplete support `agy`, `claude`, and `codex` (scoping `"+ New Skill"` to `agy`). `PlanDrawerModal` renders per-tab `activePlans` from `terminal_plan_document`.
+- **Voice Assistant (`useVoiceAssistant.ts`, `voiceMicGate.ts`, `localLlm.ts`, `speechCleaner.ts`, `stt.ts`, `speechCue.ts`):** `Auto-Listen` routes through `resolveAutoListenDecision()` (works with or without a downloaded LLM; barge-in greeting gated on `spokenReadback`). `createLlmBackgroundUnloadScheduler()` waits `60 s` in `"background"` (ignoring `"inactive"`). Fixed waits are tuned: `1200 ms` silence auto-send, `400 ms` speculative polish, `350 ms` terminal readback settle, `80 ms` STT restart, `250 ms` / `100 ms` echo guards.
+- **Networking & Failover (`storage.ts`, `api.ts`, `wsClient.ts`):** `savePairing()` / `loadPairing()` persist and validate fallback `ips[]` alongside `tls_fp`. `probeHostHealthWithFallback()` uses Happy-Eyeballs staggered `/health` racing (`150 ms` stagger, `2500 ms` timeout, `AbortController` cancellation, `healthAttempts: 1` on cold boot) and rotates the winning IP to primary via `rotatePairingQrPrimary()`. `BrogrammerWsClient` uses `500 ms → 30 s` exponential backoff (`±20%` jitter after attempt 0), `reconnectingInFlight` dedup, background pause / foreground resume (`AppState`), and fallback IP failover (`onHostIpChanged`).
 
 ---
 
-## 5. Wire Protocol & System Limits
+## 5. Wire Protocol & Key Limits
 
-JSON Schema Draft `2020-12` contracts live in [`shared/schemas/`](../../shared/schemas/) (`rest.schema.json`, `ws-client.schema.json`, `ws-server.schema.json`; all enforce `"additionalProperties": false`).
+JSON Schema Draft `2020-12` contracts live in [`shared/schemas/`](../../shared/schemas/) (`rest.schema.json`, `ws-client.schema.json`, `ws-server.schema.json`, all `"additionalProperties": false`).
 
-```mermaid
-sequenceDiagram
-    participant M as bro-mobile
-    participant H as bro-cli
-    participant E as Shell / agy
-
-    M->>H: GET /health + POST /pair/verify (Bearer)
-    H-->>M: 200 OK (project_name, session_boot_id, sessions[])
-    M->>H: WS /ws (Authorization: Bearer)
-    M->>H: command (task_id, mode, agent_mode, text, conversation_id?, model?, effort?, orchestrator?)
-    H-->>M: ack (seq, task_id, session_boot_id)
-    alt Shell destructive match
-        H-->>M: confirm_request (seq, action_id, reason, expires_in_sec)
-        M->>H: confirm_response (action_id, approved)
-    end
-    H->>E: Spawn shell or send NDJSON turn
-    loop Stream
-        E-->>H: stdout / stderr / step_update
-        H-->>M: output_chunk (seq, task_id, stream, data)
-    end
-    opt Agent turn succeeded
-        H-->>M: edit_summary (seq, task_id, conversation_id, files[], summary)
-    end
-    H-->>M: done (seq, task_id, exit_code, plan_document?)
-    opt Reconnect
-        M->>H: GET /health -> WS /ws + resume_stream (last_seq)
-        H-->>M: Replayed frames (seq > last_seq)
-    end
-    opt Remote shutdown
-        M->>H: end_session
-        H-->>M: session_ended (seq) + WS Close 1000
-    end
-```
-
-- **WS Client → Server (6):** `command`, `confirm_response`, `revert_changes`, `cancel`, `end_session`, `resume_stream`.
-- **WS Server → Client (8, all carry monotonic `seq >= 1`):** `ack` (only frame carrying `session_boot_id`), `output_chunk` (`stdout`|`stderr`|`agent`), `confirm_request`, `edit_summary`, `revert_result`, `done` (optional `plan_document` string for `/plan` turns), `error` (free-text, no error code), `session_ended`.
-
-### Authoritative Limits & Defaults (`v0.3.0`)
+- **WS Client → Server (14):** Primary PTY (`create_terminal`, `restart_terminal`, `close_terminal`, `terminal_input`, `terminal_resize`, `terminal_chat_submit`, `terminal_set_model`) + session/legacy (`command`, `confirm_response`, `revert_changes`, `cancel`, `end_session`, `resume_stream`, `client_log`).
+- **WS Server → Client (16, monotonic `seq >= 1`):** Primary PTY (`terminal_list`, `terminal_output`, `terminal_provider_changed`, `terminal_exited`, `terminal_closed`, `terminal_chat_state`, `terminal_chat_patch`, `terminal_plan_document`) + session/legacy (`ack`, `output_chunk`, `confirm_request`, `edit_summary`, `revert_result`, `done`, `error`, `session_ended`).
 
 | Limit / Constant | Value | Enforced At |
 |---|---|---|
-| Default port / auto-increment range | `8765` / `+99` (`8765..8864`) | `pairing.py`, `ws` probe |
-| Shell Mode command max length | `500` chars | `ws.py:17, 35`, `validation.ts:3` |
-| Agent Mode prompt max length | `4,000` chars | `ws-client.schema.json:23`, `ws.py:18`, `validation.ts:4` |
-| Concurrent active tasks | `1` per daemon | `ws.py`, `useBrogrammerSession.ts` |
-| WS replay buffer capacity | `500` frames (in-memory FIFO) | `ws.py:16` |
-| Shell command timeout | `30.0s` | `shell_runner.py:12` |
-| Destructive confirmation TTL | `60.0s` | `guardrails.py:15` |
-| Agent turn timeout / NDJSON line cap | `5m` (`agy` flag) / `1 MiB` | `agent_runner.py:21, 23` |
-| Agent context files injected / revert history | `100` files / `50` turns (in-memory) | `agent_runner.py:22`, `git_revert.py:10` |
-| Edit summary text cap | `240` chars | `git_revert.py:96` |
-| Pre-speech ring / min speech / silence end / max utterance | `0.5s` / `120 ms` / `1.2s` / `15s` | `vadFraming.ts:4-7` |
-| Whisper + Silero VAD bundled models | `30.68 MB` + `~864 KB` | `download-whisper-model.mjs` |
-| Voice signal confirm TTL / TTS tail guard | `10.0s` (post-TTS) / `600 ms` (`200 ms` interrupt) | `voiceSignals.ts:5`, `speechCue.ts:3-4` |
-| Gemini generateContent / polish / key test timeout | `12.0s` / `6.0s` / `8.0s` | `gemini.ts:7-8`, `settings.ts:8` |
-| Auto-Revise quiet debounce / context cap | `2.0s` / `100` files | `gemini.ts:9, 11` |
-| `agy` info subprocess timeout / `/models` TTL / mobile timeout | `8.0s` / `300s` / `10.0s` | `agy_info.py:13-14`, `api.ts` |
-| Gemini rate-limit endpoint cooldown (`429`/`503`) | `60.0s` | `gemini.ts:10` |
-| `usage-log.jsonl` redacted prompt preview cap | `100` chars | `state.py:18` |
-| Conversation auto-delete retention | `24h` default (`0` = off, max `8760h`) | `state.py`, `settings.ts`, `sessions.ts` |
+| Default TCP / UDP discovery ports | `8765` (`+99`) / `48765` | `common.py`, `discovery.py` |
+| Concurrent PTY tabs / ring buffer | `6` / `256 KB` | `terminal_manager.py` |
+| Fallback LAN `ips[]` max | `4` | `pairing.py`, `api.ts`, `storage.ts` |
+| `/health` probe timeout / stagger / drawer probe | `2500 ms` / `150 ms` / `1500 ms` | `api.ts`, `projects.ts` |
+| WS reconnect backoff / jitter | `500 ms → 30 s` / `±20%` (attempt >= 1) | `wsClient.ts` |
+| Shell / Agent / Terminal input max | `500` / `4,000` / `4,000` chars | `api/schemas.py`, `validation.ts` |
+| `AgentRunner` wall-clock timeout / NDJSON cap | `print_timeout + 15s` (`315s`) / `1 MiB` | `agent_runner.py` |
+| Destructive confirmation TTL | `60.0s` | `guardrails.py` |
+| Mobile log JSONL cap | `500` entries | `monitor/mobile_logs.py` |
+| LLM background unload grace | `60,000 ms` | `localLlm.ts` |
+| Live silence auto-send / speculative polish / readback settle | `1200 ms` / `400 ms` / `350 ms` | `speechCleaner.ts` |
+| STT normal restart / echo tail & interrupt guards | `80 ms` / `250 ms` & `100 ms` | `stt.ts`, `speechCue.ts` |
+| Conversation auto-delete retention default | `24h` (`0` = off, max `8760h`) | `state.py`, `settings.ts` |
 
 ---
 
-## 6. CI, Packaging & Verification Coverage
+## 6. CI, Packaging & Verification
 
-See [`RELEASING.md`](../../RELEASING.md) for the step-by-step release procedure. Technical coverage boundaries in `v0.1.0`:
-- **Automated CI ([`ci.yml`](../../.github/workflows/ci.yml)):** `pytest` on Ubuntu + Windows (Python `3.11` only; no macOS, no Python `3.12+`, no linters/mypy); `tsc` + Jest (`node` env, pure services only) on Ubuntu (Node `20`).
-- **Automated Release ([`release.yml`](../../.github/workflows/release.yml)):** Verifies tag vs `pyproject.toml`/`__init__.py` *(not `app.json`)*; publishes PyPI; builds 3 PyInstaller binaries (smoke-tested with `--help`/`start --help` only); builds EAS Android APK (checked only for `>= 1 MB` zip); publishes GitHub Release using `docs/release/**/<TAG>.md` when non-empty.
-- **Manual Live LAN E2E ([`scripts/e2e_lan_verify.py`](../../scripts/e2e_lan_verify.py)):** Live auth checks, latency assertions (`/health <= 100ms`, `ack <= 200ms`, stream start `<= 500ms`), `resume_stream`, confirm deny/approve, and optional `--test-shutdown`.
+- **CI ([`ci.yml`](../../.github/workflows/ci.yml)):** Concurrency-cancelled on non-`main` refs; runs `ruff check` and cross-platform `mypy` (`linux` + `win32`); `pytest` + `brogrammer self-check` on Ubuntu (`3.11`, `3.12`), Windows (`3.11`, `3.12`), and macOS (`3.12`); `tsc --noEmit` + Jest on Ubuntu (Node `22`).
+- **Release ([`release.yml`](../../.github/workflows/release.yml)):** `verify` asserts tag matches all four manifests (`bro-cli/pyproject.toml`, `bro-cli/src/bro_cli/__init__.py`, `bro-mobile/app.json`, `bro-mobile/package.json`) plus `bro-mobile/package-lock.json` (`version` and `packages[""].version`), runs `ruff`, cross-platform `mypy`, `pytest`, `brogrammer self-check`, and `bro-mobile` checks on Node `22`; publishes PyPI; builds PyInstaller binaries (with `brogrammer.exe self-check` verifying `pyte`, `wcwidth`, and Windows `winpty` native DLL/PYD/EXE files); builds EAS Android APK; publishes GitHub Release.
+- **Version Sync Test:** `bro-cli/tests/test_packaging.py::test_repo_versions_are_in_sync` prevents drift across all four manifests and `bro-mobile/package-lock.json` root versions in regular test runs.
+- **Live LAN E2E ([`scripts/e2e_lan_verify.py`](../../scripts/e2e_lan_verify.py)):** Manual end-to-end auth, latency, replay, confirm, and shutdown verification.
 
 ---
 
-## 7. Code-Verified Bottlenecks, Bugs & Limitations (`v0.3.0` Open Items)
+## 7. Remaining Known Limitations
 
-Use this catalog to feed upcoming plans in [`docs/update/`](../update/TEMPLATE.md). Resolved `v0.1.0`/`v0.2.0` items (`CommandComposer` draft clearing on failed send, non-atomic `sessions.json` writes, chunk-by-chunk `<Text>` splits, auto-scroll hijacking, non-selectable feed text) have been removed or updated.
+Items `#5`–`#14` (burst rendering, Direct PTY guardrails/revert/plans, PyInstaller `winpty`/`pyte` bundling, Auto-Listen & voice waits, no-op controls/multi-provider slash/online dots, fallback IP persistence & Happy-Eyeballs/backoff, event-loop blocking & `AgentRunner` hangs, PID reuse/`pre-commit`/`sessions.json` race, dynamic model discovery & hardened `/model` switching, mobile orphan cleanup & version/doc drift) are **resolved**. Remaining future improvements:
 
-### 7.1 Security & Safety
-
-| Severity | Finding & Impact | Location | Recommended Direction |
-|---|---|---|---|
-| **Critical** | **Shell guardrail bypasses:** `\n` (`\x0a`) is omitted from `_CONTROL_CHAR_RE` and `_UNSAFE_SHELL_OP_RE` (`echo hi\nrm -rf .` returns `allow`). Single pipe `\|`, `(...)`, env prefixes (`FOO=1 rm ...`), PowerShell `& "rm"`, scripting runtimes (`python -c`, `node -e`), flag-attached paths (`--file=/etc/passwd`), `~`/`$HOME`/`%USERPROFILE%`, symlinks, and destructive git forms (`git -C . push --force`, `git checkout -- .`, `git branch -D`) also bypass checks. | `bro-cli/src/bro_cli/guardrails.py:32-123` | Reject or line-split `\n`/`\r`; flag `\|`, `(...)`, flag `=` paths, and tilde/env expansion; treat guardrails as defense-in-depth rather than a hard sandbox. |
-| **Critical** | **Plaintext LAN HTTP/WS & app-wide cleartext:** Bearer token, commands, and outputs travel unencrypted on LAN Wi-Fi; Android `usesCleartextTraffic: true` disables HTTPS app-wide. | `bro-cli/src/bro_cli/cli.py:92-98`, `bro-mobile/app.json:45-52` | Scope cleartext to RFC1918 via `network_security_config.xml`, or adopt self-signed TLS pinned in the QR payload. |
-| **High** | **Symlink target deletion on revert:** `(project_root / rel).resolve()` follows symlinks before `unlink()`, deleting the tracked target file instead of an agent-created symlink. | `bro-cli/src/bro_cli/git_revert.py:214-219` | Check `is_symlink()` on the unresolved path and unlink the symlink itself after validating its parent stays inside `project_root`. |
-| **High** | **PID reuse hazard:** `is_running(pid)` skips cmdline/start-time verification; stale `daemon.pid` can block startup or make `brogrammer stop` kill an unrelated process tree. | `bro-cli/src/bro_cli/daemon.py:45-51, 119-128` | Record process `create_time` + cmd tag in `runtime.json` and verify before signaling. |
-| **Medium** | **Unvalidated `conversation_id` on Windows `.cmd` shims:** Only `min_length=1` is checked; metacharacters risk `cmd.exe` injection if `agy` resolves to `.cmd`/`.bat`. | `bro-cli/src/bro_cli/ws.py:27`, `agent_runner.py:44, 58-59` | Restrict `conversation_id` to `^[A-Za-z0-9._:-]{1,128}$`. |
-
-### 7.2 Reliability, Concurrency & State
-
-| Severity | Finding & Impact | Location | Recommended Direction |
-|---|---|---|---|
-| **High** | **Multi-client WS hijack & `resume_stream` race:** A second `/ws` silently overwrites `self._socket` without closing the first. Live emits start on `attach()` before `resume_stream`, causing out-of-order/duplicate frames; replay overflow is silent. | `bro-cli/src/bro_cli/server.py:187-203`, `ws.py:116-150` | Close/reject prior socket on attach; gate live delivery until resume completes; emit an explicit gap warning on buffer overflow. |
-| **High** | **`_send_lock` head-of-line stalling & inline `revert_changes`:** Holding `_send_lock` across `send_json()` lets a stalled peer block subprocess pumps. `revert_changes` runs inline in the WS loop (up to `15s`) without checking `_active_task_id`, blocking `cancel`/`confirm_response` and racing active turns. | `bro-cli/src/bro_cli/ws.py:99, 124-150, 259-270` | Use a bounded outbound queue with send timeouts; reject `revert_changes` during active tasks and offload it. |
-| **High** | **`pre-commit` hook breaks non-shell hooks & masks failures:** Appending shell code breaks Python/Node hooks, and trailing `\|\| true` overwrites `$?` of existing hooks. | `bro-cli/src/bro_cli/context_map.py:107-115` | Preserve `$?` (`rc=$?; ...; exit $rc`), skip non-`sh` shebangs with a warning, and avoid appending after `exit`/`exec`. |
-| **High** | **No Python timeout on `agy` & `1 MiB` NDJSON corruption:** A hung `agy` deadlocks the daemon; an NDJSON line >1 MiB raises `ValueError` without killing `self._proc`, corrupting the next turn. | `bro-cli/src/bro_cli/agent_runner.py:21, 163, 263` | Add a Python watchdog timeout and call `kill_active()` on `ValueError`/parse failures. |
-| **High** | **Mobile reconnect, validation & modal bugs:** `wsClient` polls `/health` every `2s` forever even on `401` (no WS heartbeat or `AppState` handling); `CONTROL_CHAR_RE` `/g` flag causes stateful `lastIndex` bypasses; `onDaemonRestarted` leaves entries `running: true`; task-less `error` frames are dropped; `ConfirmActionModal` omits `onRequestClose` and skews countdown on late replay. | `bro-mobile/src/services/wsClient.ts:221-252`, `validation.ts:5, 94`, `useBrogrammerSession.ts:264-270`, `ConfirmActionModal.tsx:14-29` | Stop polling on `401`; add WS ping + `AppState` listener; drop `/g` on `CONTROL_CHAR_RE`; finalize stuck entries on restart; use server `expires_at`. |
-| **Medium** | **No cross-process lock on `sessions.json`, leaked `_pre_snapshots` & binary WS crash:** Atomic `os.replace` writes now protect `sessions.json` from partial writes, while multi-daemon races still lack file locks; failed/canceled agent turns leak `_pre_snapshots`; binary WS frames raise unhandled `KeyError`. | `bro-cli/src/bro_cli/state.py`, `server.py`, `git_revert.py:105-115` | Add cross-process file locks; pop `_pre_snapshots` in `finally`; reject binary WS frames cleanly. |
-
-### 7.3 Performance, Memory & Scaling
-
-| Severity | Finding & Impact | Location | Recommended Direction |
-|---|---|---|---|
-| **High** | **Event-loop blocking in `bro-cli`:** Synchronous `terminate_process_tree()` (up to `3.5s`), `generate_context_map()` (up to `10s`), and `sessions.json`/`context-map.json` I/O block the asyncio loop. | `bro-cli/src/bro_cli/shell_runner.py:85, 165`, `agent_runner.py:133`, `server.py:167-179` | Offload via `asyncio.to_thread`. |
-| **High** | **Full-file SHA-256 twice per Agent turn:** `git status -uall` expands untracked folders and hashes every dirty/untracked file in both `begin_turn` and `finish_turn`; large binaries trigger multi-second stalls or the `15s` timeout. | `bro-cli/src/bro_cli/git_revert.py:44-80` | Fast-path with `(mtime_ns, size)` metadata and skip/cap oversized blobs. |
-| **Medium** | **Non-virtualized `ScrollView` & unbounded feed history:** Consecutive `output_chunk` deltas now coalesce cleanly, sticky auto-scroll stays anchored only near bottom with a `↓` pill, and prose is native `selectable`, though very long sessions still render inside a non-virtualized `ScrollView`. | `bro-mobile/src/components/OutputStreamView.tsx`, `useBrogrammerSession.ts` | Cap in-memory feed history and consider virtualized `FlatList` if multi-hour logs cause frame drops. |
-| **Medium** | **Whisper cold-start latency & no streaming partials:** Lazy first-tap init extracts `30.68 MB` into evictable Android cache and MD5-hashes it every cold start; state-aware signal prompt biasing is implemented, while streaming partials and full repo-vocabulary Whisper prompts remain open. | `bro-mobile/src/services/stt.ts` | Preload on mount as a singleton, store model outside cache, and stream partial transcripts if needed. |
-| **Medium** | **Uncoalesced `4 KiB` shell chunks & UTF-8 split corruption:** Line-flushed commands burn 1 replay slot per line, and independent `decode("utf-8")` splits multi-byte chars across `4 KiB` reads (plus Windows OEM encoding issues). | `bro-cli/src/bro_cli/shell_runner.py:56-69` | Use `codecs.getincrementaldecoder("utf-8")` and coalesce chunks over ~30–50 ms. |
-| **Medium** | **Unbounded context map & alphabetical `[:100]` starvation:** No file/depth cap during generation; `files[:100]` alphabetically starves `src/` behind `.github/`/`assets/`/`docs/`. | `bro-cli/src/bro_cli/context_map.py:63-85`, `agent_runner.py:20, 73` | Cap total files/depth and prioritize source files over static assets. |
-| **Medium** | **PyInstaller one-file overhead & Windows `_MEI*` leaks:** `--background` runs startup checks + context-map twice against a `5s` timeout; every `git commit` unpacks the single-file bundle; Windows `brogrammer stop` (`TerminateProcess`) leaks `%TEMP%\_MEI*` folders. | `bro-cli/brogrammer.spec:43-62`, `cli.py:131-179`, `daemon.py:80, 106` | Skip duplicate parent init in `-b`, raise timeout, add graceful local HTTP/signal stop on Windows, prune unused bundle imports. |
-
-### 7.4 Protocol, Git Edge Cases, Packaging & Test Gaps
-
-| Severity | Finding & Impact | Location | Recommended Direction |
-|---|---|---|---|
-| **Medium** | **Rigid protocol without version handshake:** `additionalProperties: false` everywhere with no `protocol_version` field breaks forward compatibility; no structured `error.code`, no interactive PTY/`stdin`, and no diff viewer. | `shared/schemas/*.json`, `ws.py:17-66`, `api.ts:38-42` | Add `protocol_version` to `/health` & `/pair/verify`, optional `error.code`, and a diff endpoint. |
-| **Medium** | **Git revert edge cases:** Renames (`R`), subdirectory launches, agent-created commits, unborn `HEAD`, non-git dirs, and subsequent manual edits can fail or clobber newer changes. | `bro-cli/src/bro_cli/git_revert.py:44-231` | Resolve repo root via `git rev-parse --show-toplevel`, track both rename paths, and verify post-turn hash before restoring. |
-| **Medium** | **Platform & installer gaps:** Standalone binaries omit Windows ARM64, macOS Intel, Linux ARM64, and Alpine/musl; mobile is Android-only; installers omit `brocli` alias, fail while upgrading a running daemon, lack uninstallers and code signing. | `scripts/install.ps1`, `scripts/install.sh`, `.github/workflows/release.yml:107-116`, `bro-mobile/eas.json` | Add `brocli` alias and running-process check in installers; expand release matrix as needed. |
-| **Low** | **Spec/config drift & test blind spots:** `agy-stream-json-spec.md` omits `state == "ERROR"` and `denied_actions`; `bro-mobile/app.json:23-32` duplicates all 4 Android permissions; `bro-mobile/package.json` version is `1.0.0` (with unused `expo-file-system`/`buffer`); `release.yml` skips `app.json` version check; `e2e_lan_verify.py:33` uses PowerShell-only `Remove-Item`; zero React hook/component or mobile schema tests. | `shared/documentation/agy-stream-json-spec.md`, `bro-mobile/app.json:23-32`, `bro-mobile/package.json:3-14`, `scripts/e2e_lan_verify.py:33` | Sync specs/versions, clean `app.json` & `package.json`, check `app.json` in `release.yml`, make E2E probe OS-aware, add mobile hook & schema tests. |
+- **Protocol versioning:** Add an explicit `protocol_version` handshake field and structured `error.code` in `shared/schemas/`.
+- **Git revert scaling & edge cases:** Fast-path `(mtime_ns, size)` before full-file SHA-256 on large dirty trees; handle renames (`R`), subdirectory launches, and unborn `HEAD`.
+- **Context-map ranking:** Add file/depth caps and prioritize source directories ahead of static assets before `[:100]` truncation.
+- **Legacy headless stack retirement:** `dispatcher.py` / `shell_runner.py` / `agent_runner.py` remain for `e2e_lan_verify.py` and legacy `command` compatibility; retire only with a breaking-protocol release.
+- **Platform & test breadth:** Expand installer polish (uninstaller, `brocli` alias, code signing), OS-aware `e2e_lan_verify.py`, and React Native component render tests.
 
 ---
 
 ## 8. Maintenance Checklist
 
-- [ ] Bump **Current Version** and **Last Audited** when cutting a release
-- [ ] Update Sections 3–6 when endpoints, WS frames, limits, STT stages, or CI checks change
-- [ ] Remove fixed items from Section 7 and record any newly introduced trade-offs
+- [ ] Bump `bro-cli/pyproject.toml`, `bro-cli/src/bro_cli/__init__.py`, `bro-mobile/app.json`, `bro-mobile/package.json` (`package-lock.json` root), and this doc's **Current Version** / **Last Audited** together when cutting a release.
+- [ ] Keep Sections 2–6 aligned whenever endpoints, WS frames, limits, or CI checks change.
+- [ ] Update Section 7 whenever known limitations are resolved or introduced.

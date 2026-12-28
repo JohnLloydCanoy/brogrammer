@@ -3,14 +3,134 @@
   "$id": "https://brogrammer.local/schemas/rest.schema.json",
   "title": "Brogrammer REST & Pairing Schemas",
   "$defs": {
+    "TerminalProvider": {
+      "type": "string",
+      "enum": ["shell", "agy", "claude", "codex"]
+    },
+    "DiscoveryBeacon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "app",
+        "host_id",
+        "host_name",
+        "project_id",
+        "project_name",
+        "ip",
+        "port",
+        "session_boot_id",
+        "ts",
+        "auth_tag"
+      ],
+      "properties": {
+        "v": { "const": 1 },
+        "app": { "const": "brogrammer" },
+        "host_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "host_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ip": { "type": "string", "minLength": 1 },
+        "ips": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "maxItems": 4
+        },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "session_boot_id": { "type": "string", "minLength": 1 },
+        "ts": { "type": "integer", "minimum": 0 },
+        "auth_tag": { "type": "string", "minLength": 32, "maxLength": 64 },
+        "tls_fp": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "PairExchangeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pin"],
+      "properties": {
+        "pin": { "type": "string", "pattern": "^[0-9]{6}$" },
+        "device_name": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "PairExchangeResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "host_id",
+        "project_id",
+        "project_name",
+        "session_boot_id",
+        "sessions"
+      ],
+      "properties": {
+        "key": { "type": "string", "minLength": 32 },
+        "host_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_name": { "type": "string", "minLength": 1 },
+        "session_boot_id": { "type": "string", "minLength": 1 },
+        "sessions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SessionRecord" }
+        },
+        "tls_fp": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "TerminalTabInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tab_id",
+        "title",
+        "shell",
+        "provider",
+        "status",
+        "cols",
+        "rows",
+        "created_at"
+      ],
+      "properties": {
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "shell": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "provider": { "$ref": "#/$defs/TerminalProvider" },
+        "status": { "type": "string", "enum": ["running", "exited"] },
+        "exit_code": {
+          "anyOf": [
+            { "type": "integer" },
+            { "type": "null" }
+          ]
+        },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "TerminalsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["terminals"],
+      "properties": {
+        "terminals": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TerminalTabInfo" }
+        }
+      }
+    },
     "PairingQR": {
       "type": "object",
       "additionalProperties": false,
       "required": ["ip", "port", "key"],
       "properties": {
         "ip": { "type": "string", "minLength": 1 },
+        "ips": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "maxItems": 4
+        },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "key": { "type": "string", "minLength": 32 }
+        "key": { "type": "string", "minLength": 32 },
+        "tls_fp": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       }
     },
     "SessionRecord": {
@@ -38,6 +158,8 @@
       "additionalProperties": false,
       "required": ["project_name", "session_boot_id", "sessions"],
       "properties": {
+        "host_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "project_name": { "type": "string", "minLength": 1 },
         "session_boot_id": { "type": "string", "minLength": 1 },
         "sessions": {
@@ -135,6 +257,59 @@
           "type": "array",
           "items": { "$ref": "#/$defs/UsageBucket" }
         }
+      }
+    },
+    "SlashCommandItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "trigger", "description", "source", "kind", "editable"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trigger": {
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "description": { "type": "string", "maxLength": 500 },
+        "source": { "enum": ["builtin", "workspace", "user", "plugin"] },
+        "kind": { "enum": ["command", "skill"] },
+        "editable": { "type": "boolean" },
+        "plugin": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "CommandsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fetched_at", "commands"],
+      "properties": {
+        "fetched_at": { "type": "string", "format": "date-time" },
+        "commands": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SlashCommandItem" }
+        }
+      }
+    },
+    "CreateSkillRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "instructions", "scope"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "scope": { "enum": ["workspace", "user"] },
+        "overwrite": { "type": "boolean" }
+      }
+    },
+    "CreateSkillResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "path"],
+      "properties": {
+        "command": { "$ref": "#/$defs/SlashCommandItem" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 500 }
       }
     }
   }

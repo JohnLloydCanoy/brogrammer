@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import socket
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -13,10 +14,10 @@ import websockets
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.daemon import is_running, pid_file_path, spawn_background, wait_for_daemon_pid
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
-from bro_cli.state import load_sessions, runtime_info_path, upsert_session
+from bro_cli.app import create_app
+from bro_cli.services.daemon import is_running, pid_file_path, spawn_background, wait_for_daemon_pid
+from bro_cli.services.pairing import generate_api_key
+from bro_cli.services.state import load_sessions, runtime_info_path, upsert_session
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WS_SERVER_VALIDATOR = Draft202012Validator(
@@ -158,12 +159,16 @@ def test_live_daemon_shuts_down_on_ws_end_session_within_2s(
     pid = wait_for_daemon_pid(repo, proc, timeout=8.0)
 
     async def send_end_session() -> dict:
-        uri = f"ws://127.0.0.1:{port}/ws"
+        uri = f"wss://127.0.0.1:{port}/ws"
+        ssl_ctx = ssl.create_default_context(cafile=str(bro_home / "tls" / "cert.pem"))
         # Retry briefly while Uvicorn finishes binding after lifespan startup.
         for _ in range(20):
             try:
                 async with websockets.connect(
-                    uri, additional_headers={"Authorization": f"Bearer {key}"}
+                    uri,
+                    ssl=ssl_ctx,
+                    additional_headers={"Authorization": f"Bearer {key}"},
+                    proxy=None,
                 ) as ws:
                     await ws.send(json.dumps({"type": "end_session"}))
                     raw = await asyncio.wait_for(ws.recv(), timeout=3.0)

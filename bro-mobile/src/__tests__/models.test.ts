@@ -1,17 +1,18 @@
 import {
   DEFAULT_MODEL_SELECTION,
+  formatHeaderLabelFromMeta,
+  formatHeaderModelEffortLabel,
   formatModelSelectionLabel,
   formatQuotaPill,
   formatQuotaReset,
   getEligibleOrchestratorModels,
   groupModelOptions,
   pickDefaultEffortOption,
-  resolveEffortShortcut,
   selectQuotaBucketForSelection,
-  startVoiceModelMenu,
-  stepVoiceModelMenu,
+  shouldLoadProviderModels,
+  shouldShowAccountQuota,
   toCommandModelFields,
-} from "../services/models";
+} from "../services/session/models";
 import type { ModelOption, UsageResponse } from "../types/protocol";
 
 const SAMPLE_MODELS: ModelOption[] = [
@@ -75,98 +76,29 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
     expect(executors[0].familyLabel).toBe("Gemini 4 Hydrogen");
   });
 
-  it("handles Effort shortcuts cleanly, clamping XHigh to High on Claude Opus", () => {
-    const families = groupModelOptions(SAMPLE_MODELS);
-    const opus = families[3];
-    if (opus.kind !== "standard") {
-      throw new Error("expected standard family");
-    }
-    const baseSelection = {
-      kind: "standard" as const,
-      familyKey: opus.familyKey,
-      familyLabel: opus.familyLabel,
-      modelId: opus.options[0].id,
-      effort: opus.options[0].effort,
-      displayName: opus.options[0].displayName,
-    };
-
-    const clamped = resolveEffortShortcut(baseSelection, families, "xhigh");
-    expect(clamped.ok).toBe(true);
-    if (clamped.ok) {
-      expect(clamped.nextSelection.kind === "standard" && clamped.nextSelection.effort).toBe("high");
-      expect(clamped.spokenCue).toContain("maxes out at High");
-    }
-
-    const onDefault = resolveEffortShortcut(DEFAULT_MODEL_SELECTION, families, "high");
-    expect(onDefault.ok).toBe(false);
-    expect(onDefault.spokenCue).toContain("Change Model");
-  });
-
-  it("walks standard and 4-step Orchestrator voice menus with 10s defaults and WS payloads", () => {
-    const families = groupModelOptions(SAMPLE_MODELS);
-    const menu = startVoiceModelMenu(families);
-    expect(menu.nextFlowState).toBe("select_model");
-    expect(menu.feedBody).toContain("1. Host Default");
-    expect(menu.feedBody).toContain("2. Gemini 4 Neon");
-    expect(menu.feedBody).toContain("4. Orchestrator");
-
-    // Picking index 3 -> Orchestrator enters planner model step with Neon as #1.
-    const orchPlanner = stepVoiceModelMenu(
-      menu.context!,
-      DEFAULT_MODEL_SELECTION,
-      "select_model",
-      3,
-    );
-    expect(orchPlanner.nextFlowState).toBe("select_planner_model");
-    expect(orchPlanner.feedBody).toContain("1. Gemini 4 Neon");
-
-    // 10s timeout on planner defaults to Neon (#1) -> planner effort step.
-    const plannerTimeout = stepVoiceModelMenu(
-      orchPlanner.context!,
-      DEFAULT_MODEL_SELECTION,
-      "select_planner_model",
-      null,
-    );
-    expect(plannerTimeout.nextFlowState).toBe("select_planner_effort");
-
-    // 10s timeout on planner effort defaults to Medium -> executor model with Hydrogen as #1.
-    const execModelStep = stepVoiceModelMenu(
-      plannerTimeout.context!,
-      DEFAULT_MODEL_SELECTION,
-      "select_planner_effort",
-      null,
-    );
-    expect(execModelStep.nextFlowState).toBe("select_executor_model");
-    expect(execModelStep.feedBody).toContain("1. Gemini 4 Hydrogen");
-
-    // Pick Hydrogen (#1 -> index 0) -> pick XHigh or timeout to Medium -> applies Orchestrator!
-    const execEffortStep = stepVoiceModelMenu(
-      execModelStep.context!,
-      DEFAULT_MODEL_SELECTION,
-      "select_executor_model",
-      0,
-    );
-    expect(execEffortStep.nextFlowState).toBe("select_executor_effort");
-
-    const done = stepVoiceModelMenu(
-      execEffortStep.context!,
-      DEFAULT_MODEL_SELECTION,
-      "select_executor_effort",
-      null,
-    );
-    expect(done.nextFlowState).toBe("normal");
-    expect(done.appliedSelection).toBeDefined();
-    expect(formatModelSelectionLabel(done.appliedSelection!)).toBe(
-      "Orchestrator: Neon (Med) -> Hydrogen (Med)",
-    );
-    expect(toCommandModelFields(done.appliedSelection!)).toEqual({
+  it("formats model selection labels and command payload fields", () => {
+    expect(formatModelSelectionLabel(DEFAULT_MODEL_SELECTION)).toBe("Host Default");
+    expect(toCommandModelFields(DEFAULT_MODEL_SELECTION)).toEqual({});
+    expect(
+      toCommandModelFields({
+        kind: "orchestrator",
+        modelId: "gemini-pro-orchestrator",
+        plannerFamilyKey: "gemini 4 neon",
+        plannerLabel: "Gemini 4 Neon",
+        plannerEffort: "medium",
+        plannerDisplayName: "Gemini 4 Neon (Medium)",
+        executorFamilyKey: "gemini 4 hydrogen",
+        executorLabel: "Gemini 4 Hydrogen",
+        executorEffort: "medium",
+        executorDisplayName: "Gemini 4 Hydrogen (Medium)",
+      }),
+    ).toEqual({
       model: "gemini-pro-orchestrator",
       orchestrator: {
         planner: "Gemini 4 Neon (Medium)",
         executor: "Gemini 4 Hydrogen (Medium)",
       },
     });
-    expect(toCommandModelFields(DEFAULT_MODEL_SELECTION)).toEqual({});
   });
 
   it("tracks active model family quota bucket, pill color thresholds, and 100% Full reset", () => {
@@ -197,5 +129,177 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
     });
     expect(formatQuotaReset(null, 100)).toBe("Full");
     expect(pickDefaultEffortOption(getEligibleOrchestratorModels(groupModelOptions(SAMPLE_MODELS), "planner")[0], "xhigh").effort).toBe("xhigh");
+  });
+
+  it("groups Claude and Codex @effort models and formats compact header model+effort labels", () => {
+    const providerModels: ModelOption[] = [
+      { id: "claude-opus@low", display_name: "Claude Opus (Low)" },
+      { id: "claude-opus@high", display_name: "Claude Opus (High)" },
+      { id: "gpt-5.1-codex-max@medium", display_name: "GPT-5.1 Codex Max (Medium)" },
+      { id: "gpt-5.1-codex-max@high", display_name: "GPT-5.1 Codex Max (High)" },
+    ];
+    const families = groupModelOptions(providerModels);
+    expect(families.map((f) => f.familyLabel)).toEqual(["Claude Opus", "GPT-5.1 Codex Max"]);
+    expect(families[0].kind === "standard" ? families[0].options.map((o) => o.effort) : []).toEqual([
+      "low",
+      "high",
+    ]);
+    expect(families[1].kind === "standard" ? families[1].options.map((o) => o.effort) : []).toEqual([
+      "medium",
+      "high",
+    ]);
+
+    expect(formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION)).toBe("Model & Effort");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "standard",
+        familyKey: "gemini 4 neon",
+        familyLabel: "Gemini 4 Neon",
+        modelId: "gemini-4-neon-high",
+        effort: "high",
+        displayName: "Gemini 4 Neon (High)",
+      }),
+    ).toBe("Neon · High");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "standard",
+        familyKey: "claude opus",
+        familyLabel: "Claude Opus",
+        modelId: "claude-opus@medium",
+        effort: "medium",
+        displayName: "Claude Opus (Medium)",
+      }),
+    ).toBe("Opus · Med");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "standard",
+        familyKey: "gpt-5.4",
+        familyLabel: "GPT-5.4",
+        modelId: "gpt-5.4@high",
+        effort: "high",
+        displayName: "GPT-5.4 (High)",
+      }),
+    ).toBe("GPT-5.4 · High");
+    expect(
+      formatHeaderModelEffortLabel({
+        kind: "orchestrator",
+        modelId: "gemini-pro-orchestrator",
+        plannerFamilyKey: "gemini 4 neon",
+        plannerLabel: "Gemini 4 Neon",
+        plannerEffort: "high",
+        plannerDisplayName: "Gemini 4 Neon (High)",
+        executorFamilyKey: "gemini 4 hydrogen",
+        executorLabel: "Gemini 4 Hydrogen",
+        executorEffort: "medium",
+        executorDisplayName: "Gemini 4 Hydrogen (Medium)",
+      }),
+    ).toBe("Orch · Neon (High)/Hydrogen (Med)");
+  });
+
+  it("auto-syncs header label from live ChatMeta and falls back when absent", () => {
+    expect(
+      formatHeaderLabelFromMeta(
+        {
+          provider: "agy",
+          is_alternate_buffer: false,
+          model: "Gemini Hydrogen",
+          effort: "medium",
+          mode: "auto",
+          notice: "Model set to Gemini Hydrogen (Medium)",
+        },
+        DEFAULT_MODEL_SELECTION,
+      ),
+    ).toBe("Hydrogen · Med");
+    expect(
+      formatHeaderLabelFromMeta(
+        {
+          provider: "claude",
+          is_alternate_buffer: false,
+          model: "Claude Opus",
+          effort: "high",
+        },
+        DEFAULT_MODEL_SELECTION,
+      ),
+    ).toBe("Opus · High");
+    expect(
+      formatHeaderLabelFromMeta(
+        { provider: "agy", is_alternate_buffer: false },
+        {
+          kind: "standard",
+          familyKey: "gemini 4 neon",
+          familyLabel: "Gemini 4 Neon",
+          modelId: "gemini-4-neon-high",
+          effort: "high",
+          displayName: "Gemini 4 Neon (High)",
+        },
+      ),
+    ).toBe("Neon · High");
+    expect(formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION)).toBe("Model & Effort");
+  });
+
+  it("shows AGY quota only when an agy tab exists or prior usage buckets are present", () => {
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "claude",
+        tabs: [{ provider: "claude" }, { provider: "shell" }],
+        usage: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "codex",
+        tabs: [{ provider: "codex" }],
+        usage: { fetched_at: "2026-12-26T00:00:00Z", buckets: [] },
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "agy",
+        tabs: [{ provider: "agy" }],
+        usage: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "shell",
+        tabs: [{ provider: "shell" }, { provider: "agy" }],
+        usage: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowAccountQuota({
+        activeProvider: "claude",
+        tabs: [{ provider: "claude" }],
+        usage: SAMPLE_USAGE,
+      }),
+    ).toBe(true);
+  });
+
+  it("gates provider model fetches on connection, emptiness, loading, and retry mode", () => {
+    const base = {
+      connected: true,
+      provider: "agy" as const,
+      cachedModels: undefined as readonly ModelOption[] | undefined,
+      loading: false,
+      error: null as string | null,
+    };
+
+    expect(shouldLoadProviderModels({ ...base, connected: false })).toBe(false);
+    expect(shouldLoadProviderModels({ ...base, provider: "shell" })).toBe(false);
+    expect(shouldLoadProviderModels({ ...base, loading: true })).toBe(false);
+    expect(shouldLoadProviderModels({ ...base, cachedModels: SAMPLE_MODELS })).toBe(false);
+
+    expect(shouldLoadProviderModels({ ...base, cachedModels: undefined })).toBe(true);
+    expect(shouldLoadProviderModels({ ...base, cachedModels: [] })).toBe(true);
+    expect(shouldLoadProviderModels({ ...base, provider: "claude", cachedModels: [] })).toBe(true);
+    expect(shouldLoadProviderModels({ ...base, provider: "codex", cachedModels: undefined })).toBe(true);
+
+    expect(shouldLoadProviderModels({ ...base, error: "timeout" })).toBe(false);
+    expect(
+      shouldLoadProviderModels({ ...base, error: "timeout", allowRetryOnError: false }),
+    ).toBe(false);
+    expect(
+      shouldLoadProviderModels({ ...base, error: "timeout", allowRetryOnError: true }),
+    ).toBe(true);
   });
 });

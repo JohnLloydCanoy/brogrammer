@@ -9,10 +9,10 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
-from bro_cli.agent_runner import AgentMode, AgentRunner
-from bro_cli.context_map import generate_context_map
-from bro_cli.pairing import generate_api_key
-from bro_cli.server import create_app
+from bro_cli.app import create_app
+from bro_cli.runners.agent_runner import AgentMode, AgentRunner
+from bro_cli.services.context_map import generate_context_map
+from bro_cli.services.pairing import generate_api_key
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "shared" / "schemas" / "fixtures"

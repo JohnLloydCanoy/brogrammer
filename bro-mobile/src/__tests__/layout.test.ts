@@ -1,8 +1,9 @@
 import {
   getKeyboardAvoidingConfig,
   getKeyboardAwareBottomPadding,
+  getLivePromptBoxLayout,
   getSafeAreaPadding,
-} from "../services/layout";
+} from "../services/ui/layout";
 
 describe("keyboard-aware and safe-area layout helpers", () => {
   it("returns padding behavior for Android and iOS KeyboardAvoidingView", () => {
@@ -39,5 +40,14 @@ describe("keyboard-aware and safe-area layout helpers", () => {
     expect(getKeyboardAwareBottomPadding(16, false)).toBe(16);
     expect(getKeyboardAwareBottomPadding(16, true)).toBe(0);
     expect(getKeyboardAwareBottomPadding(-4, false)).toBe(0);
+  });
+
+  it("expands the live voice prompt box height when expanded", () => {
+    const collapsed = getLivePromptBoxLayout(false);
+    const expanded = getLivePromptBoxLayout(true);
+    expect(collapsed).toEqual({ boxMaxHeight: 112, scrollMaxHeight: 96 });
+    expect(expanded).toEqual({ boxMaxHeight: 280, scrollMaxHeight: 264 });
+    expect(expanded.boxMaxHeight).toBeGreaterThan(collapsed.boxMaxHeight);
+    expect(expanded.scrollMaxHeight).toBeGreaterThan(collapsed.scrollMaxHeight);
   });
 });

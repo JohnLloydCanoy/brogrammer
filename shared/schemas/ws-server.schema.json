@@ -10,7 +10,15 @@
     { "$ref": "#/$defs/RevertResultMessage" },
     { "$ref": "#/$defs/DoneMessage" },
     { "$ref": "#/$defs/ErrorMessage" },
-    { "$ref": "#/$defs/SessionEndedMessage" }
+    { "$ref": "#/$defs/SessionEndedMessage" },
+    { "$ref": "#/$defs/TerminalListMessage" },
+    { "$ref": "#/$defs/TerminalOutputMessage" },
+    { "$ref": "#/$defs/TerminalProviderChangedMessage" },
+    { "$ref": "#/$defs/TerminalExitedMessage" },
+    { "$ref": "#/$defs/TerminalClosedMessage" },
+    { "$ref": "#/$defs/TerminalChatStateMessage" },
+    { "$ref": "#/$defs/TerminalChatPatchMessage" },
+    { "$ref": "#/$defs/TerminalPlanDocumentMessage" }
   ],
   "$defs": {
     "EditedFile": {
@@ -30,6 +38,7 @@
         "type": { "const": "ack" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "session_boot_id": { "type": "string", "minLength": 1 }
       }
     },
@@ -41,6 +50,7 @@
         "type": { "const": "output_chunk" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "stream": { "type": "string", "enum": ["stdout", "stderr", "agent"] },
         "data": { "type": "string" }
       }
@@ -53,6 +63,7 @@
         "type": { "const": "confirm_request" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "action_id": { "type": "string", "minLength": 1 },
         "reason": { "type": "string", "minLength": 1 },
         "expires_in_sec": { "type": "integer", "minimum": 1 }
@@ -66,6 +77,7 @@
         "type": { "const": "edit_summary" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "conversation_id": { "type": "string", "minLength": 1 },
         "files": {
           "type": "array",
@@ -83,6 +95,7 @@
         "type": { "const": "revert_result" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "reverted": { "type": "boolean" },
         "message": { "type": "string" }
       }
@@ -95,6 +108,7 @@
         "type": { "const": "done" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "exit_code": { "type": "integer" },
         "plan_document": { "type": "string", "minLength": 1 }
       }
@@ -107,6 +121,7 @@
         "type": { "const": "error" },
         "seq": { "type": "integer", "minimum": 1 },
         "task_id": { "type": "string", "minLength": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "message": { "type": "string", "minLength": 1 }
       }
     },
@@ -117,6 +132,357 @@
       "properties": {
         "type": { "const": "session_ended" },
         "seq": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "TerminalProvider": {
+      "type": "string",
+      "enum": ["shell", "agy", "claude", "codex"]
+    },
+    "TerminalTabInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tab_id",
+        "title",
+        "shell",
+        "provider",
+        "status",
+        "cols",
+        "rows",
+        "created_at"
+      ],
+      "properties": {
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "shell": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "provider": { "$ref": "#/$defs/TerminalProvider" },
+        "status": { "type": "string", "enum": ["running", "exited"] },
+        "exit_code": {
+          "anyOf": [
+            { "type": "integer" },
+            { "type": "null" }
+          ]
+        },
+        "cols": { "type": "integer", "minimum": 10, "maximum": 500 },
+        "rows": { "type": "integer", "minimum": 2, "maximum": 200 },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "TerminalListMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "terminals"],
+      "properties": {
+        "type": { "const": "terminal_list" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "terminals": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TerminalTabInfo" }
+        }
+      }
+    },
+    "TerminalOutputMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "data"],
+      "properties": {
+        "type": { "const": "terminal_output" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "data": { "type": "string" },
+        "replace": { "type": "boolean" }
+      }
+    },
+    "TerminalProviderChangedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "provider"],
+      "properties": {
+        "type": { "const": "terminal_provider_changed" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "provider": { "$ref": "#/$defs/TerminalProvider" }
+      }
+    },
+    "TerminalExitedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "exit_code"],
+      "properties": {
+        "type": { "const": "terminal_exited" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "exit_code": { "type": "integer" }
+      }
+    },
+    "TerminalClosedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id"],
+      "properties": {
+        "type": { "const": "terminal_closed" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "ChatOutputBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format", "text"],
+      "properties": {
+        "kind": { "const": "output" },
+        "format": { "type": "string", "enum": ["markdown", "plain"] },
+        "text": { "type": "string" },
+        "thought_meta": { "type": ["string", "null"] }
+      }
+    },
+    "ChatLoadingBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "loading" },
+        "activity": { "type": ["string", "null"] }
+      }
+    },
+    "ChatStartupBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "startup" },
+        "text": { "type": "string" }
+      }
+    },
+    "ChatRawFallbackBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "raw_fallback" },
+        "text": { "type": "string" },
+        "reason": { "type": ["string", "null"] }
+      }
+    },
+    "ChatTurnBlock": {
+      "oneOf": [
+        { "$ref": "#/$defs/ChatOutputBlock" },
+        { "$ref": "#/$defs/ChatLoadingBlock" },
+        { "$ref": "#/$defs/ChatStartupBlock" },
+        { "$ref": "#/$defs/ChatRawFallbackBlock" }
+      ]
+    },
+    "ChatMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "is_alternate_buffer"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/TerminalProvider" },
+        "is_alternate_buffer": { "type": "boolean" },
+        "model": { "type": ["string", "null"] },
+        "effort": { "type": ["string", "null"] },
+        "mode": { "type": ["string", "null"] },
+        "notice": { "type": ["string", "null"] }
+      }
+    },
+    "ChatTurnEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "input", "output"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "input": { "type": "string" },
+        "output": {
+          "oneOf": [
+            { "$ref": "#/$defs/ChatTurnBlock" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "ChatChoiceOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "sequences"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "selected": { "type": "boolean" },
+        "current": { "type": "boolean" },
+        "sequences": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ChatChoiceInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "options"],
+      "properties": {
+        "kind": { "const": "choice" },
+        "title": { "type": "string", "minLength": 1 },
+        "options": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatChoiceOption" }
+        },
+        "dismiss_sequence": { "type": ["string", "null"] }
+      }
+    },
+    "ChatMultiChoiceOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "checked", "toggle_sequences"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "checked": { "type": "boolean" },
+        "highlighted": { "type": "boolean" },
+        "toggle_sequences": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ChatMultiChoiceInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "options", "confirm_sequence"],
+      "properties": {
+        "kind": { "const": "multi_choice" },
+        "title": { "type": "string", "minLength": 1 },
+        "options": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatMultiChoiceOption" }
+        },
+        "confirm_sequence": { "type": "string" },
+        "dismiss_sequence": { "type": ["string", "null"] }
+      }
+    },
+    "ChatRecurringOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "sequences"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "current": { "type": "boolean" },
+        "highlighted": { "type": "boolean" },
+        "sequences": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ChatRecurringControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "value", "prev_sequences", "next_sequences"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "value": { "type": "string" },
+        "focused": { "type": "boolean" },
+        "prev_sequences": { "type": "array", "items": { "type": "string" } },
+        "next_sequences": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ChatRecurringChoiceInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "options", "controls", "confirm_sequence"],
+      "properties": {
+        "kind": { "const": "recurring_choice" },
+        "title": { "type": "string", "minLength": 1 },
+        "step_label": { "type": ["string", "null"] },
+        "options": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatRecurringOption" }
+        },
+        "controls": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatRecurringControl" }
+        },
+        "confirm_sequence": { "type": "string" },
+        "dismiss_sequence": { "type": ["string", "null"] }
+      }
+    },
+    "ChatWriteInInteraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "masked"],
+      "properties": {
+        "kind": { "const": "write_in" },
+        "title": { "type": "string", "minLength": 1 },
+        "prompt_text": { "type": ["string", "null"] },
+        "placeholder": { "type": ["string", "null"] },
+        "masked": { "type": "boolean" },
+        "dismiss_sequence": { "type": ["string", "null"] }
+      }
+    },
+    "ChatInteraction": {
+      "oneOf": [
+        { "$ref": "#/$defs/ChatChoiceInteraction" },
+        { "$ref": "#/$defs/ChatMultiChoiceInteraction" },
+        { "$ref": "#/$defs/ChatRecurringChoiceInteraction" },
+        { "$ref": "#/$defs/ChatWriteInInteraction" },
+        { "$ref": "#/$defs/ChatRawFallbackBlock" }
+      ]
+    },
+    "TerminalChatStateMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "meta", "turns"],
+      "properties": {
+        "type": { "const": "terminal_chat_state" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "meta": { "$ref": "#/$defs/ChatMeta" },
+        "leading_block": {
+          "oneOf": [
+            { "$ref": "#/$defs/ChatTurnBlock" },
+            { "type": "null" }
+          ]
+        },
+        "turns": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatTurnEntry" }
+        },
+        "active_interaction": {
+          "oneOf": [
+            { "$ref": "#/$defs/ChatInteraction" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "TerminalChatPatchMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id"],
+      "properties": {
+        "type": { "const": "terminal_chat_patch" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "meta": { "$ref": "#/$defs/ChatMeta" },
+        "leading_block": {
+          "oneOf": [
+            { "$ref": "#/$defs/ChatTurnBlock" },
+            { "type": "null" }
+          ]
+        },
+        "upsert_turns": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ChatTurnEntry" }
+        },
+        "active_interaction": {
+          "oneOf": [
+            { "$ref": "#/$defs/ChatInteraction" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "TerminalPlanDocumentMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "tab_id", "turn_id", "markdown", "source"],
+      "properties": {
+        "type": { "const": "terminal_plan_document" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "turn_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "markdown": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "enum": ["artifact", "inline"] }
       }
     }
   }

@@ -2,10 +2,11 @@ import {
   buildFileTree,
   filterFileTree,
   flattenFileTree,
+  formatFileSelectionLabel,
   getInitialExpandedPaths,
   insertFileMentionsIntoDraft,
   toggleTreePath,
-} from "../services/fileTree";
+} from "../services/session/fileTree";
 
 const SAMPLE_FILES = [
   "bro-mobile\\src\\App.tsx",
@@ -102,5 +103,10 @@ describe("fileTree helpers", () => {
 
     const singleRootTree = buildFileTree(["src/one.ts", "src/sub/two.ts", "README.md"]);
     expect(Array.from(getInitialExpandedPaths(singleRootTree))).toEqual(["src"]);
+  });
+
+  it("formats uppercase selection counter labels cleanly", () => {
+    expect(formatFileSelectionLabel(1)).toBe("1 ITEM SELECTED");
+    expect(formatFileSelectionLabel(3)).toBe("3 ITEMS SELECTED");
   });
 });

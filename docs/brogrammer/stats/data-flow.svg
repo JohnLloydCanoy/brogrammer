@@ -1,0 +1,462 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-label="Brogrammer data flow and measured speed benchmark (Ink Grid / Kong Grid)">
+  <defs>
+    <clipPath id="bro-stats-clip">
+      <rect x="0" y="0" width="1200" height="720" rx="4" ry="4"/>
+    </clipPath>
+    <pattern id="bro-stats-grid-inkGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(239, 239, 239, 0.035)" stroke-width="1"/>
+    </pattern>
+    <pattern id="bro-stats-grid-kongGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(156, 245, 91, 0.065)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <style>
+    .sans {
+      font-family: "IBM Plex Sans", "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .mono {
+      font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
+    }
+    .flow-line {
+      animation: bro-stats-dash 1.2s linear infinite;
+    }
+    .theme-inkGrid {
+      animation: bro-stats-show-ink 20s steps(1, end) infinite;
+    }
+    .theme-kongGrid {
+      opacity: 0;
+      animation: bro-stats-show-kong 20s steps(1, end) infinite;
+    }
+    @keyframes bro-stats-dash {
+      from { stroke-dashoffset: 10; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes bro-stats-show-ink {
+      0%, 49.9% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    @keyframes bro-stats-show-kong {
+      0%, 49.9% { opacity: 0; }
+      50%, 100% { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .flow-line, .theme-inkGrid, .theme-kongGrid { animation: none; }
+      .theme-inkGrid { opacity: 1; }
+      .theme-kongGrid { opacity: 0; }
+    }
+  </style>
+  <g class="theme-inkGrid">
+    <g clip-path="url(#bro-stats-clip)">
+      <rect x="0" y="0" width="1200" height="720" fill="#111111"/>
+      <rect x="0" y="0" width="1200" height="720" fill="url(#bro-stats-grid-inkGrid)"/>
+      <rect x="0" y="0" width="1200" height="3" fill="#EFEFEF"/>
+
+      <!-- Header -->
+      <rect x="40" y="42" width="10" height="10" fill="#22C55E"/>
+      <text x="58" y="53" fill="#F0F0F0" font-size="18" font-weight="700" letter-spacing="1.2" class="sans">TEST &amp; RESULTS</text>
+      <text x="40" y="72" fill="#9E9E9E" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">DATA FLOW &amp; MEASURED LOOPBACK BENCHMARK</text>
+      <line x1="40" y1="86" x2="1160" y2="86" stroke="#2B2B2B" stroke-width="1"/>
+
+      
+    <g>
+      <rect x="40" y="104" width="268" height="82" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+      <rect x="40" y="104" width="268" height="2" fill="#60A5FA"/>
+      <text x="56" y="138" fill="#F0F0F0" font-size="24" font-weight="700" class="mono">0.89 ms</text>
+      <text x="56" y="158" fill="#C7C7C7" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">WS COMMAND ACK</text>
+      <text x="56" y="174" fill="#9E9E9E" font-size="10.5" class="mono">median · n=5</text>
+    </g>
+    <g>
+      <rect x="324" y="104" width="268" height="82" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+      <rect x="324" y="104" width="268" height="2" fill="#EFEFEF"/>
+      <text x="340" y="138" fill="#F0F0F0" font-size="24" font-weight="700" class="mono">2.51 ms</text>
+      <text x="340" y="158" fill="#C7C7C7" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">CONTEXT MAP WARM</text>
+      <text x="340" y="174" fill="#9E9E9E" font-size="10.5" class="mono">296 files · 12.2 KB</text>
+    </g>
+    <g>
+      <rect x="608" y="104" width="268" height="82" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+      <rect x="608" y="104" width="268" height="2" fill="#22C55E"/>
+      <text x="624" y="138" fill="#F0F0F0" font-size="24" font-weight="700" class="mono">807.4 KB/s</text>
+      <text x="624" y="158" fill="#C7C7C7" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">ACTIVE STREAM</text>
+      <text x="624" y="174" fill="#9E9E9E" font-size="10.5" class="mono">10 frames · ~4.3% overhead</text>
+    </g>
+    <g>
+      <rect x="892" y="104" width="268" height="82" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+      <rect x="892" y="104" width="268" height="2" fill="#EFEFEF"/>
+      <text x="908" y="138" fill="#F0F0F0" font-size="24" font-weight="700" class="mono">6.23 ms</text>
+      <text x="908" y="158" fill="#C7C7C7" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">RECONNECT REPLAY</text>
+      <text x="908" y="174" fill="#9E9E9E" font-size="10.5" class="mono">10 missed frames · n=5</text>
+    </g>
+
+      <text x="40" y="214" fill="#9E9E9E" font-size="11" font-weight="700" letter-spacing="1" class="mono">HOW DATA TRAVELS</text>
+      
+    <g>
+      <rect x="40" y="226" width="344" height="78" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+      <rect x="54" y="240" width="28" height="20" rx="2" fill="#60A5FA"/>
+      <text x="68" y="254" text-anchor="middle" fill="#111111" font-size="11" font-weight="700" class="mono">01</text>
+      <text x="90" y="254" fill="#F0F0F0" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">COMPACT REST SETUP</text>
+      <text x="54" y="275" fill="#C7C7C7" font-size="12" class="sans">Pairing + context-map.json</text>
+      <text x="54" y="292" fill="#9E9E9E" font-size="11" class="mono">72 B – 12.2 KB JSON payloads</text>
+    </g>
+    <g>
+      <line x1="384" y1="265" x2="418" y2="265" stroke="#EFEFEF" stroke-width="2" stroke-dasharray="5 5" class="flow-line"/>
+      <polygon points="416,259 426,265 416,271" fill="#EFEFEF"/>
+    </g>
+    <g>
+      <rect x="428" y="226" width="344" height="78" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+      <rect x="442" y="240" width="28" height="20" rx="2" fill="#22C55E"/>
+      <text x="456" y="254" text-anchor="middle" fill="#111111" font-size="11" font-weight="700" class="mono">02</text>
+      <text x="478" y="254" fill="#F0F0F0" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">LIVE WEBSOCKET STREAM</text>
+      <text x="442" y="275" fill="#C7C7C7" font-size="12" class="sans">Persistent /ws · ack ~0.9 ms</text>
+      <text x="442" y="292" fill="#9E9E9E" font-size="11" class="mono">Batched output_chunk frames</text>
+    </g>
+    <g>
+      <line x1="772" y1="265" x2="806" y2="265" stroke="#EFEFEF" stroke-width="2" stroke-dasharray="5 5" class="flow-line"/>
+      <polygon points="804,259 814,265 804,271" fill="#EFEFEF"/>
+    </g>
+    <g>
+      <rect x="816" y="226" width="344" height="78" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+      <rect x="830" y="240" width="28" height="20" rx="2" fill="#EFEFEF"/>
+      <text x="844" y="254" text-anchor="middle" fill="#111111" font-size="11" font-weight="700" class="mono">03</text>
+      <text x="866" y="254" fill="#F0F0F0" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">REPLAY RECOVERY</text>
+      <text x="830" y="275" fill="#C7C7C7" font-size="12" class="sans">resume_stream + last_seq</text>
+      <text x="830" y="292" fill="#9E9E9E" font-size="11" class="mono">500-event in-memory buffer</text>
+    </g>
+
+      <text x="40" y="332" fill="#9E9E9E" font-size="11" font-weight="700" letter-spacing="1" class="mono">MEASURED SPEED &amp; PAYLOAD SIZES</text>
+      <rect x="862" y="323" width="8" height="8" fill="#60A5FA"/>
+      <text x="875" y="331" fill="#C7C7C7" font-size="10" class="mono">DAEMON TRANSPORT</text>
+      <rect x="1008" y="323" width="8" height="8" fill="#F5B73B"/>
+      <text x="1021" y="331" fill="#C7C7C7" font-size="10" class="mono">PROCESS SPAWN / BURST</text>
+
+      <text x="46" y="355" fill="#9E9E9E" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">STAGE</text>
+      <text x="305" y="355" fill="#9E9E9E" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">PAYLOAD</text>
+      <text x="942" y="355" text-anchor="end" fill="#9E9E9E" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">MEDIAN</text>
+      <text x="960" y="355" fill="#9E9E9E" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">RANGE / DETAIL</text>
+      <line x1="40" y1="362" x2="1160" y2="362" stroke="#3D3D3D" stroke-width="1"/>
+      
+      <line x1="540.1" y1="364" x2="540.1" y2="641" stroke="#2B2B2B" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="540.1" y="355" text-anchor="middle" fill="#9E9E9E" font-size="9.5" class="mono">1ms</text>
+      <line x1="640.1" y1="364" x2="640.1" y2="641" stroke="#2B2B2B" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="640.1" y="355" text-anchor="middle" fill="#9E9E9E" font-size="9.5" class="mono">10ms</text>
+      <line x1="740.0" y1="364" x2="740.0" y2="641" stroke="#2B2B2B" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="740.0" y="355" text-anchor="middle" fill="#9E9E9E" font-size="9.5" class="mono">100ms</text>
+      <line x1="840.0" y1="364" x2="840.0" y2="641" stroke="#2B2B2B" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="840.0" y="355" text-anchor="middle" fill="#9E9E9E" font-size="9.5" class="mono">1s</text>
+      
+    <g>
+      
+      <text x="46" y="384.5" fill="#F0F0F0" font-size="12" class="sans">Health check (GET /health)</text>
+      <text x="305" y="384.5" fill="#9E9E9E" font-size="11" class="mono">72 B JSON</text>
+      <rect x="510" y="376" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="376" width="51.6" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="384.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">1.64 ms</text>
+      <text x="960" y="384.5" fill="#9E9E9E" font-size="10.5" class="mono">1.40–3.47 ms · n=20</text>
+    </g>
+    <g>
+      <rect x="40" y="393" width="1120" height="25" fill="#191919" opacity="0.45"/>
+      <text x="46" y="409.5" fill="#F0F0F0" font-size="12" class="sans">Pairing (POST /pair/verify)</text>
+      <text x="305" y="409.5" fill="#9E9E9E" font-size="11" class="mono">175 B JSON</text>
+      <rect x="510" y="401" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="401" width="86.3" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="409.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">3.65 ms</text>
+      <text x="960" y="409.5" fill="#9E9E9E" font-size="10.5" class="mono">3.05–9.38 ms · n=10</text>
+    </g>
+    <g>
+      
+      <text x="46" y="434.5" fill="#F0F0F0" font-size="12" class="sans">Context map (cold scan)</text>
+      <text x="305" y="434.5" fill="#9E9E9E" font-size="11" class="mono">296 files · 12.2 KB</text>
+      <rect x="510" y="426" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="426" width="155.7" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="434.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">18.06 ms</text>
+      <text x="960" y="434.5" fill="#9E9E9E" font-size="10.5" class="mono">n=1</text>
+    </g>
+    <g>
+      <rect x="40" y="443" width="1120" height="25" fill="#191919" opacity="0.45"/>
+      <text x="46" y="459.5" fill="#F0F0F0" font-size="12" class="sans">Context map (warm fetch)</text>
+      <text x="305" y="459.5" fill="#9E9E9E" font-size="11" class="mono">296 files · 12.2 KB</text>
+      <rect x="510" y="451" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="451" width="70.0" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="459.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">2.51 ms</text>
+      <text x="960" y="459.5" fill="#9E9E9E" font-size="10.5" class="mono">2.17–3.78 ms · n=10</text>
+    </g>
+    <g>
+      
+      <text x="46" y="484.5" fill="#F0F0F0" font-size="12" class="sans">WebSocket handshake</text>
+      <text x="305" y="484.5" fill="#9E9E9E" font-size="11" class="mono">Upgrade + Bearer</text>
+      <rect x="510" y="476" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="476" width="77.4" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="484.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">2.97 ms</text>
+      <text x="960" y="484.5" fill="#9E9E9E" font-size="10.5" class="mono">2.14–19.08 ms · n=5</text>
+    </g>
+    <g>
+      <rect x="40" y="493" width="1120" height="25" fill="#191919" opacity="0.45"/>
+      <text x="46" y="509.5" fill="#F0F0F0" font-size="12" class="sans">Command ack (WS)</text>
+      <text x="305" y="509.5" fill="#9E9E9E" font-size="11" class="mono">command → ack</text>
+      <rect x="510" y="501" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="501" width="25.0" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="509.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">0.89 ms</text>
+      <text x="960" y="509.5" fill="#9E9E9E" font-size="10.5" class="mono">0.60–1.01 ms · n=5</text>
+    </g>
+    <g>
+      
+      <text x="46" y="534.5" fill="#F0F0F0" font-size="12" class="sans">First shell output (echo)</text>
+      <text x="305" y="534.5" fill="#9E9E9E" font-size="11" class="mono">first output_chunk</text>
+      <rect x="510" y="526" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="526" width="293.0" height="9" rx="1" fill="#F5B73B"/>
+      <text x="942" y="534.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">426.02 ms</text>
+      <text x="960" y="534.5" fill="#9E9E9E" font-size="10.5" class="mono">412–504 ms · n=5</text>
+    </g>
+    <g>
+      <rect x="40" y="543" width="1120" height="25" fill="#191919" opacity="0.45"/>
+      <text x="46" y="559.5" fill="#F0F0F0" font-size="12" class="sans">Full short command (echo)</text>
+      <text x="305" y="559.5" fill="#9E9E9E" font-size="11" class="mono">command → done</text>
+      <rect x="510" y="551" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="551" width="296.3" height="9" rx="1" fill="#F5B73B"/>
+      <text x="942" y="559.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">459.87 ms</text>
+      <text x="960" y="559.5" fill="#9E9E9E" font-size="10.5" class="mono">444–536 ms · n=5</text>
+    </g>
+    <g>
+      
+      <text x="46" y="584.5" fill="#F0F0F0" font-size="12" class="sans">500-line output burst</text>
+      <text x="305" y="584.5" fill="#9E9E9E" font-size="11" class="mono">39.6 KB · 10 frames</text>
+      <rect x="510" y="576" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="576" width="299.3" height="9" rx="1" fill="#F5B73B"/>
+      <text x="942" y="584.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">493.57 ms</text>
+      <text x="960" y="584.5" fill="#9E9E9E" font-size="10.5" class="mono">807.4 KB/s · ~51.2 ms stream</text>
+    </g>
+    <g>
+      <rect x="40" y="593" width="1120" height="25" fill="#191919" opacity="0.45"/>
+      <text x="46" y="609.5" fill="#F0F0F0" font-size="12" class="sans">Reconnect + replay (10)</text>
+      <text x="305" y="609.5" fill="#9E9E9E" font-size="11" class="mono">resume_stream</text>
+      <rect x="510" y="601" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="601" width="109.5" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="609.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">6.23 ms</text>
+      <text x="960" y="609.5" fill="#9E9E9E" font-size="10.5" class="mono">10 frames restored · n=5</text>
+    </g>
+    <g>
+      
+      <text x="46" y="634.5" fill="#F0F0F0" font-size="12" class="sans">Shutdown ack (end_session)</text>
+      <text x="305" y="634.5" fill="#9E9E9E" font-size="11" class="mono">session_ended</text>
+      <rect x="510" y="626" width="330" height="9" rx="1" fill="#1F1F1F"/>
+      <rect x="510" y="626" width="46.5" height="9" rx="1" fill="#60A5FA"/>
+      <text x="942" y="634.5" text-anchor="end" fill="#F0F0F0" font-size="11.5" font-weight="600" class="mono">1.46 ms</text>
+      <text x="960" y="634.5" fill="#9E9E9E" font-size="10.5" class="mono">full stop: 960.3 ms</text>
+    </g>
+
+      <!-- Takeaway Footer -->
+      <rect x="40" y="656" width="1120" height="40" rx="2" fill="#191919" stroke="#2B2B2B" stroke-width="1"/>
+      <rect x="40" y="656" width="3" height="40" fill="#60A5FA"/>
+      <text x="56" y="680" fill="#C7C7C7" font-size="11.5" class="mono">
+        <tspan fill="#60A5FA" font-weight="700">NOTE:</tspan> Loopback daemon transport is sub-4 ms. The ~426 ms echo start is Windows PowerShell spawning a process; real Wi-Fi adds router LAN RTT.
+      </text>
+    </g>
+    <rect x="0.5" y="0.5" width="1199" height="719" rx="4" ry="4" fill="none" stroke="#3D3D3D" stroke-width="1"/>
+  </g>
+  <g class="theme-kongGrid">
+    <g clip-path="url(#bro-stats-clip)">
+      <rect x="0" y="0" width="1200" height="720" fill="#0B0C0B"/>
+      <rect x="0" y="0" width="1200" height="720" fill="url(#bro-stats-grid-kongGrid)"/>
+      <rect x="0" y="0" width="1200" height="3" fill="#9CF55B"/>
+
+      <!-- Header -->
+      <rect x="40" y="42" width="10" height="10" fill="#9CF55B"/>
+      <text x="58" y="53" fill="#F2F2EE" font-size="18" font-weight="700" letter-spacing="1.2" class="sans">TEST &amp; RESULTS</text>
+      <text x="40" y="72" fill="#9EA49C" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">DATA FLOW &amp; MEASURED LOOPBACK BENCHMARK</text>
+      <line x1="40" y1="86" x2="1160" y2="86" stroke="#262A26" stroke-width="1"/>
+
+      
+    <g>
+      <rect x="40" y="104" width="268" height="82" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+      <rect x="40" y="104" width="268" height="2" fill="#5CE1E6"/>
+      <text x="56" y="138" fill="#F2F2EE" font-size="24" font-weight="700" class="mono">0.89 ms</text>
+      <text x="56" y="158" fill="#C8CCC6" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">WS COMMAND ACK</text>
+      <text x="56" y="174" fill="#9EA49C" font-size="10.5" class="mono">median · n=5</text>
+    </g>
+    <g>
+      <rect x="324" y="104" width="268" height="82" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+      <rect x="324" y="104" width="268" height="2" fill="#9CF55B"/>
+      <text x="340" y="138" fill="#F2F2EE" font-size="24" font-weight="700" class="mono">2.51 ms</text>
+      <text x="340" y="158" fill="#C8CCC6" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">CONTEXT MAP WARM</text>
+      <text x="340" y="174" fill="#9EA49C" font-size="10.5" class="mono">296 files · 12.2 KB</text>
+    </g>
+    <g>
+      <rect x="608" y="104" width="268" height="82" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+      <rect x="608" y="104" width="268" height="2" fill="#9CF55B"/>
+      <text x="624" y="138" fill="#F2F2EE" font-size="24" font-weight="700" class="mono">807.4 KB/s</text>
+      <text x="624" y="158" fill="#C8CCC6" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">ACTIVE STREAM</text>
+      <text x="624" y="174" fill="#9EA49C" font-size="10.5" class="mono">10 frames · ~4.3% overhead</text>
+    </g>
+    <g>
+      <rect x="892" y="104" width="268" height="82" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+      <rect x="892" y="104" width="268" height="2" fill="#9CF55B"/>
+      <text x="908" y="138" fill="#F2F2EE" font-size="24" font-weight="700" class="mono">6.23 ms</text>
+      <text x="908" y="158" fill="#C8CCC6" font-size="11" font-weight="600" letter-spacing="0.8" class="mono">RECONNECT REPLAY</text>
+      <text x="908" y="174" fill="#9EA49C" font-size="10.5" class="mono">10 missed frames · n=5</text>
+    </g>
+
+      <text x="40" y="214" fill="#9EA49C" font-size="11" font-weight="700" letter-spacing="1" class="mono">HOW DATA TRAVELS</text>
+      
+    <g>
+      <rect x="40" y="226" width="344" height="78" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+      <rect x="54" y="240" width="28" height="20" rx="2" fill="#5CE1E6"/>
+      <text x="68" y="254" text-anchor="middle" fill="#0B0C0B" font-size="11" font-weight="700" class="mono">01</text>
+      <text x="90" y="254" fill="#F2F2EE" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">COMPACT REST SETUP</text>
+      <text x="54" y="275" fill="#C8CCC6" font-size="12" class="sans">Pairing + context-map.json</text>
+      <text x="54" y="292" fill="#9EA49C" font-size="11" class="mono">72 B – 12.2 KB JSON payloads</text>
+    </g>
+    <g>
+      <line x1="384" y1="265" x2="418" y2="265" stroke="#9CF55B" stroke-width="2" stroke-dasharray="5 5" class="flow-line"/>
+      <polygon points="416,259 426,265 416,271" fill="#9CF55B"/>
+    </g>
+    <g>
+      <rect x="428" y="226" width="344" height="78" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+      <rect x="442" y="240" width="28" height="20" rx="2" fill="#9CF55B"/>
+      <text x="456" y="254" text-anchor="middle" fill="#0B0C0B" font-size="11" font-weight="700" class="mono">02</text>
+      <text x="478" y="254" fill="#F2F2EE" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">LIVE WEBSOCKET STREAM</text>
+      <text x="442" y="275" fill="#C8CCC6" font-size="12" class="sans">Persistent /ws · ack ~0.9 ms</text>
+      <text x="442" y="292" fill="#9EA49C" font-size="11" class="mono">Batched output_chunk frames</text>
+    </g>
+    <g>
+      <line x1="772" y1="265" x2="806" y2="265" stroke="#9CF55B" stroke-width="2" stroke-dasharray="5 5" class="flow-line"/>
+      <polygon points="804,259 814,265 804,271" fill="#9CF55B"/>
+    </g>
+    <g>
+      <rect x="816" y="226" width="344" height="78" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+      <rect x="830" y="240" width="28" height="20" rx="2" fill="#9CF55B"/>
+      <text x="844" y="254" text-anchor="middle" fill="#0B0C0B" font-size="11" font-weight="700" class="mono">03</text>
+      <text x="866" y="254" fill="#F2F2EE" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">REPLAY RECOVERY</text>
+      <text x="830" y="275" fill="#C8CCC6" font-size="12" class="sans">resume_stream + last_seq</text>
+      <text x="830" y="292" fill="#9EA49C" font-size="11" class="mono">500-event in-memory buffer</text>
+    </g>
+
+      <text x="40" y="332" fill="#9EA49C" font-size="11" font-weight="700" letter-spacing="1" class="mono">MEASURED SPEED &amp; PAYLOAD SIZES</text>
+      <rect x="862" y="323" width="8" height="8" fill="#5CE1E6"/>
+      <text x="875" y="331" fill="#C8CCC6" font-size="10" class="mono">DAEMON TRANSPORT</text>
+      <rect x="1008" y="323" width="8" height="8" fill="#F5B73B"/>
+      <text x="1021" y="331" fill="#C8CCC6" font-size="10" class="mono">PROCESS SPAWN / BURST</text>
+
+      <text x="46" y="355" fill="#9EA49C" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">STAGE</text>
+      <text x="305" y="355" fill="#9EA49C" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">PAYLOAD</text>
+      <text x="942" y="355" text-anchor="end" fill="#9EA49C" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">MEDIAN</text>
+      <text x="960" y="355" fill="#9EA49C" font-size="10" font-weight="600" letter-spacing="0.6" class="mono">RANGE / DETAIL</text>
+      <line x1="40" y1="362" x2="1160" y2="362" stroke="#383E38" stroke-width="1"/>
+      
+      <line x1="540.1" y1="364" x2="540.1" y2="641" stroke="#262A26" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="540.1" y="355" text-anchor="middle" fill="#9EA49C" font-size="9.5" class="mono">1ms</text>
+      <line x1="640.1" y1="364" x2="640.1" y2="641" stroke="#262A26" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="640.1" y="355" text-anchor="middle" fill="#9EA49C" font-size="9.5" class="mono">10ms</text>
+      <line x1="740.0" y1="364" x2="740.0" y2="641" stroke="#262A26" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="740.0" y="355" text-anchor="middle" fill="#9EA49C" font-size="9.5" class="mono">100ms</text>
+      <line x1="840.0" y1="364" x2="840.0" y2="641" stroke="#262A26" stroke-width="1" stroke-dasharray="2 3"/>
+      <text x="840.0" y="355" text-anchor="middle" fill="#9EA49C" font-size="9.5" class="mono">1s</text>
+      
+    <g>
+      
+      <text x="46" y="384.5" fill="#F2F2EE" font-size="12" class="sans">Health check (GET /health)</text>
+      <text x="305" y="384.5" fill="#9EA49C" font-size="11" class="mono">72 B JSON</text>
+      <rect x="510" y="376" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="376" width="51.6" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="384.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">1.64 ms</text>
+      <text x="960" y="384.5" fill="#9EA49C" font-size="10.5" class="mono">1.40–3.47 ms · n=20</text>
+    </g>
+    <g>
+      <rect x="40" y="393" width="1120" height="25" fill="#131513" opacity="0.45"/>
+      <text x="46" y="409.5" fill="#F2F2EE" font-size="12" class="sans">Pairing (POST /pair/verify)</text>
+      <text x="305" y="409.5" fill="#9EA49C" font-size="11" class="mono">175 B JSON</text>
+      <rect x="510" y="401" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="401" width="86.3" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="409.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">3.65 ms</text>
+      <text x="960" y="409.5" fill="#9EA49C" font-size="10.5" class="mono">3.05–9.38 ms · n=10</text>
+    </g>
+    <g>
+      
+      <text x="46" y="434.5" fill="#F2F2EE" font-size="12" class="sans">Context map (cold scan)</text>
+      <text x="305" y="434.5" fill="#9EA49C" font-size="11" class="mono">296 files · 12.2 KB</text>
+      <rect x="510" y="426" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="426" width="155.7" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="434.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">18.06 ms</text>
+      <text x="960" y="434.5" fill="#9EA49C" font-size="10.5" class="mono">n=1</text>
+    </g>
+    <g>
+      <rect x="40" y="443" width="1120" height="25" fill="#131513" opacity="0.45"/>
+      <text x="46" y="459.5" fill="#F2F2EE" font-size="12" class="sans">Context map (warm fetch)</text>
+      <text x="305" y="459.5" fill="#9EA49C" font-size="11" class="mono">296 files · 12.2 KB</text>
+      <rect x="510" y="451" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="451" width="70.0" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="459.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">2.51 ms</text>
+      <text x="960" y="459.5" fill="#9EA49C" font-size="10.5" class="mono">2.17–3.78 ms · n=10</text>
+    </g>
+    <g>
+      
+      <text x="46" y="484.5" fill="#F2F2EE" font-size="12" class="sans">WebSocket handshake</text>
+      <text x="305" y="484.5" fill="#9EA49C" font-size="11" class="mono">Upgrade + Bearer</text>
+      <rect x="510" y="476" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="476" width="77.4" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="484.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">2.97 ms</text>
+      <text x="960" y="484.5" fill="#9EA49C" font-size="10.5" class="mono">2.14–19.08 ms · n=5</text>
+    </g>
+    <g>
+      <rect x="40" y="493" width="1120" height="25" fill="#131513" opacity="0.45"/>
+      <text x="46" y="509.5" fill="#F2F2EE" font-size="12" class="sans">Command ack (WS)</text>
+      <text x="305" y="509.5" fill="#9EA49C" font-size="11" class="mono">command → ack</text>
+      <rect x="510" y="501" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="501" width="25.0" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="509.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">0.89 ms</text>
+      <text x="960" y="509.5" fill="#9EA49C" font-size="10.5" class="mono">0.60–1.01 ms · n=5</text>
+    </g>
+    <g>
+      
+      <text x="46" y="534.5" fill="#F2F2EE" font-size="12" class="sans">First shell output (echo)</text>
+      <text x="305" y="534.5" fill="#9EA49C" font-size="11" class="mono">first output_chunk</text>
+      <rect x="510" y="526" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="526" width="293.0" height="9" rx="1" fill="#F5B73B"/>
+      <text x="942" y="534.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">426.02 ms</text>
+      <text x="960" y="534.5" fill="#9EA49C" font-size="10.5" class="mono">412–504 ms · n=5</text>
+    </g>
+    <g>
+      <rect x="40" y="543" width="1120" height="25" fill="#131513" opacity="0.45"/>
+      <text x="46" y="559.5" fill="#F2F2EE" font-size="12" class="sans">Full short command (echo)</text>
+      <text x="305" y="559.5" fill="#9EA49C" font-size="11" class="mono">command → done</text>
+      <rect x="510" y="551" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="551" width="296.3" height="9" rx="1" fill="#F5B73B"/>
+      <text x="942" y="559.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">459.87 ms</text>
+      <text x="960" y="559.5" fill="#9EA49C" font-size="10.5" class="mono">444–536 ms · n=5</text>
+    </g>
+    <g>
+      
+      <text x="46" y="584.5" fill="#F2F2EE" font-size="12" class="sans">500-line output burst</text>
+      <text x="305" y="584.5" fill="#9EA49C" font-size="11" class="mono">39.6 KB · 10 frames</text>
+      <rect x="510" y="576" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="576" width="299.3" height="9" rx="1" fill="#F5B73B"/>
+      <text x="942" y="584.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">493.57 ms</text>
+      <text x="960" y="584.5" fill="#9EA49C" font-size="10.5" class="mono">807.4 KB/s · ~51.2 ms stream</text>
+    </g>
+    <g>
+      <rect x="40" y="593" width="1120" height="25" fill="#131513" opacity="0.45"/>
+      <text x="46" y="609.5" fill="#F2F2EE" font-size="12" class="sans">Reconnect + replay (10)</text>
+      <text x="305" y="609.5" fill="#9EA49C" font-size="11" class="mono">resume_stream</text>
+      <rect x="510" y="601" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="601" width="109.5" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="609.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">6.23 ms</text>
+      <text x="960" y="609.5" fill="#9EA49C" font-size="10.5" class="mono">10 frames restored · n=5</text>
+    </g>
+    <g>
+      
+      <text x="46" y="634.5" fill="#F2F2EE" font-size="12" class="sans">Shutdown ack (end_session)</text>
+      <text x="305" y="634.5" fill="#9EA49C" font-size="11" class="mono">session_ended</text>
+      <rect x="510" y="626" width="330" height="9" rx="1" fill="#1B1E1B"/>
+      <rect x="510" y="626" width="46.5" height="9" rx="1" fill="#5CE1E6"/>
+      <text x="942" y="634.5" text-anchor="end" fill="#F2F2EE" font-size="11.5" font-weight="600" class="mono">1.46 ms</text>
+      <text x="960" y="634.5" fill="#9EA49C" font-size="10.5" class="mono">full stop: 960.3 ms</text>
+    </g>
+
+      <!-- Takeaway Footer -->
+      <rect x="40" y="656" width="1120" height="40" rx="2" fill="#131513" stroke="#262A26" stroke-width="1"/>
+      <rect x="40" y="656" width="3" height="40" fill="#5CE1E6"/>
+      <text x="56" y="680" fill="#C8CCC6" font-size="11.5" class="mono">
+        <tspan fill="#5CE1E6" font-weight="700">NOTE:</tspan> Loopback daemon transport is sub-4 ms. The ~426 ms echo start is Windows PowerShell spawning a process; real Wi-Fi adds router LAN RTT.
+      </text>
+    </g>
+    <rect x="0.5" y="0.5" width="1199" height="719" rx="4" ry="4" fill="none" stroke="#383E38" stroke-width="1"/>
+  </g>
+</svg>
