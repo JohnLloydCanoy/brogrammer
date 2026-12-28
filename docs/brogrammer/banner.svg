@@ -1,444 +1,385 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="Brogrammer — Voice-controlled mobile-to-laptop dev bridge over local Wi-Fi (v0.1.0, 2026-12-08)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="BROGRAMMER — Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi. (v0.4.0, 2026-12-16, Ink Grid / Kong Grid)">
   <defs>
-    <clipPath id="banner-clip">
-      <rect x="0" y="0" width="1200" height="360" rx="22" ry="22"/>
+    <clipPath id="bro-loop-clip">
+      <rect x="0" y="0" width="1200" height="360" rx="4" ry="4"/>
     </clipPath>
-
-    <linearGradient id="sky-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#081448"/>
-      <stop offset="52%" stop-color="#121C5A"/>
-      <stop offset="100%" stop-color="#1D266B"/>
-    </linearGradient>
-
-    <radialGradient id="hero-aura" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#19B5D8" stop-opacity="0.34"/>
-      <stop offset="55%" stop-color="#48B88C" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#121C5A" stop-opacity="0"/>
-    </radialGradient>
-
-    <radialGradient id="curl-glow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FFD644" stop-opacity="0.34"/>
-      <stop offset="55%" stop-color="#FF3B6B" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#121C5A" stop-opacity="0"/>
-    </radialGradient>
-
-    <linearGradient id="beam-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6CEAFF" stop-opacity="0.28"/>
-      <stop offset="65%" stop-color="#19B5D8" stop-opacity="0.09"/>
-      <stop offset="100%" stop-color="#19B5D8" stop-opacity="0"/>
-    </linearGradient>
-
-    <linearGradient id="beam-warm" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFD644" stop-opacity="0.22"/>
-      <stop offset="70%" stop-color="#FFB067" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#FFB067" stop-opacity="0"/>
-    </linearGradient>
-
-    <linearGradient id="floor-sheen" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#1C2A72"/>
-      <stop offset="30%" stop-color="#26388C"/>
-      <stop offset="100%" stop-color="#1C2A72"/>
-    </linearGradient>
-
-    <clipPath id="stem-clip">
-      <path d="M 208 164 C 204 202, 198 238, 204 268 C 208 282, 224 288, 248 288 C 272 288, 288 282, 292 268 C 298 238, 292 202, 288 164 Z"/>
-    </clipPath>
-
-    <clipPath id="mouth-clip">
-      <path d="M 234 226 Q 248 242 262 226 Q 248 228 234 226 Z"/>
-    </clipPath>
-
-    <clipPath id="headband-clip">
-      <path d="M 200 164 Q 248 152 296 164 L 294 182 Q 248 170 202 182 Z"/>
-    </clipPath>
+    <pattern id="bro-loop-grid-inkGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(239, 239, 239, 0.045)" stroke-width="1"/>
+    </pattern>
+    <pattern id="bro-loop-grid-kongGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(156, 245, 91, 0.075)" stroke-width="1"/>
+    </pattern>
   </defs>
   <style>
-    .title {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 800;
-      letter-spacing: -1.5px;
+    .bro-loop-theme-inkGrid {
+      animation: bro-loop-show-ink 20s steps(1, end) infinite;
     }
-    .subtitle {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 500;
+    .bro-loop-theme-kongGrid {
+      opacity: 0;
+      animation: bro-loop-show-kong 20s steps(1, end) infinite;
     }
-    .pill-text {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 700;
-      letter-spacing: 0.3px;
+    @keyframes bro-loop-show-ink {
+      0%, 49.9% { opacity: 1; }
+      50%, 100% { opacity: 0; }
     }
-    .kicker {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 700;
-      letter-spacing: 1.6px;
+    @keyframes bro-loop-show-kong {
+      0%, 49.9% { opacity: 0; }
+      50%, 100% { opacity: 1; }
     }
-    .curl-arm {
-      transform-origin: 206px 206px;
-      animation: bicepCurl 3.8s ease-in-out infinite;
+    .bro-loop-sans {
+      font-family: "IBM Plex Sans", "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     }
-    .aura-pulse {
-      transform-origin: 248px 185px;
-      animation: softPulse 5s ease-in-out infinite;
+    .bro-loop-mono {
+      font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
     }
-    .beam-sway {
-      transform-origin: 110px 0px;
-      animation: beamDrift 7.5s ease-in-out infinite;
+    .bro-loop-scene-look {
+      animation: bro-loop-show-look 10s steps(1, end) infinite;
     }
-    .spark-float-a {
-      animation: floatA 4.6s ease-in-out infinite;
+    .bro-loop-scene-type {
+      opacity: 0;
+      animation: bro-loop-show-type 10s steps(1, end) infinite;
     }
-    .spark-float-b {
-      animation: floatB 5.8s ease-in-out infinite;
+    .bro-loop-face {
+      animation: bro-loop-look 10s steps(1, end) infinite;
     }
-    .headband-tail {
-      transform-origin: 292px 172px;
-      animation: tailWave 3.8s ease-in-out infinite;
+    .bro-loop-paws-a {
+      animation: bro-loop-paws-a 10s steps(1, end) infinite;
     }
-    @keyframes bicepCurl {
-      0%, 100% { transform: rotate(0deg); }
-      50% { transform: rotate(8deg); }
+    .bro-loop-paws-b {
+      opacity: 0;
+      animation: bro-loop-paws-b 10s steps(1, end) infinite;
     }
-    @keyframes softPulse {
-      0%, 100% { opacity: 0.85; transform: scale(1); }
-      50% { opacity: 1; transform: scale(1.06); }
+    .bro-loop-code-layer {
+      animation: bro-loop-show-code 10s steps(1, end) infinite;
     }
-    @keyframes beamDrift {
-      0%, 100% { transform: rotate(0deg); opacity: 0.92; }
-      50% { transform: rotate(1.6deg); opacity: 1; }
+    .bro-loop-code-line-1 {
+      animation: bro-loop-code-blink-1 0.64s steps(1, end) infinite;
     }
-    @keyframes floatA {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(-6px); }
+    .bro-loop-code-line-2 {
+      animation: bro-loop-code-blink-2 0.8s steps(1, end) infinite;
     }
-    @keyframes floatB {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(5px); }
+    .bro-loop-error-layer {
+      opacity: 0;
+      animation: bro-loop-show-error 10s steps(1, end) infinite;
     }
-    @keyframes tailWave {
-      0%, 100% { transform: rotate(0deg); }
-      50% { transform: rotate(-6deg); }
+    .bro-loop-bubble-shake {
+      animation: bro-loop-bubble-shake 10s steps(1, end) infinite;
+    }
+    .bro-loop-cursor {
+      animation: bro-loop-blink 1.1s steps(1, end) infinite;
+    }
+    .bro-loop-wave {
+      animation: bro-loop-wave-right 4.6s steps(29, end) infinite;
+    }
+    .bro-loop-evap {
+      transform-box: fill-box;
+      transform-origin: center;
+      opacity: 0;
+    }
+    .bro-loop-evap-a {
+      animation: bro-loop-evap-a 3.2s steps(10, end) infinite;
+    }
+    .bro-loop-evap-b {
+      animation: bro-loop-evap-b 4.1s steps(12, end) infinite;
+    }
+    .bro-loop-evap-c {
+      animation: bro-loop-evap-c 2.7s steps(8, end) infinite;
+    }
+    @keyframes bro-loop-show-look {
+      0%, 43.9% { opacity: 1; }
+      44%, 100% { opacity: 0; }
+    }
+    @keyframes bro-loop-show-type {
+      0%, 45.4% { opacity: 0; }
+      45.5%, 98.4% { opacity: 1; }
+      98.5%, 100% { opacity: 0; }
+    }
+    @keyframes bro-loop-show-code {
+      0%, 77.9% { opacity: 0.78; }
+      78%, 100% { opacity: 0; }
+    }
+    @keyframes bro-loop-show-error {
+      0%, 77.9% { opacity: 0; }
+      78%, 98.4% { opacity: 1; }
+      98.5%, 100% { opacity: 0; }
+    }
+    @keyframes bro-loop-paws-a {
+      0%, 48.9% { opacity: 1; }
+      49%, 52.4% { opacity: 0; }
+      52.5%, 55.9% { opacity: 1; }
+      56%, 59.4% { opacity: 0; }
+      59.5%, 62.9% { opacity: 1; }
+      63%, 66.4% { opacity: 0; }
+      66.5%, 69.9% { opacity: 1; }
+      70%, 73.4% { opacity: 0; }
+      73.5%, 77.9% { opacity: 1; }
+      78%, 100% { opacity: 0; }
+    }
+    @keyframes bro-loop-paws-b {
+      0%, 48.9% { opacity: 0; }
+      49%, 52.4% { opacity: 1; }
+      52.5%, 55.9% { opacity: 0; }
+      56%, 59.4% { opacity: 1; }
+      59.5%, 62.9% { opacity: 0; }
+      63%, 66.4% { opacity: 1; }
+      66.5%, 69.9% { opacity: 0; }
+      70%, 73.4% { opacity: 1; }
+      73.5%, 100% { opacity: 0; }
+    }
+    @keyframes bro-loop-code-blink-1 {
+      0%, 49% { transform: scaleX(1); }
+      50%, 100% { transform: scaleX(0.65); }
+    }
+    @keyframes bro-loop-code-blink-2 {
+      0%, 49% { transform: scaleX(0.55); }
+      50%, 100% { transform: scaleX(1); }
+    }
+    @keyframes bro-loop-bubble-shake {
+      0%, 77.9% { transform: translateX(0px); }
+      78%, 79.1% { transform: translateX(-5px); }
+      79.2%, 80.3% { transform: translateX(5px); }
+      80.4%, 100% { transform: translateX(0px); }
+    }
+    @keyframes bro-loop-look {
+      0%, 8.9% { transform: translateX(0px); }
+      9%, 19.9% { transform: translateX(9px); }
+      20%, 28.9% { transform: translateX(0px); }
+      29%, 39.9% { transform: translateX(-9px); }
+      40%, 100% { transform: translateX(0px); }
+    }
+    @keyframes bro-loop-blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.15; }
+    }
+    @keyframes bro-loop-wave-right {
+      from { transform: translateX(0px); }
+      to { transform: translateX(696px); }
+    }
+    @keyframes bro-loop-evap-a {
+      0% { opacity: 0; transform: translate(0px, 0px) scale(1); }
+      15% { opacity: 0.58; transform: translate(2px, -8px) scale(0.9); }
+      65% { opacity: 0.34; transform: translate(10px, -32px) scale(0.6); }
+      100% { opacity: 0; transform: translate(16px, -46px) scale(0.35); }
+    }
+    @keyframes bro-loop-evap-b {
+      0% { opacity: 0; transform: translate(0px, 0px) scale(1); }
+      18% { opacity: 0.52; transform: translate(-2px, -10px) scale(0.85); }
+      68% { opacity: 0.28; transform: translate(6px, -38px) scale(0.55); }
+      100% { opacity: 0; transform: translate(10px, -54px) scale(0.3); }
+    }
+    @keyframes bro-loop-evap-c {
+      0% { opacity: 0; transform: translate(0px, 0px) scale(1); }
+      20% { opacity: 0.6; transform: translate(4px, -6px) scale(0.9); }
+      70% { opacity: 0.32; transform: translate(12px, -28px) scale(0.58); }
+      100% { opacity: 0; transform: translate(18px, -40px) scale(0.35); }
     }
     @media (prefers-reduced-motion: reduce) {
-      .curl-arm, .aura-pulse, .beam-sway, .spark-float-a, .spark-float-b, .headband-tail {
+      .bro-loop-scene-look, .bro-loop-scene-type, .bro-loop-face,
+      .bro-loop-paws-a, .bro-loop-paws-b, .bro-loop-code-layer,
+      .bro-loop-code-line-1, .bro-loop-code-line-2,
+      .bro-loop-error-layer, .bro-loop-bubble-shake,
+      .bro-loop-cursor, .bro-loop-wave,
+      .bro-loop-evap-a, .bro-loop-evap-b, .bro-loop-evap-c {
         animation: none;
       }
+      .bro-loop-scene-look { opacity: 1; }
+      .bro-loop-scene-type { opacity: 0; }
+      .bro-loop-evap { opacity: 0.26; }
+      .bro-loop-theme-inkGrid, .bro-loop-theme-kongGrid { animation: none; }
+      .bro-loop-theme-inkGrid { opacity: 1; }
+      .bro-loop-theme-kongGrid { opacity: 0; }
     }
   </style>
-  <g clip-path="url(#banner-clip)">
-  <g id="bg-sky">
-    <rect x="0" y="0" width="1200" height="360" fill="url(#sky-grad)"/>
-    <!-- Subtle cosmic twilight orbs in upper right -->
-    <circle cx="1095" cy="68" r="140" fill="#19B5D8" opacity="0.06"/>
-    <circle cx="1095" cy="68" r="88" fill="#48B88C" opacity="0.07"/>
-    <circle cx="965" cy="325" r="120" fill="#FF3B6B" opacity="0.05"/>
-  </g>
-  <g id="bg-silhouettes">
-    <!-- Far wall arched gym windows (low-contrast monochromatic silhouettes) -->
-    <rect x="44" y="42" width="62" height="128" rx="31" fill="#162364" opacity="0.72"/>
-    <rect x="128" y="42" width="62" height="128" rx="31" fill="#162364" opacity="0.58"/>
-    <rect x="336" y="42" width="62" height="128" rx="31" fill="#162364" opacity="0.5"/>
+  <g class="bro-loop-theme-inkGrid">
+    <g clip-path="url(#bro-loop-clip)">
+  <g id="bro-loop-bg-inkGrid">
+    <rect x="0" y="0" width="1200" height="360" fill="#111111"/>
+    <rect x="0" y="0" width="1200" height="360" fill="url(#bro-loop-grid-inkGrid)"/>
 
-    <!-- Background squat rack silhouette on far left -->
-    <rect x="36" y="132" width="12" height="162" rx="6" fill="#101B54"/>
-    <rect x="108" y="132" width="12" height="162" rx="6" fill="#101B54"/>
-    <rect x="28" y="148" width="102" height="10" rx="5" fill="#101B54"/>
-    <rect x="16" y="176" width="126" height="7" rx="3.5" fill="#1D2D7A" opacity="0.65"/>
-    <rect x="20" y="160" width="10" height="38" rx="5" fill="#1D2D7A" opacity="0.72"/>
-    <rect x="128" y="160" width="10" height="38" rx="5" fill="#1D2D7A" opacity="0.72"/>
-
-    <!-- Background weight rack & kettlebells behind right side of character -->
-    <rect x="348" y="216" width="76" height="10" rx="5" fill="#101B54"/>
-    <rect x="348" y="254" width="76" height="10" rx="5" fill="#101B54"/>
-    <rect x="354" y="216" width="9" height="78" rx="4.5" fill="#101B54"/>
-    <rect x="409" y="216" width="9" height="78" rx="4.5" fill="#101B54"/>
-    <!-- Silhouette kettlebells on shelf -->
-    <circle cx="374" cy="208" r="10" fill="#1D2D7A" opacity="0.68"/>
-    <rect x="369" y="193" width="10" height="7" rx="3.5" fill="#1D2D7A" opacity="0.68"/>
-    <circle cx="401" cy="206" r="12" fill="#1D2D7A" opacity="0.68"/>
-    <rect x="395" y="189" width="12" height="8" rx="4" fill="#1D2D7A" opacity="0.68"/>
-
-    <!-- Subtle circular weight-plate motif behind typography right edge -->
-    <circle cx="1115" cy="296" r="78" fill="#162364" opacity="0.45"/>
-    <circle cx="1115" cy="296" r="52" fill="#121C5A" opacity="0.5"/>
-    <circle cx="1115" cy="296" r="20" fill="#1D2D7A" opacity="0.45"/>
-  </g>
-  <g id="atmosphere">
-    <!-- Concentric radial glow halo behind broccoli character -->
-    <g class="aura-pulse">
-      <circle cx="248" cy="186" r="168" fill="url(#hero-aura)"/>
-      <circle cx="248" cy="186" r="118" fill="#19B5D8" opacity="0.06"/>
-      <circle cx="132" cy="148" r="74" fill="url(#curl-glow)"/>
+    <!-- Subtle top hairline accents & corner registration ticks -->
+    <rect x="0" y="0" width="1200" height="3" fill="#EFEFEF"/>
+    <g fill="#7A7A7A" opacity="0.55">
+      <rect x="24" y="24" width="10" height="2"/>
+      <rect x="24" y="24" width="2" height="10"/>
+      <rect x="1166" y="24" width="10" height="2"/>
+      <rect x="1174" y="24" width="2" height="10"/>
     </g>
 
-    <!-- Diagonal gym spotlight beams -->
-    <g class="beam-sway">
-      <polygon points="34,0 162,0 356,310 156,310" fill="url(#beam-grad)"/>
-      <polygon points="184,0 248,0 412,310 318,310" fill="url(#beam-warm)"/>
+    <!-- Evaporation mist rising from the wave crests -->
+    <g shape-rendering="crispEdges"><rect x="48" y="326" width="8" height="8" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-0.4s"/><rect x="104" y="322" width="6" height="6" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-1.9s"/><rect x="164" y="328" width="7" height="7" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-0.9s"/><rect x="224" y="320" width="9" height="9" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-2.5s"/><rect x="282" y="326" width="6" height="6" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-0.2s"/><rect x="340" y="324" width="8" height="8" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-1.4s"/><rect x="404" y="328" width="6" height="6" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-1.1s"/><rect x="468" y="320" width="8" height="8" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-2.9s"/><rect x="526" y="326" width="7" height="7" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-0.5s"/><rect x="588" y="322" width="8" height="8" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-2.1s"/><rect x="646" y="328" width="6" height="6" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-1.3s"/><rect x="704" y="322" width="9" height="9" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-2.3s"/><rect x="762" y="326" width="7" height="7" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-0.7s"/><rect x="820" y="320" width="8" height="8" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-3.4s"/><rect x="884" y="328" width="6" height="6" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-1.6s"/><rect x="942" y="322" width="8" height="8" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-1.8s"/><rect x="1002" y="326" width="7" height="7" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-0.8s"/><rect x="1060" y="320" width="9" height="9" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-2s"/><rect x="1116" y="326" width="6" height="6" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-2.8s"/><rect x="1160" y="324" width="7" height="7" fill="#7A7A7A" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-1.1s"/></g>
+
+    <!-- Stepped pixel horizon matching PixelWaveDock (moving right) -->
+    <g class="bro-loop-wave" shape-rendering="crispEdges">
+      <rect x="-696" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="-672" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="-648" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="-624" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-600" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="-596" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="-576" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-552" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="-528" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="-504" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-480" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="-456" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="-452" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="-432" y="323" width="24" height="7" fill="#3D3D3D"/><rect x="-408" y="323" width="24" height="7" fill="#3D3D3D"/><rect x="-404" y="316" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="-384" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="-360" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-336" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="-312" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="-288" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-264" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="-260" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="-240" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="-216" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-192" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-168" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="-144" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="-120" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="-96" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-72" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="-48" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="-24" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="0" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="24" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="48" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="72" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="96" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="100" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="120" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="144" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="168" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="192" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="216" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="240" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="244" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="264" y="323" width="24" height="7" fill="#3D3D3D"/><rect x="288" y="323" width="24" height="7" fill="#3D3D3D"/><rect x="292" y="316" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="312" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="336" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="360" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="384" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="408" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="432" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="436" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="456" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="480" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="504" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="528" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="552" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="576" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="600" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="624" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="648" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="672" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="696" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="720" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="744" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="768" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="792" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="796" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="816" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="840" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="864" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="888" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="912" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="936" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="940" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="960" y="323" width="24" height="7" fill="#3D3D3D"/><rect x="984" y="323" width="24" height="7" fill="#3D3D3D"/><rect x="988" y="316" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="1008" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="1032" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="1056" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="1080" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="1104" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="1128" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="1132" y="323" width="16" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="1152" y="330" width="24" height="7" fill="#3D3D3D"/><rect x="1176" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="1200" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="1224" y="351" width="24" height="7" fill="#3D3D3D"/><rect x="1248" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="1272" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="1296" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="1320" y="337" width="24" height="7" fill="#3D3D3D"/><rect x="1344" y="344" width="24" height="7" fill="#3D3D3D"/><rect x="1368" y="351" width="24" height="7" fill="#3D3D3D"/>
     </g>
   </g>
-  <g id="midground">
-    <!-- Gym floor plane with crisp cel-shaded lip -->
-    <rect x="0" y="294" width="1200" height="66" fill="#0E1747"/>
-    <rect x="0" y="294" width="1200" height="9" fill="url(#floor-sheen)"/>
+  <g id="bro-loop-mascot-inkGrid">
 
-    <!-- Rounded rubber gym mat under the broccoli -->
-    <rect x="116" y="296" width="268" height="16" rx="8" fill="#1D2D7A"/>
-    <rect x="122" y="296" width="256" height="6" rx="3" fill="#19B5D8" opacity="0.22"/>
-
-    <!-- Ground contact shadow beneath broccoli -->
-    <ellipse cx="248" cy="304" rx="72" ry="9" fill="#081448" opacity="0.72"/>
-  </g>
-  <g id="foreground">
-    <!-- Stubby legs & crimson gym sneakers -->
-    <g id="broccoli-legs">
-      <!-- Right leg (viewer's left) -->
-      <rect x="214" y="264" width="22" height="32" rx="11" fill="#2C8E6D"/>
-      <rect x="214" y="264" width="15" height="29" rx="7.5" fill="#8FE089"/>
-      <path d="M 203 295 C 203 286, 214 282, 232 284 C 240 285, 241 292, 241 299 L 204 299 Z" fill="#C71D55"/>
-      <path d="M 205 294 C 206 287, 215 284, 229 285 C 235 286, 236 291, 236 295 Z" fill="#FF3B6B"/>
-      <rect x="202" y="297" width="40" height="6" rx="3" fill="#FFFFFF"/>
-
-      <!-- Left leg (viewer's right) -->
-      <rect x="260" y="264" width="22" height="32" rx="11" fill="#2C8E6D"/>
-      <rect x="260" y="264" width="15" height="29" rx="7.5" fill="#8FE089"/>
-      <path d="M 255 299 C 255 292, 256 285, 264 284 C 282 282, 293 286, 293 295 L 292 299 Z" fill="#C71D55"/>
-      <path d="M 260 295 C 260 291, 261 286, 267 285 C 281 284, 290 287, 291 294 Z" fill="#FF3B6B"/>
-      <rect x="254" y="297" width="40" height="6" rx="3" fill="#FFFFFF"/>
-    </g>
-
-    <!-- Left arm (viewer's right) resting confidently on hip -->
-    <g id="broccoli-left-arm">
-      <path d="M 284 202 C 322 204, 336 232, 316 254 C 306 264, 292 264, 284 256 C 279 250, 282 241, 290 241 C 299 241, 304 236, 302 228 C 300 220, 290 218, 282 218 Z" fill="#2C8E6D"/>
-      <path d="M 284 202 C 318 204, 330 228, 314 246 C 306 254, 296 254, 292 248 C 302 245, 308 236, 304 226 C 300 218, 290 216, 282 215 Z" fill="#8FE089"/>
-      <!-- Wristband on left wrist -->
-      <rect x="285" y="242" width="13" height="17" rx="6.5" transform="rotate(-14 291 250)" fill="#FF3B6B"/>
-    </g>
-
-    <!-- Plump geometric broccoli-stem torso with hard-edged cel shading -->
-    <g id="broccoli-torso" clip-path="url(#stem-clip)">
-      <rect x="192" y="160" width="114" height="134" fill="#8FE089"/>
-      <!-- Crisp cel highlight on spotlight-facing left rim -->
-      <path d="M 196 162 L 228 162 C 220 206, 218 248, 228 288 L 196 288 Z" fill="#CCF7A4"/>
-      <!-- Crisp cel shadow plane on lower-right side -->
-      <path d="M 268 162 L 304 162 L 304 288 L 244 288 C 264 260, 272 212, 268 162 Z" fill="#2C8E6D"/>
-      <!-- Under-headband cast shadow -->
-      <path d="M 198 176 Q 248 166 298 176 L 298 188 Q 248 178 198 188 Z" fill="#0D5558" opacity="0.24"/>
-      <!-- Subtle geometric stalk-ridge accents -->
-      <rect x="218" y="252" width="8" height="22" rx="4" fill="#CCF7A4" opacity="0.65"/>
-      <rect x="266" y="248" width="8" height="24" rx="4" fill="#0D5558" opacity="0.22"/>
-    </g>
-
-    <!-- Minimalist Kurzgesagt face -->
-    <g id="broccoli-face">
-      <!-- Rosy coral cheeks -->
-      <ellipse cx="218" cy="222" rx="9" ry="5.5" fill="#FF6B5B" opacity="0.48"/>
-      <ellipse cx="278" cy="222" rx="9" ry="5.5" fill="#FF6B5B" opacity="0.48"/>
-
-      <!-- Large glossy circular eyes -->
-      <circle cx="232" cy="209" r="10.5" fill="#081448"/>
-      <circle cx="228.5" cy="205.5" r="3.8" fill="#FFFFFF"/>
-      <circle cx="235.5" cy="212.5" r="1.6" fill="#FFFFFF" opacity="0.8"/>
-
-      <circle cx="264" cy="209" r="10.5" fill="#081448"/>
-      <circle cx="260.5" cy="205.5" r="3.8" fill="#FFFFFF"/>
-      <circle cx="267.5" cy="212.5" r="1.6" fill="#FFFFFF" opacity="0.8"/>
-
-      <!-- Confident determined eyebrows (lineless capsules) -->
-      <rect x="220" y="191" width="22" height="5.5" rx="2.75" transform="rotate(11 231 194)" fill="#0D5558"/>
-      <rect x="254" y="191" width="22" height="5.5" rx="2.75" transform="rotate(-11 265 194)" fill="#0D5558"/>
-
-      <!-- Cheerful confident grin -->
-      <path d="M 234 226 Q 248 242 262 226 Q 248 228 234 226 Z" fill="#081448"/>
-      <g clip-path="url(#mouth-clip)">
-        <rect x="234" y="224" width="28" height="5.5" rx="2" fill="#FFFFFF"/>
-        <ellipse cx="248" cy="240" rx="11" ry="6.5" fill="#FF6B5B"/>
-      </g>
-    </g>
-
-    <!-- Scalloped Broccoli Crown (layered cloud clusters: shadow -> midtone -> neon mint tips) -->
-    <g id="broccoli-crown">
-      <!-- Shadow base florets -->
-      <circle cx="178" cy="146" r="32" fill="#0D5558"/>
-      <circle cx="204" cy="112" r="36" fill="#0D5558"/>
-      <circle cx="248" cy="96" r="42" fill="#0D5558"/>
-      <circle cx="294" cy="112" r="36" fill="#0D5558"/>
-      <circle cx="318" cy="146" r="32" fill="#0D5558"/>
-      <ellipse cx="248" cy="150" rx="74" ry="26" fill="#0D5558"/>
-
-      <!-- Midtone vibrant emerald floret clusters -->
-      <circle cx="176" cy="140" r="27" fill="#229F74"/>
-      <circle cx="202" cy="106" r="33" fill="#229F74"/>
-      <circle cx="248" cy="90" r="39" fill="#229F74"/>
-      <circle cx="292" cy="108" r="32" fill="#229F74"/>
-      <circle cx="314" cy="140" r="26" fill="#229F74"/>
-      <circle cx="216" cy="138" r="28" fill="#48B88C"/>
-      <circle cx="256" cy="128" r="32" fill="#48B88C"/>
-      <circle cx="286" cy="138" r="25" fill="#48B88C"/>
-
-      <!-- Upper-left cel-shaded luminous mint highlight caps -->
-      <circle cx="172" cy="132" r="14" fill="#7DF2A6"/>
-      <circle cx="195" cy="96" r="21" fill="#48B88C"/>
-      <circle cx="190" cy="91" r="13" fill="#7DF2A6"/>
-      <circle cx="240" cy="80" r="25" fill="#48B88C"/>
-      <circle cx="234" cy="74" r="15" fill="#7DF2A6"/>
-      <circle cx="230" cy="70" r="7" fill="#BAFCC5"/>
-      <circle cx="284" cy="96" r="15" fill="#48B88C"/>
-      <circle cx="280" cy="91" r="8" fill="#7DF2A6"/>
-      <circle cx="214" cy="126" r="11" fill="#7DF2A6"/>
-
-      <!-- Small crisp diamond leaf/highlight micro-accents on crown -->
-      <path d="M 206 108 L 210 114 L 206 120 L 202 114 Z" fill="#BAFCC5" opacity="0.85"/>
-      <path d="M 264 89.5 L 268.5 96 L 264 102.5 L 259.5 96 Z" fill="#7DF2A6" opacity="0.9"/>
-      <path d="M 176 141 L 179.5 146 L 176 151 L 172.5 146 Z" fill="#0D5558" opacity="0.45"/>
-      <path d="M 298 122.5 L 302 128 L 298 133.5 L 294 128 Z" fill="#0D5558" opacity="0.4"/>
-    </g>
-
-    <!-- Crimson gym sweatband + fluttering tails -->
-    <g id="broccoli-headband">
-      <g class="headband-tail">
-        <path d="M 290 166 C 308 162, 322 154, 332 162 C 322 172, 308 175, 290 176 Z" fill="#C71D55"/>
-        <path d="M 290 171 C 310 172, 326 174, 334 185 C 320 189, 304 184, 289 180 Z" fill="#FF3B6B"/>
-      </g>
-      <g clip-path="url(#headband-clip)">
-        <rect x="196" y="150" width="104" height="36" fill="#FF3B6B"/>
-        <rect x="262" y="150" width="40" height="36" fill="#C71D55"/>
-        <path d="M 198 170 Q 248 159 298 170 L 298 176 Q 248 165 198 176 Z" fill="#FFB067"/>
-      </g>
-    </g>
-
-    <!-- Anatomical RIGHT ARM (viewer's left) doing the dumbbell bicep curl -->
-    <g class="curl-arm" id="broccoli-right-arm">
-      <!-- Dumbbell behind fingers -->
-      
-    <!-- Chunky Kurzgesagt Dumbbell in right hand -->
-    <g transform="translate(128 144) rotate(-18)">
-      <!-- Center steel grip bar -->
-      <rect x="-42" y="-7" width="84" height="14" rx="7" fill="#8AA2E2"/>
-      <rect x="-40" y="-6" width="80" height="4.5" rx="2.2" fill="#C7D6FA"/>
-
-      <!-- Left outer & inner weight plates (hard-edged cel planes) -->
-      <rect x="-60" y="-26" width="18" height="52" rx="9" fill="#243073"/>
-      <rect x="-60" y="-26" width="13" height="46" rx="6.5" fill="#3E50A6"/>
-      <rect x="-58" y="-22" width="5" height="24" rx="2.5" fill="#697EE0"/>
-      <rect x="-56" y="-8" width="10" height="16" rx="4" fill="#FF3B6B"/>
-
-      <rect x="-42" y="-33" width="17" height="66" rx="8.5" fill="#243073"/>
-      <rect x="-42" y="-33" width="12" height="58" rx="6" fill="#3E50A6"/>
-      <rect x="-40" y="-28" width="5" height="28" rx="2.5" fill="#697EE0"/>
-      <rect x="-38" y="-26" width="9" height="7" rx="3.5" fill="#FFD644"/>
-
-      <!-- Right inner & outer weight plates -->
-      <rect x="25" y="-33" width="17" height="66" rx="8.5" fill="#243073"/>
-      <rect x="25" y="-33" width="12" height="58" rx="6" fill="#3E50A6"/>
-      <rect x="27" y="-28" width="5" height="28" rx="2.5" fill="#697EE0"/>
-      <rect x="29" y="-26" width="9" height="7" rx="3.5" fill="#FFD644"/>
-
-      <rect x="42" y="-26" width="18" height="52" rx="9" fill="#243073"/>
-      <rect x="42" y="-26" width="13" height="46" rx="6.5" fill="#3E50A6"/>
-      <rect x="44" y="-22" width="5" height="24" rx="2.5" fill="#697EE0"/>
-      <rect x="46" y="-8" width="10" height="16" rx="4" fill="#FF3B6B"/>
-
-      <!-- Glossy white specular highlights on plates -->
-      <rect x="-39" y="-29" width="3" height="10" rx="1.5" fill="#FFFFFF" opacity="0.65"/>
-      <rect x="28" y="-29" width="3" height="10" rx="1.5" fill="#FFFFFF" opacity="0.65"/>
-    </g>
-
-      <!-- Upper arm + flexed bicep bulge -->
-      <path d="M 208 198 C 186 196, 166 200, 148 212 C 136 220, 134 234, 148 238 C 166 242, 188 232, 208 224 Z" fill="#2C8E6D"/>
-      <path d="M 208 196 C 194 186, 174 184, 162 198 C 154 206, 144 214, 142 224 C 158 228, 184 222, 208 216 Z" fill="#8FE089"/>
-      <!-- Luminous cel highlight on flexed bicep peak -->
-      <path d="M 194 192 C 184 187, 172 188, 166 198 C 176 196, 186 196, 194 200 Z" fill="#CCF7A4"/>
-
-      <!-- Forearm curling sharply upward to hand -->
-      <path d="M 148 236 C 134 234, 124 222, 122 204 L 118 156 C 118 144, 136 142, 142 154 L 154 206 C 156 220, 158 234, 148 236 Z" fill="#2C8E6D"/>
-      <path d="M 142 228 C 132 226, 124 214, 123 198 L 119 156 C 119 146, 132 145, 136 155 L 145 204 C 147 216, 147 226, 142 228 Z" fill="#8FE089"/>
-      <path d="M 128 206 L 122 158 C 122 152, 127 150, 129 156 L 134 204 Z" fill="#CCF7A4" opacity="0.8"/>
-
-      <!-- Crimson wristband on curling wrist -->
-      <rect x="115" y="160" width="26" height="14" rx="7" transform="rotate(-14 128 167)" fill="#C71D55"/>
-      <rect x="115" y="160" width="20" height="12" rx="6" transform="rotate(-14 125 166)" fill="#FF3B6B"/>
-      <rect x="118" y="164" width="16" height="3.5" rx="1.75" transform="rotate(-14 126 165)" fill="#FFB067"/>
-
-      <!-- Clenched fist wrapping over the dumbbell bar -->
-      <g transform="translate(128 144) rotate(-18)">
-        <rect x="-15" y="-12" width="30" height="24" rx="11" fill="#8FE089"/>
-        <rect x="-13" y="-11" width="9" height="18" rx="4.5" fill="#CCF7A4"/>
-        <rect x="-3" y="-12" width="9" height="19" rx="4.5" fill="#8FE089"/>
-        <rect x="7" y="-11" width="8" height="18" rx="4" fill="#2C8E6D"/>
-        <!-- Thumb locking over knuckles -->
-        <rect x="-12" y="3" width="18" height="9" rx="4.5" fill="#CCF7A4"/>
+    <!-- Looping Pixel Gorilla: Scene 1 (Look) -> Scene 2 (Coding + ERROR!) -->
+    <g class="gorilla-art" shape-rendering="crispEdges">
+      <g class="bro-loop-scene-look" fill="#EFEFEF">
+        <rect x="183" y="89" width="54" height="9"/><rect x="174" y="98" width="9" height="9"/><rect x="237" y="98" width="9" height="9"/><rect x="165" y="107" width="9" height="9"/><rect x="246" y="107" width="9" height="9"/><rect x="156" y="116" width="9" height="9"/><rect x="255" y="116" width="9" height="9"/><rect x="147" y="125" width="9" height="27"/><rect x="264" y="125" width="9" height="27"/><rect x="138" y="152" width="18" height="36"/><rect x="264" y="152" width="18" height="36"/><rect x="147" y="188" width="9" height="36"/><rect x="264" y="188" width="9" height="36"/><rect x="156" y="224" width="9" height="9"/><rect x="255" y="224" width="9" height="9"/><rect x="165" y="233" width="9" height="9"/><rect x="246" y="233" width="9" height="9"/><rect x="174" y="242" width="72" height="9"/>
+        <g class="bro-loop-face">
+          <rect x="174" y="143" width="18" height="9"/><rect x="228" y="143" width="18" height="9"/><rect x="165" y="152" width="90" height="9"/><rect x="165" y="161" width="9" height="9"/><rect x="246" y="161" width="9" height="9"/><rect x="165" y="170" width="18" height="9"/><rect x="201" y="170" width="18" height="9"/><rect x="237" y="170" width="18" height="9"/><rect x="174" y="179" width="72" height="9"/><rect x="183" y="188" width="9" height="9"/><rect x="201" y="188" width="18" height="9"/><rect x="228" y="188" width="9" height="9"/><rect x="174" y="197" width="72" height="18"/><rect x="183" y="224" width="54" height="9"/>
+        </g>
       </g>
 
-      <!-- Flex power sparks popping around the bicep & dumbbell -->
-      <path d="M 164 176 L 176 162 L 170 179 Z" fill="#FFD644"/>
-      <path d="M 182 174 L 194 166 L 185 180 Z" fill="#FF6B5B"/>
-      <path d="M 76 122 L 90 112 L 86 126 Z" fill="#FFD644"/>
+      <g class="bro-loop-scene-type">
+        <g fill="#EFEFEF">
+          <rect x="135" y="125" width="30" height="5"/><rect x="130" y="130" width="5" height="5"/><rect x="165" y="130" width="5" height="5"/><rect x="125" y="135" width="5" height="5"/><rect x="170" y="135" width="5" height="5"/><rect x="120" y="140" width="5" height="10"/><rect x="175" y="140" width="5" height="10"/><rect x="115" y="150" width="10" height="15"/><rect x="175" y="150" width="10" height="15"/><rect x="120" y="165" width="5" height="15"/><rect x="175" y="165" width="5" height="15"/><rect x="130" y="145" width="10" height="5"/><rect x="160" y="145" width="10" height="5"/><rect x="130" y="150" width="40" height="5"/><rect x="130" y="155" width="5" height="5"/><rect x="165" y="155" width="5" height="5"/><rect x="130" y="160" width="10" height="5"/><rect x="145" y="160" width="10" height="5"/><rect x="160" y="160" width="10" height="5"/><rect x="135" y="165" width="30" height="5"/><rect x="135" y="170" width="5" height="5"/><rect x="145" y="170" width="10" height="5"/><rect x="160" y="170" width="5" height="5"/><rect x="130" y="175" width="40" height="10"/><rect x="110" y="180" width="10" height="20"/><rect x="180" y="180" width="10" height="20"/><rect x="120" y="185" width="5" height="15"/><rect x="175" y="185" width="5" height="15"/>
+          <g class="bro-loop-paws-a"><rect x="130" y="190" width="15" height="10"/><rect x="155" y="195" width="15" height="5"/></g>
+          <g class="bro-loop-paws-b"><rect x="130" y="195" width="15" height="5"/><rect x="155" y="190" width="15" height="10"/></g>
+        </g>
+        <!-- Desk & keyboard -->
+        <rect x="125" y="200" width="50" height="5" fill="#7A7A7A"/>
+        <rect x="105" y="205" width="210" height="5" fill="#EFEFEF"/>
+        <rect x="110" y="210" width="200" height="5" fill="#3D3D3D"/>
+        <rect x="110" y="215" width="10" height="15" fill="#EFEFEF"/>
+        <rect x="300" y="215" width="10" height="15" fill="#EFEFEF"/>
+        <!-- Monitor frame & screen -->
+        <g fill="#EFEFEF"><rect x="225" y="160" width="75" height="5"/><rect x="220" y="165" width="5" height="30"/><rect x="300" y="165" width="5" height="30"/><rect x="225" y="190" width="75" height="5"/><rect x="250" y="195" width="25" height="5"/><rect x="240" y="200" width="45" height="5"/></g>
+        <rect x="225" y="165" width="75" height="25" fill="#111111"/>
+        <!-- Animated code bars during typing phase -->
+        <g class="bro-loop-code-layer" fill="#EFEFEF">
+          <rect x="230" y="170" width="55" height="5" class="bro-loop-code-line-1" style="transform-origin:230px 170px"/>
+          <rect x="230" y="180" width="50" height="5" class="bro-loop-code-line-2" style="transform-origin:230px 180px"/>
+        </g>
+        <!-- Shocked paws + ERROR! speech bubble -->
+        <g class="bro-loop-error-layer">
+          <g fill="#EFEFEF"><rect x="125" y="185" width="15" height="10"/><rect x="160" y="185" width="15" height="10"/></g>
+          <g fill="#F87171"><rect x="250" y="170" width="5" height="5"/><rect x="270" y="170" width="5" height="5"/><rect x="255" y="175" width="15" height="5"/><rect x="250" y="180" width="5" height="5"/><rect x="270" y="180" width="5" height="5"/></g>
+          <g class="bro-loop-bubble-shake">
+            <rect x="200" y="115" width="115" height="35" fill="#331414"/>
+            <g fill="#F87171"><rect x="200" y="110" width="115" height="5"/><rect x="195" y="115" width="5" height="35"/><rect x="315" y="115" width="5" height="35"/><rect x="200" y="150" width="115" height="5"/><rect x="205" y="155" width="10" height="5"/><rect x="200" y="160" width="5" height="5"/></g>
+            <g fill="#FCA5A5"><rect x="205" y="120" width="15" height="5"/><rect x="205" y="125" width="5" height="5"/><rect x="205" y="130" width="15" height="5"/><rect x="205" y="135" width="5" height="5"/><rect x="205" y="140" width="15" height="5"/><rect x="225" y="120" width="10" height="5"/><rect x="225" y="125" width="5" height="5"/><rect x="235" y="125" width="5" height="5"/><rect x="225" y="130" width="10" height="5"/><rect x="225" y="135" width="5" height="5"/><rect x="235" y="135" width="5" height="5"/><rect x="225" y="140" width="5" height="5"/><rect x="235" y="140" width="5" height="5"/><rect x="245" y="120" width="10" height="5"/><rect x="245" y="125" width="5" height="5"/><rect x="255" y="125" width="5" height="5"/><rect x="245" y="130" width="10" height="5"/><rect x="245" y="135" width="5" height="5"/><rect x="255" y="135" width="5" height="5"/><rect x="245" y="140" width="5" height="5"/><rect x="255" y="140" width="5" height="5"/><rect x="265" y="120" width="15" height="5"/><rect x="265" y="125" width="5" height="15"/><rect x="275" y="125" width="5" height="15"/><rect x="265" y="140" width="15" height="5"/><rect x="285" y="120" width="10" height="5"/><rect x="285" y="125" width="5" height="5"/><rect x="295" y="125" width="5" height="5"/><rect x="285" y="130" width="10" height="5"/><rect x="285" y="135" width="5" height="5"/><rect x="295" y="135" width="5" height="5"/><rect x="285" y="140" width="5" height="5"/><rect x="295" y="140" width="5" height="5"/><rect x="305" y="120" width="5" height="15"/><rect x="305" y="140" width="5" height="5"/></g>
+          </g>
+        </g>
+      </g>
     </g>
   </g>
-  <g id="particles">
-    <!-- Floating 4-point stars & luminous micro-accents -->
-    <g class="spark-float-a">
-      <path d="M 94.0 68.0 L 96.8 75.2 L 104.0 78.0 L 96.8 80.8 L 94.0 88.0 L 91.2 80.8 L 84.0 78.0 L 91.2 75.2 Z" fill="#FFD644"/>
-      <path d="M 372.0 83.5 L 374.4 89.6 L 380.5 92.0 L 374.4 94.4 L 372.0 100.5 L 369.6 94.4 L 363.5 92.0 L 369.6 89.6 Z" fill="#6CEAFF"/>
-      <path d="M 1124.0 61.0 L 1127.0 69.0 L 1135.0 72.0 L 1127.0 75.0 L 1124.0 83.0 L 1121.0 75.0 L 1113.0 72.0 L 1121.0 69.0 Z" fill="#FFD644"/>
-      <circle cx="148" cy="70" r="3.5" fill="#FF6B5B"/>
-      <circle cx="348" cy="144" r="3" fill="#7DF2A6"/>
+  <g id="bro-loop-copy-inkGrid">
+    <!-- Top-right technical delimiter motif -->
+    <text x="1116" y="76" text-anchor="end" fill="#9E9E9E" font-size="12" font-weight="600" letter-spacing="2" class="bro-loop-mono">× × ×</text>
+
+    <!-- Vertical architectural divider -->
+    <line x1="368" y1="58" x2="368" y2="282" stroke="#2B2B2B" stroke-width="1"/>
+
+    <!-- Main wordmark -->
+    <text x="402" y="148" fill="#F0F0F0" font-size="74" font-weight="800" letter-spacing="4" class="bro-loop-sans">BROGRAMMER</text>
+
+    <!-- Restrained accent rule + single focus pixel + terminal cursor -->
+    <rect x="404" y="172" width="160" height="6" fill="#EFEFEF"/>
+    <rect x="572" y="172" width="18" height="6" fill="#60A5FA"/>
+    <rect x="598" y="172" width="8" height="6" fill="#7A7A7A" class="bro-loop-cursor"/>
+
+    <!-- Description -->
+    <text x="404" y="214" fill="#C7C7C7" font-size="20" font-weight="400" class="bro-loop-sans">Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi.</text>
+
+    <!-- Version tag (inverted high-contrast primary block) -->
+    <rect x="404" y="238" width="94" height="36" rx="2" fill="#EFEFEF"/>
+    <text x="451" y="261.5" text-anchor="middle" fill="#111111" font-size="14" font-weight="700" letter-spacing="0.6" class="bro-loop-mono">v0.4.0</text>
+
+    <!-- Date tag -->
+    <rect x="510" y="238" width="131" height="36" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+    <text x="575.5" y="261.5" text-anchor="middle" fill="#C7C7C7" font-size="14" font-weight="600" letter-spacing="0.4" class="bro-loop-mono">2026-12-16</text>
+  </g>
+    </g>
+    <rect x="0.5" y="0.5" width="1199" height="359" rx="4" ry="4" fill="none" stroke="#3D3D3D" stroke-width="1"/>
+  </g>
+  <g class="bro-loop-theme-kongGrid">
+    <g clip-path="url(#bro-loop-clip)">
+  <g id="bro-loop-bg-kongGrid">
+    <rect x="0" y="0" width="1200" height="360" fill="#0B0C0B"/>
+    <rect x="0" y="0" width="1200" height="360" fill="url(#bro-loop-grid-kongGrid)"/>
+
+    <!-- Subtle top hairline accents & corner registration ticks -->
+    <rect x="0" y="0" width="1200" height="3" fill="#9CF55B"/>
+    <g fill="#747C73" opacity="0.55">
+      <rect x="24" y="24" width="10" height="2"/>
+      <rect x="24" y="24" width="2" height="10"/>
+      <rect x="1166" y="24" width="10" height="2"/>
+      <rect x="1174" y="24" width="2" height="10"/>
     </g>
 
-    <g class="spark-float-b">
-      <path d="M 64.0 224.5 L 66.2 229.8 L 71.5 232.0 L 66.2 234.2 L 64.0 239.5 L 61.8 234.2 L 56.5 232.0 L 61.8 229.8 Z" fill="#6CEAFF" opacity="0.85"/>
-      <path d="M 406.0 245.0 L 408.0 250.0 L 413.0 252.0 L 408.0 254.0 L 406.0 259.0 L 404.0 254.0 L 399.0 252.0 L 404.0 250.0 Z" fill="#FFD644" opacity="0.9"/>
-      <path d="M 1060.0 278.0 L 1062.3 283.7 L 1068.0 286.0 L 1062.3 288.3 L 1060.0 294.0 L 1057.7 288.3 L 1052.0 286.0 L 1057.7 283.7 Z" fill="#7DF2A6" opacity="0.85"/>
-      <circle cx="388" cy="176" r="4" fill="#FF3B6B" opacity="0.85"/>
-      <circle cx="1146" cy="144" r="3.5" fill="#FF6B5B" opacity="0.8"/>
-      <circle cx="1020" cy="64" r="3" fill="#6CEAFF" opacity="0.75"/>
-    </g>
+    <!-- Evaporation mist rising from the wave crests -->
+    <g shape-rendering="crispEdges"><rect x="48" y="326" width="8" height="8" fill="#747C73" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-0.4s"/><rect x="104" y="322" width="6" height="6" fill="#747C73" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-1.9s"/><rect x="164" y="328" width="7" height="7" fill="#747C73" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-0.9s"/><rect x="224" y="320" width="9" height="9" fill="#747C73" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-2.5s"/><rect x="282" y="326" width="6" height="6" fill="#747C73" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-0.2s"/><rect x="340" y="324" width="8" height="8" fill="#747C73" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-1.4s"/><rect x="404" y="328" width="6" height="6" fill="#747C73" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-1.1s"/><rect x="468" y="320" width="8" height="8" fill="#747C73" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-2.9s"/><rect x="526" y="326" width="7" height="7" fill="#747C73" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-0.5s"/><rect x="588" y="322" width="8" height="8" fill="#747C73" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-2.1s"/><rect x="646" y="328" width="6" height="6" fill="#747C73" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-1.3s"/><rect x="704" y="322" width="9" height="9" fill="#747C73" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-2.3s"/><rect x="762" y="326" width="7" height="7" fill="#747C73" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-0.7s"/><rect x="820" y="320" width="8" height="8" fill="#747C73" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-3.4s"/><rect x="884" y="328" width="6" height="6" fill="#747C73" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-1.6s"/><rect x="942" y="322" width="8" height="8" fill="#747C73" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-1.8s"/><rect x="1002" y="326" width="7" height="7" fill="#747C73" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-0.8s"/><rect x="1060" y="320" width="9" height="9" fill="#747C73" class="bro-loop-evap bro-loop-evap-c" style="animation-delay:-2s"/><rect x="1116" y="326" width="6" height="6" fill="#747C73" class="bro-loop-evap bro-loop-evap-a" style="animation-delay:-2.8s"/><rect x="1160" y="324" width="7" height="7" fill="#747C73" class="bro-loop-evap bro-loop-evap-b" style="animation-delay:-1.1s"/></g>
 
-    <!-- Stylized geometric voice-wave bars floating near broccoli (nod to voice control) -->
-    <g id="voice-waves" opacity="0.9">
-      <rect x="348" y="114" width="6" height="16" rx="3" fill="#19B5D8"/>
-      <rect x="359" y="106" width="6" height="32" rx="3" fill="#6CEAFF"/>
-      <rect x="370" y="111" width="6" height="22" rx="3" fill="#48B88C"/>
-      <rect x="381" y="117" width="6" height="10" rx="3" fill="#7DF2A6"/>
+    <!-- Stepped pixel horizon matching PixelWaveDock (moving right) -->
+    <g class="bro-loop-wave" shape-rendering="crispEdges">
+      <rect x="-696" y="351" width="24" height="7" fill="#383E38"/><rect x="-672" y="344" width="24" height="7" fill="#383E38"/><rect x="-648" y="344" width="24" height="7" fill="#383E38"/><rect x="-624" y="337" width="24" height="7" fill="#383E38"/><rect x="-600" y="330" width="24" height="7" fill="#383E38"/><rect x="-596" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="-576" y="337" width="24" height="7" fill="#383E38"/><rect x="-552" y="351" width="24" height="7" fill="#383E38"/><rect x="-528" y="344" width="24" height="7" fill="#383E38"/><rect x="-504" y="337" width="24" height="7" fill="#383E38"/><rect x="-480" y="330" width="24" height="7" fill="#383E38"/><rect x="-456" y="330" width="24" height="7" fill="#383E38"/><rect x="-452" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="-432" y="323" width="24" height="7" fill="#383E38"/><rect x="-408" y="323" width="24" height="7" fill="#383E38"/><rect x="-404" y="316" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="-384" y="330" width="24" height="7" fill="#383E38"/><rect x="-360" y="337" width="24" height="7" fill="#383E38"/><rect x="-336" y="351" width="24" height="7" fill="#383E38"/><rect x="-312" y="344" width="24" height="7" fill="#383E38"/><rect x="-288" y="337" width="24" height="7" fill="#383E38"/><rect x="-264" y="330" width="24" height="7" fill="#383E38"/><rect x="-260" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="-240" y="330" width="24" height="7" fill="#383E38"/><rect x="-216" y="337" width="24" height="7" fill="#383E38"/><rect x="-192" y="337" width="24" height="7" fill="#383E38"/><rect x="-168" y="351" width="24" height="7" fill="#383E38"/><rect x="-144" y="344" width="24" height="7" fill="#383E38"/><rect x="-120" y="344" width="24" height="7" fill="#383E38"/><rect x="-96" y="337" width="24" height="7" fill="#383E38"/><rect x="-72" y="337" width="24" height="7" fill="#383E38"/><rect x="-48" y="344" width="24" height="7" fill="#383E38"/><rect x="-24" y="351" width="24" height="7" fill="#383E38"/><rect x="0" y="351" width="24" height="7" fill="#383E38"/><rect x="24" y="344" width="24" height="7" fill="#383E38"/><rect x="48" y="344" width="24" height="7" fill="#383E38"/><rect x="72" y="337" width="24" height="7" fill="#383E38"/><rect x="96" y="330" width="24" height="7" fill="#383E38"/><rect x="100" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="120" y="337" width="24" height="7" fill="#383E38"/><rect x="144" y="351" width="24" height="7" fill="#383E38"/><rect x="168" y="344" width="24" height="7" fill="#383E38"/><rect x="192" y="337" width="24" height="7" fill="#383E38"/><rect x="216" y="330" width="24" height="7" fill="#383E38"/><rect x="240" y="330" width="24" height="7" fill="#383E38"/><rect x="244" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="264" y="323" width="24" height="7" fill="#383E38"/><rect x="288" y="323" width="24" height="7" fill="#383E38"/><rect x="292" y="316" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="312" y="330" width="24" height="7" fill="#383E38"/><rect x="336" y="337" width="24" height="7" fill="#383E38"/><rect x="360" y="351" width="24" height="7" fill="#383E38"/><rect x="384" y="344" width="24" height="7" fill="#383E38"/><rect x="408" y="337" width="24" height="7" fill="#383E38"/><rect x="432" y="330" width="24" height="7" fill="#383E38"/><rect x="436" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="456" y="330" width="24" height="7" fill="#383E38"/><rect x="480" y="337" width="24" height="7" fill="#383E38"/><rect x="504" y="337" width="24" height="7" fill="#383E38"/><rect x="528" y="351" width="24" height="7" fill="#383E38"/><rect x="552" y="344" width="24" height="7" fill="#383E38"/><rect x="576" y="344" width="24" height="7" fill="#383E38"/><rect x="600" y="337" width="24" height="7" fill="#383E38"/><rect x="624" y="337" width="24" height="7" fill="#383E38"/><rect x="648" y="344" width="24" height="7" fill="#383E38"/><rect x="672" y="351" width="24" height="7" fill="#383E38"/><rect x="696" y="351" width="24" height="7" fill="#383E38"/><rect x="720" y="344" width="24" height="7" fill="#383E38"/><rect x="744" y="344" width="24" height="7" fill="#383E38"/><rect x="768" y="337" width="24" height="7" fill="#383E38"/><rect x="792" y="330" width="24" height="7" fill="#383E38"/><rect x="796" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="816" y="337" width="24" height="7" fill="#383E38"/><rect x="840" y="351" width="24" height="7" fill="#383E38"/><rect x="864" y="344" width="24" height="7" fill="#383E38"/><rect x="888" y="337" width="24" height="7" fill="#383E38"/><rect x="912" y="330" width="24" height="7" fill="#383E38"/><rect x="936" y="330" width="24" height="7" fill="#383E38"/><rect x="940" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="960" y="323" width="24" height="7" fill="#383E38"/><rect x="984" y="323" width="24" height="7" fill="#383E38"/><rect x="988" y="316" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="1008" y="330" width="24" height="7" fill="#383E38"/><rect x="1032" y="337" width="24" height="7" fill="#383E38"/><rect x="1056" y="351" width="24" height="7" fill="#383E38"/><rect x="1080" y="344" width="24" height="7" fill="#383E38"/><rect x="1104" y="337" width="24" height="7" fill="#383E38"/><rect x="1128" y="330" width="24" height="7" fill="#383E38"/><rect x="1132" y="323" width="16" height="7" fill="#262A26" opacity="0.9"/><rect x="1152" y="330" width="24" height="7" fill="#383E38"/><rect x="1176" y="337" width="24" height="7" fill="#383E38"/><rect x="1200" y="337" width="24" height="7" fill="#383E38"/><rect x="1224" y="351" width="24" height="7" fill="#383E38"/><rect x="1248" y="344" width="24" height="7" fill="#383E38"/><rect x="1272" y="344" width="24" height="7" fill="#383E38"/><rect x="1296" y="337" width="24" height="7" fill="#383E38"/><rect x="1320" y="337" width="24" height="7" fill="#383E38"/><rect x="1344" y="344" width="24" height="7" fill="#383E38"/><rect x="1368" y="351" width="24" height="7" fill="#383E38"/>
     </g>
   </g>
-  <g id="typography">
-    <!-- Subtle luminous vertical separator between illustration and copy -->
-    <rect x="434" y="64" width="3" height="214" rx="1.5" fill="#19B5D8" opacity="0.22"/>
+  <g id="bro-loop-mascot-kongGrid">
 
-    <!-- Kicker pill -->
-    <rect x="468" y="60" width="264" height="28" rx="14" fill="#132266"/>
-    <rect x="468" y="60" width="264" height="10" rx="5" fill="#1D3185" opacity="0.45"/>
-    <circle cx="486" cy="74" r="5" fill="#7DF2A6"/>
-    <text x="500" y="78.5" fill="#6CEAFF" font-size="11.5" class="kicker">OFFLINE VOICE • LOCAL WI-FI</text>
+    <!-- Looping Pixel Gorilla: Scene 1 (Look) -> Scene 2 (Coding + ERROR!) -->
+    <g class="gorilla-art" shape-rendering="crispEdges">
+      <g class="bro-loop-scene-look" fill="#9CF55B">
+        <rect x="183" y="89" width="54" height="9"/><rect x="174" y="98" width="9" height="9"/><rect x="237" y="98" width="9" height="9"/><rect x="165" y="107" width="9" height="9"/><rect x="246" y="107" width="9" height="9"/><rect x="156" y="116" width="9" height="9"/><rect x="255" y="116" width="9" height="9"/><rect x="147" y="125" width="9" height="27"/><rect x="264" y="125" width="9" height="27"/><rect x="138" y="152" width="18" height="36"/><rect x="264" y="152" width="18" height="36"/><rect x="147" y="188" width="9" height="36"/><rect x="264" y="188" width="9" height="36"/><rect x="156" y="224" width="9" height="9"/><rect x="255" y="224" width="9" height="9"/><rect x="165" y="233" width="9" height="9"/><rect x="246" y="233" width="9" height="9"/><rect x="174" y="242" width="72" height="9"/>
+        <g class="bro-loop-face">
+          <rect x="174" y="143" width="18" height="9"/><rect x="228" y="143" width="18" height="9"/><rect x="165" y="152" width="90" height="9"/><rect x="165" y="161" width="9" height="9"/><rect x="246" y="161" width="9" height="9"/><rect x="165" y="170" width="18" height="9"/><rect x="201" y="170" width="18" height="9"/><rect x="237" y="170" width="18" height="9"/><rect x="174" y="179" width="72" height="9"/><rect x="183" y="188" width="9" height="9"/><rect x="201" y="188" width="18" height="9"/><rect x="228" y="188" width="9" height="9"/><rect x="174" y="197" width="72" height="18"/><rect x="183" y="224" width="54" height="9"/>
+        </g>
+      </g>
 
-    <!-- Main title -->
-    <text x="466" y="160" fill="#FFFFFF" font-size="70" class="title">Brogrammer</text>
-
-    <!-- Two-tone geometric accent underline -->
-    <rect x="468" y="189" width="112" height="7" rx="3.5" fill="#48B88C"/>
-    <rect x="588" y="189" width="44" height="7" rx="3.5" fill="#19B5D8"/>
-    <circle cx="644" cy="192.5" r="3.5" fill="#FFD644"/>
-
-    <!-- Short description -->
-    <text x="468" y="232" fill="#C8D7FF" font-size="20.5" class="subtitle">Voice-controlled mobile-to-laptop dev bridge over local Wi-Fi</text>
-
-    <!-- Version badge pill -->
-    <g id="badge-version">
-      <rect x="468" y="254" width="106" height="36" rx="18" fill="#132266"/>
-      <rect x="468" y="254" width="106" height="12" rx="6" fill="#1D3185" opacity="0.45"/>
-      <circle cx="488" cy="272" r="5.5" fill="#48B88C"/>
-      <circle cx="486.5" cy="270.5" r="2" fill="#BAFCC5"/>
-      <text x="504" y="277.5" fill="#6CEAFF" font-size="15.5" class="pill-text">v0.1.0</text>
-    </g>
-
-    <!-- Date badge pill -->
-    <g id="badge-date">
-      <rect x="588" y="254" width="143" height="36" rx="18" fill="#132266"/>
-      <rect x="588" y="254" width="143" height="12" rx="6" fill="#1D3185" opacity="0.45"/>
-      <path d="M 608.0 265.5 L 610.2 269.8 L 614.5 272.0 L 610.2 274.2 L 608.0 278.5 L 605.8 274.2 L 601.5 272.0 L 605.8 269.8 Z" fill="#FFD644"/>
-      <text x="624" y="277.5" fill="#FFE782" font-size="15.5" class="pill-text">2026-12-08</text>
+      <g class="bro-loop-scene-type">
+        <g fill="#9CF55B">
+          <rect x="135" y="125" width="30" height="5"/><rect x="130" y="130" width="5" height="5"/><rect x="165" y="130" width="5" height="5"/><rect x="125" y="135" width="5" height="5"/><rect x="170" y="135" width="5" height="5"/><rect x="120" y="140" width="5" height="10"/><rect x="175" y="140" width="5" height="10"/><rect x="115" y="150" width="10" height="15"/><rect x="175" y="150" width="10" height="15"/><rect x="120" y="165" width="5" height="15"/><rect x="175" y="165" width="5" height="15"/><rect x="130" y="145" width="10" height="5"/><rect x="160" y="145" width="10" height="5"/><rect x="130" y="150" width="40" height="5"/><rect x="130" y="155" width="5" height="5"/><rect x="165" y="155" width="5" height="5"/><rect x="130" y="160" width="10" height="5"/><rect x="145" y="160" width="10" height="5"/><rect x="160" y="160" width="10" height="5"/><rect x="135" y="165" width="30" height="5"/><rect x="135" y="170" width="5" height="5"/><rect x="145" y="170" width="10" height="5"/><rect x="160" y="170" width="5" height="5"/><rect x="130" y="175" width="40" height="10"/><rect x="110" y="180" width="10" height="20"/><rect x="180" y="180" width="10" height="20"/><rect x="120" y="185" width="5" height="15"/><rect x="175" y="185" width="5" height="15"/>
+          <g class="bro-loop-paws-a"><rect x="130" y="190" width="15" height="10"/><rect x="155" y="195" width="15" height="5"/></g>
+          <g class="bro-loop-paws-b"><rect x="130" y="195" width="15" height="5"/><rect x="155" y="190" width="15" height="10"/></g>
+        </g>
+        <!-- Desk & keyboard -->
+        <rect x="125" y="200" width="50" height="5" fill="#747C73"/>
+        <rect x="105" y="205" width="210" height="5" fill="#9CF55B"/>
+        <rect x="110" y="210" width="200" height="5" fill="#383E38"/>
+        <rect x="110" y="215" width="10" height="15" fill="#9CF55B"/>
+        <rect x="300" y="215" width="10" height="15" fill="#9CF55B"/>
+        <!-- Monitor frame & screen -->
+        <g fill="#9CF55B"><rect x="225" y="160" width="75" height="5"/><rect x="220" y="165" width="5" height="30"/><rect x="300" y="165" width="5" height="30"/><rect x="225" y="190" width="75" height="5"/><rect x="250" y="195" width="25" height="5"/><rect x="240" y="200" width="45" height="5"/></g>
+        <rect x="225" y="165" width="75" height="25" fill="#0B0C0B"/>
+        <!-- Animated code bars during typing phase -->
+        <g class="bro-loop-code-layer" fill="#9CF55B">
+          <rect x="230" y="170" width="55" height="5" class="bro-loop-code-line-1" style="transform-origin:230px 170px"/>
+          <rect x="230" y="180" width="50" height="5" class="bro-loop-code-line-2" style="transform-origin:230px 180px"/>
+        </g>
+        <!-- Shocked paws + ERROR! speech bubble -->
+        <g class="bro-loop-error-layer">
+          <g fill="#9CF55B"><rect x="125" y="185" width="15" height="10"/><rect x="160" y="185" width="15" height="10"/></g>
+          <g fill="#F87171"><rect x="250" y="170" width="5" height="5"/><rect x="270" y="170" width="5" height="5"/><rect x="255" y="175" width="15" height="5"/><rect x="250" y="180" width="5" height="5"/><rect x="270" y="180" width="5" height="5"/></g>
+          <g class="bro-loop-bubble-shake">
+            <rect x="200" y="115" width="115" height="35" fill="#341315"/>
+            <g fill="#F87171"><rect x="200" y="110" width="115" height="5"/><rect x="195" y="115" width="5" height="35"/><rect x="315" y="115" width="5" height="35"/><rect x="200" y="150" width="115" height="5"/><rect x="205" y="155" width="10" height="5"/><rect x="200" y="160" width="5" height="5"/></g>
+            <g fill="#FCA5A5"><rect x="205" y="120" width="15" height="5"/><rect x="205" y="125" width="5" height="5"/><rect x="205" y="130" width="15" height="5"/><rect x="205" y="135" width="5" height="5"/><rect x="205" y="140" width="15" height="5"/><rect x="225" y="120" width="10" height="5"/><rect x="225" y="125" width="5" height="5"/><rect x="235" y="125" width="5" height="5"/><rect x="225" y="130" width="10" height="5"/><rect x="225" y="135" width="5" height="5"/><rect x="235" y="135" width="5" height="5"/><rect x="225" y="140" width="5" height="5"/><rect x="235" y="140" width="5" height="5"/><rect x="245" y="120" width="10" height="5"/><rect x="245" y="125" width="5" height="5"/><rect x="255" y="125" width="5" height="5"/><rect x="245" y="130" width="10" height="5"/><rect x="245" y="135" width="5" height="5"/><rect x="255" y="135" width="5" height="5"/><rect x="245" y="140" width="5" height="5"/><rect x="255" y="140" width="5" height="5"/><rect x="265" y="120" width="15" height="5"/><rect x="265" y="125" width="5" height="15"/><rect x="275" y="125" width="5" height="15"/><rect x="265" y="140" width="15" height="5"/><rect x="285" y="120" width="10" height="5"/><rect x="285" y="125" width="5" height="5"/><rect x="295" y="125" width="5" height="5"/><rect x="285" y="130" width="10" height="5"/><rect x="285" y="135" width="5" height="5"/><rect x="295" y="135" width="5" height="5"/><rect x="285" y="140" width="5" height="5"/><rect x="295" y="140" width="5" height="5"/><rect x="305" y="120" width="5" height="15"/><rect x="305" y="140" width="5" height="5"/></g>
+          </g>
+        </g>
+      </g>
     </g>
   </g>
+  <g id="bro-loop-copy-kongGrid">
+    <!-- Top-right technical delimiter motif -->
+    <text x="1116" y="76" text-anchor="end" fill="#9EA49C" font-size="12" font-weight="600" letter-spacing="2" class="bro-loop-mono">× × ×</text>
+
+    <!-- Vertical architectural divider -->
+    <line x1="368" y1="58" x2="368" y2="282" stroke="#262A26" stroke-width="1"/>
+
+    <!-- Main wordmark -->
+    <text x="402" y="148" fill="#F2F2EE" font-size="74" font-weight="800" letter-spacing="4" class="bro-loop-sans">BROGRAMMER</text>
+
+    <!-- Restrained accent rule + single focus pixel + terminal cursor -->
+    <rect x="404" y="172" width="160" height="6" fill="#9CF55B"/>
+    <rect x="572" y="172" width="18" height="6" fill="#5CE1E6"/>
+    <rect x="598" y="172" width="8" height="6" fill="#747C73" class="bro-loop-cursor"/>
+
+    <!-- Description -->
+    <text x="404" y="214" fill="#C8CCC6" font-size="20" font-weight="400" class="bro-loop-sans">Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi.</text>
+
+    <!-- Version tag (inverted high-contrast primary block) -->
+    <rect x="404" y="238" width="94" height="36" rx="2" fill="#9CF55B"/>
+    <text x="451" y="261.5" text-anchor="middle" fill="#0B1206" font-size="14" font-weight="700" letter-spacing="0.6" class="bro-loop-mono">v0.4.0</text>
+
+    <!-- Date tag -->
+    <rect x="510" y="238" width="131" height="36" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+    <text x="575.5" y="261.5" text-anchor="middle" fill="#C8CCC6" font-size="14" font-weight="600" letter-spacing="0.4" class="bro-loop-mono">2026-12-16</text>
+  </g>
+    </g>
+    <rect x="0.5" y="0.5" width="1199" height="359" rx="4" ry="4" fill="none" stroke="#383E38" stroke-width="1"/>
   </g>
 </svg>
