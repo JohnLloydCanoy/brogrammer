@@ -4,50 +4,108 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const PALETTE = {
-  bgDeep: "#081448",
-  bgMid: "#121C5A",
-  bgLight: "#1D266B",
-  silhouetteDark: "#101B54",
-  silhouetteMid: "#162364",
-  silhouetteLight: "#1D2D7A",
-  floorBase: "#0E1747",
-  floorTop: "#1C2A72",
-  floorHighlight: "#26388C",
-  cyan: "#19B5D8",
-  cyanBright: "#6CEAFF",
-  emeraldDark: "#0D5558",
-  emeraldMid: "#229F74",
-  emeraldBright: "#48B88C",
-  mintTip: "#7DF2A6",
-  mintGlow: "#BAFCC5",
-  stemShadow: "#2C8E6D",
-  stemBase: "#8FE089",
-  stemHighlight: "#CCF7A4",
-  crimsonDark: "#C71D55",
-  crimson: "#FF3B6B",
-  coral: "#FF6B5B",
-  peach: "#FFB067",
-  gold: "#FFD644",
-  goldLight: "#FFE782",
-  plateDark: "#243073",
-  plateMid: "#3E50A6",
-  plateLight: "#697EE0",
-  barMid: "#8AA2E2",
-  barLight: "#C7D6FA",
-  white: "#FFFFFF",
-  textSub: "#C8D7FF",
-  pillBg: "#132266",
-  pillHighlight: "#1D3185",
+// Exact palette tokens from bro-mobile/src/components/ui/tokens.ts & constants/homeThemes.ts
+const THEMES = {
+  inkGrid: {
+    id: "inkGrid",
+    label: "INK GRID",
+    canvas: "#111111",
+    well: "#191919",
+    card: "#1F1F1F",
+    borderSubtle: "#2B2B2B",
+    borderDefault: "#3D3D3D",
+    borderStrong: "#7A7A7A",
+    borderAccent: "#EFEFEF",
+    gridLine: "rgba(239, 239, 239, 0.045)",
+    textPrimary: "#F0F0F0",
+    textSecondary: "#C7C7C7",
+    textMuted: "#9E9E9E",
+    accent: "#EFEFEF",
+    onAccent: "#111111",
+    gorillaFill: "#EFEFEF",
+    focus: "#60A5FA",
+    success: "#22C55E",
+    successText: "#86EFAC",
+    vapor: "#7A7A7A",
+  },
+  kongGrid: {
+    id: "kongGrid",
+    label: "KONG GRID",
+    canvas: "#0B0C0B",
+    well: "#131513",
+    card: "#1B1E1B",
+    borderSubtle: "#262A26",
+    borderDefault: "#383E38",
+    borderStrong: "#747C73",
+    borderAccent: "#9CF55B",
+    gridLine: "rgba(156, 245, 91, 0.075)",
+    textPrimary: "#F2F2EE",
+    textSecondary: "#C8CCC6",
+    textMuted: "#9EA49C",
+    accent: "#9CF55B",
+    onAccent: "#0B1206",
+    gorillaFill: "#9CF55B",
+    focus: "#5CE1E6",
+    success: "#9CF55B",
+    successText: "#B8FA85",
+    vapor: "#747C73",
+  },
 };
+
+// Exact 16x18 Pixel Gorilla trace from bro-mobile/src/services/ui/homeHeroLoop.ts
+const LOOK_OUTLINE_RECTS = [
+  [5, 0, 6, 1],
+  [4, 1, 1, 1],
+  [11, 1, 1, 1],
+  [3, 2, 1, 1],
+  [12, 2, 1, 1],
+  [2, 3, 1, 1],
+  [13, 3, 1, 1],
+  [1, 4, 1, 3],
+  [14, 4, 1, 3],
+  [0, 7, 2, 4],
+  [14, 7, 2, 4],
+  [1, 11, 1, 4],
+  [14, 11, 1, 4],
+  [2, 15, 1, 1],
+  [13, 15, 1, 1],
+  [3, 16, 1, 1],
+  [12, 16, 1, 1],
+  [4, 17, 8, 1],
+];
+
+const LOOK_FACE_RECTS = [
+  [4, 6, 2, 1],
+  [10, 6, 2, 1],
+  [3, 7, 10, 1],
+  [3, 8, 1, 1],
+  [12, 8, 1, 1],
+  [3, 9, 2, 1],
+  [7, 9, 2, 1],
+  [11, 9, 2, 1],
+  [4, 10, 8, 1],
+  [5, 11, 1, 1],
+  [7, 11, 2, 1],
+  [10, 11, 1, 1],
+  [4, 12, 8, 2],
+  [5, 15, 6, 1],
+];
+
+// Stepped skyline heights from bro-mobile/src/services/ui/homeWaveSkyline.ts
+const STATIC_HEIGHTS = [
+  1, 2, 2, 3, 4, 3, 1, 2, 3, 4, 4, 5, 5, 4, 3, 1, 2, 3, 4, 4, 3, 3, 1, 2, 2, 3, 3, 2, 1,
+];
 
 function parseArgs(argv) {
   const opts = {
-    version: "v0.1.0",
-    date: "2026-12-08",
-    title: "Brogrammer",
-    description: "Voice-controlled mobile-to-laptop dev bridge over local Wi-Fi",
+    version: "v0.4.0a",
+    date: "2026-12-16",
+    title: "BROGRAMMER",
+    description: "Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi.",
+    theme: "inkGrid",
     out: path.join(__dirname, "banner.svg"),
+    preview: false,
+    previewOut: path.join(__dirname, "preview.html"),
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -55,7 +113,13 @@ function parseArgs(argv) {
     else if (arg === "--date" && argv[i + 1]) opts.date = argv[++i];
     else if (arg === "--title" && argv[i + 1]) opts.title = argv[++i];
     else if (arg === "--description" && argv[i + 1]) opts.description = argv[++i];
+    else if (arg === "--theme" && argv[i + 1]) opts.theme = argv[++i];
     else if (arg === "--out" && argv[i + 1]) opts.out = path.resolve(argv[++i]);
+    else if (arg === "--preview") opts.preview = true;
+    else if (arg === "--preview-out" && argv[i + 1]) opts.previewOut = path.resolve(argv[++i]);
+  }
+  if (!Object.hasOwn(THEMES, opts.theme)) {
+    throw new Error(`Unknown theme "${opts.theme}". Expected one of: ${Object.keys(THEMES).join(", ")}`);
   }
   return opts;
 }
@@ -69,523 +133,426 @@ function escapeXml(value) {
     .replaceAll("'", "&apos;");
 }
 
-function starPath(cx, cy, rOuter, rInner) {
-  const pts = [
-    [cx, cy - rOuter],
-    [cx + rInner, cy - rInner],
-    [cx + rOuter, cy],
-    [cx + rInner, cy + rInner],
-    [cx, cy + rOuter],
-    [cx - rInner, cy + rInner],
-    [cx - rOuter, cy],
-    [cx - rInner, cy - rInner],
-  ];
-  return `M ${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(" L ")} Z`;
+function renderPixelRects(rects, offsetX, offsetY, cell) {
+  return rects
+    .map(
+      ([x, y, w, h]) =>
+        `<rect x="${offsetX + x * cell}" y="${offsetY + y * cell}" width="${w * cell}" height="${h * cell}"/>`,
+    )
+    .join("");
 }
 
-function diamondPath(cx, cy, rx, ry) {
-  return `M ${cx} ${cy - ry} L ${cx + rx} ${cy} L ${cx} ${cy + ry} L ${cx - rx} ${cy} Z`;
-}
-
-function buildDefs() {
+function buildDefs(idPrefix, t) {
   return `
   <defs>
-    <clipPath id="banner-clip">
-      <rect x="0" y="0" width="1200" height="360" rx="22" ry="22"/>
+    <clipPath id="${idPrefix}-clip">
+      <rect x="0" y="0" width="1200" height="360" rx="4" ry="4"/>
     </clipPath>
-
-    <linearGradient id="sky-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${PALETTE.bgDeep}"/>
-      <stop offset="52%" stop-color="${PALETTE.bgMid}"/>
-      <stop offset="100%" stop-color="${PALETTE.bgLight}"/>
-    </linearGradient>
-
-    <radialGradient id="hero-aura" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="${PALETTE.cyan}" stop-opacity="0.34"/>
-      <stop offset="55%" stop-color="${PALETTE.emeraldBright}" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="${PALETTE.bgMid}" stop-opacity="0"/>
-    </radialGradient>
-
-    <radialGradient id="curl-glow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="${PALETTE.gold}" stop-opacity="0.34"/>
-      <stop offset="55%" stop-color="${PALETTE.crimson}" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="${PALETTE.bgMid}" stop-opacity="0"/>
-    </radialGradient>
-
-    <linearGradient id="beam-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${PALETTE.cyanBright}" stop-opacity="0.28"/>
-      <stop offset="65%" stop-color="${PALETTE.cyan}" stop-opacity="0.09"/>
-      <stop offset="100%" stop-color="${PALETTE.cyan}" stop-opacity="0"/>
-    </linearGradient>
-
-    <linearGradient id="beam-warm" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${PALETTE.gold}" stop-opacity="0.22"/>
-      <stop offset="70%" stop-color="${PALETTE.peach}" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="${PALETTE.peach}" stop-opacity="0"/>
-    </linearGradient>
-
-    <linearGradient id="floor-sheen" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="${PALETTE.floorTop}"/>
-      <stop offset="30%" stop-color="${PALETTE.floorHighlight}"/>
-      <stop offset="100%" stop-color="${PALETTE.floorTop}"/>
-    </linearGradient>
-
-    <clipPath id="stem-clip">
-      <path d="M 208 164 C 204 202, 198 238, 204 268 C 208 282, 224 288, 248 288 C 272 288, 288 282, 292 268 C 298 238, 292 202, 288 164 Z"/>
-    </clipPath>
-
-    <clipPath id="mouth-clip">
-      <path d="M 234 226 Q 248 242 262 226 Q 248 228 234 226 Z"/>
-    </clipPath>
-
-    <clipPath id="headband-clip">
-      <path d="M 200 164 Q 248 152 296 164 L 294 182 Q 248 170 202 182 Z"/>
-    </clipPath>
+    <pattern id="${idPrefix}-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="${t.gridLine}" stroke-width="1"/>
+    </pattern>
   </defs>`;
 }
 
-function buildStyles() {
+function buildStyles(idPrefix) {
   return `
   <style>
-    .title {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 800;
-      letter-spacing: -1.5px;
+    .${idPrefix}-sans {
+      font-family: "IBM Plex Sans", "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     }
-    .subtitle {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 500;
+    .${idPrefix}-mono {
+      font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
     }
-    .pill-text {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 700;
-      letter-spacing: 0.3px;
+    .${idPrefix}-face {
+      animation: ${idPrefix}-look 4.4s steps(1, end) infinite;
     }
-    .kicker {
-      font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      font-weight: 700;
-      letter-spacing: 1.6px;
+    .${idPrefix}-cursor {
+      animation: ${idPrefix}-blink 1.1s steps(1, end) infinite;
     }
-    .curl-arm {
-      transform-origin: 206px 206px;
-      animation: bicepCurl 3.8s ease-in-out infinite;
+    .${idPrefix}-spark {
+      animation: ${idPrefix}-pulse 3.2s steps(1, end) infinite;
     }
-    .aura-pulse {
-      transform-origin: 248px 185px;
-      animation: softPulse 5s ease-in-out infinite;
+    @keyframes ${idPrefix}-look {
+      0%, 19% { transform: translateX(0px); }
+      20%, 44% { transform: translateX(9px); }
+      45%, 64% { transform: translateX(0px); }
+      65%, 84% { transform: translateX(-9px); }
+      85%, 100% { transform: translateX(0px); }
     }
-    .beam-sway {
-      transform-origin: 110px 0px;
-      animation: beamDrift 7.5s ease-in-out infinite;
+    @keyframes ${idPrefix}-blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.15; }
     }
-    .spark-float-a {
-      animation: floatA 4.6s ease-in-out infinite;
-    }
-    .spark-float-b {
-      animation: floatB 5.8s ease-in-out infinite;
-    }
-    .headband-tail {
-      transform-origin: 292px 172px;
-      animation: tailWave 3.8s ease-in-out infinite;
-    }
-    @keyframes bicepCurl {
-      0%, 100% { transform: rotate(0deg); }
-      50% { transform: rotate(8deg); }
-    }
-    @keyframes softPulse {
-      0%, 100% { opacity: 0.85; transform: scale(1); }
-      50% { opacity: 1; transform: scale(1.06); }
-    }
-    @keyframes beamDrift {
-      0%, 100% { transform: rotate(0deg); opacity: 0.92; }
-      50% { transform: rotate(1.6deg); opacity: 1; }
-    }
-    @keyframes floatA {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(-6px); }
-    }
-    @keyframes floatB {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(5px); }
-    }
-    @keyframes tailWave {
-      0%, 100% { transform: rotate(0deg); }
-      50% { transform: rotate(-6deg); }
+    @keyframes ${idPrefix}-pulse {
+      0%, 49% { opacity: 0.85; }
+      50%, 100% { opacity: 0.28; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .curl-arm, .aura-pulse, .beam-sway, .spark-float-a, .spark-float-b, .headband-tail {
+      .${idPrefix}-face, .${idPrefix}-cursor, .${idPrefix}-spark {
         animation: none;
       }
     }
   </style>`;
 }
 
-function buildSky() {
+function buildBackground(idPrefix, t) {
+  const cols = 60;
+  const colW = 20;
+  const baseY = 342;
+  const stepH = 7;
+
+  const skylineCells = [];
+  for (let i = 0; i < cols; i += 1) {
+    const h = STATIC_HEIGHTS[i % STATIC_HEIGHTS.length];
+    const x = i * colW;
+    const y = baseY - h * stepH;
+    skylineCells.push(
+      `<rect x="${x}" y="${y}" width="${colW}" height="${stepH}" fill="${t.borderDefault}"/>`,
+    );
+    if (h >= 4 && i % 2 === 0) {
+      skylineCells.push(
+        `<rect x="${x + 4}" y="${y - stepH}" width="${colW - 8}" height="${stepH}" fill="${t.borderSubtle}" opacity="0.9"/>`,
+      );
+    }
+  }
+
+  // Sparse vapor squares above the horizon echoing PixelWaveDock
+  const vapor = [
+    [104, 294, 5, 0.32],
+    [164, 282, 4, 0.22],
+    [252, 298, 6, 0.3],
+    [438, 296, 5, 0.24],
+    [682, 290, 4, 0.2],
+    [872, 294, 6, 0.32],
+    [1036, 284, 5, 0.26],
+    [1128, 296, 4, 0.22],
+  ]
+    .map(
+      ([x, y, s, op]) =>
+        `<rect x="${x}" y="${y}" width="${s}" height="${s}" fill="${t.vapor}" opacity="${op}"/>`,
+    )
+    .join("");
+
   return `
-  <g id="bg-sky">
-    <rect x="0" y="0" width="1200" height="360" fill="url(#sky-grad)"/>
-    <!-- Subtle cosmic twilight orbs in upper right -->
-    <circle cx="1095" cy="68" r="140" fill="${PALETTE.cyan}" opacity="0.06"/>
-    <circle cx="1095" cy="68" r="88" fill="${PALETTE.emeraldBright}" opacity="0.07"/>
-    <circle cx="965" cy="325" r="120" fill="${PALETTE.crimson}" opacity="0.05"/>
+  <g id="${idPrefix}-bg">
+    <rect x="0" y="0" width="1200" height="360" fill="${t.canvas}"/>
+    <rect x="0" y="0" width="1200" height="360" fill="url(#${idPrefix}-grid)"/>
+
+    <!-- Recessed bottom horizon floor -->
+    <rect x="0" y="342" width="1200" height="18" fill="${t.well}"/>
+
+    <!-- Subtle top hairline accents & corner registration ticks -->
+    <rect x="0" y="0" width="1200" height="3" fill="${t.borderAccent}"/>
+    <g fill="${t.borderStrong}" opacity="0.55">
+      <rect x="24" y="24" width="10" height="2"/>
+      <rect x="24" y="24" width="2" height="10"/>
+      <rect x="1166" y="24" width="10" height="2"/>
+      <rect x="1174" y="24" width="2" height="10"/>
+    </g>
+
+    <!-- Stepped pixel horizon matching PixelWaveDock -->
+    <g shape-rendering="crispEdges">
+      <g class="${idPrefix}-spark">${vapor}</g>
+      ${skylineCells.join("")}
+    </g>
   </g>`;
 }
 
-function buildGymSilhouettes() {
+function buildMascotStage(idPrefix, t) {
+  const frameX = 88;
+  const frameY = 58;
+  const frameW = 244;
+  const frameH = 224;
+  const cell = 9;
+  const gorillaW = 16 * cell;
+  const gorillaH = 18 * cell;
+  const gorillaX = frameX + (frameW - gorillaW) / 2;
+  const gorillaY = frameY + 28 + (frameH - 28 - gorillaH) / 2;
+
   return `
-  <g id="bg-silhouettes">
-    <!-- Far wall arched gym windows (low-contrast monochromatic silhouettes) -->
-    <rect x="44" y="42" width="62" height="128" rx="31" fill="${PALETTE.silhouetteMid}" opacity="0.72"/>
-    <rect x="128" y="42" width="62" height="128" rx="31" fill="${PALETTE.silhouetteMid}" opacity="0.58"/>
-    <rect x="336" y="42" width="62" height="128" rx="31" fill="${PALETTE.silhouetteMid}" opacity="0.5"/>
+  <g id="${idPrefix}-mascot">
+    <!-- Hard 6px pixel offset shadow (zero blur, per DESIGN.md) -->
+    <rect x="${frameX + 6}" y="${frameY + 6}" width="${frameW}" height="${frameH}" rx="2" fill="${t.borderAccent}"/>
 
-    <!-- Background squat rack silhouette on far left -->
-    <rect x="36" y="132" width="12" height="162" rx="6" fill="${PALETTE.silhouetteDark}"/>
-    <rect x="108" y="132" width="12" height="162" rx="6" fill="${PALETTE.silhouetteDark}"/>
-    <rect x="28" y="148" width="102" height="10" rx="5" fill="${PALETTE.silhouetteDark}"/>
-    <rect x="16" y="176" width="126" height="7" rx="3.5" fill="${PALETTE.silhouetteLight}" opacity="0.65"/>
-    <rect x="20" y="160" width="10" height="38" rx="5" fill="${PALETTE.silhouetteLight}" opacity="0.72"/>
-    <rect x="128" y="160" width="10" height="38" rx="5" fill="${PALETTE.silhouetteLight}" opacity="0.72"/>
+    <!-- Single 1px framed matte well stage -->
+    <rect x="${frameX}" y="${frameY}" width="${frameW}" height="${frameH}" rx="2" fill="${t.well}" stroke="${t.borderDefault}" stroke-width="1"/>
 
-    <!-- Background weight rack & kettlebells behind right side of character -->
-    <rect x="348" y="216" width="76" height="10" rx="5" fill="${PALETTE.silhouetteDark}"/>
-    <rect x="348" y="254" width="76" height="10" rx="5" fill="${PALETTE.silhouetteDark}"/>
-    <rect x="354" y="216" width="9" height="78" rx="4.5" fill="${PALETTE.silhouetteDark}"/>
-    <rect x="409" y="216" width="9" height="78" rx="4.5" fill="${PALETTE.silhouetteDark}"/>
-    <!-- Silhouette kettlebells on shelf -->
-    <circle cx="374" cy="208" r="10" fill="${PALETTE.silhouetteLight}" opacity="0.68"/>
-    <rect x="369" y="193" width="10" height="7" rx="3.5" fill="${PALETTE.silhouetteLight}" opacity="0.68"/>
-    <circle cx="401" cy="206" r="12" fill="${PALETTE.silhouetteLight}" opacity="0.68"/>
-    <rect x="395" y="189" width="12" height="8" rx="4" fill="${PALETTE.silhouetteLight}" opacity="0.68"/>
+    <!-- Minimalist top strip inside stage -->
+    <rect x="${frameX + 12}" y="${frameY + 12}" width="6" height="6" fill="${t.success}"/>
+    <rect x="${frameX + 22}" y="${frameY + 12}" width="6" height="6" fill="${t.focus}"/>
+    <rect x="${frameX + 32}" y="${frameY + 12}" width="6" height="6" fill="${t.borderDefault}"/>
+    <text x="${frameX + frameW - 12}" y="${frameY + 19}" text-anchor="end" fill="${t.textMuted}" font-size="10.5" font-weight="600" letter-spacing="0.8" class="${idPrefix}-mono">UNIT://01</text>
+    <line x1="${frameX}" y1="${frameY + 28}" x2="${frameX + frameW}" y2="${frameY + 28}" stroke="${t.borderSubtle}" stroke-width="1"/>
 
-    <!-- Subtle circular weight-plate motif behind typography right edge -->
-    <circle cx="1115" cy="296" r="78" fill="${PALETTE.silhouetteMid}" opacity="0.45"/>
-    <circle cx="1115" cy="296" r="52" fill="${PALETTE.bgMid}" opacity="0.5"/>
-    <circle cx="1115" cy="296" r="20" fill="${PALETTE.silhouetteLight}" opacity="0.45"/>
-  </g>`;
-}
-
-function buildAtmosphere() {
-  return `
-  <g id="atmosphere">
-    <!-- Concentric radial glow halo behind broccoli character -->
-    <g class="aura-pulse">
-      <circle cx="248" cy="186" r="168" fill="url(#hero-aura)"/>
-      <circle cx="248" cy="186" r="118" fill="${PALETTE.cyan}" opacity="0.06"/>
-      <circle cx="132" cy="148" r="74" fill="url(#curl-glow)"/>
-    </g>
-
-    <!-- Diagonal gym spotlight beams -->
-    <g class="beam-sway">
-      <polygon points="34,0 162,0 356,310 156,310" fill="url(#beam-grad)"/>
-      <polygon points="184,0 248,0 412,310 318,310" fill="url(#beam-warm)"/>
-    </g>
-  </g>`;
-}
-
-function buildMidground() {
-  return `
-  <g id="midground">
-    <!-- Gym floor plane with crisp cel-shaded lip -->
-    <rect x="0" y="294" width="1200" height="66" fill="${PALETTE.floorBase}"/>
-    <rect x="0" y="294" width="1200" height="9" fill="url(#floor-sheen)"/>
-
-    <!-- Rounded rubber gym mat under the broccoli -->
-    <rect x="116" y="296" width="268" height="16" rx="8" fill="${PALETTE.silhouetteLight}"/>
-    <rect x="122" y="296" width="256" height="6" rx="3" fill="${PALETTE.cyan}" opacity="0.22"/>
-
-    <!-- Ground contact shadow beneath broccoli -->
-    <ellipse cx="248" cy="304" rx="72" ry="9" fill="${PALETTE.bgDeep}" opacity="0.72"/>
-  </g>`;
-}
-
-function buildDumbbell() {
-  return `
-    <!-- Chunky Kurzgesagt Dumbbell in right hand -->
-    <g transform="translate(128 144) rotate(-18)">
-      <!-- Center steel grip bar -->
-      <rect x="-42" y="-7" width="84" height="14" rx="7" fill="${PALETTE.barMid}"/>
-      <rect x="-40" y="-6" width="80" height="4.5" rx="2.2" fill="${PALETTE.barLight}"/>
-
-      <!-- Left outer & inner weight plates (hard-edged cel planes) -->
-      <rect x="-60" y="-26" width="18" height="52" rx="9" fill="${PALETTE.plateDark}"/>
-      <rect x="-60" y="-26" width="13" height="46" rx="6.5" fill="${PALETTE.plateMid}"/>
-      <rect x="-58" y="-22" width="5" height="24" rx="2.5" fill="${PALETTE.plateLight}"/>
-      <rect x="-56" y="-8" width="10" height="16" rx="4" fill="${PALETTE.crimson}"/>
-
-      <rect x="-42" y="-33" width="17" height="66" rx="8.5" fill="${PALETTE.plateDark}"/>
-      <rect x="-42" y="-33" width="12" height="58" rx="6" fill="${PALETTE.plateMid}"/>
-      <rect x="-40" y="-28" width="5" height="28" rx="2.5" fill="${PALETTE.plateLight}"/>
-      <rect x="-38" y="-26" width="9" height="7" rx="3.5" fill="${PALETTE.gold}"/>
-
-      <!-- Right inner & outer weight plates -->
-      <rect x="25" y="-33" width="17" height="66" rx="8.5" fill="${PALETTE.plateDark}"/>
-      <rect x="25" y="-33" width="12" height="58" rx="6" fill="${PALETTE.plateMid}"/>
-      <rect x="27" y="-28" width="5" height="28" rx="2.5" fill="${PALETTE.plateLight}"/>
-      <rect x="29" y="-26" width="9" height="7" rx="3.5" fill="${PALETTE.gold}"/>
-
-      <rect x="42" y="-26" width="18" height="52" rx="9" fill="${PALETTE.plateDark}"/>
-      <rect x="42" y="-26" width="13" height="46" rx="6.5" fill="${PALETTE.plateMid}"/>
-      <rect x="44" y="-22" width="5" height="24" rx="2.5" fill="${PALETTE.plateLight}"/>
-      <rect x="46" y="-8" width="10" height="16" rx="4" fill="${PALETTE.crimson}"/>
-
-      <!-- Glossy white specular highlights on plates -->
-      <rect x="-39" y="-29" width="3" height="10" rx="1.5" fill="${PALETTE.white}" opacity="0.65"/>
-      <rect x="28" y="-29" width="3" height="10" rx="1.5" fill="${PALETTE.white}" opacity="0.65"/>
-    </g>`;
-}
-
-function buildBroccoliCharacter() {
-  return `
-  <g id="foreground">
-    <!-- Stubby legs & crimson gym sneakers -->
-    <g id="broccoli-legs">
-      <!-- Right leg (viewer's left) -->
-      <rect x="214" y="264" width="22" height="32" rx="11" fill="${PALETTE.stemShadow}"/>
-      <rect x="214" y="264" width="15" height="29" rx="7.5" fill="${PALETTE.stemBase}"/>
-      <path d="M 203 295 C 203 286, 214 282, 232 284 C 240 285, 241 292, 241 299 L 204 299 Z" fill="${PALETTE.crimsonDark}"/>
-      <path d="M 205 294 C 206 287, 215 284, 229 285 C 235 286, 236 291, 236 295 Z" fill="${PALETTE.crimson}"/>
-      <rect x="202" y="297" width="40" height="6" rx="3" fill="${PALETTE.white}"/>
-
-      <!-- Left leg (viewer's right) -->
-      <rect x="260" y="264" width="22" height="32" rx="11" fill="${PALETTE.stemShadow}"/>
-      <rect x="260" y="264" width="15" height="29" rx="7.5" fill="${PALETTE.stemBase}"/>
-      <path d="M 255 299 C 255 292, 256 285, 264 284 C 282 282, 293 286, 293 295 L 292 299 Z" fill="${PALETTE.crimsonDark}"/>
-      <path d="M 260 295 C 260 291, 261 286, 267 285 C 281 284, 290 287, 291 294 Z" fill="${PALETTE.crimson}"/>
-      <rect x="254" y="297" width="40" height="6" rx="3" fill="${PALETTE.white}"/>
-    </g>
-
-    <!-- Left arm (viewer's right) resting confidently on hip -->
-    <g id="broccoli-left-arm">
-      <path d="M 284 202 C 322 204, 336 232, 316 254 C 306 264, 292 264, 284 256 C 279 250, 282 241, 290 241 C 299 241, 304 236, 302 228 C 300 220, 290 218, 282 218 Z" fill="${PALETTE.stemShadow}"/>
-      <path d="M 284 202 C 318 204, 330 228, 314 246 C 306 254, 296 254, 292 248 C 302 245, 308 236, 304 226 C 300 218, 290 216, 282 215 Z" fill="${PALETTE.stemBase}"/>
-      <!-- Wristband on left wrist -->
-      <rect x="285" y="242" width="13" height="17" rx="6.5" transform="rotate(-14 291 250)" fill="${PALETTE.crimson}"/>
-    </g>
-
-    <!-- Plump geometric broccoli-stem torso with hard-edged cel shading -->
-    <g id="broccoli-torso" clip-path="url(#stem-clip)">
-      <rect x="192" y="160" width="114" height="134" fill="${PALETTE.stemBase}"/>
-      <!-- Crisp cel highlight on spotlight-facing left rim -->
-      <path d="M 196 162 L 228 162 C 220 206, 218 248, 228 288 L 196 288 Z" fill="${PALETTE.stemHighlight}"/>
-      <!-- Crisp cel shadow plane on lower-right side -->
-      <path d="M 268 162 L 304 162 L 304 288 L 244 288 C 264 260, 272 212, 268 162 Z" fill="${PALETTE.stemShadow}"/>
-      <!-- Under-headband cast shadow -->
-      <path d="M 198 176 Q 248 166 298 176 L 298 188 Q 248 178 198 188 Z" fill="${PALETTE.emeraldDark}" opacity="0.24"/>
-      <!-- Subtle geometric stalk-ridge accents -->
-      <rect x="218" y="252" width="8" height="22" rx="4" fill="${PALETTE.stemHighlight}" opacity="0.65"/>
-      <rect x="266" y="248" width="8" height="24" rx="4" fill="${PALETTE.emeraldDark}" opacity="0.22"/>
-    </g>
-
-    <!-- Minimalist Kurzgesagt face -->
-    <g id="broccoli-face">
-      <!-- Rosy coral cheeks -->
-      <ellipse cx="218" cy="222" rx="9" ry="5.5" fill="${PALETTE.coral}" opacity="0.48"/>
-      <ellipse cx="278" cy="222" rx="9" ry="5.5" fill="${PALETTE.coral}" opacity="0.48"/>
-
-      <!-- Large glossy circular eyes -->
-      <circle cx="232" cy="209" r="10.5" fill="${PALETTE.bgDeep}"/>
-      <circle cx="228.5" cy="205.5" r="3.8" fill="${PALETTE.white}"/>
-      <circle cx="235.5" cy="212.5" r="1.6" fill="${PALETTE.white}" opacity="0.8"/>
-
-      <circle cx="264" cy="209" r="10.5" fill="${PALETTE.bgDeep}"/>
-      <circle cx="260.5" cy="205.5" r="3.8" fill="${PALETTE.white}"/>
-      <circle cx="267.5" cy="212.5" r="1.6" fill="${PALETTE.white}" opacity="0.8"/>
-
-      <!-- Confident determined eyebrows (lineless capsules) -->
-      <rect x="220" y="191" width="22" height="5.5" rx="2.75" transform="rotate(11 231 194)" fill="${PALETTE.emeraldDark}"/>
-      <rect x="254" y="191" width="22" height="5.5" rx="2.75" transform="rotate(-11 265 194)" fill="${PALETTE.emeraldDark}"/>
-
-      <!-- Cheerful confident grin -->
-      <path d="M 234 226 Q 248 242 262 226 Q 248 228 234 226 Z" fill="${PALETTE.bgDeep}"/>
-      <g clip-path="url(#mouth-clip)">
-        <rect x="234" y="224" width="28" height="5.5" rx="2" fill="${PALETTE.white}"/>
-        <ellipse cx="248" cy="240" rx="11" ry="6.5" fill="${PALETTE.coral}"/>
+    <!-- Official 16x18 Pixel Gorilla mascot -->
+    <g fill="${t.gorillaFill}" shape-rendering="crispEdges">
+      ${renderPixelRects(LOOK_OUTLINE_RECTS, gorillaX, gorillaY, cell)}
+      <g class="${idPrefix}-face">
+        ${renderPixelRects(LOOK_FACE_RECTS, gorillaX, gorillaY, cell)}
       </g>
     </g>
 
-    <!-- Scalloped Broccoli Crown (layered cloud clusters: shadow -> midtone -> neon mint tips) -->
-    <g id="broccoli-crown">
-      <!-- Shadow base florets -->
-      <circle cx="178" cy="146" r="32" fill="${PALETTE.emeraldDark}"/>
-      <circle cx="204" cy="112" r="36" fill="${PALETTE.emeraldDark}"/>
-      <circle cx="248" cy="96" r="42" fill="${PALETTE.emeraldDark}"/>
-      <circle cx="294" cy="112" r="36" fill="${PALETTE.emeraldDark}"/>
-      <circle cx="318" cy="146" r="32" fill="${PALETTE.emeraldDark}"/>
-      <ellipse cx="248" cy="150" rx="74" ry="26" fill="${PALETTE.emeraldDark}"/>
-
-      <!-- Midtone vibrant emerald floret clusters -->
-      <circle cx="176" cy="140" r="27" fill="${PALETTE.emeraldMid}"/>
-      <circle cx="202" cy="106" r="33" fill="${PALETTE.emeraldMid}"/>
-      <circle cx="248" cy="90" r="39" fill="${PALETTE.emeraldMid}"/>
-      <circle cx="292" cy="108" r="32" fill="${PALETTE.emeraldMid}"/>
-      <circle cx="314" cy="140" r="26" fill="${PALETTE.emeraldMid}"/>
-      <circle cx="216" cy="138" r="28" fill="${PALETTE.emeraldBright}"/>
-      <circle cx="256" cy="128" r="32" fill="${PALETTE.emeraldBright}"/>
-      <circle cx="286" cy="138" r="25" fill="${PALETTE.emeraldBright}"/>
-
-      <!-- Upper-left cel-shaded luminous mint highlight caps -->
-      <circle cx="172" cy="132" r="14" fill="${PALETTE.mintTip}"/>
-      <circle cx="195" cy="96" r="21" fill="${PALETTE.emeraldBright}"/>
-      <circle cx="190" cy="91" r="13" fill="${PALETTE.mintTip}"/>
-      <circle cx="240" cy="80" r="25" fill="${PALETTE.emeraldBright}"/>
-      <circle cx="234" cy="74" r="15" fill="${PALETTE.mintTip}"/>
-      <circle cx="230" cy="70" r="7" fill="${PALETTE.mintGlow}"/>
-      <circle cx="284" cy="96" r="15" fill="${PALETTE.emeraldBright}"/>
-      <circle cx="280" cy="91" r="8" fill="${PALETTE.mintTip}"/>
-      <circle cx="214" cy="126" r="11" fill="${PALETTE.mintTip}"/>
-
-      <!-- Small crisp diamond leaf/highlight micro-accents on crown -->
-      <path d="${diamondPath(206, 114, 4, 6)}" fill="${PALETTE.mintGlow}" opacity="0.85"/>
-      <path d="${diamondPath(264, 96, 4.5, 6.5)}" fill="${PALETTE.mintTip}" opacity="0.9"/>
-      <path d="${diamondPath(176, 146, 3.5, 5)}" fill="${PALETTE.emeraldDark}" opacity="0.45"/>
-      <path d="${diamondPath(298, 128, 4, 5.5)}" fill="${PALETTE.emeraldDark}" opacity="0.4"/>
-    </g>
-
-    <!-- Crimson gym sweatband + fluttering tails -->
-    <g id="broccoli-headband">
-      <g class="headband-tail">
-        <path d="M 290 166 C 308 162, 322 154, 332 162 C 322 172, 308 175, 290 176 Z" fill="${PALETTE.crimsonDark}"/>
-        <path d="M 290 171 C 310 172, 326 174, 334 185 C 320 189, 304 184, 289 180 Z" fill="${PALETTE.crimson}"/>
-      </g>
-      <g clip-path="url(#headband-clip)">
-        <rect x="196" y="150" width="104" height="36" fill="${PALETTE.crimson}"/>
-        <rect x="262" y="150" width="40" height="36" fill="${PALETTE.crimsonDark}"/>
-        <path d="M 198 170 Q 248 159 298 170 L 298 176 Q 248 165 198 176 Z" fill="${PALETTE.peach}"/>
-      </g>
-    </g>
-
-    <!-- Anatomical RIGHT ARM (viewer's left) doing the dumbbell bicep curl -->
-    <g class="curl-arm" id="broccoli-right-arm">
-      <!-- Dumbbell behind fingers -->
-      ${buildDumbbell()}
-
-      <!-- Upper arm + flexed bicep bulge -->
-      <path d="M 208 198 C 186 196, 166 200, 148 212 C 136 220, 134 234, 148 238 C 166 242, 188 232, 208 224 Z" fill="${PALETTE.stemShadow}"/>
-      <path d="M 208 196 C 194 186, 174 184, 162 198 C 154 206, 144 214, 142 224 C 158 228, 184 222, 208 216 Z" fill="${PALETTE.stemBase}"/>
-      <!-- Luminous cel highlight on flexed bicep peak -->
-      <path d="M 194 192 C 184 187, 172 188, 166 198 C 176 196, 186 196, 194 200 Z" fill="${PALETTE.stemHighlight}"/>
-
-      <!-- Forearm curling sharply upward to hand -->
-      <path d="M 148 236 C 134 234, 124 222, 122 204 L 118 156 C 118 144, 136 142, 142 154 L 154 206 C 156 220, 158 234, 148 236 Z" fill="${PALETTE.stemShadow}"/>
-      <path d="M 142 228 C 132 226, 124 214, 123 198 L 119 156 C 119 146, 132 145, 136 155 L 145 204 C 147 216, 147 226, 142 228 Z" fill="${PALETTE.stemBase}"/>
-      <path d="M 128 206 L 122 158 C 122 152, 127 150, 129 156 L 134 204 Z" fill="${PALETTE.stemHighlight}" opacity="0.8"/>
-
-      <!-- Crimson wristband on curling wrist -->
-      <rect x="115" y="160" width="26" height="14" rx="7" transform="rotate(-14 128 167)" fill="${PALETTE.crimsonDark}"/>
-      <rect x="115" y="160" width="20" height="12" rx="6" transform="rotate(-14 125 166)" fill="${PALETTE.crimson}"/>
-      <rect x="118" y="164" width="16" height="3.5" rx="1.75" transform="rotate(-14 126 165)" fill="${PALETTE.peach}"/>
-
-      <!-- Clenched fist wrapping over the dumbbell bar -->
-      <g transform="translate(128 144) rotate(-18)">
-        <rect x="-15" y="-12" width="30" height="24" rx="11" fill="${PALETTE.stemBase}"/>
-        <rect x="-13" y="-11" width="9" height="18" rx="4.5" fill="${PALETTE.stemHighlight}"/>
-        <rect x="-3" y="-12" width="9" height="19" rx="4.5" fill="${PALETTE.stemBase}"/>
-        <rect x="7" y="-11" width="8" height="18" rx="4" fill="${PALETTE.stemShadow}"/>
-        <!-- Thumb locking over knuckles -->
-        <rect x="-12" y="3" width="18" height="9" rx="4.5" fill="${PALETTE.stemHighlight}"/>
-      </g>
-
-      <!-- Flex power sparks popping around the bicep & dumbbell -->
-      <path d="M 164 176 L 176 162 L 170 179 Z" fill="${PALETTE.gold}"/>
-      <path d="M 182 174 L 194 166 L 185 180 Z" fill="${PALETTE.coral}"/>
-      <path d="M 76 122 L 90 112 L 86 126 Z" fill="${PALETTE.gold}"/>
-    </g>
+    <!-- Crisp focus pixel corner marker -->
+    <rect x="${frameX - 3}" y="${frameY - 3}" width="6" height="6" fill="${t.focus}"/>
+    <rect x="${frameX + frameW - 3}" y="${frameY + frameH - 3}" width="6" height="6" fill="${t.focus}"/>
   </g>`;
 }
 
-function buildParticles() {
-  return `
-  <g id="particles">
-    <!-- Floating 4-point stars & luminous micro-accents -->
-    <g class="spark-float-a">
-      <path d="${starPath(94, 78, 10, 2.8)}" fill="${PALETTE.gold}"/>
-      <path d="${starPath(372, 92, 8.5, 2.4)}" fill="${PALETTE.cyanBright}"/>
-      <path d="${starPath(1124, 72, 11, 3)}" fill="${PALETTE.gold}"/>
-      <circle cx="148" cy="70" r="3.5" fill="${PALETTE.coral}"/>
-      <circle cx="348" cy="144" r="3" fill="${PALETTE.mintTip}"/>
-    </g>
-
-    <g class="spark-float-b">
-      <path d="${starPath(64, 232, 7.5, 2.2)}" fill="${PALETTE.cyanBright}" opacity="0.85"/>
-      <path d="${starPath(406, 252, 7, 2)}" fill="${PALETTE.gold}" opacity="0.9"/>
-      <path d="${starPath(1060, 286, 8, 2.3)}" fill="${PALETTE.mintTip}" opacity="0.85"/>
-      <circle cx="388" cy="176" r="4" fill="${PALETTE.crimson}" opacity="0.85"/>
-      <circle cx="1146" cy="144" r="3.5" fill="${PALETTE.coral}" opacity="0.8"/>
-      <circle cx="1020" cy="64" r="3" fill="${PALETTE.cyanBright}" opacity="0.75"/>
-    </g>
-
-    <!-- Stylized geometric voice-wave bars floating near broccoli (nod to voice control) -->
-    <g id="voice-waves" opacity="0.9">
-      <rect x="348" y="114" width="6" height="16" rx="3" fill="${PALETTE.cyan}"/>
-      <rect x="359" y="106" width="6" height="32" rx="3" fill="${PALETTE.cyanBright}"/>
-      <rect x="370" y="111" width="6" height="22" rx="3" fill="${PALETTE.emeraldBright}"/>
-      <rect x="381" y="117" width="6" height="10" rx="3" fill="${PALETTE.mintTip}"/>
-    </g>
-  </g>`;
-}
-
-function buildTypography({ title, description, version, date }) {
+function buildTypography(idPrefix, t, { title, description, version, date }) {
+  const x = 404;
   const safeTitle = escapeXml(title);
   const safeDesc = escapeXml(description);
   const safeVersion = escapeXml(version);
   const safeDate = escapeXml(date);
 
-  const versionWidth = Math.max(96, 46 + version.length * 10);
-  const dateX = 468 + versionWidth + 14;
-  const dateWidth = Math.max(132, 48 + date.length * 9.5);
+  const kickerText = "OFFLINE VOICE  //  LOCAL WI-FI";
+  const kickerW = 296;
+  const versionLabel = `[ ${safeVersion} ]`;
+  const versionW = Math.max(122, 46 + version.length * 10.5);
+  const dateX = x + versionW + 12;
+  const dateLabel = `// ${safeDate}`;
+  const dateW = Math.max(152, 48 + date.length * 9.8);
 
   return `
-  <g id="typography">
-    <!-- Subtle luminous vertical separator between illustration and copy -->
-    <rect x="434" y="64" width="3" height="214" rx="1.5" fill="${PALETTE.cyan}" opacity="0.22"/>
+  <g id="${idPrefix}-copy">
+    <!-- Top-right technical delimiter motif -->
+    <text x="1116" y="76" text-anchor="end" fill="${t.textMuted}" font-size="12" font-weight="600" letter-spacing="2" class="${idPrefix}-mono">× × ×</text>
 
-    <!-- Kicker pill -->
-    <rect x="468" y="60" width="264" height="28" rx="14" fill="${PALETTE.pillBg}"/>
-    <rect x="468" y="60" width="264" height="10" rx="5" fill="${PALETTE.pillHighlight}" opacity="0.45"/>
-    <circle cx="486" cy="74" r="5" fill="${PALETTE.mintTip}"/>
-    <text x="500" y="78.5" fill="${PALETTE.cyanBright}" font-size="11.5" class="kicker">OFFLINE VOICE • LOCAL WI-FI</text>
+    <!-- Vertical architectural divider -->
+    <line x1="368" y1="58" x2="368" y2="282" stroke="${t.borderSubtle}" stroke-width="1"/>
 
-    <!-- Main title -->
-    <text x="466" y="160" fill="${PALETTE.white}" font-size="70" class="title">${safeTitle}</text>
+    <!-- Bracketed kicker badge -->
+    <rect x="${x}" y="58" width="${kickerW}" height="28" rx="2" fill="${t.well}" stroke="${t.borderDefault}" stroke-width="1"/>
+    <rect x="${x + 12}" y="68" width="8" height="8" fill="${t.success}"/>
+    <text x="${x + 28}" y="76.5" fill="${t.textSecondary}" font-size="11.5" font-weight="600" letter-spacing="1.2" class="${idPrefix}-mono">${kickerText}</text>
 
-    <!-- Two-tone geometric accent underline -->
-    <rect x="468" y="189" width="112" height="7" rx="3.5" fill="${PALETTE.emeraldBright}"/>
-    <rect x="588" y="189" width="44" height="7" rx="3.5" fill="${PALETTE.cyan}"/>
-    <circle cx="644" cy="192.5" r="3.5" fill="${PALETTE.gold}"/>
+    <!-- Main wordmark -->
+    <text x="${x - 2}" y="160" fill="${t.textPrimary}" font-size="74" font-weight="800" letter-spacing="4" class="${idPrefix}-sans">${safeTitle}</text>
 
-    <!-- Short description -->
-    <text x="468" y="232" fill="${PALETTE.textSub}" font-size="20.5" class="subtitle">${safeDesc}</text>
+    <!-- Restrained accent rule + single focus pixel + terminal cursor -->
+    <rect x="${x}" y="182" width="160" height="6" fill="${t.accent}"/>
+    <rect x="${x + 168}" y="182" width="18" height="6" fill="${t.focus}"/>
+    <rect x="${x + 194}" y="182" width="8" height="6" fill="${t.borderStrong}" class="${idPrefix}-cursor"/>
 
-    <!-- Version badge pill -->
-    <g id="badge-version">
-      <rect x="468" y="254" width="${versionWidth}" height="36" rx="18" fill="${PALETTE.pillBg}"/>
-      <rect x="468" y="254" width="${versionWidth}" height="12" rx="6" fill="${PALETTE.pillHighlight}" opacity="0.45"/>
-      <circle cx="488" cy="272" r="5.5" fill="${PALETTE.emeraldBright}"/>
-      <circle cx="486.5" cy="270.5" r="2" fill="${PALETTE.mintGlow}"/>
-      <text x="504" y="277.5" fill="${PALETTE.cyanBright}" font-size="15.5" class="pill-text">${safeVersion}</text>
-    </g>
+    <!-- Description -->
+    <text x="${x}" y="224" fill="${t.textSecondary}" font-size="20" font-weight="400" class="${idPrefix}-sans">${safeDesc}</text>
 
-    <!-- Date badge pill -->
-    <g id="badge-date">
-      <rect x="${dateX}" y="254" width="${dateWidth}" height="36" rx="18" fill="${PALETTE.pillBg}"/>
-      <rect x="${dateX}" y="254" width="${dateWidth}" height="12" rx="6" fill="${PALETTE.pillHighlight}" opacity="0.45"/>
-      <path d="${starPath(dateX + 20, 272, 6.5, 2.2)}" fill="${PALETTE.gold}"/>
-      <text x="${dateX + 36}" y="277.5" fill="${PALETTE.goldLight}" font-size="15.5" class="pill-text">${safeDate}</text>
-    </g>
+    <!-- Version tag (inverted high-contrast primary block) -->
+    <rect x="${x}" y="246" width="${versionW}" height="36" rx="2" fill="${t.accent}"/>
+    <text x="${x + versionW / 2}" y="269.5" text-anchor="middle" fill="${t.onAccent}" font-size="14" font-weight="700" letter-spacing="0.6" class="${idPrefix}-mono">${versionLabel}</text>
+
+    <!-- Date tag -->
+    <rect x="${dateX}" y="246" width="${dateW}" height="36" rx="2" fill="${t.well}" stroke="${t.borderDefault}" stroke-width="1"/>
+    <text x="${dateX + dateW / 2}" y="269.5" text-anchor="middle" fill="${t.textSecondary}" font-size="14" font-weight="600" letter-spacing="0.4" class="${idPrefix}-mono">${dateLabel}</text>
+
+    <!-- Right-aligned theme label -->
+    <text x="1116" y="269.5" text-anchor="end" fill="${t.textMuted}" font-size="11.5" font-weight="600" letter-spacing="1.2" class="${idPrefix}-mono">THEME: ${t.label}</text>
   </g>`;
 }
 
-export function renderBannerSvg(opts) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="${escapeXml(opts.title)} — ${escapeXml(opts.description)} (${escapeXml(opts.version)}, ${escapeXml(opts.date)})">${buildDefs()}${buildStyles()}
-  <g clip-path="url(#banner-clip)">${buildSky()}${buildGymSilhouettes()}${buildAtmosphere()}${buildMidground()}${buildBroccoliCharacter()}${buildParticles()}${buildTypography(opts)}
+export function renderBannerSvg(opts, idSuffix = "") {
+  const themeKey = opts.theme && Object.hasOwn(THEMES, opts.theme) ? opts.theme : "inkGrid";
+  const t = THEMES[themeKey];
+  const idPrefix = idSuffix ? `bro-${themeKey}-${idSuffix}` : `bro-${themeKey}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="${escapeXml(opts.title)} — ${escapeXml(opts.description)} (${escapeXml(opts.version)}, ${escapeXml(opts.date)}, ${t.label})">${buildDefs(idPrefix, t)}${buildStyles(idPrefix)}
+  <g clip-path="url(#${idPrefix}-clip)">${buildBackground(idPrefix, t)}${buildMascotStage(idPrefix, t)}${buildTypography(idPrefix, t, opts)}
   </g>
+  <rect x="0.5" y="0.5" width="1199" height="359" rx="4" ry="4" fill="none" stroke="${t.borderDefault}" stroke-width="1"/>
 </svg>
+`;
+}
+
+function renderPreviewHtml(opts) {
+  const inkDarkSvg = renderBannerSvg({ ...opts, theme: "inkGrid" }, "dark");
+  const inkLightSvg = renderBannerSvg({ ...opts, theme: "inkGrid" }, "light");
+  const kongDarkSvg = renderBannerSvg({ ...opts, theme: "kongGrid" }, "dark");
+  const kongLightSvg = renderBannerSvg({ ...opts, theme: "kongGrid" }, "light");
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Brogrammer Banner Preview</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+        background: #0d1117;
+        color: #e6edf3;
+        padding: 28px 24px 48px;
+      }
+      .shell {
+        max-width: 1088px;
+        margin: 0 auto;
+        display: grid;
+        gap: 20px;
+      }
+      .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 16px;
+        background: #161b22;
+        border: 1px solid #30363d;
+        border-radius: 6px;
+      }
+      .topbar h1 {
+        margin: 0;
+        font-size: 14px;
+        font-family: "JetBrains Mono", Consolas, ui-monospace, monospace;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .controls button {
+        appearance: none;
+        border: 1px solid #3d444d;
+        background: #21262d;
+        color: #e6edf3;
+        padding: 6px 12px;
+        border-radius: 4px;
+        font: 600 12px/1.2 "JetBrains Mono", Consolas, ui-monospace, monospace;
+        cursor: pointer;
+      }
+      .controls button[aria-pressed="true"] {
+        background: #efefef;
+        border-color: #efefef;
+        color: #111111;
+      }
+      .card {
+        padding: 24px;
+        border-radius: 8px;
+        display: grid;
+        gap: 14px;
+      }
+      .dark {
+        background: #0d1117;
+        border: 1px solid #30363d;
+      }
+      .light {
+        background: #ffffff;
+        color: #1f2328;
+        border: 1px solid #d0d7de;
+      }
+      .card h2 {
+        margin: 0;
+        font-size: 12px;
+        font-family: "JetBrains Mono", Consolas, ui-monospace, monospace;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        opacity: 0.78;
+      }
+      .banner svg,
+      .banner img {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .hidden {
+        display: none;
+      }
+      .note {
+        margin: 0;
+        font-size: 13px;
+        color: #8b949e;
+      }
+      .note code {
+        color: #e6edf3;
+        background: #161b22;
+        padding: 2px 6px;
+        border-radius: 4px;
+        border: 1px solid #30363d;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <h1>// Brogrammer Banner Preview (SVG unchanged)</h1>
+        <div class="controls" role="group" aria-label="Theme switcher">
+          <button type="button" data-theme="inkGrid" aria-pressed="true">Ink Grid (Default)</button>
+          <button type="button" data-theme="kongGrid" aria-pressed="false">Kong Grid</button>
+          <button type="button" data-theme="both" aria-pressed="false">Compare Both</button>
+        </div>
+      </header>
+
+      <section class="card dark" data-group="inkGrid">
+        <h2>New · Ink Grid — GitHub Dark Preview</h2>
+        <div class="banner">${inkDarkSvg}</div>
+      </section>
+
+      <section class="card light" data-group="inkGrid">
+        <h2>New · Ink Grid — GitHub Light Preview</h2>
+        <div class="banner">${inkLightSvg}</div>
+      </section>
+
+      <section class="card dark hidden" data-group="kongGrid">
+        <h2>New · Kong Grid — GitHub Dark Preview</h2>
+        <div class="banner">${kongDarkSvg}</div>
+      </section>
+
+      <section class="card light hidden" data-group="kongGrid">
+        <h2>New · Kong Grid — GitHub Light Preview</h2>
+        <div class="banner">${kongLightSvg}</div>
+      </section>
+
+      <section class="card dark">
+        <h2>Current banner.svg (Unchanged)</h2>
+        <div class="banner">
+          <img src="./banner.svg" alt="Current Brogrammer banner" />
+        </div>
+      </section>
+
+      <p class="note">
+        Once approved, update <code>docs/brogrammer/banner.svg</code> with:
+        <code>node docs/brogrammer/generate-banner.mjs</code>
+        (or add <code>--theme kongGrid</code>).
+      </p>
+    </main>
+
+    <script>
+      const buttons = document.querySelectorAll("[data-theme]");
+      const groups = document.querySelectorAll("[data-group]");
+      for (const btn of buttons) {
+        btn.addEventListener("click", () => {
+          const selected = btn.getAttribute("data-theme");
+          for (const b of buttons) {
+            b.setAttribute("aria-pressed", String(b === btn));
+          }
+          for (const g of groups) {
+            const match = selected === "both" || g.getAttribute("data-group") === selected;
+            g.classList.toggle("hidden", !match);
+          }
+        });
+      }
+    </script>
+  </body>
+</html>
 `;
 }
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.preview) {
+    const html = renderPreviewHtml(opts);
+    fs.mkdirSync(path.dirname(opts.previewOut), { recursive: true });
+    fs.writeFileSync(opts.previewOut, html, "utf8");
+    process.stdout.write(`Generated preview ${opts.previewOut} (${Buffer.byteLength(html, "utf8")} bytes)\n`);
+    return;
+  }
   const svg = renderBannerSvg(opts);
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
   fs.writeFileSync(opts.out, svg, "utf8");

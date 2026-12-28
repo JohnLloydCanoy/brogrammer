@@ -5,20 +5,68 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Brogrammer Banner Preview</title>
     <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
-        font-family: system-ui, -apple-system, sans-serif;
+        font-family: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
         background: #0d1117;
         color: #e6edf3;
-        padding: 32px;
+        padding: 28px 24px 48px;
+      }
+      .shell {
+        max-width: 1088px;
+        margin: 0 auto;
         display: grid;
-        gap: 28px;
-        justify-items: center;
+        gap: 20px;
+      }
+      .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 16px;
+        background: #161b22;
+        border: 1px solid #30363d;
+        border-radius: 6px;
+      }
+      .topbar h1 {
+        margin: 0;
+        font-size: 14px;
+        font-family: "JetBrains Mono", Consolas, ui-monospace, monospace;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .controls button {
+        appearance: none;
+        border: 1px solid #3d444d;
+        background: #21262d;
+        color: #e6edf3;
+        padding: 6px 12px;
+        border-radius: 4px;
+        font: 600 12px/1.2 "JetBrains Mono", Consolas, ui-monospace, monospace;
+        cursor: pointer;
+      }
+      .controls button[aria-pressed="true"] {
+        background: #efefef;
+        border-color: #efefef;
+        color: #111111;
       }
       .card {
-        width: min(100%, 1040px);
         padding: 24px;
-        border-radius: 14px;
+        border-radius: 8px;
+        display: grid;
+        gap: 14px;
       }
       .dark {
         background: #0d1117;
@@ -29,28 +77,625 @@
         color: #1f2328;
         border: 1px solid #d0d7de;
       }
-      h2 {
-        margin: 0 0 14px;
-        font-size: 14px;
+      .card h2 {
+        margin: 0;
+        font-size: 12px;
+        font-family: "JetBrains Mono", Consolas, ui-monospace, monospace;
         text-transform: uppercase;
         letter-spacing: 0.08em;
-        opacity: 0.75;
+        opacity: 0.78;
       }
-      img {
+      .banner svg,
+      .banner img {
         width: 100%;
         height: auto;
         display: block;
       }
+      .hidden {
+        display: none;
+      }
+      .note {
+        margin: 0;
+        font-size: 13px;
+        color: #8b949e;
+      }
+      .note code {
+        color: #e6edf3;
+        background: #161b22;
+        padding: 2px 6px;
+        border-radius: 4px;
+        border: 1px solid #30363d;
+      }
     </style>
   </head>
   <body>
-    <section class="card dark">
-      <h2>GitHub Dark Theme Preview</h2>
-      <img src="./banner.svg" alt="Brogrammer banner on dark background" />
-    </section>
-    <section class="card light">
-      <h2>GitHub Light Theme Preview</h2>
-      <img src="./banner.svg" alt="Brogrammer banner on light background" />
-    </section>
+    <main class="shell">
+      <header class="topbar">
+        <h1>// Brogrammer Banner Preview (SVG unchanged)</h1>
+        <div class="controls" role="group" aria-label="Theme switcher">
+          <button type="button" data-theme="inkGrid" aria-pressed="true">Ink Grid (Default)</button>
+          <button type="button" data-theme="kongGrid" aria-pressed="false">Kong Grid</button>
+          <button type="button" data-theme="both" aria-pressed="false">Compare Both</button>
+        </div>
+      </header>
+
+      <section class="card dark" data-group="inkGrid">
+        <h2>New · Ink Grid — GitHub Dark Preview</h2>
+        <div class="banner"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="BROGRAMMER — Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi. (v0.4.0a, 2026-12-16, INK GRID)">
+  <defs>
+    <clipPath id="bro-inkGrid-dark-clip">
+      <rect x="0" y="0" width="1200" height="360" rx="4" ry="4"/>
+    </clipPath>
+    <pattern id="bro-inkGrid-dark-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(239, 239, 239, 0.045)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <style>
+    .bro-inkGrid-dark-sans {
+      font-family: "IBM Plex Sans", "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .bro-inkGrid-dark-mono {
+      font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
+    }
+    .bro-inkGrid-dark-face {
+      animation: bro-inkGrid-dark-look 4.4s steps(1, end) infinite;
+    }
+    .bro-inkGrid-dark-cursor {
+      animation: bro-inkGrid-dark-blink 1.1s steps(1, end) infinite;
+    }
+    .bro-inkGrid-dark-spark {
+      animation: bro-inkGrid-dark-pulse 3.2s steps(1, end) infinite;
+    }
+    @keyframes bro-inkGrid-dark-look {
+      0%, 19% { transform: translateX(0px); }
+      20%, 44% { transform: translateX(9px); }
+      45%, 64% { transform: translateX(0px); }
+      65%, 84% { transform: translateX(-9px); }
+      85%, 100% { transform: translateX(0px); }
+    }
+    @keyframes bro-inkGrid-dark-blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.15; }
+    }
+    @keyframes bro-inkGrid-dark-pulse {
+      0%, 49% { opacity: 0.85; }
+      50%, 100% { opacity: 0.28; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bro-inkGrid-dark-face, .bro-inkGrid-dark-cursor, .bro-inkGrid-dark-spark {
+        animation: none;
+      }
+    }
+  </style>
+  <g clip-path="url(#bro-inkGrid-dark-clip)">
+  <g id="bro-inkGrid-dark-bg">
+    <rect x="0" y="0" width="1200" height="360" fill="#111111"/>
+    <rect x="0" y="0" width="1200" height="360" fill="url(#bro-inkGrid-dark-grid)"/>
+
+    <!-- Recessed bottom horizon floor -->
+    <rect x="0" y="342" width="1200" height="18" fill="#191919"/>
+
+    <!-- Subtle top hairline accents & corner registration ticks -->
+    <rect x="0" y="0" width="1200" height="3" fill="#EFEFEF"/>
+    <g fill="#7A7A7A" opacity="0.55">
+      <rect x="24" y="24" width="10" height="2"/>
+      <rect x="24" y="24" width="2" height="10"/>
+      <rect x="1166" y="24" width="10" height="2"/>
+      <rect x="1174" y="24" width="2" height="10"/>
+    </g>
+
+    <!-- Stepped pixel horizon matching PixelWaveDock -->
+    <g shape-rendering="crispEdges">
+      <g class="bro-inkGrid-dark-spark"><rect x="104" y="294" width="5" height="5" fill="#7A7A7A" opacity="0.32"/><rect x="164" y="282" width="4" height="4" fill="#7A7A7A" opacity="0.22"/><rect x="252" y="298" width="6" height="6" fill="#7A7A7A" opacity="0.3"/><rect x="438" y="296" width="5" height="5" fill="#7A7A7A" opacity="0.24"/><rect x="682" y="290" width="4" height="4" fill="#7A7A7A" opacity="0.2"/><rect x="872" y="294" width="6" height="6" fill="#7A7A7A" opacity="0.32"/><rect x="1036" y="284" width="5" height="5" fill="#7A7A7A" opacity="0.26"/><rect x="1128" y="296" width="4" height="4" fill="#7A7A7A" opacity="0.22"/></g>
+      <rect x="0" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="20" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="40" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="60" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="80" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="84" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="100" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="120" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="140" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="160" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="180" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="200" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="204" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="220" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="240" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="244" y="300" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="260" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="280" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="300" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="320" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="340" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="360" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="364" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="380" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="400" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="420" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="440" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="460" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="480" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="500" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="520" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="540" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="560" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="580" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="600" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="620" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="640" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="660" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="680" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="700" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="720" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="740" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="760" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="764" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="780" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="800" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="804" y="300" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="820" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="840" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="844" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="860" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="880" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="900" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="920" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="940" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="960" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="964" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="980" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1000" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1020" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="1040" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="1060" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="1080" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1100" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1120" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="1140" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="1160" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="1180" y="328" width="20" height="7" fill="#3D3D3D"/>
+    </g>
+  </g>
+  <g id="bro-inkGrid-dark-mascot">
+    <!-- Hard 6px pixel offset shadow (zero blur, per DESIGN.md) -->
+    <rect x="94" y="64" width="244" height="224" rx="2" fill="#EFEFEF"/>
+
+    <!-- Single 1px framed matte well stage -->
+    <rect x="88" y="58" width="244" height="224" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+
+    <!-- Minimalist top strip inside stage -->
+    <rect x="100" y="70" width="6" height="6" fill="#22C55E"/>
+    <rect x="110" y="70" width="6" height="6" fill="#60A5FA"/>
+    <rect x="120" y="70" width="6" height="6" fill="#3D3D3D"/>
+    <text x="320" y="77" text-anchor="end" fill="#9E9E9E" font-size="10.5" font-weight="600" letter-spacing="0.8" class="bro-inkGrid-dark-mono">UNIT://01</text>
+    <line x1="88" y1="86" x2="332" y2="86" stroke="#2B2B2B" stroke-width="1"/>
+
+    <!-- Official 16x18 Pixel Gorilla mascot -->
+    <g fill="#EFEFEF" shape-rendering="crispEdges">
+      <rect x="183" y="103" width="54" height="9"/><rect x="174" y="112" width="9" height="9"/><rect x="237" y="112" width="9" height="9"/><rect x="165" y="121" width="9" height="9"/><rect x="246" y="121" width="9" height="9"/><rect x="156" y="130" width="9" height="9"/><rect x="255" y="130" width="9" height="9"/><rect x="147" y="139" width="9" height="27"/><rect x="264" y="139" width="9" height="27"/><rect x="138" y="166" width="18" height="36"/><rect x="264" y="166" width="18" height="36"/><rect x="147" y="202" width="9" height="36"/><rect x="264" y="202" width="9" height="36"/><rect x="156" y="238" width="9" height="9"/><rect x="255" y="238" width="9" height="9"/><rect x="165" y="247" width="9" height="9"/><rect x="246" y="247" width="9" height="9"/><rect x="174" y="256" width="72" height="9"/>
+      <g class="bro-inkGrid-dark-face">
+        <rect x="174" y="157" width="18" height="9"/><rect x="228" y="157" width="18" height="9"/><rect x="165" y="166" width="90" height="9"/><rect x="165" y="175" width="9" height="9"/><rect x="246" y="175" width="9" height="9"/><rect x="165" y="184" width="18" height="9"/><rect x="201" y="184" width="18" height="9"/><rect x="237" y="184" width="18" height="9"/><rect x="174" y="193" width="72" height="9"/><rect x="183" y="202" width="9" height="9"/><rect x="201" y="202" width="18" height="9"/><rect x="228" y="202" width="9" height="9"/><rect x="174" y="211" width="72" height="18"/><rect x="183" y="238" width="54" height="9"/>
+      </g>
+    </g>
+
+    <!-- Crisp focus pixel corner marker -->
+    <rect x="85" y="55" width="6" height="6" fill="#60A5FA"/>
+    <rect x="329" y="279" width="6" height="6" fill="#60A5FA"/>
+  </g>
+  <g id="bro-inkGrid-dark-copy">
+    <!-- Top-right technical delimiter motif -->
+    <text x="1116" y="76" text-anchor="end" fill="#9E9E9E" font-size="12" font-weight="600" letter-spacing="2" class="bro-inkGrid-dark-mono">× × ×</text>
+
+    <!-- Vertical architectural divider -->
+    <line x1="368" y1="58" x2="368" y2="282" stroke="#2B2B2B" stroke-width="1"/>
+
+    <!-- Bracketed kicker badge -->
+    <rect x="404" y="58" width="296" height="28" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+    <rect x="416" y="68" width="8" height="8" fill="#22C55E"/>
+    <text x="432" y="76.5" fill="#C7C7C7" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-inkGrid-dark-mono">OFFLINE VOICE  //  LOCAL WI-FI</text>
+
+    <!-- Main wordmark -->
+    <text x="402" y="160" fill="#F0F0F0" font-size="74" font-weight="800" letter-spacing="4" class="bro-inkGrid-dark-sans">BROGRAMMER</text>
+
+    <!-- Restrained accent rule + single focus pixel + terminal cursor -->
+    <rect x="404" y="182" width="160" height="6" fill="#EFEFEF"/>
+    <rect x="572" y="182" width="18" height="6" fill="#60A5FA"/>
+    <rect x="598" y="182" width="8" height="6" fill="#7A7A7A" class="bro-inkGrid-dark-cursor"/>
+
+    <!-- Description -->
+    <text x="404" y="224" fill="#C7C7C7" font-size="20" font-weight="400" class="bro-inkGrid-dark-sans">Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi.</text>
+
+    <!-- Version tag (inverted high-contrast primary block) -->
+    <rect x="404" y="246" width="122" height="36" rx="2" fill="#EFEFEF"/>
+    <text x="465" y="269.5" text-anchor="middle" fill="#111111" font-size="14" font-weight="700" letter-spacing="0.6" class="bro-inkGrid-dark-mono">[ v0.4.0a ]</text>
+
+    <!-- Date tag -->
+    <rect x="538" y="246" width="152" height="36" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+    <text x="614" y="269.5" text-anchor="middle" fill="#C7C7C7" font-size="14" font-weight="600" letter-spacing="0.4" class="bro-inkGrid-dark-mono">// 2026-12-16</text>
+
+    <!-- Right-aligned theme label -->
+    <text x="1116" y="269.5" text-anchor="end" fill="#9E9E9E" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-inkGrid-dark-mono">THEME: INK GRID</text>
+  </g>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="359" rx="4" ry="4" fill="none" stroke="#3D3D3D" stroke-width="1"/>
+</svg>
+</div>
+      </section>
+
+      <section class="card light" data-group="inkGrid">
+        <h2>New · Ink Grid — GitHub Light Preview</h2>
+        <div class="banner"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="BROGRAMMER — Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi. (v0.4.0a, 2026-12-16, INK GRID)">
+  <defs>
+    <clipPath id="bro-inkGrid-light-clip">
+      <rect x="0" y="0" width="1200" height="360" rx="4" ry="4"/>
+    </clipPath>
+    <pattern id="bro-inkGrid-light-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(239, 239, 239, 0.045)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <style>
+    .bro-inkGrid-light-sans {
+      font-family: "IBM Plex Sans", "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .bro-inkGrid-light-mono {
+      font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
+    }
+    .bro-inkGrid-light-face {
+      animation: bro-inkGrid-light-look 4.4s steps(1, end) infinite;
+    }
+    .bro-inkGrid-light-cursor {
+      animation: bro-inkGrid-light-blink 1.1s steps(1, end) infinite;
+    }
+    .bro-inkGrid-light-spark {
+      animation: bro-inkGrid-light-pulse 3.2s steps(1, end) infinite;
+    }
+    @keyframes bro-inkGrid-light-look {
+      0%, 19% { transform: translateX(0px); }
+      20%, 44% { transform: translateX(9px); }
+      45%, 64% { transform: translateX(0px); }
+      65%, 84% { transform: translateX(-9px); }
+      85%, 100% { transform: translateX(0px); }
+    }
+    @keyframes bro-inkGrid-light-blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.15; }
+    }
+    @keyframes bro-inkGrid-light-pulse {
+      0%, 49% { opacity: 0.85; }
+      50%, 100% { opacity: 0.28; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bro-inkGrid-light-face, .bro-inkGrid-light-cursor, .bro-inkGrid-light-spark {
+        animation: none;
+      }
+    }
+  </style>
+  <g clip-path="url(#bro-inkGrid-light-clip)">
+  <g id="bro-inkGrid-light-bg">
+    <rect x="0" y="0" width="1200" height="360" fill="#111111"/>
+    <rect x="0" y="0" width="1200" height="360" fill="url(#bro-inkGrid-light-grid)"/>
+
+    <!-- Recessed bottom horizon floor -->
+    <rect x="0" y="342" width="1200" height="18" fill="#191919"/>
+
+    <!-- Subtle top hairline accents & corner registration ticks -->
+    <rect x="0" y="0" width="1200" height="3" fill="#EFEFEF"/>
+    <g fill="#7A7A7A" opacity="0.55">
+      <rect x="24" y="24" width="10" height="2"/>
+      <rect x="24" y="24" width="2" height="10"/>
+      <rect x="1166" y="24" width="10" height="2"/>
+      <rect x="1174" y="24" width="2" height="10"/>
+    </g>
+
+    <!-- Stepped pixel horizon matching PixelWaveDock -->
+    <g shape-rendering="crispEdges">
+      <g class="bro-inkGrid-light-spark"><rect x="104" y="294" width="5" height="5" fill="#7A7A7A" opacity="0.32"/><rect x="164" y="282" width="4" height="4" fill="#7A7A7A" opacity="0.22"/><rect x="252" y="298" width="6" height="6" fill="#7A7A7A" opacity="0.3"/><rect x="438" y="296" width="5" height="5" fill="#7A7A7A" opacity="0.24"/><rect x="682" y="290" width="4" height="4" fill="#7A7A7A" opacity="0.2"/><rect x="872" y="294" width="6" height="6" fill="#7A7A7A" opacity="0.32"/><rect x="1036" y="284" width="5" height="5" fill="#7A7A7A" opacity="0.26"/><rect x="1128" y="296" width="4" height="4" fill="#7A7A7A" opacity="0.22"/></g>
+      <rect x="0" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="20" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="40" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="60" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="80" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="84" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="100" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="120" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="140" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="160" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="180" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="200" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="204" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="220" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="240" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="244" y="300" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="260" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="280" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="300" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="320" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="340" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="360" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="364" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="380" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="400" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="420" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="440" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="460" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="480" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="500" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="520" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="540" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="560" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="580" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="600" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="620" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="640" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="660" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="680" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="700" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="720" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="740" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="760" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="764" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="780" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="800" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="804" y="300" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="820" y="307" width="20" height="7" fill="#3D3D3D"/><rect x="840" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="844" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="860" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="880" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="900" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="920" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="940" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="960" y="314" width="20" height="7" fill="#3D3D3D"/><rect x="964" y="307" width="12" height="7" fill="#2B2B2B" opacity="0.9"/><rect x="980" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1000" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1020" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="1040" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="1060" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="1080" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1100" y="321" width="20" height="7" fill="#3D3D3D"/><rect x="1120" y="328" width="20" height="7" fill="#3D3D3D"/><rect x="1140" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="1160" y="335" width="20" height="7" fill="#3D3D3D"/><rect x="1180" y="328" width="20" height="7" fill="#3D3D3D"/>
+    </g>
+  </g>
+  <g id="bro-inkGrid-light-mascot">
+    <!-- Hard 6px pixel offset shadow (zero blur, per DESIGN.md) -->
+    <rect x="94" y="64" width="244" height="224" rx="2" fill="#EFEFEF"/>
+
+    <!-- Single 1px framed matte well stage -->
+    <rect x="88" y="58" width="244" height="224" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+
+    <!-- Minimalist top strip inside stage -->
+    <rect x="100" y="70" width="6" height="6" fill="#22C55E"/>
+    <rect x="110" y="70" width="6" height="6" fill="#60A5FA"/>
+    <rect x="120" y="70" width="6" height="6" fill="#3D3D3D"/>
+    <text x="320" y="77" text-anchor="end" fill="#9E9E9E" font-size="10.5" font-weight="600" letter-spacing="0.8" class="bro-inkGrid-light-mono">UNIT://01</text>
+    <line x1="88" y1="86" x2="332" y2="86" stroke="#2B2B2B" stroke-width="1"/>
+
+    <!-- Official 16x18 Pixel Gorilla mascot -->
+    <g fill="#EFEFEF" shape-rendering="crispEdges">
+      <rect x="183" y="103" width="54" height="9"/><rect x="174" y="112" width="9" height="9"/><rect x="237" y="112" width="9" height="9"/><rect x="165" y="121" width="9" height="9"/><rect x="246" y="121" width="9" height="9"/><rect x="156" y="130" width="9" height="9"/><rect x="255" y="130" width="9" height="9"/><rect x="147" y="139" width="9" height="27"/><rect x="264" y="139" width="9" height="27"/><rect x="138" y="166" width="18" height="36"/><rect x="264" y="166" width="18" height="36"/><rect x="147" y="202" width="9" height="36"/><rect x="264" y="202" width="9" height="36"/><rect x="156" y="238" width="9" height="9"/><rect x="255" y="238" width="9" height="9"/><rect x="165" y="247" width="9" height="9"/><rect x="246" y="247" width="9" height="9"/><rect x="174" y="256" width="72" height="9"/>
+      <g class="bro-inkGrid-light-face">
+        <rect x="174" y="157" width="18" height="9"/><rect x="228" y="157" width="18" height="9"/><rect x="165" y="166" width="90" height="9"/><rect x="165" y="175" width="9" height="9"/><rect x="246" y="175" width="9" height="9"/><rect x="165" y="184" width="18" height="9"/><rect x="201" y="184" width="18" height="9"/><rect x="237" y="184" width="18" height="9"/><rect x="174" y="193" width="72" height="9"/><rect x="183" y="202" width="9" height="9"/><rect x="201" y="202" width="18" height="9"/><rect x="228" y="202" width="9" height="9"/><rect x="174" y="211" width="72" height="18"/><rect x="183" y="238" width="54" height="9"/>
+      </g>
+    </g>
+
+    <!-- Crisp focus pixel corner marker -->
+    <rect x="85" y="55" width="6" height="6" fill="#60A5FA"/>
+    <rect x="329" y="279" width="6" height="6" fill="#60A5FA"/>
+  </g>
+  <g id="bro-inkGrid-light-copy">
+    <!-- Top-right technical delimiter motif -->
+    <text x="1116" y="76" text-anchor="end" fill="#9E9E9E" font-size="12" font-weight="600" letter-spacing="2" class="bro-inkGrid-light-mono">× × ×</text>
+
+    <!-- Vertical architectural divider -->
+    <line x1="368" y1="58" x2="368" y2="282" stroke="#2B2B2B" stroke-width="1"/>
+
+    <!-- Bracketed kicker badge -->
+    <rect x="404" y="58" width="296" height="28" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+    <rect x="416" y="68" width="8" height="8" fill="#22C55E"/>
+    <text x="432" y="76.5" fill="#C7C7C7" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-inkGrid-light-mono">OFFLINE VOICE  //  LOCAL WI-FI</text>
+
+    <!-- Main wordmark -->
+    <text x="402" y="160" fill="#F0F0F0" font-size="74" font-weight="800" letter-spacing="4" class="bro-inkGrid-light-sans">BROGRAMMER</text>
+
+    <!-- Restrained accent rule + single focus pixel + terminal cursor -->
+    <rect x="404" y="182" width="160" height="6" fill="#EFEFEF"/>
+    <rect x="572" y="182" width="18" height="6" fill="#60A5FA"/>
+    <rect x="598" y="182" width="8" height="6" fill="#7A7A7A" class="bro-inkGrid-light-cursor"/>
+
+    <!-- Description -->
+    <text x="404" y="224" fill="#C7C7C7" font-size="20" font-weight="400" class="bro-inkGrid-light-sans">Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi.</text>
+
+    <!-- Version tag (inverted high-contrast primary block) -->
+    <rect x="404" y="246" width="122" height="36" rx="2" fill="#EFEFEF"/>
+    <text x="465" y="269.5" text-anchor="middle" fill="#111111" font-size="14" font-weight="700" letter-spacing="0.6" class="bro-inkGrid-light-mono">[ v0.4.0a ]</text>
+
+    <!-- Date tag -->
+    <rect x="538" y="246" width="152" height="36" rx="2" fill="#191919" stroke="#3D3D3D" stroke-width="1"/>
+    <text x="614" y="269.5" text-anchor="middle" fill="#C7C7C7" font-size="14" font-weight="600" letter-spacing="0.4" class="bro-inkGrid-light-mono">// 2026-12-16</text>
+
+    <!-- Right-aligned theme label -->
+    <text x="1116" y="269.5" text-anchor="end" fill="#9E9E9E" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-inkGrid-light-mono">THEME: INK GRID</text>
+  </g>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="359" rx="4" ry="4" fill="none" stroke="#3D3D3D" stroke-width="1"/>
+</svg>
+</div>
+      </section>
+
+      <section class="card dark hidden" data-group="kongGrid">
+        <h2>New · Kong Grid — GitHub Dark Preview</h2>
+        <div class="banner"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="BROGRAMMER — Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi. (v0.4.0a, 2026-12-16, KONG GRID)">
+  <defs>
+    <clipPath id="bro-kongGrid-dark-clip">
+      <rect x="0" y="0" width="1200" height="360" rx="4" ry="4"/>
+    </clipPath>
+    <pattern id="bro-kongGrid-dark-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(156, 245, 91, 0.075)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <style>
+    .bro-kongGrid-dark-sans {
+      font-family: "IBM Plex Sans", "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .bro-kongGrid-dark-mono {
+      font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
+    }
+    .bro-kongGrid-dark-face {
+      animation: bro-kongGrid-dark-look 4.4s steps(1, end) infinite;
+    }
+    .bro-kongGrid-dark-cursor {
+      animation: bro-kongGrid-dark-blink 1.1s steps(1, end) infinite;
+    }
+    .bro-kongGrid-dark-spark {
+      animation: bro-kongGrid-dark-pulse 3.2s steps(1, end) infinite;
+    }
+    @keyframes bro-kongGrid-dark-look {
+      0%, 19% { transform: translateX(0px); }
+      20%, 44% { transform: translateX(9px); }
+      45%, 64% { transform: translateX(0px); }
+      65%, 84% { transform: translateX(-9px); }
+      85%, 100% { transform: translateX(0px); }
+    }
+    @keyframes bro-kongGrid-dark-blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.15; }
+    }
+    @keyframes bro-kongGrid-dark-pulse {
+      0%, 49% { opacity: 0.85; }
+      50%, 100% { opacity: 0.28; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bro-kongGrid-dark-face, .bro-kongGrid-dark-cursor, .bro-kongGrid-dark-spark {
+        animation: none;
+      }
+    }
+  </style>
+  <g clip-path="url(#bro-kongGrid-dark-clip)">
+  <g id="bro-kongGrid-dark-bg">
+    <rect x="0" y="0" width="1200" height="360" fill="#0B0C0B"/>
+    <rect x="0" y="0" width="1200" height="360" fill="url(#bro-kongGrid-dark-grid)"/>
+
+    <!-- Recessed bottom horizon floor -->
+    <rect x="0" y="342" width="1200" height="18" fill="#131513"/>
+
+    <!-- Subtle top hairline accents & corner registration ticks -->
+    <rect x="0" y="0" width="1200" height="3" fill="#9CF55B"/>
+    <g fill="#747C73" opacity="0.55">
+      <rect x="24" y="24" width="10" height="2"/>
+      <rect x="24" y="24" width="2" height="10"/>
+      <rect x="1166" y="24" width="10" height="2"/>
+      <rect x="1174" y="24" width="2" height="10"/>
+    </g>
+
+    <!-- Stepped pixel horizon matching PixelWaveDock -->
+    <g shape-rendering="crispEdges">
+      <g class="bro-kongGrid-dark-spark"><rect x="104" y="294" width="5" height="5" fill="#747C73" opacity="0.32"/><rect x="164" y="282" width="4" height="4" fill="#747C73" opacity="0.22"/><rect x="252" y="298" width="6" height="6" fill="#747C73" opacity="0.3"/><rect x="438" y="296" width="5" height="5" fill="#747C73" opacity="0.24"/><rect x="682" y="290" width="4" height="4" fill="#747C73" opacity="0.2"/><rect x="872" y="294" width="6" height="6" fill="#747C73" opacity="0.32"/><rect x="1036" y="284" width="5" height="5" fill="#747C73" opacity="0.26"/><rect x="1128" y="296" width="4" height="4" fill="#747C73" opacity="0.22"/></g>
+      <rect x="0" y="335" width="20" height="7" fill="#383E38"/><rect x="20" y="328" width="20" height="7" fill="#383E38"/><rect x="40" y="328" width="20" height="7" fill="#383E38"/><rect x="60" y="321" width="20" height="7" fill="#383E38"/><rect x="80" y="314" width="20" height="7" fill="#383E38"/><rect x="84" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="100" y="321" width="20" height="7" fill="#383E38"/><rect x="120" y="335" width="20" height="7" fill="#383E38"/><rect x="140" y="328" width="20" height="7" fill="#383E38"/><rect x="160" y="321" width="20" height="7" fill="#383E38"/><rect x="180" y="314" width="20" height="7" fill="#383E38"/><rect x="200" y="314" width="20" height="7" fill="#383E38"/><rect x="204" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="220" y="307" width="20" height="7" fill="#383E38"/><rect x="240" y="307" width="20" height="7" fill="#383E38"/><rect x="244" y="300" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="260" y="314" width="20" height="7" fill="#383E38"/><rect x="280" y="321" width="20" height="7" fill="#383E38"/><rect x="300" y="335" width="20" height="7" fill="#383E38"/><rect x="320" y="328" width="20" height="7" fill="#383E38"/><rect x="340" y="321" width="20" height="7" fill="#383E38"/><rect x="360" y="314" width="20" height="7" fill="#383E38"/><rect x="364" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="380" y="314" width="20" height="7" fill="#383E38"/><rect x="400" y="321" width="20" height="7" fill="#383E38"/><rect x="420" y="321" width="20" height="7" fill="#383E38"/><rect x="440" y="335" width="20" height="7" fill="#383E38"/><rect x="460" y="328" width="20" height="7" fill="#383E38"/><rect x="480" y="328" width="20" height="7" fill="#383E38"/><rect x="500" y="321" width="20" height="7" fill="#383E38"/><rect x="520" y="321" width="20" height="7" fill="#383E38"/><rect x="540" y="328" width="20" height="7" fill="#383E38"/><rect x="560" y="335" width="20" height="7" fill="#383E38"/><rect x="580" y="335" width="20" height="7" fill="#383E38"/><rect x="600" y="328" width="20" height="7" fill="#383E38"/><rect x="620" y="328" width="20" height="7" fill="#383E38"/><rect x="640" y="321" width="20" height="7" fill="#383E38"/><rect x="660" y="314" width="20" height="7" fill="#383E38"/><rect x="680" y="321" width="20" height="7" fill="#383E38"/><rect x="700" y="335" width="20" height="7" fill="#383E38"/><rect x="720" y="328" width="20" height="7" fill="#383E38"/><rect x="740" y="321" width="20" height="7" fill="#383E38"/><rect x="760" y="314" width="20" height="7" fill="#383E38"/><rect x="764" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="780" y="314" width="20" height="7" fill="#383E38"/><rect x="800" y="307" width="20" height="7" fill="#383E38"/><rect x="804" y="300" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="820" y="307" width="20" height="7" fill="#383E38"/><rect x="840" y="314" width="20" height="7" fill="#383E38"/><rect x="844" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="860" y="321" width="20" height="7" fill="#383E38"/><rect x="880" y="335" width="20" height="7" fill="#383E38"/><rect x="900" y="328" width="20" height="7" fill="#383E38"/><rect x="920" y="321" width="20" height="7" fill="#383E38"/><rect x="940" y="314" width="20" height="7" fill="#383E38"/><rect x="960" y="314" width="20" height="7" fill="#383E38"/><rect x="964" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="980" y="321" width="20" height="7" fill="#383E38"/><rect x="1000" y="321" width="20" height="7" fill="#383E38"/><rect x="1020" y="335" width="20" height="7" fill="#383E38"/><rect x="1040" y="328" width="20" height="7" fill="#383E38"/><rect x="1060" y="328" width="20" height="7" fill="#383E38"/><rect x="1080" y="321" width="20" height="7" fill="#383E38"/><rect x="1100" y="321" width="20" height="7" fill="#383E38"/><rect x="1120" y="328" width="20" height="7" fill="#383E38"/><rect x="1140" y="335" width="20" height="7" fill="#383E38"/><rect x="1160" y="335" width="20" height="7" fill="#383E38"/><rect x="1180" y="328" width="20" height="7" fill="#383E38"/>
+    </g>
+  </g>
+  <g id="bro-kongGrid-dark-mascot">
+    <!-- Hard 6px pixel offset shadow (zero blur, per DESIGN.md) -->
+    <rect x="94" y="64" width="244" height="224" rx="2" fill="#9CF55B"/>
+
+    <!-- Single 1px framed matte well stage -->
+    <rect x="88" y="58" width="244" height="224" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+
+    <!-- Minimalist top strip inside stage -->
+    <rect x="100" y="70" width="6" height="6" fill="#9CF55B"/>
+    <rect x="110" y="70" width="6" height="6" fill="#5CE1E6"/>
+    <rect x="120" y="70" width="6" height="6" fill="#383E38"/>
+    <text x="320" y="77" text-anchor="end" fill="#9EA49C" font-size="10.5" font-weight="600" letter-spacing="0.8" class="bro-kongGrid-dark-mono">UNIT://01</text>
+    <line x1="88" y1="86" x2="332" y2="86" stroke="#262A26" stroke-width="1"/>
+
+    <!-- Official 16x18 Pixel Gorilla mascot -->
+    <g fill="#9CF55B" shape-rendering="crispEdges">
+      <rect x="183" y="103" width="54" height="9"/><rect x="174" y="112" width="9" height="9"/><rect x="237" y="112" width="9" height="9"/><rect x="165" y="121" width="9" height="9"/><rect x="246" y="121" width="9" height="9"/><rect x="156" y="130" width="9" height="9"/><rect x="255" y="130" width="9" height="9"/><rect x="147" y="139" width="9" height="27"/><rect x="264" y="139" width="9" height="27"/><rect x="138" y="166" width="18" height="36"/><rect x="264" y="166" width="18" height="36"/><rect x="147" y="202" width="9" height="36"/><rect x="264" y="202" width="9" height="36"/><rect x="156" y="238" width="9" height="9"/><rect x="255" y="238" width="9" height="9"/><rect x="165" y="247" width="9" height="9"/><rect x="246" y="247" width="9" height="9"/><rect x="174" y="256" width="72" height="9"/>
+      <g class="bro-kongGrid-dark-face">
+        <rect x="174" y="157" width="18" height="9"/><rect x="228" y="157" width="18" height="9"/><rect x="165" y="166" width="90" height="9"/><rect x="165" y="175" width="9" height="9"/><rect x="246" y="175" width="9" height="9"/><rect x="165" y="184" width="18" height="9"/><rect x="201" y="184" width="18" height="9"/><rect x="237" y="184" width="18" height="9"/><rect x="174" y="193" width="72" height="9"/><rect x="183" y="202" width="9" height="9"/><rect x="201" y="202" width="18" height="9"/><rect x="228" y="202" width="9" height="9"/><rect x="174" y="211" width="72" height="18"/><rect x="183" y="238" width="54" height="9"/>
+      </g>
+    </g>
+
+    <!-- Crisp focus pixel corner marker -->
+    <rect x="85" y="55" width="6" height="6" fill="#5CE1E6"/>
+    <rect x="329" y="279" width="6" height="6" fill="#5CE1E6"/>
+  </g>
+  <g id="bro-kongGrid-dark-copy">
+    <!-- Top-right technical delimiter motif -->
+    <text x="1116" y="76" text-anchor="end" fill="#9EA49C" font-size="12" font-weight="600" letter-spacing="2" class="bro-kongGrid-dark-mono">× × ×</text>
+
+    <!-- Vertical architectural divider -->
+    <line x1="368" y1="58" x2="368" y2="282" stroke="#262A26" stroke-width="1"/>
+
+    <!-- Bracketed kicker badge -->
+    <rect x="404" y="58" width="296" height="28" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+    <rect x="416" y="68" width="8" height="8" fill="#9CF55B"/>
+    <text x="432" y="76.5" fill="#C8CCC6" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-kongGrid-dark-mono">OFFLINE VOICE  //  LOCAL WI-FI</text>
+
+    <!-- Main wordmark -->
+    <text x="402" y="160" fill="#F2F2EE" font-size="74" font-weight="800" letter-spacing="4" class="bro-kongGrid-dark-sans">BROGRAMMER</text>
+
+    <!-- Restrained accent rule + single focus pixel + terminal cursor -->
+    <rect x="404" y="182" width="160" height="6" fill="#9CF55B"/>
+    <rect x="572" y="182" width="18" height="6" fill="#5CE1E6"/>
+    <rect x="598" y="182" width="8" height="6" fill="#747C73" class="bro-kongGrid-dark-cursor"/>
+
+    <!-- Description -->
+    <text x="404" y="224" fill="#C8CCC6" font-size="20" font-weight="400" class="bro-kongGrid-dark-sans">Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi.</text>
+
+    <!-- Version tag (inverted high-contrast primary block) -->
+    <rect x="404" y="246" width="122" height="36" rx="2" fill="#9CF55B"/>
+    <text x="465" y="269.5" text-anchor="middle" fill="#0B1206" font-size="14" font-weight="700" letter-spacing="0.6" class="bro-kongGrid-dark-mono">[ v0.4.0a ]</text>
+
+    <!-- Date tag -->
+    <rect x="538" y="246" width="152" height="36" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+    <text x="614" y="269.5" text-anchor="middle" fill="#C8CCC6" font-size="14" font-weight="600" letter-spacing="0.4" class="bro-kongGrid-dark-mono">// 2026-12-16</text>
+
+    <!-- Right-aligned theme label -->
+    <text x="1116" y="269.5" text-anchor="end" fill="#9EA49C" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-kongGrid-dark-mono">THEME: KONG GRID</text>
+  </g>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="359" rx="4" ry="4" fill="none" stroke="#383E38" stroke-width="1"/>
+</svg>
+</div>
+      </section>
+
+      <section class="card light hidden" data-group="kongGrid">
+        <h2>New · Kong Grid — GitHub Light Preview</h2>
+        <div class="banner"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="BROGRAMMER — Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi. (v0.4.0a, 2026-12-16, KONG GRID)">
+  <defs>
+    <clipPath id="bro-kongGrid-light-clip">
+      <rect x="0" y="0" width="1200" height="360" rx="4" ry="4"/>
+    </clipPath>
+    <pattern id="bro-kongGrid-light-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(156, 245, 91, 0.075)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <style>
+    .bro-kongGrid-light-sans {
+      font-family: "IBM Plex Sans", "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .bro-kongGrid-light-mono {
+      font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
+    }
+    .bro-kongGrid-light-face {
+      animation: bro-kongGrid-light-look 4.4s steps(1, end) infinite;
+    }
+    .bro-kongGrid-light-cursor {
+      animation: bro-kongGrid-light-blink 1.1s steps(1, end) infinite;
+    }
+    .bro-kongGrid-light-spark {
+      animation: bro-kongGrid-light-pulse 3.2s steps(1, end) infinite;
+    }
+    @keyframes bro-kongGrid-light-look {
+      0%, 19% { transform: translateX(0px); }
+      20%, 44% { transform: translateX(9px); }
+      45%, 64% { transform: translateX(0px); }
+      65%, 84% { transform: translateX(-9px); }
+      85%, 100% { transform: translateX(0px); }
+    }
+    @keyframes bro-kongGrid-light-blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0.15; }
+    }
+    @keyframes bro-kongGrid-light-pulse {
+      0%, 49% { opacity: 0.85; }
+      50%, 100% { opacity: 0.28; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bro-kongGrid-light-face, .bro-kongGrid-light-cursor, .bro-kongGrid-light-spark {
+        animation: none;
+      }
+    }
+  </style>
+  <g clip-path="url(#bro-kongGrid-light-clip)">
+  <g id="bro-kongGrid-light-bg">
+    <rect x="0" y="0" width="1200" height="360" fill="#0B0C0B"/>
+    <rect x="0" y="0" width="1200" height="360" fill="url(#bro-kongGrid-light-grid)"/>
+
+    <!-- Recessed bottom horizon floor -->
+    <rect x="0" y="342" width="1200" height="18" fill="#131513"/>
+
+    <!-- Subtle top hairline accents & corner registration ticks -->
+    <rect x="0" y="0" width="1200" height="3" fill="#9CF55B"/>
+    <g fill="#747C73" opacity="0.55">
+      <rect x="24" y="24" width="10" height="2"/>
+      <rect x="24" y="24" width="2" height="10"/>
+      <rect x="1166" y="24" width="10" height="2"/>
+      <rect x="1174" y="24" width="2" height="10"/>
+    </g>
+
+    <!-- Stepped pixel horizon matching PixelWaveDock -->
+    <g shape-rendering="crispEdges">
+      <g class="bro-kongGrid-light-spark"><rect x="104" y="294" width="5" height="5" fill="#747C73" opacity="0.32"/><rect x="164" y="282" width="4" height="4" fill="#747C73" opacity="0.22"/><rect x="252" y="298" width="6" height="6" fill="#747C73" opacity="0.3"/><rect x="438" y="296" width="5" height="5" fill="#747C73" opacity="0.24"/><rect x="682" y="290" width="4" height="4" fill="#747C73" opacity="0.2"/><rect x="872" y="294" width="6" height="6" fill="#747C73" opacity="0.32"/><rect x="1036" y="284" width="5" height="5" fill="#747C73" opacity="0.26"/><rect x="1128" y="296" width="4" height="4" fill="#747C73" opacity="0.22"/></g>
+      <rect x="0" y="335" width="20" height="7" fill="#383E38"/><rect x="20" y="328" width="20" height="7" fill="#383E38"/><rect x="40" y="328" width="20" height="7" fill="#383E38"/><rect x="60" y="321" width="20" height="7" fill="#383E38"/><rect x="80" y="314" width="20" height="7" fill="#383E38"/><rect x="84" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="100" y="321" width="20" height="7" fill="#383E38"/><rect x="120" y="335" width="20" height="7" fill="#383E38"/><rect x="140" y="328" width="20" height="7" fill="#383E38"/><rect x="160" y="321" width="20" height="7" fill="#383E38"/><rect x="180" y="314" width="20" height="7" fill="#383E38"/><rect x="200" y="314" width="20" height="7" fill="#383E38"/><rect x="204" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="220" y="307" width="20" height="7" fill="#383E38"/><rect x="240" y="307" width="20" height="7" fill="#383E38"/><rect x="244" y="300" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="260" y="314" width="20" height="7" fill="#383E38"/><rect x="280" y="321" width="20" height="7" fill="#383E38"/><rect x="300" y="335" width="20" height="7" fill="#383E38"/><rect x="320" y="328" width="20" height="7" fill="#383E38"/><rect x="340" y="321" width="20" height="7" fill="#383E38"/><rect x="360" y="314" width="20" height="7" fill="#383E38"/><rect x="364" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="380" y="314" width="20" height="7" fill="#383E38"/><rect x="400" y="321" width="20" height="7" fill="#383E38"/><rect x="420" y="321" width="20" height="7" fill="#383E38"/><rect x="440" y="335" width="20" height="7" fill="#383E38"/><rect x="460" y="328" width="20" height="7" fill="#383E38"/><rect x="480" y="328" width="20" height="7" fill="#383E38"/><rect x="500" y="321" width="20" height="7" fill="#383E38"/><rect x="520" y="321" width="20" height="7" fill="#383E38"/><rect x="540" y="328" width="20" height="7" fill="#383E38"/><rect x="560" y="335" width="20" height="7" fill="#383E38"/><rect x="580" y="335" width="20" height="7" fill="#383E38"/><rect x="600" y="328" width="20" height="7" fill="#383E38"/><rect x="620" y="328" width="20" height="7" fill="#383E38"/><rect x="640" y="321" width="20" height="7" fill="#383E38"/><rect x="660" y="314" width="20" height="7" fill="#383E38"/><rect x="680" y="321" width="20" height="7" fill="#383E38"/><rect x="700" y="335" width="20" height="7" fill="#383E38"/><rect x="720" y="328" width="20" height="7" fill="#383E38"/><rect x="740" y="321" width="20" height="7" fill="#383E38"/><rect x="760" y="314" width="20" height="7" fill="#383E38"/><rect x="764" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="780" y="314" width="20" height="7" fill="#383E38"/><rect x="800" y="307" width="20" height="7" fill="#383E38"/><rect x="804" y="300" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="820" y="307" width="20" height="7" fill="#383E38"/><rect x="840" y="314" width="20" height="7" fill="#383E38"/><rect x="844" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="860" y="321" width="20" height="7" fill="#383E38"/><rect x="880" y="335" width="20" height="7" fill="#383E38"/><rect x="900" y="328" width="20" height="7" fill="#383E38"/><rect x="920" y="321" width="20" height="7" fill="#383E38"/><rect x="940" y="314" width="20" height="7" fill="#383E38"/><rect x="960" y="314" width="20" height="7" fill="#383E38"/><rect x="964" y="307" width="12" height="7" fill="#262A26" opacity="0.9"/><rect x="980" y="321" width="20" height="7" fill="#383E38"/><rect x="1000" y="321" width="20" height="7" fill="#383E38"/><rect x="1020" y="335" width="20" height="7" fill="#383E38"/><rect x="1040" y="328" width="20" height="7" fill="#383E38"/><rect x="1060" y="328" width="20" height="7" fill="#383E38"/><rect x="1080" y="321" width="20" height="7" fill="#383E38"/><rect x="1100" y="321" width="20" height="7" fill="#383E38"/><rect x="1120" y="328" width="20" height="7" fill="#383E38"/><rect x="1140" y="335" width="20" height="7" fill="#383E38"/><rect x="1160" y="335" width="20" height="7" fill="#383E38"/><rect x="1180" y="328" width="20" height="7" fill="#383E38"/>
+    </g>
+  </g>
+  <g id="bro-kongGrid-light-mascot">
+    <!-- Hard 6px pixel offset shadow (zero blur, per DESIGN.md) -->
+    <rect x="94" y="64" width="244" height="224" rx="2" fill="#9CF55B"/>
+
+    <!-- Single 1px framed matte well stage -->
+    <rect x="88" y="58" width="244" height="224" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+
+    <!-- Minimalist top strip inside stage -->
+    <rect x="100" y="70" width="6" height="6" fill="#9CF55B"/>
+    <rect x="110" y="70" width="6" height="6" fill="#5CE1E6"/>
+    <rect x="120" y="70" width="6" height="6" fill="#383E38"/>
+    <text x="320" y="77" text-anchor="end" fill="#9EA49C" font-size="10.5" font-weight="600" letter-spacing="0.8" class="bro-kongGrid-light-mono">UNIT://01</text>
+    <line x1="88" y1="86" x2="332" y2="86" stroke="#262A26" stroke-width="1"/>
+
+    <!-- Official 16x18 Pixel Gorilla mascot -->
+    <g fill="#9CF55B" shape-rendering="crispEdges">
+      <rect x="183" y="103" width="54" height="9"/><rect x="174" y="112" width="9" height="9"/><rect x="237" y="112" width="9" height="9"/><rect x="165" y="121" width="9" height="9"/><rect x="246" y="121" width="9" height="9"/><rect x="156" y="130" width="9" height="9"/><rect x="255" y="130" width="9" height="9"/><rect x="147" y="139" width="9" height="27"/><rect x="264" y="139" width="9" height="27"/><rect x="138" y="166" width="18" height="36"/><rect x="264" y="166" width="18" height="36"/><rect x="147" y="202" width="9" height="36"/><rect x="264" y="202" width="9" height="36"/><rect x="156" y="238" width="9" height="9"/><rect x="255" y="238" width="9" height="9"/><rect x="165" y="247" width="9" height="9"/><rect x="246" y="247" width="9" height="9"/><rect x="174" y="256" width="72" height="9"/>
+      <g class="bro-kongGrid-light-face">
+        <rect x="174" y="157" width="18" height="9"/><rect x="228" y="157" width="18" height="9"/><rect x="165" y="166" width="90" height="9"/><rect x="165" y="175" width="9" height="9"/><rect x="246" y="175" width="9" height="9"/><rect x="165" y="184" width="18" height="9"/><rect x="201" y="184" width="18" height="9"/><rect x="237" y="184" width="18" height="9"/><rect x="174" y="193" width="72" height="9"/><rect x="183" y="202" width="9" height="9"/><rect x="201" y="202" width="18" height="9"/><rect x="228" y="202" width="9" height="9"/><rect x="174" y="211" width="72" height="18"/><rect x="183" y="238" width="54" height="9"/>
+      </g>
+    </g>
+
+    <!-- Crisp focus pixel corner marker -->
+    <rect x="85" y="55" width="6" height="6" fill="#5CE1E6"/>
+    <rect x="329" y="279" width="6" height="6" fill="#5CE1E6"/>
+  </g>
+  <g id="bro-kongGrid-light-copy">
+    <!-- Top-right technical delimiter motif -->
+    <text x="1116" y="76" text-anchor="end" fill="#9EA49C" font-size="12" font-weight="600" letter-spacing="2" class="bro-kongGrid-light-mono">× × ×</text>
+
+    <!-- Vertical architectural divider -->
+    <line x1="368" y1="58" x2="368" y2="282" stroke="#262A26" stroke-width="1"/>
+
+    <!-- Bracketed kicker badge -->
+    <rect x="404" y="58" width="296" height="28" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+    <rect x="416" y="68" width="8" height="8" fill="#9CF55B"/>
+    <text x="432" y="76.5" fill="#C8CCC6" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-kongGrid-light-mono">OFFLINE VOICE  //  LOCAL WI-FI</text>
+
+    <!-- Main wordmark -->
+    <text x="402" y="160" fill="#F2F2EE" font-size="74" font-weight="800" letter-spacing="4" class="bro-kongGrid-light-sans">BROGRAMMER</text>
+
+    <!-- Restrained accent rule + single focus pixel + terminal cursor -->
+    <rect x="404" y="182" width="160" height="6" fill="#9CF55B"/>
+    <rect x="572" y="182" width="18" height="6" fill="#5CE1E6"/>
+    <rect x="598" y="182" width="8" height="6" fill="#747C73" class="bro-kongGrid-light-cursor"/>
+
+    <!-- Description -->
+    <text x="404" y="224" fill="#C8CCC6" font-size="20" font-weight="400" class="bro-kongGrid-light-sans">Voice-controlled mobile-to-laptop coding bridge over local Wi-Fi.</text>
+
+    <!-- Version tag (inverted high-contrast primary block) -->
+    <rect x="404" y="246" width="122" height="36" rx="2" fill="#9CF55B"/>
+    <text x="465" y="269.5" text-anchor="middle" fill="#0B1206" font-size="14" font-weight="700" letter-spacing="0.6" class="bro-kongGrid-light-mono">[ v0.4.0a ]</text>
+
+    <!-- Date tag -->
+    <rect x="538" y="246" width="152" height="36" rx="2" fill="#131513" stroke="#383E38" stroke-width="1"/>
+    <text x="614" y="269.5" text-anchor="middle" fill="#C8CCC6" font-size="14" font-weight="600" letter-spacing="0.4" class="bro-kongGrid-light-mono">// 2026-12-16</text>
+
+    <!-- Right-aligned theme label -->
+    <text x="1116" y="269.5" text-anchor="end" fill="#9EA49C" font-size="11.5" font-weight="600" letter-spacing="1.2" class="bro-kongGrid-light-mono">THEME: KONG GRID</text>
+  </g>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="359" rx="4" ry="4" fill="none" stroke="#383E38" stroke-width="1"/>
+</svg>
+</div>
+      </section>
+
+      <section class="card dark">
+        <h2>Current banner.svg (Unchanged)</h2>
+        <div class="banner">
+          <img src="./banner.svg" alt="Current Brogrammer banner" />
+        </div>
+      </section>
+
+      <p class="note">
+        Once approved, update <code>docs/brogrammer/banner.svg</code> with:
+        <code>node docs/brogrammer/generate-banner.mjs</code>
+        (or add <code>--theme kongGrid</code>).
+      </p>
+    </main>
+
+    <script>
+      const buttons = document.querySelectorAll("[data-theme]");
+      const groups = document.querySelectorAll("[data-group]");
+      for (const btn of buttons) {
+        btn.addEventListener("click", () => {
+          const selected = btn.getAttribute("data-theme");
+          for (const b of buttons) {
+            b.setAttribute("aria-pressed", String(b === btn));
+          }
+          for (const g of groups) {
+            const match = selected === "both" || g.getAttribute("data-group") === selected;
+            g.classList.toggle("hidden", !match);
+          }
+        });
+      }
+    </script>
   </body>
 </html>
