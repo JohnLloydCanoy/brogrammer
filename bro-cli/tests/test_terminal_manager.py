@@ -457,7 +457,10 @@ def test_pty_ws_guardrails_git_revert_and_plan_capture(tmp_path: Path) -> None:
         detected[backend.pid or -1] = "agy"
         _recv_type(ws, "terminal_provider_changed")
         ws.send_json({"type": "terminal_chat_submit", "tab_id": tab_id, "text": "/plan fix auth"})
-        time.sleep(0.05)
+        deadline = time.monotonic() + 1.0
+        while "/plan fix auth\r" not in backend.written and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert "/plan fix auth\r" in backend.written
         conv_dir = brain_dir / "conv-123"
         conv_dir.mkdir()
         (conv_dir / "implementation_plan.md").write_text("# Auth Fix\n\n- Step 1\n", encoding="utf-8")
