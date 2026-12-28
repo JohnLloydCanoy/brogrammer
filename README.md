@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/JohnLloydCanoy/brogrammer/main/scri
 ```
 Installs to `~/.local/bin/brogrammer`.
 
-> Pin a specific release tag with `$env:BROGRAMMER_VERSION="v0.3.0"` (PowerShell) or `BROGRAMMER_VERSION=v0.3.0` (macOS/Linux).
+> Pin a specific release tag with `$env:BROGRAMMER_VERSION="v0.4.0"` (PowerShell) or `BROGRAMMER_VERSION=v0.4.0` (macOS/Linux).
 
 #### Option B — PyPI (All Platforms with Python 3.11+)
 
@@ -201,8 +201,8 @@ With `brogrammer start --no-tls` running on your host:
 Pushing a version tag matching `bro-cli/pyproject.toml` and `bro-cli/src/bro_cli/__init__.py` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 The release pipeline automatically:
