@@ -155,3 +155,10 @@ class CreateSkillBody(_StrictModel):
     instructions: str
     scope: Literal["workspace", "user"]
     overwrite: bool = False
+
+
+class FileContentResponse(_StrictModel):
+    path: str = Field(min_length=1)
+    content: str
+    mime_type: str = Field(min_length=1)
+    size_bytes: int = Field(ge=0)

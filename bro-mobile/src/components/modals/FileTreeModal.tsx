@@ -29,14 +29,16 @@ import {
   type FileMentionTemplate,
   type FlattenedTreeRow,
 } from "../../services/session/fileTree";
+import { detectFilePreviewKind } from "../../services/session/filePreview";
 import { getKeyboardAvoidingConfig } from "../../services/ui/layout";
-import type { CommandMode } from "../../types/protocol";
+import type { CommandMode, FileContentResponse } from "../../types/protocol";
 import { PixelGridBackground } from "../home/PixelGridBackground";
 import {
   SettingsDockHorizon,
   SettingsGorillaMark,
   SettingsMonoButton,
 } from "../settings/SettingsPixelControls";
+import { FilePreviewPane } from "./FilePreviewPane";
 
 interface FileTreeModalProps {
   visible: boolean;
@@ -46,6 +48,7 @@ interface FileTreeModalProps {
   uiTheme?: UiThemeId;
   onRefresh: () => void;
   onApplyMentions: (paths: string[], template: FileMentionTemplate) => void;
+  onReadFile?: (path: string) => Promise<FileContentResponse>;
   onClose: () => void;
 }
 
@@ -79,6 +82,7 @@ export function FileTreeModal({
   uiTheme = DEFAULT_UI_THEME,
   onRefresh,
   onApplyMentions,
+  onReadFile,
   onClose,
 }: FileTreeModalProps) {
   const palette = resolveHomeTheme(uiTheme);
@@ -89,6 +93,7 @@ export function FileTreeModal({
   const [searchFocused, setSearchFocused] = useState(false);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
 
   const tree = useMemo(() => buildFileTree(files), [files]);
   const filteredTree = useMemo(() => filterFileTree(tree, query), [tree, query]);
@@ -106,6 +111,7 @@ export function FileTreeModal({
     setQuery("");
     setSearchFocused(false);
     setSelectedPaths(new Set());
+    setPreviewPath(null);
   }, [visible, tree]);
 
   function applySelection(template: FileMentionTemplate) {
@@ -172,27 +178,44 @@ export function FileTreeModal({
       );
     }
 
+    const fileKind = detectFilePreviewKind(node.path);
+    const fileIcon =
+      fileKind === "markdown"
+        ? "document-text-outline"
+        : fileKind === "svg"
+          ? "shapes-outline"
+          : "document-outline";
+    const fileBadge = fileKind === "markdown" ? "MD" : fileKind === "svg" ? "SVG" : null;
+
     return (
-      <Pressable
-        style={({ pressed }) => [
+      <View
+        style={[
           styles.row,
           indentStyle,
           {
             borderBottomColor: palette.borderSubtle,
-            backgroundColor: isSelected
-              ? palette.card
-              : pressed
-                ? palette.well
-                : "transparent",
+            backgroundColor: isSelected ? palette.card : "transparent",
           },
         ]}
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: isSelected }}
-        accessibilityLabel={`Select file ${node.path}`}
-        onPress={() => setSelectedPaths((prev) => toggleTreePath(prev, node.path))}
       >
-        <View style={styles.rowMain}>
-          <Ionicons name="document-outline" size={16} color={palette.infoText} />
+        <Pressable
+          style={({ pressed }) => [
+            styles.rowMain,
+            pressed ? { opacity: 0.72 } : undefined,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={
+            onReadFile ? `View file ${node.path}` : `Select file ${node.path}`
+          }
+          onPress={() => {
+            if (onReadFile) {
+              setPreviewPath(node.path);
+            } else {
+              setSelectedPaths((prev) => toggleTreePath(prev, node.path));
+            }
+          }}
+        >
+          <Ionicons name={fileIcon} size={16} color={palette.infoText} />
           <Text
             style={[
               styles.fileName,
@@ -205,22 +228,70 @@ export function FileTreeModal({
           >
             {node.name}
           </Text>
-        </View>
-        <View style={styles.selectToggleBtn}>
+          {fileBadge ? (
+            <View
+              style={[
+                styles.kindBadge,
+                {
+                  borderColor: palette.borderDefault,
+                  backgroundColor: palette.well,
+                },
+              ]}
+            >
+              <Text style={[styles.kindBadgeText, { color: palette.accentText }]}>
+                {fileBadge}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+        <Pressable
+          style={styles.selectToggleBtn}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: isSelected }}
+          accessibilityLabel={`Select file ${node.path}`}
+          onPress={() => setSelectedPaths((prev) => toggleTreePath(prev, node.path))}
+        >
           <SquareCheckbox checked={isSelected} palette={palette} />
-        </View>
-      </Pressable>
+        </Pressable>
+      </View>
     );
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={() => {
+        if (previewPath !== null) {
+          setPreviewPath(null);
+          return;
+        }
+        onClose();
+      }}
+    >
       <KeyboardAvoidingView
         style={[styles.root, { backgroundColor: palette.canvas }]}
         behavior={keyboardConfig.behavior}
         keyboardVerticalOffset={keyboardConfig.keyboardVerticalOffset}
       >
         <PixelGridBackground lineColor={palette.heroGrid} />
+
+        {previewPath && onReadFile ? (
+          <FilePreviewPane
+            filePath={previewPath}
+            isSelected={selectedPaths.has(previewPath)}
+            uiTheme={uiTheme}
+            projectFiles={files}
+            topInset={safeArea.paddingTop}
+            bottomInset={bottomInset}
+            onReadFile={onReadFile}
+            onToggleSelect={(targetPath) =>
+              setSelectedPaths((prev) => toggleTreePath(prev, targetPath))
+            }
+            onBack={() => setPreviewPath(null)}
+          />
+        ) : (
+        <>
 
         <View
           style={[
@@ -420,6 +491,8 @@ export function FileTreeModal({
             </View>
           </View>
         ) : null}
+        </>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -563,6 +636,18 @@ const styles = StyleSheet.create({
   fileName: {
     flex: 1,
     fontSize: 12,
+  },
+  kindBadge: {
+    borderWidth: 1,
+    borderRadius: 2,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    flexShrink: 0,
+  },
+  kindBadgeText: {
+    fontFamily: HOME_FONTS.monoBold,
+    fontSize: 9,
+    letterSpacing: 0.4,
   },
   selectToggleBtn: {
     width: 32,

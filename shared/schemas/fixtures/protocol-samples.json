@@ -163,6 +163,12 @@
           "editable": true
         },
         "path": ".agents/skills/quick-check/SKILL.md"
+      },
+      "FileContentResponse": {
+        "path": "README.md",
+        "content": "# Brogrammer\n",
+        "mime_type": "text/markdown",
+        "size_bytes": 13
       }
     },
     "invalid": {
@@ -213,6 +219,12 @@
         "description": "Invalid slug.",
         "instructions": "Do something",
         "scope": "workspace"
+      },
+      "FileContentResponse": {
+        "path": "README.md",
+        "content": "# Brogrammer\n",
+        "mime_type": "text/markdown",
+        "size_bytes": -1
       },
       "DiscoveryBeacon": {
         "v": 1,

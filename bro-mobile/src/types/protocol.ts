@@ -154,6 +154,13 @@ export interface ContextMapResponse {
   files: string[];
 }
 
+export interface FileContentResponse {
+  path: string;
+  content: string;
+  mime_type: string;
+  size_bytes: number;
+}
+
 export interface CommandMessage {
   type: "command";
   task_id: string;

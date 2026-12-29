@@ -65,6 +65,7 @@ def test_all_rest_endpoints_reject_missing_wrong_or_query_auth(
         ("GET", "/sessions"),
         ("GET", "/terminals"),
         ("GET", "/context-map"),
+        ("GET", "/file?path=hello.py"),
         ("GET", "/models"),
         ("GET", "/usage"),
         ("GET", "/commands"),
@@ -80,7 +81,8 @@ def test_all_rest_endpoints_reject_missing_wrong_or_query_auth(
             client.request(method, path, headers={"Authorization": f"Basic {key}"}).status_code
             == 401
         )
-        assert client.request(method, f"{path}?key={key}").status_code == 401
+        sep = "&" if "?" in path else "?"
+        assert client.request(method, f"{path}{sep}key={key}").status_code == 401
 
 
 def test_rest_endpoints_return_schema_valid_payloads(tmp_path: Path, monkeypatch) -> None:
@@ -393,3 +395,134 @@ def test_http_request_body_size_cap_rejects_oversized_and_chunked(
     )
     assert chunked_resp.status_code == 413
     assert "too large" in chunked_resp.json()["detail"].lower()
+
+
+def test_file_endpoint_reads_text_files_and_validates_schema(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "README.md").write_text(
+        "# Hello\n\n**World**\n", encoding="utf-8", newline="\n"
+    )
+    (tmp_path / "logo.svg").write_text(
+        '<svg viewBox="0 0 24 24"></svg>', encoding="utf-8", newline="\n"
+    )
+    (tmp_path / "index.ts").write_text(
+        "export const x = 1;\n", encoding="utf-8", newline="\n"
+    )
+    (tmp_path / ".env.example").write_text(
+        "API_KEY=changeme\n", encoding="utf-8", newline="\n"
+    )
+
+    key = generate_api_key()
+    headers = {"Authorization": f"Bearer {key}"}
+    client = TestClient(create_app(tmp_path, api_key=key))
+
+    expected_cases = [
+        ("docs/README.md", "text/markdown", "# Hello\n\n**World**\n"),
+        ("logo.svg", "image/svg+xml", '<svg viewBox="0 0 24 24"></svg>'),
+        ("index.ts", "text/typescript", "export const x = 1;\n"),
+        (".env.example", "text/plain", "API_KEY=changeme\n"),
+    ]
+    for rel_path, mime_type, content in expected_cases:
+        resp = client.get("/file", params={"path": rel_path}, headers=headers)
+        assert resp.status_code == 200
+        assert resp.headers.get("Cache-Control") == "no-store"
+        body = resp.json()
+        _validate_rest_def("FileContentResponse", body)
+        assert body["path"] == rel_path
+        assert body["mime_type"] == mime_type
+        assert body["content"] == content
+        assert body["size_bytes"] == len(content.encode("utf-8"))
+
+
+def test_file_endpoint_enforces_security_size_and_binary_guards(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess
+
+    from bro_cli.services.file_reader import MAX_FILE_READ_BYTES, FileReadError, read_project_file
+
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside secret\n", encoding="utf-8")
+
+    (repo / "sub").mkdir()
+    (repo / ".git").mkdir()
+    (repo / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+    (repo / ".brogrammer").mkdir()
+    (repo / ".brogrammer" / "context-map.json").write_text("{}\n", encoding="utf-8")
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (repo / ".env.local").write_text("SECRET=2\n", encoding="utf-8")
+    (repo / "server.key").write_text("KEY\n", encoding="utf-8")
+    (repo / "cert.pem").write_text("PEM\n", encoding="utf-8")
+    (repo / "id_rsa").write_text("RSA\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("ignored.log\n", encoding="utf-8")
+    (repo / "ignored.log").write_text("ignored\n", encoding="utf-8")
+    (repo / "big.txt").write_bytes(b"a" * (MAX_FILE_READ_BYTES + 1))
+    (repo / "bin.dat").write_bytes(b"abc\x00def")
+    (repo / "bad_utf8.txt").write_bytes(b"\xff\xfe\xfd")
+
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+
+    key = generate_api_key()
+    headers = {"Authorization": f"Bearer {key}"}
+    client = TestClient(create_app(repo, api_key=key))
+
+    for bad_path in ("../outside.txt", "/etc/passwd", "C:/Windows/win.ini", "a\x00b", "   "):
+        resp = client.get("/file", params={"path": bad_path}, headers=headers)
+        assert resp.status_code == 400, f"Expected 400 for {bad_path!r}, got {resp.status_code}"
+
+    assert client.get("/file", params={"path": ""}, headers=headers).status_code == 422
+
+    for blocked in (
+        ".git/config",
+        ".brogrammer/context-map.json",
+        ".env",
+        ".env.local",
+        "server.key",
+        "cert.pem",
+        "id_rsa",
+        "ignored.log",
+    ):
+        resp = client.get("/file", params={"path": blocked}, headers=headers)
+        assert resp.status_code == 403, f"Expected 403 for {blocked!r}, got {resp.status_code}"
+        assert resp.headers.get("Cache-Control") == "no-store"
+
+    assert client.get("/file", params={"path": "missing.txt"}, headers=headers).status_code == 404
+    assert client.get("/file", params={"path": "sub"}, headers=headers).status_code == 404
+    assert client.get("/file", params={"path": "big.txt"}, headers=headers).status_code == 413
+    assert client.get("/file", params={"path": "bin.dat"}, headers=headers).status_code == 415
+    assert client.get("/file", params={"path": "bad_utf8.txt"}, headers=headers).status_code == 415
+
+    # Verify symlink containment (using monkeypatched resolve if OS denies symlink creation).
+    fake_link = repo / "escape_link.txt"
+    fake_link.write_text("placeholder\n", encoding="utf-8")
+    real_resolve = Path.resolve
+
+    def _patched_resolve(self: Path, strict: bool = False) -> Path:
+        if self == fake_link:
+            return real_resolve(outside, strict=strict)
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _patched_resolve)
+    try:
+        read_project_file(repo, "escape_link.txt")
+        raise AssertionError("Expected FileReadError for outside symlink target")
+    except FileReadError as exc:
+        assert exc.status_code == 403
+
+    def _patched_env_resolve(self: Path, strict: bool = False) -> Path:
+        if self == fake_link:
+            return real_resolve(repo / ".env", strict=strict)
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _patched_env_resolve)
+    try:
+        read_project_file(repo, "escape_link.txt")
+        raise AssertionError("Expected FileReadError for symlink targeting .env")
+    except FileReadError as exc:
+        assert exc.status_code == 403

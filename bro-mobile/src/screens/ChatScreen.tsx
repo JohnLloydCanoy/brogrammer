@@ -59,6 +59,7 @@ import { useVoiceAssistant } from "../hooks/useVoiceAssistant";
 import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/session/fileTree";
 import type { SavedProjectRecord } from "../services/session/projects";
 import { getKeyboardAvoidingConfig } from "../services/ui/layout";
+import { fetchFileContent } from "../services/network/api";
 import { reportClientError } from "../services/core/clientLogger";
 import type { AppSettings } from "../services/core/settings";
 import { COLORS } from "../theme";
@@ -621,6 +622,11 @@ export function ChatScreen({
     openModal({ type: "fileTree" });
   }, [openModal]);
 
+  const handleReadProjectFile = useCallback(
+    (filePath: string) => fetchFileContent(paired.qr, filePath),
+    [paired.qr],
+  );
+
   function leaveSession(endHost: boolean) {
     closeModal();
     voice.stopVoiceResources();
@@ -1078,6 +1084,7 @@ export function ChatScreen({
         mode={isAiCliTab ? "agent" : "shell"}
         onRefresh={() => void session.refreshMetadata()}
         onApplyMentions={handleApplyFileMentions}
+        onReadFile={handleReadProjectFile}
         onClose={closeModal}
       />
 

@@ -13,17 +13,24 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     WebSocket,
     WebSocketDisconnect,
     status,
 )
 
 from bro_cli.api.auth import verify_bearer_token
-from bro_cli.api.schemas import CreateSkillBody, PairExchangeBody, TerminalProvider
+from bro_cli.api.schemas import (
+    CreateSkillBody,
+    FileContentResponse,
+    PairExchangeBody,
+    TerminalProvider,
+)
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
 from bro_cli.services.cli_models import get_provider_models
 from bro_cli.services.context_map import load_or_generate_context_map
+from bro_cli.services.file_reader import FileReadError, read_project_file
 from bro_cli.services.skills import CommandProvider, SkillScope, create_skill, discover_slash_commands
 from bro_cli.services.state import (
     DEFAULT_SESSION_RETENTION_HOURS,
@@ -180,6 +187,21 @@ def build_rest_router(state: ServerState) -> APIRouter:
     @router.get("/context-map")
     async def context_map() -> dict[str, Any]:
         return await asyncio.to_thread(load_or_generate_context_map, state.project_root)
+
+    @router.get("/file", response_model=FileContentResponse)
+    async def file_content(
+        response: Response,
+        path: str = Query(..., min_length=1),
+    ) -> FileContentResponse:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return await asyncio.to_thread(read_project_file, state.project_root, path)
+        except FileReadError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.detail,
+                headers={"Cache-Control": "no-store"},
+            ) from exc
 
     @router.get("/models")
     async def models(

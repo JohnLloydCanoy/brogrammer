@@ -311,6 +311,17 @@
         "command": { "$ref": "#/$defs/SlashCommandItem" },
         "path": { "type": "string", "minLength": 1, "maxLength": 500 }
       }
+    },
+    "FileContentResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "content", "mime_type", "size_bytes"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "content": { "type": "string" },
+        "mime_type": { "type": "string", "minLength": 1 },
+        "size_bytes": { "type": "integer", "minimum": 0 }
+      }
     }
   }
 }

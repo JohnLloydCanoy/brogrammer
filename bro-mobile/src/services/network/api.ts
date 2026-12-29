@@ -4,6 +4,7 @@ import type {
   CreateSkillRequest,
   CreateSkillResponse,
   DiscoveryBeacon,
+  FileContentResponse,
   HealthResponse,
   ModelsResponse,
   PairExchangeRequest,
@@ -246,6 +247,21 @@ export function fetchContextMap(
   fetchFn: typeof fetch = fetch,
 ): Promise<ContextMapResponse> {
   return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
+}
+
+export function fetchFileContent(
+  qr: PairingQR,
+  filePath: string,
+  timeoutMs = 6000,
+  fetchFn: typeof fetch = fetch,
+): Promise<FileContentResponse> {
+  return requestJson<FileContentResponse>(
+    qr,
+    `/file?path=${encodeURIComponent(filePath)}`,
+    "GET",
+    timeoutMs,
+    fetchFn,
+  );
 }
 
 export function fetchModels(
