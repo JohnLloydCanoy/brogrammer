@@ -26,6 +26,32 @@ See [RELEASING.md](RELEASING.md) for how versions are assigned and released.
 ### Security
 <!-- Vulnerability fixes or security improvements -->
 
+## [0.4.1] - 2026-12-29
+
+### Added
+- **Read-Only File Viewer with Markdown & SVG Previews (`shared`, `bro-cli`, `bro-mobile`):**
+  - Added strict `FileContentResponse` contract in `shared/schemas/rest.schema.json` (plus valid/invalid fixtures in `shared/schemas/fixtures/protocol-samples.json`), `bro-cli/src/bro_cli/api/schemas.py`, and `bro-mobile/src/types/protocol.ts`.
+  - Added authenticated `GET /file?path=...` in `bro-cli/src/bro_cli/api/routes.py` backed by `bro-cli/src/bro_cli/services/file_reader.py` (`512 KiB` cap, UTF-8 / binary guard, explicit MIME overrides for `.md`/`.svg`/`.ts`/`.json`, `Cache-Control: no-store` on success and errors).
+  - Added `fetchFileContent()` in `bro-mobile/src/services/network/api.ts`, preview/sanitization helpers in `bro-mobile/src/services/session/filePreview.ts`, and inline `FilePreviewPane.tsx` inside `FileTreeModal.tsx` (tap file row to read, right checkbox stays `@mention` multi-select; `.md` and `.svg` badges and default **Preview** mode with **Preview / Raw** toggle, **Reload**, **Copy**, and in-viewer `@mention` toggle).
+  - **SVG Preview:** Lazy-loaded sandboxed `WebView` (`javaScriptEnabled={false}`, strict CSP `default-src 'none'`, zoomable viewport, Dark/Light/Grid backdrop switcher, `viewBox`/dimensions chip, and explicit invalid-SVG error card with one-tap **View Raw**).
+  - **Raw Code View:** Line-numbered monospace viewer for all text/code files with horizontal scroll and **NO WRAP / WRAP** toggle.
+- **Optimistic Chat Turns & Top-Anchored Auto-Scroll (`bro-mobile`):** Added optimistic prompt insertion (`createOptimisticChatTurn`, `mergeOptimisticTurn`, `shouldClearOptimisticTurn`) and immediate scroll-to-bottom / top-anchored viewport behavior on send across Normal and Live modes (`ChatScreen.tsx`, `TerminalChatOverlay.tsx`, `XtermView.tsx`, `terminalChatView.ts`).
+- **Automated Tests:** Added `bro-mobile/src/__tests__/filePreview.test.ts` and expanded `bro-cli/tests/test_rest.py`, `bro-cli/tests/test_middleware.py`, `bro-mobile/src/__tests__/terminalChatView.test.ts`, `planCard.test.ts`, `stt.test.ts`, `localLlm.test.ts`, `speechCleaner.test.ts`, `speechCue.test.ts`, `terminalTabs.test.ts`, and `voicePipeline.test.ts`.
+
+### Changed
+- **Auto-Switch to New Terminal Tab (`bro-mobile`):** Creating a new terminal tab now automatically switches focus to it (`terminalTabs.ts`, `useBrogrammerSession.ts`).
+- **Horizontal Scroll for Tables & Code/Tree Blocks (`bro-cli`, `bro-mobile`):** Preserved alignment for Markdown/Unicode tables and wide directory trees inside horizontally scrollable containers instead of soft-wrapping (`ai_processing.py`, `planMarkdown.ts`, `MarkdownBlocks.tsx`, `TerminalChatOverlay.tsx`, `ChatInteractionBlock.tsx`).
+- **Live Voice Dock Cleanup (`bro-mobile`):** Removed the redundant footer hint (`"Tap to resume · Hold to talk"` / `"Tap to pause · Hold to talk"`) in `LiveVoiceDock.tsx`.
+- **In-Place Streaming AI Text Polish (`bro-mobile`):** Kept existing dictated text visible while AI cleanup/reformatting runs instead of clearing it temporarily (`localLlm.ts`, `speechCleaner.ts`, `useVoiceAssistant.ts`).
+- **Docs:** Updated `docs/manual/ARCHITECTURE.md` and `docs/manual/MANUAL.md` for `v0.4.1` and `GET /file`.
+
+### Fixed
+- **Live Voice Flicker Loop & TTS Acoustic Feedback (`bro-mobile`):** Stabilized STT listening/restart timing and strengthened TTS mute/echo guards so the mic indicator stops flickering rapidly and ignores speaker readback (`stt.ts`, `speechCue.ts`, `speechCleaner.ts`, `useVoiceAssistant.ts`, `ChatScreen.tsx`).
+
+### Security
+- **Guarded Read-Only File Access (`bro-cli`):** Enforced project-root + symlink containment, `.gitignore` filtering, and explicit blocking of `.git/`, `.brogrammer/`, `.env*` (allowing `.env.example`, `.env.template`, `.env.sample`), and private key files (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`).
+- **SVG Sanitization & Sandboxing (`bro-mobile`):** Stripped `<script>`, `<iframe>`, `<object>`, `<embed>`, `<foreignObject>`, `<applet>`, `on*=` handlers, `javascript:`/`vbscript:`/`data:text/html` URIs, and external CSS `@import`/`url()` before rendering inside a JS-disabled, CSP-locked `WebView`.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added
@@ -75,7 +101,8 @@ See [RELEASING.md](RELEASING.md) for how versions are assigned and released.
 - Android mobile app (`bro-mobile`) with offline Whisper STT (`ggml-tiny.en-q5_1.bin`), QR scanner, reconnect replay buffer, and remote session shutdown.
 - Automated release pipeline for PyPI, standalone Windows/Linux/macOS binaries, Android APK (EAS), and `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.4.0...v0.4.1
 [0.3.0]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JohnLloydCanoy/brogrammer/releases/tag/v0.1.0
