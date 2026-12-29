@@ -18,6 +18,8 @@ describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
   });
 
   it("mutes mic synchronously before stop/speak and unmutes + calls onFinished after 600ms tail", async () => {
+    expect(ECHO_RESUME_BUFFER_MS).toBe(600);
+    expect(ECHO_INTERRUPT_BUFFER_MS).toBe(300);
     const events: string[] = [];
     let lastOpts: SpeechOptions | undefined;
     let micMuted = false;
@@ -71,7 +73,7 @@ describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
     await speaker.dispose();
   });
 
-  it("uses 200ms tail guard on interrupt(), preserves onFinished, and handles muted speech immediately", async () => {
+  it("uses 300ms tail guard on interrupt(), preserves onFinished, and handles muted speech immediately", async () => {
     let lastOpts: SpeechOptions | undefined;
     let micMuted = false;
     const speakMock = jest.fn((_text: string, opts?: SpeechOptions) => {
@@ -95,7 +97,7 @@ describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
     expect(setMutedMock).not.toHaveBeenCalled();
     expect(mutedFinished).toHaveBeenCalledTimes(1);
 
-    // Unmute, speak, then mute mid-utterance -> stops speech and unmutes after 200ms interrupt tail.
+    // Unmute, speak, then mute mid-utterance -> stops speech and unmutes after 300ms interrupt tail.
     await speaker.setMuted(false);
     const interruptedFinished = jest.fn();
     await speaker.speak("Are we confirming send?", { onFinished: interruptedFinished });
@@ -213,7 +215,7 @@ describe("EchoGuardedSpeaker TTS echo-loop guard", () => {
     expect(speaker.currentSpokenText).toBe("");
     expect(onDoneFinished).toHaveBeenCalledTimes(1);
 
-    // interrupt({ flushMic: true }) synchronously mutes for 200ms to flush Android STT buffer.
+    // interrupt({ flushMic: true }) synchronously mutes for 300ms to flush Android STT buffer.
     const flushedFinished = jest.fn();
     await speaker.speak("Flushing mixed buffer.", {
       allowBargeIn: true,

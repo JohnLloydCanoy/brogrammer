@@ -125,8 +125,15 @@ export interface LlamaCompletionResult {
   text: string;
 }
 
+export interface LlamaTokenData {
+  token: string;
+}
+
 export interface LlamaLikeContext {
-  completion(params: LlamaCompletionParams): Promise<LlamaCompletionResult>;
+  completion(
+    params: LlamaCompletionParams,
+    callback?: (data: LlamaTokenData) => void,
+  ): Promise<LlamaCompletionResult>;
   stopCompletion?: () => Promise<void>;
   release(): Promise<void>;
 }
@@ -298,6 +305,7 @@ export class LocalLlmEngine {
     nPredict?: number;
     temperature?: number;
     extraStop?: readonly string[];
+    onToken?: (accumulatedText: string) => void;
   }): Promise<string> {
     this.activeCompletions += 1;
     const run = this.inferenceQueue.then(async () => {
@@ -312,13 +320,25 @@ export class LocalLlmEngine {
       const stop = params.extraStop
         ? [...this.loadedModel.stopTokens, ...params.extraStop]
         : [...this.loadedModel.stopTokens];
-      const result = await this.context.completion({
+      const completionParams: LlamaCompletionParams = {
         prompt,
         grammar: params.grammar,
         n_predict: params.nPredict ?? DEFAULT_ACTION_MAX_TOKENS,
         temperature: params.temperature ?? DEFAULT_LLM_TEMPERATURE,
         stop,
-      });
+      };
+      let result: LlamaCompletionResult;
+      if (params.onToken) {
+        let streamed = "";
+        result = await this.context.completion(completionParams, (data) => {
+          if (data?.token) {
+            streamed += data.token;
+            params.onToken?.(streamed);
+          }
+        });
+      } else {
+        result = await this.context.completion(completionParams);
+      }
       return result.text;
     });
 
@@ -375,7 +395,10 @@ export class LocalLlmEngine {
   }
 
   /** Fast grammar-free plain-text phonetic/grammar polish for live voice transcripts. */
-  async polishLiveTranscript(params: LiveVoicePromptInput): Promise<ParseLiveVoiceResult> {
+  async polishLiveTranscript(
+    params: LiveVoicePromptInput,
+    options?: { onToken?: (accumulatedText: string) => void },
+  ): Promise<ParseLiveVoiceResult> {
     const combined = [params.draft, params.input].filter(Boolean).join(" ").trim();
     const text = await this.complete({
       systemPrompt: LIVE_POLISH_SYSTEM_PROMPT,
@@ -383,6 +406,7 @@ export class LocalLlmEngine {
       nPredict: computeLiveVoiceMaxTokens(combined),
       temperature: 0,
       extraStop: ["\n"],
+      onToken: options?.onToken,
     });
     return parseLivePolishResponse(text, combined);
   }

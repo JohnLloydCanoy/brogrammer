@@ -763,6 +763,11 @@ html, body, #terminal {
     },
     focus: function () {
       term.focus();
+    },
+    scrollToBottom: function () {
+      if (term && term.scrollToBottom) {
+        term.scrollToBottom();
+      }
     }
   };
 
@@ -799,6 +804,7 @@ export interface XtermViewProps {
   recentBangCommands?: readonly string[];
   onOpenSlashCommandsModal?: () => void;
   onOpenFileTreeModal?: () => void;
+  scrollToBottomSignal?: number;
   uiTheme?: UiThemeId;
 }
 
@@ -829,6 +835,7 @@ export const XtermView = memo(function XtermView({
   recentBangCommands = [],
   onOpenSlashCommandsModal,
   onOpenFileTreeModal,
+  scrollToBottomSignal = 0,
   uiTheme = DEFAULT_UI_THEME,
 }: XtermViewProps) {
   const palette = resolveHomeTheme(uiTheme);
@@ -1052,6 +1059,15 @@ export const XtermView = memo(function XtermView({
     );
   }, [focusSignal, directKeys]);
 
+  useEffect(() => {
+    if (scrollToBottomSignal <= 0 || hidden || !webReadyRef.current || !webViewRef.current) {
+      return;
+    }
+    webViewRef.current.injectJavaScript(
+      "window.__broTerm && window.__broTerm.scrollToBottom(); true;",
+    );
+  }, [scrollToBottomSignal, hidden]);
+
   // Re-sync the phone's fitted dimensions when switching to or restarting a tab whose size differs.
   useEffect(() => {
     const measured = lastReportedSizeRef.current;
@@ -1220,6 +1236,11 @@ export const XtermView = memo(function XtermView({
       if (action === "submit") {
         setTrackedDraft("");
         onSendInput(`${replacement}\r`);
+        if (webReadyRef.current && webViewRef.current) {
+          webViewRef.current.injectJavaScript(
+            "window.__broTerm && window.__broTerm.scrollToBottom(); true;",
+          );
+        }
       } else {
         setTrackedDraft(value);
         if (replacement) {
@@ -1436,6 +1457,11 @@ export const XtermView = memo(function XtermView({
                 onPress={() => {
                   setTrackedDraft(applyTerminalInputChunk(terminalDraftRef.current, key.data));
                   onSendInput(key.data);
+                  if (key.data.includes("\r") && webReadyRef.current && webViewRef.current) {
+                    webViewRef.current.injectJavaScript(
+                      "window.__broTerm && window.__broTerm.scrollToBottom(); true;",
+                    );
+                  }
                 }}
               >
                 <Text style={[styles.quickKeyText, { color: palette.textPrimary }]}>

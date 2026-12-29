@@ -19,7 +19,12 @@ import {
 } from "../services/voice/voiceMicGate";
 import { getMicButtonPresentation } from "../services/ui/composerHelpers";
 import {
+  createOptimisticChatTurn,
+  isSilentCliPrompt,
+  mergeOptimisticTurn,
   shouldAutoSwitchToTerminalOnAlternate,
+  shouldClearOptimisticTurn,
+  type PendingOptimisticTurn,
   type TabViewMode,
 } from "../services/session/terminalChatView";
 import { SessionHeader } from "../components/chat/SessionHeader";
@@ -57,7 +62,7 @@ import { getKeyboardAvoidingConfig } from "../services/ui/layout";
 import { reportClientError } from "../services/core/clientLogger";
 import type { AppSettings } from "../services/core/settings";
 import { COLORS } from "../theme";
-import type { AgentMode, CommandMode, TerminalProvider } from "../types/protocol";
+import type { AgentMode, ChatTurnEntry, CommandMode, TerminalProvider } from "../types/protocol";
 import { SettingsScreen } from "./SettingsScreen";
 
 type ActiveModal =
@@ -120,6 +125,14 @@ export function ChatScreen({
   const [draft, setDraft] = useState("");
   const [recentBangCommands, setRecentBangCommands] = useState<string[]>([]);
   const [focusSignal, setFocusSignal] = useState(0);
+  const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
+  const [pendingTurnsByTab, setPendingTurnsByTab] = useState<
+    Record<string, PendingOptimisticTurn>
+  >({});
+  const [anchoredTabs, setAnchoredTabs] = useState<Record<string, boolean>>({});
+  const optimisticTurnSeqRef = useRef(0);
+  const terminalChatStatesRef = useRef(session.terminalChatStates);
+  terminalChatStatesRef.current = session.terminalChatStates;
   const [activeModal, setActiveModal] = useState<ActiveModal>({ type: "none" });
   const [drawerAlertError, setDrawerAlertError] = useState<string | null>(null);
   const [tabViewModes, setTabViewModes] = useState<Record<string, TabViewMode>>({});
@@ -228,6 +241,10 @@ export function ChatScreen({
   const activeTabRef = useRef(session.activeTab);
   activeTabRef.current = session.activeTab;
 
+  const triggerScrollToBottom = useCallback(() => {
+    setScrollToBottomSignal((prev) => prev + 1);
+  }, []);
+
   const submitPromptToActiveTab = useCallback(
     (raw: string, sensitive = false): boolean => {
       const clean = raw.replace(/[\x00-\x1f\x7f]/g, "");
@@ -240,6 +257,23 @@ export function ChatScreen({
       if (!sent) {
         return false;
       }
+      if (!sensitive && !isSilentCliPrompt(payload, tab.provider)) {
+        const hostTurns = terminalChatStatesRef.current[tab.tab_id]?.turns ?? [];
+        optimisticTurnSeqRef.current += 1;
+        const pending: PendingOptimisticTurn = {
+          turn: createOptimisticChatTurn({
+            id: `optimistic-${optimisticTurnSeqRef.current}`,
+            input: payload,
+            provider: tab.provider,
+          }),
+          baselineTurnCount: hostTurns.length,
+          baselineLastTurnId:
+            hostTurns.length > 0 ? hostTurns[hostTurns.length - 1].id : null,
+        };
+        setPendingTurnsByTab((prev) => ({ ...prev, [tab.tab_id]: pending }));
+        setAnchoredTabs((prev) => (prev[tab.tab_id] ? prev : { ...prev, [tab.tab_id]: true }));
+      }
+      triggerScrollToBottom();
       if (!sensitive) {
         if (payload.startsWith("!") && payload.length > 1) {
           setRecentBangCommands((prev) =>
@@ -253,7 +287,7 @@ export function ChatScreen({
       }
       return true;
     },
-    [session.submitTerminalChatPrompt],
+    [session.submitTerminalChatPrompt, triggerScrollToBottom],
   );
 
   const handleSubmitPrompt = useCallback(
@@ -380,6 +414,22 @@ export function ChatScreen({
     (tabId: string) => {
       cancelPendingAltSwitch(tabId);
       autoSwitchedTabsRef.current.delete(tabId);
+      setPendingTurnsByTab((prev) => {
+        if (!(tabId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
+      setAnchoredTabs((prev) => {
+        if (!(tabId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
     },
     [cancelPendingAltSwitch],
   );
@@ -411,18 +461,17 @@ export function ChatScreen({
     session.createTerminalTab();
   }, [session.createTerminalTab]);
 
-  function handleVoiceDraft(nextDraft: string) {
-    setDraft(nextDraft);
-  }
-
   function sendToActiveTabFromVoice(text: string): boolean {
     if (activeViewMode === "chat") {
       return submitPromptToActiveTab(text);
     }
-    return (
+    const sent =
       sendTextToActiveTerminal(text) &&
-      session.sendTerminalInput("\r", session.activeTabId ?? undefined)
-    );
+      session.sendTerminalInput("\r", session.activeTabId ?? undefined);
+    if (sent) {
+      triggerScrollToBottom();
+    }
+    return sent;
   }
 
   function cancelActiveTabFromVoice(): boolean {
@@ -455,7 +504,7 @@ export function ChatScreen({
     agentMode,
     setAgentMode: () => {},
     draft,
-    setDraft: handleVoiceDraft,
+    setDraft,
     onOpenModal: openVoiceModal,
     onCloseModal: () => setActiveModal({ type: "none" }),
     onEndSession: () => leaveSession(true),
@@ -599,6 +648,55 @@ export function ChatScreen({
   const activeTerminalError =
     (session.activeTabId ? session.terminalErrorsByTab[session.activeTabId] : null) ??
     session.globalError;
+
+  const activePendingTurn = activeTabId ? (pendingTurnsByTab[activeTabId] ?? null) : null;
+
+  useEffect(() => {
+    if (!activeTabId || !activePendingTurn) {
+      return;
+    }
+    if (
+      shouldClearOptimisticTurn(activePendingTurn, activeChatState?.turns ?? [], {
+        hasActiveInteraction: Boolean(activeChatState?.active_interaction),
+        tabExited: session.activeTab?.status === "exited",
+        hasError: Boolean(activeTerminalError),
+      })
+    ) {
+      setPendingTurnsByTab((prev) => {
+        if (prev[activeTabId] !== activePendingTurn) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[activeTabId];
+        return next;
+      });
+    }
+  }, [
+    activeTabId,
+    activePendingTurn,
+    activeChatState,
+    session.activeTab?.status,
+    activeTerminalError,
+  ]);
+
+  const displayChatState = useMemo(() => {
+    if (activeChatState) {
+      const mergedTurns = mergeOptimisticTurn(activeChatState.turns, activePendingTurn);
+      return mergedTurns === activeChatState.turns
+        ? activeChatState
+        : { ...activeChatState, turns: mergedTurns as ChatTurnEntry[] };
+    }
+    if (activeTabId && activePendingTurn) {
+      return {
+        tab_id: activeTabId,
+        meta: { provider: activeProvider, is_alternate_buffer: false },
+        leading_block: null,
+        turns: [activePendingTurn.turn],
+        active_interaction: null,
+      };
+    }
+    return null;
+  }, [activeTabId, activeProvider, activeChatState, activePendingTurn]);
 
   const banner = resolveComposerBanner({
     validationError: null,
@@ -760,6 +858,8 @@ export function ChatScreen({
       isListening={voice.isListening}
       isSpeechActive={voice.isSpeechActive}
       isProcessing={liveIsProcessing}
+      isPolishing={voice.isPolishing}
+      streamingPolishText={voice.streamingPolishDraft}
       isSpeaking={voice.speaking}
       isPaused={voice.isPaused}
       isHoldRecording={voice.isHoldRecording}
@@ -843,6 +943,7 @@ export function ChatScreen({
           liveDockSlot={showChatOverlay ? undefined : liveDockSlot}
           liveVoiceActive={voice.liveSessionActive}
           focusSignal={focusSignal}
+          scrollToBottomSignal={scrollToBottomSignal}
           commandsByProvider={session.commandsByProvider}
           commandsError={
             isAiCliTab ? (session.commandsErrorByProvider[activeProvider] ?? null) : null
@@ -858,7 +959,7 @@ export function ChatScreen({
             uiTheme={settings.uiTheme}
             activeTab={session.activeTab}
             projectName={paired.host.project_name}
-            chatState={activeChatState}
+            chatState={displayChatState}
             backgroundColor={surfaceBg}
             hostIp={paired.qr.ip}
             draft={draft}
@@ -885,6 +986,8 @@ export function ChatScreen({
             revertResultsByTurnId={session.terminalRevertResults}
             revertingTaskIds={session.revertingTaskIds}
             onRevertTurn={session.revertTask}
+            scrollToBottomSignal={scrollToBottomSignal}
+            anchorLastTurn={Boolean(activeTabId && anchoredTabs[activeTabId])}
           />
         ) : null}
       </View>
@@ -1026,6 +1129,9 @@ export function ChatScreen({
               : sendTextToActiveTerminal("Approved. Proceed with the plan.") &&
                 session.sendTerminalInput("\r", session.activeTabId ?? undefined);
           if (sent) {
+            if (activeViewMode !== "chat") {
+              triggerScrollToBottom();
+            }
             session.setPlanStatus(plan.id, "approved");
           }
           return sent;
@@ -1037,6 +1143,9 @@ export function ChatScreen({
               : sendTextToActiveTerminal(comment) &&
                 session.sendTerminalInput("\r", session.activeTabId ?? undefined);
           if (sent) {
+            if (activeViewMode !== "chat") {
+              triggerScrollToBottom();
+            }
             session.setPlanStatus(plan.id, "changes_requested");
           }
           return sent;

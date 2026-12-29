@@ -7,7 +7,7 @@ export const TERMINAL_READBACK_SETTLE_MS = 350;
 export const LIVE_HIGH_CONFIDENCE_THRESHOLD = 0.78;
 export const LIVE_BARGE_IN_MIN_CONFIDENCE = 0.72;
 export const MAX_LIVE_POLISH_INPUT_CHARS = 450;
-export const TTS_ECHO_TAIL_MS = 1800;
+export const TTS_ECHO_TAIL_MS = 2500;
 export const POLISH_BATCH_MIN_CHARS = 13;
 export const POLISH_BATCH_MAX_CHARS = 350;
 export const HOLD_RING_MIN_PROGRESS = 0.06;
@@ -605,6 +605,47 @@ export function parseLivePolishResponse(
   }
 
   return { ok: true, result: { intent: "send", output: cleaned } };
+}
+
+/**
+ * Clean an in-progress streaming polish response for in-place preview while
+ * keeping the original draft visible until enough valid text has arrived.
+ */
+export function resolveStreamingPolishPreview(
+  accumulatedRaw: string,
+  fallbackText: string,
+): string | null {
+  const withoutFenceHeader = accumulatedRaw
+    .trimStart()
+    .replace(/^```(?:[a-zA-Z0-9_-]*)?\s*\n?/, "");
+  const firstLine = withoutFenceHeader.split(/\r?\n/)[0] ?? "";
+  let cleaned = firstLine
+    .trimStart()
+    .replace(/^(?:output|fixed|corrected|rewritten|result|text)\s*:\s*/i, "")
+    .trim();
+  if (cleaned.startsWith('"') || cleaned.startsWith("'")) {
+    const quote = cleaned[0];
+    cleaned = cleaned.slice(1);
+    if (cleaned.endsWith(quote)) {
+      cleaned = cleaned.slice(0, -1);
+    }
+    cleaned = cleaned.trim();
+  }
+  if (cleaned.length < 2) {
+    return null;
+  }
+  if (
+    /^(?:NO|NOO|NOOP|NO_OP|NO-OP)[.!?]*$/.test(cleaned) ||
+    /^no[\s_-]*o(?:p)?[.!?]*$/i.test(cleaned)
+  ) {
+    return null;
+  }
+  const origLen = fallbackText.trim().length;
+  const maxAllowed = Math.max(Math.ceil(origLen * 2.2), origLen + 80);
+  if (origLen > 0 && cleaned.length > maxAllowed) {
+    return null;
+  }
+  return cleaned;
 }
 
 /** Bound live-voice LLM generation length for responsive ~1s mobile restructuring. */

@@ -1,12 +1,21 @@
 import {
+  ANCHORED_TURN_BOTTOM_OFFSET_PX,
+  CHAT_LIST_VERTICAL_PADDING_PX,
+  PROGRAMMATIC_SCROLL_GRACE_MS,
   TERMINAL_MIN_CONTAINER_DELTA_PX,
   TERMINAL_RESIZE_DEBOUNCE_MS,
   applyTerminalChatPatch,
+  computeAnchoredTurnMinHeight,
+  createOptimisticChatTurn,
   extractUrlsFromText,
   hasSignificantContainerResize,
+  isSilentCliPrompt,
+  mergeOptimisticTurn,
   reconcileTerminalChatState,
+  resolveFollowBottomOnScroll,
   resolveWebViewSyncAction,
   shouldAutoSwitchToTerminalOnAlternate,
+  shouldClearOptimisticTurn,
   shouldForwardTerminalResize,
   shouldShowJumpToBottom,
 } from "../services/session/terminalChatView";
@@ -192,5 +201,104 @@ describe("terminalChatView helpers", () => {
     expect(
       shouldShowJumpToBottom({ contentHeight: 1000, offsetY: 0, viewportHeight: 0 }),
     ).toBe(false);
+  });
+
+  it("keeps follow-bottom pinned during programmatic scroll grace window and unpins after expiry", () => {
+    expect(PROGRAMMATIC_SCROLL_GRACE_MS).toBe(600);
+    expect(
+      resolveFollowBottomOnScroll({
+        contentHeight: 1000,
+        offsetY: 200,
+        viewportHeight: 500,
+        ignoreUnpinUntilMs: 2000,
+        nowMs: 1500,
+      }),
+    ).toEqual({ nearBottom: true, showJumpToBottom: false });
+
+    expect(
+      resolveFollowBottomOnScroll({
+        contentHeight: 1000,
+        offsetY: 200,
+        viewportHeight: 500,
+        ignoreUnpinUntilMs: 2000,
+        nowMs: 2000,
+      }),
+    ).toEqual({ nearBottom: false, showJumpToBottom: true });
+
+    expect(
+      resolveFollowBottomOnScroll({
+        contentHeight: 1000,
+        offsetY: 450,
+        viewportHeight: 500,
+        ignoreUnpinUntilMs: 0,
+        nowMs: 1500,
+      }),
+    ).toEqual({ nearBottom: true, showJumpToBottom: false });
+  });
+
+  it("manages optimistic turns, silent CLI commands, and anchored viewport minHeight", () => {
+    expect(isSilentCliPrompt("/model", "agy")).toBe(true);
+    expect(isSilentCliPrompt("/EFFORT high", "claude")).toBe(true);
+    expect(isSilentCliPrompt("/model", "codex")).toBe(true);
+    expect(isSilentCliPrompt("/model", "shell")).toBe(false);
+    expect(isSilentCliPrompt("how are u", "agy")).toBe(false);
+
+    const agyTurn = createOptimisticChatTurn({
+      id: "optimistic-1",
+      input: "  how are u  ",
+      provider: "agy",
+    });
+    expect(agyTurn).toEqual({
+      id: "optimistic-1",
+      input: "how are u",
+      output: { kind: "loading", activity: "Thinking..." },
+    });
+
+    const shellTurn = createOptimisticChatTurn({
+      id: "optimistic-2",
+      input: "ls -la",
+      provider: "shell",
+    });
+    expect(shellTurn.output).toEqual({ kind: "loading", activity: "Running..." });
+
+    const existing = [
+      { id: "t1", input: "how are u", output: { kind: "output" as const, format: "markdown" as const, text: "Good!" } },
+    ];
+    const pending = {
+      turn: agyTurn,
+      baselineTurnCount: existing.length,
+      baselineLastTurnId: "t1",
+    };
+
+    // Repeating the exact same prompt as the last host turn keeps the optimistic bubble until host updates.
+    expect(shouldClearOptimisticTurn(pending, existing)).toBe(false);
+    expect(mergeOptimisticTurn(existing, pending)).toEqual([...existing, agyTurn]);
+    expect(mergeOptimisticTurn(existing, null)).toBe(existing);
+
+    // Host appending a new turn clears the optimistic bubble and avoids duplication.
+    const withNewCount = [
+      ...existing,
+      { id: "t2", input: "how are u", output: { kind: "loading" as const, activity: "Thinking..." } },
+    ];
+    expect(shouldClearOptimisticTurn(pending, withNewCount)).toBe(true);
+    expect(mergeOptimisticTurn(withNewCount, pending)).toBe(withNewCount);
+
+    // Capped sliding-window replacement (same length, new tail id matching input) clears cleanly.
+    const slidingWindow = [
+      { id: "t2", input: "how are u", output: { kind: "loading" as const, activity: "Thinking..." } },
+    ];
+    expect(shouldClearOptimisticTurn(pending, slidingWindow)).toBe(true);
+
+    // Active interaction, tab exit, or error clears immediately.
+    expect(shouldClearOptimisticTurn(pending, existing, { hasActiveInteraction: true })).toBe(true);
+    expect(shouldClearOptimisticTurn(pending, existing, { tabExited: true })).toBe(true);
+    expect(shouldClearOptimisticTurn(pending, existing, { hasError: true })).toBe(true);
+
+    expect(CHAT_LIST_VERTICAL_PADDING_PX).toBe(28);
+    expect(ANCHORED_TURN_BOTTOM_OFFSET_PX).toBe(18);
+    expect(computeAnchoredTurnMinHeight(0)).toBe(0);
+    expect(computeAnchoredTurnMinHeight(18)).toBe(0);
+    expect(computeAnchoredTurnMinHeight(Number.NaN)).toBe(0);
+    expect(computeAnchoredTurnMinHeight(600.9)).toBe(582);
   });
 });

@@ -26,9 +26,9 @@ import {
   mergePolishedDraft,
   needsLiveLlmPolish,
   resolveDeterministicLiveVoice,
+  resolveStreamingPolishPreview,
   selectNextPolishBatch,
   shouldArmLiveSilenceTimer,
-  shouldInterruptTtsOnVoice,
   type LiveSendMode,
   type LiveVoiceResult,
   type ParseLiveVoiceResult,
@@ -105,6 +105,8 @@ export interface UseVoiceAssistantResult {
   isHoldRecording: boolean;
   isSpeechActive: boolean;
   isRestructuring: boolean;
+  isPolishing: boolean;
+  streamingPolishDraft: string | null;
   interimTranscript: string;
   speakerMuted: boolean;
   speaking: boolean;
@@ -172,6 +174,8 @@ export function useVoiceAssistant({
   const [liveSendMode, setLiveSendMode] = useState<LiveSendMode>(settings.liveSendMode);
   const [isHoldRecording, setIsHoldRecording] = useState(false);
   const [isRestructuring, setIsRestructuring] = useState(false);
+  const [isRollingPolishing, setIsRollingPolishing] = useState(false);
+  const [streamingPolishDraft, setStreamingPolishDraft] = useState<string | null>(null);
   const [failedAutoSendDraft, setFailedAutoSendDraft] = useState<string | null>(null);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -184,6 +188,8 @@ export function useVoiceAssistant({
   voiceFlowRef.current = voiceFlow;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const setDraftRef = useRef(setDraft);
+  setDraftRef.current = setDraft;
   const liveSessionActiveRef = useRef(liveSessionActive);
   liveSessionActiveRef.current = liveSessionActive;
   const liveSendModeRef = useRef(liveSendMode);
@@ -274,6 +280,8 @@ export function useVoiceAssistant({
           void engine.cancelActive();
         }
       }
+      setIsRollingPolishing(false);
+      setStreamingPolishDraft(null);
       cancelSpeculativePolish();
     },
     [cancelSpeculativePolish],
@@ -310,22 +318,37 @@ export function useVoiceAssistant({
 
     const batchEpoch = win.epoch;
     win.inFlight = true;
-    const runPolish =
-      typeof engine.polishLiveTranscript === "function"
-        ? engine.polishLiveTranscript.bind(engine)
-        : engine.inferLiveVoice.bind(engine);
+    setIsRollingPolishing(true);
+    const polishInput = {
+      input: batch.text,
+      draft: "",
+      provider: activeProviderRef.current,
+      contextFiles: sessionRef.current.contextFiles,
+    };
 
     const task = (async () => {
       let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
       try {
         const timeoutSentinel = Symbol("batch_timeout");
+        const polishPromise =
+          typeof engine.polishLiveTranscript === "function"
+            ? engine.polishLiveTranscript(polishInput, {
+                onToken: (accumulated) => {
+                  if (!mountedRef.current || win.epoch !== batchEpoch) {
+                    return;
+                  }
+                  const preview = resolveStreamingPolishPreview(accumulated, batch.text);
+                  if (preview) {
+                    const nextPrefix = mergePolishedDraft(win.polishedPrefix, preview, 0);
+                    setStreamingPolishDraft(
+                      mergePolishedDraft(nextPrefix, win.rawDraft, batch.nextConsumedLen),
+                    );
+                  }
+                },
+              })
+            : engine.inferLiveVoice(polishInput);
         const raced = await Promise.race([
-          runPolish({
-            input: batch.text,
-            draft: "",
-            provider: activeProviderRef.current,
-            contextFiles: sessionRef.current.contextFiles,
-          }).catch((err) => {
+          polishPromise.catch((err) => {
             reportClientError("llm", "rollingPolishBatch", err, "warn");
             return null;
           }),
@@ -348,11 +371,9 @@ export function useVoiceAssistant({
           }
           reportClientLog("warn", "llm", "Rolling polish batch timed out — kept raw chunk");
         } else if (raced && raced.ok) {
+          // Never wipe dictated text on a false NOOP during rolling polish.
           if (raced.result.intent === "no_op") {
-            const hasOtherText =
-              win.polishedPrefix.trim().length > 0 ||
-              win.rawDraft.slice(batch.nextConsumedLen).trim().length > 0;
-            chunkText = hasOtherText ? batch.text : "";
+            chunkText = batch.text;
           } else if (raced.result.output.trim()) {
             chunkText = raced.result.output.trim();
           }
@@ -361,7 +382,8 @@ export function useVoiceAssistant({
         win.polishedPrefix = mergePolishedDraft(win.polishedPrefix, chunkText, 0);
         win.consumedLen = batch.nextConsumedLen;
         const merged = mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen);
-        setDraft(merged);
+        setStreamingPolishDraft(null);
+        setDraftRef.current(merged);
         setVoiceFlow((prev) => ({ ...prev, draft: merged }));
       } finally {
         if (timeoutTimer !== null) {
@@ -370,13 +392,17 @@ export function useVoiceAssistant({
         if (win.epoch === batchEpoch) {
           win.inFlight = false;
           win.inFlightPromise = null;
+          if (mountedRef.current) {
+            setIsRollingPolishing(false);
+            setStreamingPolishDraft(null);
+          }
           pumpRollingPolishBatch();
         }
       }
     })();
 
     win.inFlightPromise = task;
-  }, [setDraft]);
+  }, []);
   const mountedRef = useRef(true);
   const spokenTaskIdsRef = useRef<Set<string>>(new Set());
   const spokenTurnsByTabRef = useRef<Record<string, Set<string>>>({});
@@ -427,7 +453,7 @@ export function useVoiceAssistant({
       resetPolishWindow(nextDraft);
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
-      setDraft(nextDraft);
+      setDraftRef.current(nextDraft);
       setVoiceFlow((prev) => ({
         ...prev,
         draft: nextDraft,
@@ -435,7 +461,7 @@ export function useVoiceAssistant({
         confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
-    [resetPolishWindow, setDraft],
+    [resetPolishWindow],
   );
 
   const handleEditLiveDraft = useCallback(
@@ -445,7 +471,7 @@ export function useVoiceAssistant({
       resetPolishWindow(nextDraft);
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
-      setDraft(nextDraft);
+      setDraftRef.current(nextDraft);
       setVoiceFlow((prev) => ({
         ...prev,
         draft: nextDraft,
@@ -453,7 +479,7 @@ export function useVoiceAssistant({
         confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
       }));
     },
-    [resetPolishWindow, setDraft],
+    [resetPolishWindow],
   );
 
   const handleToggleLiveSendMode = useCallback(() => {
@@ -490,7 +516,7 @@ export function useVoiceAssistant({
     const sent = onSendToActiveTabRef.current(finalText);
     if (sent) {
       resetPolishWindow("");
-      setDraft("");
+      setDraftRef.current("");
       setVoiceFlow((prev) => ({ ...prev, draft: "" }));
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
@@ -501,12 +527,12 @@ export function useVoiceAssistant({
       setVoiceNotice("Sent to active session.");
     } else {
       resetPolishWindow(finalText);
-      setDraft(finalText);
+      setDraftRef.current(finalText);
       setVoiceFlow((prev) => ({ ...prev, draft: finalText }));
       setFailedAutoSendDraft(finalText);
       setVoiceNotice("Could not send — check connection or active tab.");
     }
-  }, [resetPolishWindow, setDraft]);
+  }, [resetPolishWindow]);
 
   const handleModeChange = useCallback(
     (nextMode: CommandMode) => {
@@ -524,14 +550,14 @@ export function useVoiceAssistant({
       for (const effect of effects) {
         if (effect.type === "dispatch_command") {
           if (sessionRef.current.activeTaskId !== null) {
-            setDraft(effect.text);
+            setDraftRef.current(effect.text);
             setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
             setVoiceNotice(VOICE_CUES.taskAlreadyRunning);
             continue;
           }
           const check = validateCommand(effect.text, effect.mode);
           if (!check.valid) {
-            setDraft(effect.text);
+            setDraftRef.current(effect.text);
             setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
             setVoiceNotice(check.error ?? "Command failed validation.");
           } else {
@@ -541,11 +567,11 @@ export function useVoiceAssistant({
               agentModeRef.current,
             );
             if (!sent) {
-              setDraft(effect.text);
+              setDraftRef.current(effect.text);
               setVoiceFlow((prev) => ({ ...prev, draft: effect.text }));
               setVoiceNotice("Not connected to laptop host. Draft kept.");
             } else {
-              setDraft("");
+              setDraftRef.current("");
               setVoiceNotice(null);
             }
           }
@@ -556,7 +582,7 @@ export function useVoiceAssistant({
         }
       }
     },
-    [onEndSession, setDraft],
+    [onEndSession],
   );
 
   const endLiveSession = useCallback(() => {
@@ -593,14 +619,14 @@ export function useVoiceAssistant({
         const sent = onSendToActiveTabRef.current(text);
         if (sent) {
           resetPolishWindow("");
-          setDraft("");
+          setDraftRef.current("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
           setFailedAutoSendDraft(null);
           setVoiceNotice("Sent to active session.");
         } else {
           resetPolishWindow(text);
-          setDraft(text);
+          setDraftRef.current(text);
           setVoiceFlow((prev) => ({ ...prev, draft: text }));
           setFailedAutoSendDraft(text);
           setVoiceNotice("Could not send — check connection or active tab.");
@@ -609,7 +635,7 @@ export function useVoiceAssistant({
 
       const finishWithoutSend = (text: string) => {
         resetPolishWindow(text);
-        setDraft(text);
+        setDraftRef.current(text);
         setVoiceFlow((prev) => ({ ...prev, draft: text }));
         draftMinConfidenceRef.current = -1;
         setFailedAutoSendDraft(null);
@@ -686,7 +712,7 @@ export function useVoiceAssistant({
         reportClientLog("info", "llm", "Live voice speculative polish hit (0ms)");
         if (specResult.intent === "no_op") {
           resetPolishWindow("");
-          setDraft("");
+          setDraftRef.current("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
           setFailedAutoSendDraft(null);
@@ -696,14 +722,14 @@ export function useVoiceAssistant({
         const finalText = (specResult.output || currentMerged).trim();
         if (!finalText) {
           resetPolishWindow("");
-          setDraft("");
+          setDraftRef.current("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
           setFailedAutoSendDraft(null);
           return;
         }
         if (sendAfterPolish) {
-          setDraft(finalText);
+          setDraftRef.current(finalText);
           sendDraftImmediately(finalText);
         } else {
           finishWithoutSend(finalText);
@@ -765,6 +791,14 @@ export function useVoiceAssistant({
       let stoppedListening = false;
       recorderRef.current.setPausedForProcessing(true);
 
+      const combinePolished = (chunk: string): string => {
+        if (!hasRollingState || !tailBatch) {
+          return chunk.trim();
+        }
+        const nextPrefix = mergePolishedDraft(win.polishedPrefix, chunk, 0);
+        return mergePolishedDraft(nextPrefix, win.rawDraft, tailBatch.nextConsumedLen);
+      };
+
       try {
         const startedAt = Date.now();
         let liveResult: LiveVoiceResult = { intent: "send", output: polishTarget };
@@ -775,16 +809,34 @@ export function useVoiceAssistant({
           if (claimedSpec) {
             polishPromise = claimedSpec.promise;
           } else {
-            const runPolish =
-              typeof engine.polishLiveTranscript === "function"
-                ? engine.polishLiveTranscript.bind(engine)
-                : engine.inferLiveVoice.bind(engine);
-            polishPromise = runPolish({
+            const polishInput = {
               input: polishTarget,
               draft: "",
               provider: activeProviderRef.current,
               contextFiles: sessionRef.current.contextFiles,
-            }).catch((err) => {
+            };
+            const basePromise =
+              typeof engine.polishLiveTranscript === "function"
+                ? engine.polishLiveTranscript(polishInput, {
+                    onToken: (accumulated) => {
+                      if (
+                        !mountedRef.current ||
+                        !liveSessionActiveRef.current ||
+                        flushEpochRef.current !== epoch
+                      ) {
+                        return;
+                      }
+                      const preview = resolveStreamingPolishPreview(
+                        accumulated,
+                        polishTarget,
+                      );
+                      if (preview) {
+                        setStreamingPolishDraft(combinePolished(preview));
+                      }
+                    },
+                  })
+                : engine.inferLiveVoice(polishInput);
+            polishPromise = basePromise.catch((err) => {
               reportClientError("llm", "polishLiveTranscript", err, "warn");
               return null;
             });
@@ -846,17 +898,12 @@ export function useVoiceAssistant({
           return;
         }
 
-        const combinePolished = (chunk: string): string => {
-          if (!hasRollingState || !tailBatch) {
-            return chunk.trim();
-          }
-          const nextPrefix = mergePolishedDraft(win.polishedPrefix, chunk, 0);
-          return mergePolishedDraft(nextPrefix, win.rawDraft, tailBatch.nextConsumedLen);
-        };
-
         switch (liveResult.intent) {
           case "no_op":
-            if (hasRollingState && win.polishedPrefix.trim().length > 0) {
+            if (
+              forcePolish ||
+              (hasRollingState && win.polishedPrefix.trim().length > 0)
+            ) {
               const kept = combinePolished(polishTarget);
               if (sendAfterPolish) {
                 sendDraftImmediately(kept);
@@ -866,7 +913,7 @@ export function useVoiceAssistant({
               return;
             }
             resetPolishWindow("");
-            setDraft("");
+            setDraftRef.current("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
             draftMinConfidenceRef.current = -1;
             setFailedAutoSendDraft(null);
@@ -874,7 +921,7 @@ export function useVoiceAssistant({
             return;
           case "clear":
             resetPolishWindow("");
-            setDraft("");
+            setDraftRef.current("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
             draftMinConfidenceRef.current = -1;
             setFailedAutoSendDraft(null);
@@ -882,7 +929,7 @@ export function useVoiceAssistant({
             return;
           case "cancel": {
             resetPolishWindow("");
-            setDraft("");
+            setDraftRef.current("");
             setVoiceFlow((prev) => ({ ...prev, draft: "" }));
             draftMinConfidenceRef.current = -1;
             setFailedAutoSendDraft(null);
@@ -900,14 +947,14 @@ export function useVoiceAssistant({
             const finalText = combinePolished(liveResult.output || polishTarget);
             if (!finalText) {
               resetPolishWindow("");
-              setDraft("");
+              setDraftRef.current("");
               setVoiceFlow((prev) => ({ ...prev, draft: "" }));
               draftMinConfidenceRef.current = -1;
               setFailedAutoSendDraft(null);
               return;
             }
             if (sendAfterPolish) {
-              setDraft(finalText);
+              setDraftRef.current(finalText);
               sendDraftImmediately(finalText);
             } else {
               finishWithoutSend(finalText);
@@ -926,6 +973,9 @@ export function useVoiceAssistant({
         if (flushEpochRef.current === epoch) {
           isRestructuringRef.current = false;
           setIsRestructuring(false);
+          if (mountedRef.current) {
+            setStreamingPolishDraft(null);
+          }
         }
         if (
           !stoppedListening &&
@@ -936,8 +986,10 @@ export function useVoiceAssistant({
         }
       }
     },
-    [cancelSpeculativePolish, endLiveSession, resetPolishWindow, setDraft, warmLocalLlmInBackground],
+    [cancelSpeculativePolish, endLiveSession, resetPolishWindow, warmLocalLlmInBackground],
   );
+  const flushLiveDraftForSendRef = useRef(flushLiveDraftForSend);
+  flushLiveDraftForSendRef.current = flushLiveDraftForSend;
 
   const handleToggleLivePause = useCallback(() => {
     if (!liveSessionActiveRef.current || isHoldRecordingRef.current) {
@@ -1006,7 +1058,7 @@ export function useVoiceAssistant({
         ? `${win.rawDraft.trim()} ${cleanedInterim}`
         : cleanedInterim;
       const merged = mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen);
-      setDraft(merged);
+      setDraftRef.current(merged);
       setVoiceFlow((prev) => ({ ...prev, draft: merged }));
     }
     if (rawInterim.trim() && liveSessionActiveRef.current) {
@@ -1034,7 +1086,7 @@ export function useVoiceAssistant({
         recorderRef.current.setPausedForProcessing(false);
       }
     })();
-  }, [flushLiveDraftForSend, setDraft]);
+  }, [flushLiveDraftForSend]);
 
   const handleVoiceUtterance = useCallback(
     async (result: SttTranscriptionResult) => {
@@ -1124,21 +1176,8 @@ export function useVoiceAssistant({
         return;
       }
 
-      // Interrupt-only while TTS is speaking: never allow speech during talkback into draft.
+      // Drop any stray utterance arriving while TTS playback is active.
       if (speakerRef.current?.isSpeaking) {
-        const spoken =
-          speakerRef.current.currentSpokenText || lastSpokenRef.current.text;
-        if (
-          shouldInterruptTtsOnVoice({
-            text: cleaned,
-            spokenText: spoken,
-            confidence: result.confidence,
-          })
-        ) {
-          reportClientLog("info", "voice", "Voice barge-in utterance — interrupting TTS");
-          void speakerRef.current.interrupt({ flushMic: true });
-          setVoiceNotice("Interrupted — listening…");
-        }
         return;
       }
 
@@ -1170,7 +1209,7 @@ export function useVoiceAssistant({
         case "clear":
           flushEpochRef.current += 1;
           resetPolishWindow("");
-          setDraft("");
+          setDraftRef.current("");
           setVoiceFlow((prev) => ({ ...prev, draft: "" }));
           draftMinConfidenceRef.current = -1;
           setFailedAutoSendDraft(null);
@@ -1191,7 +1230,7 @@ export function useVoiceAssistant({
             ? `${win.rawDraft.trim()} ${cleaned}`
             : cleaned;
           const merged = mergePolishedDraft(win.polishedPrefix, win.rawDraft, win.consumedLen);
-          setDraft(merged);
+          setDraftRef.current(merged);
           setVoiceFlow((prev) => ({ ...prev, draft: merged }));
           setFailedAutoSendDraft(null);
           pumpRollingPolishBatch();
@@ -1207,7 +1246,6 @@ export function useVoiceAssistant({
       getActiveOrRecentSpokenText,
       pumpRollingPolishBatch,
       resetPolishWindow,
-      setDraft,
     ],
   );
 
@@ -1238,29 +1276,6 @@ export function useVoiceAssistant({
       : recorder.interimTranscript;
   const visibleInterimTranscriptRef = useRef(visibleInterimTranscript);
   visibleInterimTranscriptRef.current = visibleInterimTranscript;
-
-  useEffect(() => {
-    if (
-      !liveSessionActive ||
-      !speaking ||
-      !speakerRef.current?.isSpeaking ||
-      !recorder.interimTranscript.trim()
-    ) {
-      return;
-    }
-    const spoken =
-      speakerRef.current.currentSpokenText || lastSpokenRef.current.text;
-    if (
-      shouldInterruptTtsOnVoice({
-        text: recorder.interimTranscript,
-        spokenText: spoken,
-      })
-    ) {
-      reportClientLog("info", "voice", "Voice barge-in detected — interrupting TTS");
-      void speakerRef.current.interrupt({ flushMic: true });
-      setVoiceNotice("Interrupted — listening…");
-    }
-  }, [liveSessionActive, speaking, recorder.interimTranscript]);
 
   useEffect(() => {
     if (
@@ -1395,7 +1410,7 @@ export function useVoiceAssistant({
       return;
     }
     const timer = setTimeout(() => {
-      void flushLiveDraftForSend(draftRef.current);
+      void flushLiveDraftForSendRef.current(draftRef.current);
     }, LIVE_SILENCE_AUTO_SEND_MS);
     return () => clearTimeout(timer);
   }, [
@@ -1410,7 +1425,6 @@ export function useVoiceAssistant({
     liveSendMode,
     isHoldRecording,
     recorder.isPaused,
-    flushLiveDraftForSend,
   ]);
 
   if (!speakerRef.current || !(speakerRef.current instanceof EchoGuardedSpeaker)) {
@@ -1467,7 +1481,6 @@ export function useVoiceAssistant({
       spokenReadback: settingsRef.current.spokenReadback,
       speaker: speakerRef.current,
       llmEngine: localModelsRef.current.llmEngine,
-      allowBargeIn: liveSessionActiveRef.current,
       isStillActive: () =>
         mountedRef.current &&
         settingsRef.current.spokenReadback &&
@@ -1551,7 +1564,6 @@ export function useVoiceAssistant({
         spokenReadback: settingsRef.current.spokenReadback,
         speaker: speakerRef.current,
         llmEngine: localModelsRef.current.llmEngine,
-        allowBargeIn: true,
         isStillActive: () =>
           mountedRef.current &&
           liveSessionActiveRef.current &&
@@ -1610,7 +1622,6 @@ export function useVoiceAssistant({
         ) {
           void speakerRef.current?.speak(
             formatPairingGreeting(settingsRef.current.displayName),
-            { allowBargeIn: true },
           );
         }
       } catch (err) {
@@ -1858,7 +1869,7 @@ export function useVoiceAssistant({
       resetPolishWindow("");
       isRestructuringRef.current = false;
       setIsRestructuring(false);
-      setDraft("");
+      setDraftRef.current("");
       setVoiceFlow((prev) => ({ ...prev, draft: "" }));
       draftMinConfidenceRef.current = -1;
       setFailedAutoSendDraft(null);
@@ -1882,28 +1893,28 @@ export function useVoiceAssistant({
     }
     const ok = onCancelActiveTabRef.current();
     setVoiceNotice(ok ? "Sent Ctrl+C to cancel." : "No active tab to cancel.");
-  }, [cancelSpeculativePolish, endLiveSession, resetPolishWindow, setDraft]);
+  }, [cancelSpeculativePolish, endLiveSession, resetPolishWindow]);
 
   const loadPromptIntoDraft = useCallback(
     (text: string, targetMode: CommandMode) => {
       if (targetMode !== mode) {
         setMode(targetMode);
       }
-      setDraft(text);
+      setDraftRef.current(text);
       setVoiceFlow((prev) => ({
         ...prev,
         mode: targetMode,
         draft: text,
       }));
     },
-    [mode, setDraft, setMode],
+    [mode, setMode],
   );
 
   const prepareStartPlanDraft = useCallback(() => {
     if (mode !== "agent") {
       setMode("agent");
     }
-    setDraft("/plan ");
+    setDraftRef.current("/plan ");
     setVoiceFlow((prev) => ({
       ...prev,
       mode: "agent",
@@ -1911,7 +1922,7 @@ export function useVoiceAssistant({
       flowState: prev.flowState === "confirm_send" ? "normal" : prev.flowState,
       confirmExpiresAt: prev.flowState === "confirm_send" ? null : prev.confirmExpiresAt,
     }));
-  }, [mode, setDraft, setMode]);
+  }, [mode, setMode]);
 
   const resetAfterCommandSend = useCallback(() => {
     flushEpochRef.current += 1;
@@ -1981,6 +1992,8 @@ export function useVoiceAssistant({
     isHoldRecording,
     isSpeechActive: recorder.isSpeechActive,
     isRestructuring,
+    isPolishing: isRestructuring || isRollingPolishing,
+    streamingPolishDraft,
     interimTranscript: visibleInterimTranscript,
     speakerMuted,
     speaking,

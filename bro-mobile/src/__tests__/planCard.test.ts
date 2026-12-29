@@ -2,6 +2,8 @@ import {
   applyDoneToFeedEntries,
   buildPlanPreview,
   closePlanReader,
+  computeMonospaceBlockMinWidth,
+  computeTableColumnWidths,
   createPlanReaderState,
   extractAgentToolActivity,
   isLikelyFilePath,
@@ -223,6 +225,103 @@ describe("planMarkdown parser and inline spans", () => {
       tools: [],
       summaryLine: null,
     });
+  });
+
+  it("parses Unicode box-drawing tables including internal dividers and preserves inline spans", () => {
+    const md = [
+      "Feature │ **Neon** │ Supabase",
+      "────────┼──────────┼─────────",
+      "**Auth** │ `Yes` │ Yes",
+      "────────┼──────────┼─────────",
+      "Storage │ 1 GB │ 500 MB",
+    ].join("\n");
+
+    const blocks = parsePlanMarkdown(md);
+    expect(blocks).toHaveLength(1);
+    const table = blocks[0];
+    expect(table.type).toBe("table");
+    if (table.type === "table") {
+      expect(table.headers[1]).toEqual([{ type: "bold", text: "Neon" }]);
+      expect(table.rows).toHaveLength(2);
+      expect(table.rows[0][0]).toEqual([{ type: "bold", text: "Auth" }]);
+      expect(table.rows[0][1]).toEqual([{ type: "code", text: "Yes", isFilePath: false }]);
+      expect(table.rows[1][2]).toEqual([{ type: "text", text: "500 MB" }]);
+    }
+  });
+
+  it("computes monospace min widths and clamped table column widths", () => {
+    expect(computeMonospaceBlockMinWidth("")).toBe(0);
+    const shortWidth = computeMonospaceBlockMinWidth("ok");
+    const asciiLine = "├── src/app/page.tsx # Public landing page";
+    const asciiWidth = computeMonospaceBlockMinWidth(asciiLine);
+    expect(asciiWidth).toBeGreaterThan(shortWidth);
+    // Box-drawing chars (>0x7f) reserve extra width over pure ASCII of equal length.
+    expect(asciiWidth).toBeGreaterThan(
+      computeMonospaceBlockMinWidth("x".repeat(asciiLine.length)),
+    );
+
+    const headers = [
+      parseInlineSpans("A"),
+      parseInlineSpans("Medium Header"),
+      parseInlineSpans("Very Long Column Header That Exceeds Two Hundred Forty Pixels Easily"),
+    ];
+    const rows = [
+      [parseInlineSpans("1"), parseInlineSpans("value"), parseInlineSpans("x")],
+    ];
+    const widths = computeTableColumnWidths(headers, rows);
+    expect(widths[0]).toBe(96);
+    expect(widths[1]).toBeGreaterThan(96);
+    expect(widths[1]).toBeLessThan(240);
+    expect(widths[2]).toBe(240);
+  });
+
+  it("parses unfenced directory trees into text code blocks preserving indentation", () => {
+    const md = [
+      "Current Layout:",
+      "brogrammer-e2e-sandbox/",
+      "├── src/",
+      "│   └── app.ts",
+      "└── README.md",
+      "",
+      "Done.",
+    ].join("\n");
+
+    const blocks = parsePlanMarkdown(md);
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "code_block", "paragraph"]);
+    expect(blocks[1]).toEqual({
+      type: "code_block",
+      language: "text",
+      code: [
+        "brogrammer-e2e-sandbox/",
+        "├── src/",
+        "│   └── app.ts",
+        "└── README.md",
+      ].join("\n"),
+    });
+  });
+
+  it("merges unfenced directory tree lines separated by blank lines into one code block", () => {
+    const md = [
+      "brogrammer-e2e-sandbox/",
+      "├── .env.example   # Template for",
+      "",
+      "├── .gitignore     # Keep .brogrammer",
+      "└── README.md",
+    ].join("\n");
+
+    const blocks = parsePlanMarkdown(md);
+    expect(blocks).toEqual([
+      {
+        type: "code_block",
+        language: "text",
+        code: [
+          "brogrammer-e2e-sandbox/",
+          "├── .env.example   # Template for",
+          "├── .gitignore     # Keep .brogrammer",
+          "└── README.md",
+        ].join("\n"),
+      },
+    ]);
   });
 });
 

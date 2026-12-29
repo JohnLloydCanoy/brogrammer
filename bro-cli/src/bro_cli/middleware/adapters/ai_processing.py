@@ -114,8 +114,374 @@ _QUESTION_BULLET_RE = re.compile(r"^(\s*)\?\s+(.+)$")
 _CODE_FENCE_RE = re.compile(r"^```")
 _HEADING_RE = re.compile(r"^#{1,6}\s+")
 _TABLE_ROW_RE = re.compile(r"^\|.*\|$")
+_TABLE_JUNCTION_CHARS = "┬┼┴╬╤╧╋"
+_TABLE_SEP_LINE_RE = re.compile(r"^[│┃|+\-─━═├┤┼╋╬┬┴╤╧:\s]+$")
+_TABLE_BORDER_TOP_RE = re.compile(r"^[┌┐╭╮┬┳╦─━═\s]+$")
+_TABLE_BORDER_BOTTOM_RE = re.compile(r"^[└┘╰╯┴┻╩─━═\s]+$")
+_TABLE_PIPE_SPLIT_RE = re.compile(r"[│┃|]")
+_TREE_LINE_RE = re.compile(r"^\s*(?:[│┃]\s*)*[├└┣┗][─━]{1,3}\s+\S")
+_TREE_ROOT_RE = re.compile(r"^\s*[^\s│┃├└]+/\s*$")
 _BLOCKQUOTE_RE = re.compile(r"^>\s?")
 _LIST_ITEM_START_RE = re.compile(r"^(?:[-*+]\s+|\d+[.)]\s+)")
+
+
+def _is_terminal_table_sep(trimmed: str) -> bool:
+    if not trimmed or not _TABLE_SEP_LINE_RE.match(trimmed):
+        return False
+    rule_count = sum(1 for ch in trimmed if ch in "-─━═")
+    has_junction_or_pipe = any(ch in "┼╋╬+|│┃" for ch in trimmed)
+    return rule_count >= 2 and has_junction_or_pipe
+
+
+def _split_terminal_table_cells(
+    line: str,
+    *,
+    strip_left: bool = True,
+    strip_right: bool = True,
+) -> list[str]:
+    stripped = line.strip()
+    if strip_left and stripped and stripped[0] in "│┃|":
+        stripped = stripped[1:]
+    if strip_right and stripped and stripped[-1] in "│┃|":
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in _TABLE_PIPE_SPLIT_RE.split(stripped)]
+
+
+def _is_table_pipe_row(line: str) -> bool:
+    trimmed = line.strip()
+    if (
+        not trimmed
+        or _is_terminal_table_sep(trimmed)
+        or _TABLE_BORDER_TOP_RE.match(trimmed)
+        or _TABLE_BORDER_BOTTOM_RE.match(trimmed)
+    ):
+        return False
+    pipe_count = sum(1 for ch in trimmed if ch in "│┃|")
+    if pipe_count == 0:
+        return False
+    if trimmed[0] in "│┃|" and trimmed[-1] in "│┃|":
+        return len(_split_terminal_table_cells(trimmed, strip_left=True, strip_right=True)) >= 2
+    if trimmed[0] in "│┃|":
+        return pipe_count >= 2
+    return len(_split_terminal_table_cells(trimmed, strip_left=False, strip_right=False)) >= 2
+
+
+def _is_table_box_run(run: list[str]) -> bool:
+    if any(any(ch in _TABLE_JUNCTION_CHARS for ch in line) for line in run):
+        return True
+    return any(_is_table_pipe_row(line) for line in run)
+
+
+def _join_table_cell(prev: str, nxt: str) -> str:
+    if not prev:
+        return nxt
+    if not nxt:
+        return prev
+    if prev.endswith("**") and nxt.startswith("**"):
+        left = prev[:-2]
+        right = nxt[2:]
+        if left.endswith("-") and right[:1].isalnum():
+            return f"{left}{right}"
+        return f"{left} {right}"
+    if prev.endswith("-") and nxt[:1].isalnum():
+        return f"{prev}{nxt}"
+    return f"{prev} {nxt}"
+
+
+def _cell_ends_mid_phrase(cell: str) -> bool:
+    plain = strip_inline_emphasis(cell).rstrip()
+    if not plain:
+        return False
+    return plain.count("(") > plain.count(")") or plain.endswith(("-", "/", ",", ";", "+", "&", "("))
+
+
+def _is_continuation_row(prev_row: list[str], cells: list[str]) -> bool:
+    if not cells[0]:
+        return True
+    if all(not c for c in cells[1:]):
+        return True
+    if any(_cell_ends_mid_phrase(c) for c in prev_row):
+        return True
+    lead = cells[0].lstrip("*(")
+    return bool(lead and lead[0].islower())
+
+
+def _normalize_row_cells(raw_cells: list[str], col_count: int) -> list[str]:
+    if len(raw_cells) >= col_count:
+        return raw_cells[:col_count]
+    return raw_cells + [""] * (col_count - len(raw_cells))
+
+
+def _merge_cell_group(group: list[list[str]], col_count: int) -> list[str]:
+    merged = [""] * col_count
+    for row in group:
+        for col_idx, cell in enumerate(row):
+            merged[col_idx] = _join_table_cell(merged[col_idx], cell)
+    return merged
+
+
+def _format_gfm_row(cells: list[str]) -> str:
+    escaped = [cell.replace("|", "/") for cell in cells]
+    return "| " + " | ".join(escaped) + " |"
+
+
+def _convert_terminal_tables(lines: list[str]) -> list[str]:
+    """Convert Unicode/ASCII terminal tables into GFM Markdown before prose unwrapping."""
+    out: list[str] = []
+    in_fence = False
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        trimmed = raw.strip()
+        if _CODE_FENCE_RE.match(trimmed):
+            in_fence = not in_fence
+            out.append(raw)
+            i += 1
+            continue
+        if in_fence or not _is_terminal_table_sep(trimmed):
+            out.append(raw)
+            i += 1
+            continue
+
+        header_raw: list[str] = []
+        while out and _is_table_pipe_row(out[-1]):
+            header_raw.append(out.pop())
+        if not header_raw:
+            out.append(raw)
+            i += 1
+            continue
+        header_raw.reverse()
+        had_top_border = bool(out and _TABLE_BORDER_TOP_RE.match(out[-1].strip()))
+        first_header = header_raw[0].strip()
+        strip_left = had_top_border or first_header.startswith(("│", "┃", "|"))
+        strip_right = had_top_border or first_header.endswith(("│", "┃", "|"))
+        col_count = len(
+            _split_terminal_table_cells(
+                header_raw[0],
+                strip_left=strip_left,
+                strip_right=strip_right,
+            )
+        )
+        if col_count < 2:
+            out.extend(header_raw)
+            out.append(raw)
+            i += 1
+            continue
+        if had_top_border:
+            out.pop()
+
+        header_cells = _merge_cell_group(
+            [
+                _normalize_row_cells(
+                    _split_terminal_table_cells(
+                        r,
+                        strip_left=strip_left,
+                        strip_right=strip_right,
+                    ),
+                    col_count,
+                )
+                for r in header_raw
+            ],
+            col_count,
+        )
+
+        body_entries: list[tuple[str, list[str]]] = []
+        has_internal_sep = False
+        j = i + 1
+        while j < len(lines):
+            cand = lines[j].strip()
+            if _TABLE_BORDER_BOTTOM_RE.match(cand):
+                j += 1
+                break
+            if _is_terminal_table_sep(cand):
+                has_internal_sep = True
+                body_entries.append(("sep", []))
+                j += 1
+                continue
+            if _is_table_pipe_row(lines[j]):
+                body_entries.append(
+                    (
+                        "row",
+                        _normalize_row_cells(
+                            _split_terminal_table_cells(
+                                lines[j],
+                                strip_left=strip_left,
+                                strip_right=strip_right,
+                            ),
+                            col_count,
+                        ),
+                    )
+                )
+                j += 1
+                continue
+            break
+
+        logical_rows: list[list[str]] = []
+        if has_internal_sep:
+            group: list[list[str]] = []
+            for kind, cells in body_entries:
+                if kind == "sep":
+                    if group:
+                        logical_rows.append(_merge_cell_group(group, col_count))
+                        group = []
+                else:
+                    group.append(cells)
+            if group:
+                logical_rows.append(_merge_cell_group(group, col_count))
+        else:
+            for _kind, cells in body_entries:
+                if logical_rows and _is_continuation_row(logical_rows[-1], cells):
+                    logical_rows[-1] = _merge_cell_group([logical_rows[-1], cells], col_count)
+                else:
+                    logical_rows.append(list(cells))
+
+        out.append(_format_gfm_row(header_cells))
+        out.append("| " + " | ".join("---" for _ in range(col_count)) + " |")
+        for row_cells in logical_rows:
+            out.append(_format_gfm_row(row_cells))
+        i = j
+    return out
+
+
+def _is_non_tree_boundary(line: str) -> bool:
+    trimmed = line.strip()
+    if not trimmed:
+        return True
+    return bool(
+        _CODE_FENCE_RE.match(trimmed)
+        or _HEADING_RE.match(trimmed)
+        or is_divider_line(trimmed)
+        or _TABLE_ROW_RE.match(trimmed)
+        or _is_terminal_table_sep(trimmed)
+        or _is_table_pipe_row(line)
+        or _BLOCKQUOTE_RE.match(trimmed)
+        or _LIST_ITEM_START_RE.match(trimmed)
+    )
+
+
+def _rejoin_tree_block(raw_block: list[str]) -> list[str]:
+    out: list[str] = []
+    for line in raw_block:
+        if not line.strip():
+            continue
+        if _TREE_LINE_RE.match(line):
+            out.append(line.rstrip(" \t"))
+        elif out and _TREE_LINE_RE.match(out[-1]):
+            out[-1] = f"{out[-1].rstrip()} {line.strip()}"
+        else:
+            out.append(line.rstrip(" \t"))
+    return out
+
+
+def _has_tree_line_ahead(lines: list[str], start: int) -> bool:
+    k = start
+    while k < len(lines):
+        if _TREE_LINE_RE.match(lines[k]):
+            return True
+        if _is_non_tree_boundary(lines[k]):
+            return False
+        k += 1
+    return False
+
+
+def _fence_directory_trees(lines: list[str]) -> list[str]:
+    """Wrap unfenced directory trees in ```text fences and rejoin wrapped # comments."""
+    out: list[str] = []
+    last_block_was_tree_fence = False
+    i = 0
+
+    def _emit_tree_fence(body_lines: list[str], open_fence: str = "```text") -> None:
+        nonlocal last_block_was_tree_fence
+        if last_block_was_tree_fence:
+            trailing_blanks = 0
+            while trailing_blanks < len(out) and not out[-1 - trailing_blanks].strip():
+                trailing_blanks += 1
+            if (
+                trailing_blanks < len(out)
+                and _CODE_FENCE_RE.match(out[-1 - trailing_blanks].strip())
+            ):
+                del out[len(out) - trailing_blanks - 1 :]
+                out.extend(body_lines)
+                out.append("```")
+                return
+        out.append(open_fence)
+        out.extend(body_lines)
+        out.append("```")
+        last_block_was_tree_fence = True
+
+    while i < len(lines):
+        raw = lines[i]
+        trimmed = raw.strip()
+        if _CODE_FENCE_RE.match(trimmed):
+            open_fence = raw
+            body: list[str] = []
+            j = i + 1
+            while j < len(lines) and not _CODE_FENCE_RE.match(lines[j].strip()):
+                body.append(lines[j])
+                j += 1
+            tree_count = sum(1 for line in body if _TREE_LINE_RE.match(line))
+            if tree_count >= 2:
+                _emit_tree_fence(_rejoin_tree_block(body), open_fence)
+            elif last_block_was_tree_fence and tree_count >= 1:
+                _emit_tree_fence(_rejoin_tree_block(body), open_fence)
+            else:
+                out.append(open_fence)
+                out.extend(body)
+                if j < len(lines):
+                    out.append(lines[j])
+                last_block_was_tree_fence = False
+            i = j + 1 if j < len(lines) else j
+            continue
+
+        if _TREE_LINE_RE.match(raw):
+            root_line: str | None = None
+            if out and _TREE_ROOT_RE.match(out[-1]):
+                root_line = out.pop()
+            tree_lines: list[str] = [root_line, raw] if root_line is not None else [raw]
+            last_tree_line = raw
+            j = i + 1
+            while j < len(lines):
+                cand = lines[j]
+                if _TREE_LINE_RE.match(cand):
+                    tree_lines.append(cand)
+                    last_tree_line = cand
+                    j += 1
+                    continue
+                if not cand.strip():
+                    k = j + 1
+                    while k < len(lines) and not lines[k].strip():
+                        k += 1
+                    if k < len(lines) and _TREE_LINE_RE.match(lines[k]):
+                        j = k
+                        continue
+                    break
+                if _is_non_tree_boundary(cand):
+                    break
+                if _has_tree_line_ahead(lines, j + 1):
+                    tree_lines.append(cand)
+                    j += 1
+                    continue
+                if "#" in last_tree_line and not last_tree_line.rstrip().endswith((".", "!", "?")):
+                    tree_lines.append(cand)
+                    last_tree_line = f"{last_tree_line.rstrip()} {cand.strip()}"
+                    j += 1
+                    continue
+                break
+
+            tree_count = sum(1 for line in tree_lines if _TREE_LINE_RE.match(line))
+            if tree_count >= 2 or (root_line is not None and tree_count >= 1):
+                _emit_tree_fence(_rejoin_tree_block(tree_lines))
+            else:
+                out.extend(tree_lines)
+                last_block_was_tree_fence = False
+            i = j
+            continue
+
+        out.append(raw)
+        if trimmed:
+            last_block_was_tree_fence = False
+        i += 1
+    return out
 
 
 def _is_block_art_line(trimmed: str) -> bool:
@@ -207,6 +573,8 @@ def _is_structural_md(line: str) -> bool:
         or _HEADING_RE.match(trimmed)
         or is_divider_line(trimmed)
         or _TABLE_ROW_RE.match(trimmed)
+        or _is_terminal_table_sep(trimmed)
+        or _is_table_pipe_row(line)
         or _BLOCKQUOTE_RE.match(trimmed)
         or _CODE_FENCE_RE.match(trimmed)
     )
@@ -266,11 +634,19 @@ def strip_callout_boxes(lines: list[str]) -> list[str]:
             i += 1
             continue
 
-        if trimmed and (BOX_BORDER_LINE_RE.match(trimmed) or UNICODE_BOX_PIPE_RE.match(trimmed)):
+        if (
+            trimmed
+            and not _TREE_LINE_RE.match(trimmed)
+            and (BOX_BORDER_LINE_RE.match(trimmed) or UNICODE_BOX_PIPE_RE.match(trimmed))
+        ):
             run_end = i + 1
             while run_end < len(lines):
                 cand = lines[run_end].strip()
-                if cand and (BOX_BORDER_LINE_RE.match(cand) or UNICODE_BOX_PIPE_RE.match(cand)):
+                if (
+                    cand
+                    and not _TREE_LINE_RE.match(cand)
+                    and (BOX_BORDER_LINE_RE.match(cand) or UNICODE_BOX_PIPE_RE.match(cand))
+                ):
                     run_end += 1
                     continue
                 break
@@ -279,10 +655,15 @@ def strip_callout_boxes(lines: list[str]) -> list[str]:
             has_unicode_box = any(
                 any(ch in line for ch in "┌┐└┘╭╮╰╯│┃") for line in run
             )
-            if has_unicode_box or any(
+            is_promo_or_dismiss = any(
                 _ESC_DISMISS_INLINE_RE.search(line) or PROMO_LINE_RE.match(line.strip())
                 for line in run
-            ):
+            )
+            if _is_table_box_run(run) and not is_promo_or_dismiss:
+                out.extend(run)
+                i = run_end
+                continue
+            if has_unicode_box or is_promo_or_dismiss:
                 i = run_end
                 continue
             out.extend(run)
@@ -455,9 +836,13 @@ def clean_ai_reply_lines(raw_lines: list[str]) -> tuple[str, str | None, str | N
             paren_depth = _next_paren_depth(paren_depth, plain_trimmed)
             continue
 
-        if in_tool_block and (
-            _TREE_DETAIL_LINE_RE.match(plain_trimmed)
-            or _COLLAPSED_LINES_RE.match(plain_trimmed)
+        if (
+            in_tool_block
+            and not _TREE_LINE_RE.match(plain_trimmed)
+            and (
+                _TREE_DETAIL_LINE_RE.match(plain_trimmed)
+                or _COLLAPSED_LINES_RE.match(plain_trimmed)
+            )
         ):
             paren_depth = _next_paren_depth(0, plain_trimmed)
             continue
@@ -487,5 +872,7 @@ def clean_ai_reply_lines(raw_lines: list[str]) -> tuple[str, str | None, str | N
 
     dedented = _dedent(kept)
     collapsed = collapse_blank_lines(dedented)
-    unwrapped = _unwrap_prose(collapsed)
+    tables_converted = _convert_terminal_tables(collapsed)
+    fenced_trees = _fence_directory_trees(tables_converted)
+    unwrapped = _unwrap_prose(fenced_trees)
     return "\n".join(collapse_blank_lines(unwrapped)), thought_meta, activity_status, is_working

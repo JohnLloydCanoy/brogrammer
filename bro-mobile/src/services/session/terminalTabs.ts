@@ -58,8 +58,10 @@ export function createInitialTerminalTabsState(): TerminalTabsState {
 export function applyTerminalList(
   state: TerminalTabsState,
   terminals: readonly TerminalTabInfo[],
+  options?: { selectNewest?: boolean },
 ): TerminalTabsState {
   const nextTabs = [...terminals];
+  const prevIds = new Set(state.tabs.map((t) => t.tab_id));
   const validIds = new Set(nextTabs.map((t) => t.tab_id));
   const nextBuffers: Record<string, string> = {};
   for (const [tabId, text] of Object.entries(state.buffers)) {
@@ -67,10 +69,20 @@ export function applyTerminalList(
       nextBuffers[tabId] = text;
     }
   }
+  let newestTabId: string | null = null;
+  if (options?.selectNewest) {
+    for (let i = nextTabs.length - 1; i >= 0; i -= 1) {
+      if (!prevIds.has(nextTabs[i].tab_id)) {
+        newestTabId = nextTabs[i].tab_id;
+        break;
+      }
+    }
+  }
   const activeTabId =
-    state.activeTabId && validIds.has(state.activeTabId)
+    newestTabId ??
+    (state.activeTabId && validIds.has(state.activeTabId)
       ? state.activeTabId
-      : (nextTabs[0]?.tab_id ?? null);
+      : (nextTabs[0]?.tab_id ?? null));
   return {
     tabs: nextTabs,
     activeTabId,

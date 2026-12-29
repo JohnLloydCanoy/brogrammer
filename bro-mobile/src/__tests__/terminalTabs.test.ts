@@ -61,6 +61,15 @@ describe("terminalTabs reducers and quick keys", () => {
     expect(state.activeTabId).toBe("tab-1");
     expect(state.tabs).toHaveLength(2);
 
+    // Adding a tab preserves activeTabId by default, and switches when selectNewest is true.
+    const t3 = makeTab({ tab_id: "tab-3", provider: "shell" });
+    expect(applyTerminalList(state, [t1, t2, t3]).activeTabId).toBe("tab-1");
+    const withNewActive = applyTerminalList(state, [t1, t2, t3], { selectNewest: true });
+    expect(withNewActive.activeTabId).toBe("tab-3");
+    expect(applyTerminalList(withNewActive, [t1, t2, t3], { selectNewest: true }).activeTabId).toBe(
+      "tab-3",
+    );
+
     // Output appends and caps tail to MAX_TAB_BUFFER_CHARS.
     state = { ...state, buffers: appendTerminalOutput(state.buffers, "tab-1", "A".repeat(100)) };
     state = {

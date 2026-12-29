@@ -8,7 +8,13 @@ import {
   type UiThemeId,
 } from "../../constants/homeThemes";
 import { isNativeSelectionEnabledForToken } from "../../types/fileSelection";
-import type { CalloutVariant, InlineSpan, PlanBlock } from "../../services/session/planMarkdown";
+import {
+  computeMonospaceBlockMinWidth,
+  computeTableColumnWidths,
+  type CalloutVariant,
+  type InlineSpan,
+  type PlanBlock,
+} from "../../services/session/planMarkdown";
 import { CopyButton } from "../ui/buttons/CopyButton";
 
 function resolveCalloutColors(
@@ -139,8 +145,16 @@ function renderTableBlock(
   onFileChipPress?: (key: string, filePath: string) => void,
   projectFiles?: readonly string[],
 ) {
+  const colWidths = computeTableColumnWidths(block.headers, block.rows);
+  const lastColIdx = block.headers.length - 1;
   return (
-    <ScrollView key={key} horizontal showsHorizontalScrollIndicator={false} style={styles.tableScroll}>
+    <ScrollView
+      key={key}
+      horizontal
+      nestedScrollEnabled
+      showsHorizontalScrollIndicator
+      style={styles.tableScroll}
+    >
       <View
         style={[
           styles.table,
@@ -163,7 +177,16 @@ function renderTableBlock(
             <Text
               key={`${key}-h-${colIdx}`}
               selectable
-              style={[styles.tableHeaderCell, { color: palette.textPrimary }]}
+              style={[
+                styles.tableHeaderCell,
+                {
+                  width: colWidths[colIdx],
+                  color: palette.textPrimary,
+                },
+                colIdx < lastColIdx
+                  ? { borderRightWidth: 1, borderRightColor: palette.borderSubtle }
+                  : undefined,
+              ]}
             >
               {renderInlineSpans(cell, `${key}-h-${colIdx}`, palette, onFileChipPress, projectFiles)}
             </Text>
@@ -178,7 +201,16 @@ function renderTableBlock(
               <Text
                 key={`${key}-r-${rowIdx}-${colIdx}`}
                 selectable
-                style={[styles.tableCell, { color: palette.textSecondary }]}
+                style={[
+                  styles.tableCell,
+                  {
+                    width: colWidths[colIdx],
+                    color: palette.textSecondary,
+                  },
+                  colIdx < lastColIdx
+                    ? { borderRightWidth: 1, borderRightColor: palette.borderSubtle }
+                    : undefined,
+                ]}
               >
                 {renderInlineSpans(
                   cell,
@@ -227,6 +259,7 @@ function renderMarkdownBlock(
     if (!block.code.trim()) {
       return null;
     }
+    const minWidth = computeMonospaceBlockMinWidth(block.code);
     return (
       <View
         key={key}
@@ -250,10 +283,12 @@ function renderMarkdownBlock(
             accessibilityLabel="Copy code snippet"
           />
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <Text selectable style={[styles.codeBlockText, { color: palette.textPrimary }]}>
-            {block.code}
-          </Text>
+        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+          <View style={minWidth > 0 ? { minWidth } : undefined}>
+            <Text selectable style={[styles.codeBlockText, { color: palette.textPrimary }]}>
+              {block.code}
+            </Text>
+          </View>
         </ScrollView>
       </View>
     );
@@ -530,8 +565,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   tableHeaderCell: {
-    minWidth: 110,
-    maxWidth: 220,
     paddingHorizontal: 10,
     paddingVertical: 7,
     fontFamily: HOME_FONTS.monoBold,
@@ -539,8 +572,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   tableCell: {
-    minWidth: 110,
-    maxWidth: 220,
     paddingHorizontal: 10,
     paddingVertical: 7,
     fontFamily: HOME_FONTS.sansRegular,

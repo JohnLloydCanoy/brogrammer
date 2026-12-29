@@ -19,6 +19,8 @@ export interface LiveVoiceDockProps {
   isListening: boolean;
   isSpeechActive: boolean;
   isProcessing: boolean;
+  isPolishing?: boolean;
+  streamingPolishText?: string | null;
   isSpeaking: boolean;
   bottomInset?: number;
   uiTheme?: UiThemeId;
@@ -51,6 +53,8 @@ export function LiveVoiceDock({
   isListening,
   isSpeechActive,
   isProcessing,
+  isPolishing = false,
+  streamingPolishText = null,
   isSpeaking,
   bottomInset = 0,
   uiTheme = DEFAULT_UI_THEME,
@@ -118,15 +122,17 @@ export function LiveVoiceDock({
         : "mic";
   const ringAngles = computeCircularProgressAngles(holdProgress);
 
-  const committedText = committedDraft.trim();
+  const polishingActive = isPolishing || isProcessing;
+  const committedText = (streamingPolishText ?? committedDraft).trim();
   const interimText = liveInterim.trim();
-  const editableText = draftValue ?? committedDraft;
+  const editableText = streamingPolishText ?? draftValue ?? committedDraft;
   const hasEditableText = editableText.trim().length > 0;
   const isSafeMode = sendMode === "safe";
   const showSendRight = rightButtonMode === "send" && Boolean(onPressSend);
   const showSideControls = Boolean(onToggleSendMode || onPressCancel || showSendRight);
   const hasPromptText = committedText.length > 0 || interimText.length > 0;
-  const showLiveCaret = (isSpeechActive || interimText.length > 0) && !isProcessing;
+  const showLiveCaret = isSpeechActive || interimText.length > 0 || polishingActive;
+  const showPolishingBadge = polishingActive && (hasPromptText || hasEditableText);
 
   const orbBg = isHoldRecording || isSpeaking || isSpeechActive
     ? palette.success
@@ -153,7 +159,7 @@ export function LiveVoiceDock({
           {
             maxHeight: promptBoxLayout.boxMaxHeight,
             backgroundColor: palette.well,
-            borderColor: palette.borderDefault,
+            borderColor: polishingActive ? palette.borderAccent : palette.borderDefault,
           },
         ]}
       >
@@ -168,6 +174,11 @@ export function LiveVoiceDock({
             scrollRef.current?.scrollToEnd({ animated: false });
           }}
         >
+          {showPolishingBadge ? (
+            <Text style={[styles.polishingBadge, { color: palette.accentText }]}>
+              POLISHING
+            </Text>
+          ) : null}
           {isSafeMode ? (
             <>
               <TextInput
@@ -328,7 +339,7 @@ export function LiveVoiceDock({
             accessibilityRole="button"
             accessibilityLabel={
               isSpeaking
-                ? "Assistant speaking. Speak or tap to interrupt and listen."
+                ? "Assistant speaking. Tap or hold to interrupt and listen."
                 : isHoldRecording
                   ? "Recording hold-to-talk prompt. Release to finish."
                   : isPaused
@@ -393,18 +404,6 @@ export function LiveVoiceDock({
           </View>
         ) : null}
       </View>
-
-      <Text style={[styles.hintText, { color: palette.textMuted }]}>
-        {isHoldRecording
-          ? isSafeMode
-            ? "Release to polish draft"
-            : "Release to polish & send"
-          : isSpeaking
-            ? "Speak or tap orb to interrupt"
-            : isPaused
-              ? "Tap to resume · Hold to talk"
-              : "Tap to pause · Hold to talk"}
-      </Text>
     </View>
   );
 }
@@ -449,6 +448,12 @@ const styles = StyleSheet.create({
     fontFamily: HOME_FONTS.sansRegular,
     fontSize: 13,
     lineHeight: 18,
+  },
+  polishingBadge: {
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 9.5,
+    letterSpacing: 0.7,
+    marginBottom: 2,
   },
   liveCaret: {
     fontWeight: "700",
@@ -576,9 +581,5 @@ const styles = StyleSheet.create({
   orbPressed: {
     opacity: 0.85,
     transform: [{ scale: 0.96 }],
-  },
-  hintText: {
-    fontFamily: HOME_FONTS.sansRegular,
-    fontSize: 11,
   },
 });

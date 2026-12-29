@@ -254,6 +254,49 @@ describe("localLlm", () => {
     expect(stopCompletion).toHaveBeenCalledTimes(1);
   });
 
+  it("streams accumulated onToken chunks during polishLiveTranscript and keeps 1-arg completion when omitted", async () => {
+    const completion = jest.fn(
+      async (
+        _params: { prompt: string },
+        cb?: (data: { token: string }) => void,
+      ) => {
+        cb?.({ token: "Fix " });
+        cb?.({ token: "" });
+        cb?.({ token: "the bug." });
+        return { text: "Fix the bug." };
+      },
+    );
+
+    const engine = new LocalLlmEngine({
+      isNativeAvailable: () => true,
+      initLlama: async () => ({
+        completion,
+        release: async () => undefined,
+      }),
+    });
+
+    await engine.ensureLoaded(defaultModel, "file:///lfm.gguf");
+
+    const streamed: string[] = [];
+    const res = await engine.polishLiveTranscript(
+      { input: "fix bug", draft: "", provider: "agy" },
+      { onToken: (acc) => streamed.push(acc) },
+    );
+    expect(res).toEqual({
+      ok: true,
+      result: { intent: "send", output: "Fix the bug." },
+    });
+    expect(streamed).toEqual(["Fix ", "Fix the bug."]);
+    expect(completion.mock.calls[0]).toHaveLength(2);
+
+    await engine.polishLiveTranscript({
+      input: "fix bug",
+      draft: "",
+      provider: "agy",
+    });
+    expect(completion.mock.calls[1]).toHaveLength(1);
+  });
+
   it("tracks isBusy accurately across pending, resolved, and rejected completions", async () => {
     let resolveFirst: ((v: { text: string }) => void) | undefined;
     let rejectSecond: ((err: Error) => void) | undefined;

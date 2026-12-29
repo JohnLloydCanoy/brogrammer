@@ -2,10 +2,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Component
 import {
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -24,11 +26,15 @@ import {
   type AiCliProvider,
 } from "../../services/session/chatSuggestions";
 import {
-  JUMP_TO_BOTTOM_THRESHOLD_PX,
+  PROGRAMMATIC_SCROLL_GRACE_MS,
+  computeAnchoredTurnMinHeight,
   extractUrlsFromText,
-  shouldShowJumpToBottom,
+  resolveFollowBottomOnScroll,
 } from "../../services/session/terminalChatView";
-import { parsePlanMarkdown } from "../../services/session/planMarkdown";
+import {
+  computeMonospaceBlockMinWidth,
+  parsePlanMarkdown,
+} from "../../services/session/planMarkdown";
 import type {
   ChatInteraction,
   ChatTurnBlock,
@@ -73,6 +79,8 @@ export interface TerminalChatOverlayProps {
   revertResultsByTurnId?: Readonly<Record<string, RevertResultMessage>>;
   revertingTaskIds?: ReadonlySet<string>;
   onRevertTurn?: (taskId: string) => void;
+  scrollToBottomSignal?: number;
+  anchorLastTurn?: boolean;
   uiTheme?: UiThemeId;
 }
 
@@ -131,6 +139,7 @@ const PlainOutputBubble = memo(function PlainOutputBubble({
   palette: HomeThemePalette;
   onSelectUrl: (url: string) => void;
 }) {
+  const minWidth = useMemo(() => computeMonospaceBlockMinWidth(text), [text]);
   if (!text) {
     return null;
   }
@@ -148,9 +157,13 @@ const PlainOutputBubble = memo(function PlainOutputBubble({
         <Text style={[styles.outputTag, { color: palette.textMuted }]}>OUTPUT</Text>
         <CopyButton text={text} uiTheme={uiTheme} outlined accessibilityLabel="Copy output" />
       </View>
-      <Text selectable style={[styles.outputText, { color: palette.textSecondary }]}>
-        {text}
-      </Text>
+      <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+        <View style={minWidth > 0 ? { minWidth } : undefined}>
+          <Text selectable style={[styles.outputText, { color: palette.textSecondary }]}>
+            {text}
+          </Text>
+        </View>
+      </ScrollView>
       <UrlChips text={text} palette={palette} onSelectUrl={onSelectUrl} />
     </View>
   );
@@ -295,6 +308,7 @@ const ChatTurnRow = memo(function ChatTurnRow({
   onReusePrompt,
   onSelectUrl,
   onOpenInTerminal,
+  minHeight = 0,
 }: {
   turn: ChatTurnEntry;
   editSummary?: EditSummaryMessage;
@@ -306,9 +320,10 @@ const ChatTurnRow = memo(function ChatTurnRow({
   onReusePrompt: (text: string) => void;
   onSelectUrl: (url: string) => void;
   onOpenInTerminal: () => void;
+  minHeight?: number;
 }) {
   return (
-    <View style={styles.turnBlock}>
+    <View style={[styles.turnBlock, minHeight > 0 ? { minHeight } : undefined]}>
       <View style={styles.userRow}>
         <Pressable
           accessibilityRole="button"
@@ -362,6 +377,8 @@ const ChatFeedList = memo(function ChatFeedList({
   onSendMenuSequences,
   onSubmitWriteIn,
   onOpenInTerminal,
+  scrollToBottomSignal = 0,
+  anchorLastTurn = false,
 }: {
   tabId: string;
   leadingBlock: ChatTurnBlock | null;
@@ -380,48 +397,147 @@ const ChatFeedList = memo(function ChatFeedList({
   onSendMenuSequences: (sequences: string[]) => void;
   onSubmitWriteIn: (text: string, masked: boolean) => void;
   onOpenInTerminal: () => void;
+  scrollToBottomSignal?: number;
+  anchorLastTurn?: boolean;
 }) {
   const listRef = useRef<ComponentRef<typeof FlatList<ChatTurnEntry>> | null>(null);
   const nearBottomRef = useRef(true);
+  const ignoreScrollUnpinUntilRef = useRef(0);
+  const lastLayoutHeightRef = useRef<number | null>(null);
+  const contentHeightRef = useRef(0);
+  const viewportHeightRef = useRef(0);
+  const pendingAnimatedScrollRef = useRef(false);
+  const prevTurnCountRef = useRef(turns.length);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+
+  const scrollListToBottom = useCallback((animated: boolean) => {
+    const list = listRef.current;
+    if (!list) {
+      return;
+    }
+    const ch = contentHeightRef.current;
+    const vh = viewportHeightRef.current;
+    if (ch > 0 && vh > 0) {
+      list.scrollToOffset({ offset: Math.max(0, ch - vh), animated });
+    } else {
+      list.scrollToEnd({ animated });
+    }
+  }, []);
+
+  const scrollToBottomProgrammatically = useCallback(
+    (animated: boolean, graceMs = PROGRAMMATIC_SCROLL_GRACE_MS) => {
+      nearBottomRef.current = true;
+      setShowJumpToBottom(false);
+      ignoreScrollUnpinUntilRef.current = Date.now() + graceMs;
+      scrollListToBottom(animated);
+    },
+    [scrollListToBottom],
+  );
 
   useEffect(() => {
     nearBottomRef.current = true;
+    ignoreScrollUnpinUntilRef.current = 0;
+    lastLayoutHeightRef.current = null;
+    contentHeightRef.current = 0;
+    pendingAnimatedScrollRef.current = false;
+    prevTurnCountRef.current = 0;
     setShowJumpToBottom(false);
   }, [tabId]);
+
+  useEffect(() => {
+    if (scrollToBottomSignal <= 0) {
+      return;
+    }
+    pendingAnimatedScrollRef.current = true;
+    scrollToBottomProgrammatically(true);
+    const frame = requestAnimationFrame(() => {
+      if (nearBottomRef.current) {
+        scrollListToBottom(true);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [scrollToBottomSignal, scrollToBottomProgrammatically, scrollListToBottom]);
+
+  useEffect(() => {
+    if (turns.length > prevTurnCountRef.current && nearBottomRef.current) {
+      scrollToBottomProgrammatically(pendingAnimatedScrollRef.current);
+    }
+    prevTurnCountRef.current = turns.length;
+  }, [turns.length, scrollToBottomProgrammatically]);
 
   const hasContent =
     Boolean(leadingBlock) || turns.length > 0 || Boolean(activeInteraction);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const distanceFromBottom =
-      contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    nearBottomRef.current = distanceFromBottom < JUMP_TO_BOTTOM_THRESHOLD_PX;
-    const shouldShow = shouldShowJumpToBottom({
+    const next = resolveFollowBottomOnScroll({
       contentHeight: contentSize.height,
       offsetY: contentOffset.y,
       viewportHeight: layoutMeasurement.height,
+      ignoreUnpinUntilMs: ignoreScrollUnpinUntilRef.current,
     });
-    setShowJumpToBottom((prev) => (prev === shouldShow ? prev : shouldShow));
+    nearBottomRef.current = next.nearBottom;
+    setShowJumpToBottom((prev) =>
+      prev === next.showJumpToBottom ? prev : next.showJumpToBottom,
+    );
   }, []);
+
+  const handleScrollBeginDrag = useCallback(() => {
+    ignoreScrollUnpinUntilRef.current = 0;
+  }, []);
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const nextHeight = event.nativeEvent.layout.height;
+      const prevHeight = lastLayoutHeightRef.current;
+      lastLayoutHeightRef.current = nextHeight;
+      viewportHeightRef.current = nextHeight;
+      setViewportHeight((prev) => (Math.abs(prev - nextHeight) >= 1 ? nextHeight : prev));
+      if (prevHeight !== null && Math.abs(nextHeight - prevHeight) >= 1 && nearBottomRef.current) {
+        scrollToBottomProgrammatically(false, 400);
+      }
+    },
+    [scrollToBottomProgrammatically],
+  );
 
   const handleJumpToBottom = useCallback(() => {
-    nearBottomRef.current = true;
-    setShowJumpToBottom(false);
-    listRef.current?.scrollToEnd({ animated: true });
-  }, []);
+    scrollToBottomProgrammatically(true);
+  }, [scrollToBottomProgrammatically]);
 
-  const handleContentSizeChange = useCallback(() => {
-    if (nearBottomRef.current) {
-      listRef.current?.scrollToEnd({ animated: false });
-    }
-  }, []);
+  const handleContentSizeChange = useCallback(
+    (_width: number, contentHeight: number) => {
+      contentHeightRef.current = contentHeight;
+      if (nearBottomRef.current) {
+        const animated = pendingAnimatedScrollRef.current;
+        pendingAnimatedScrollRef.current = false;
+        scrollListToBottom(animated);
+      }
+    },
+    [scrollListToBottom],
+  );
 
   const keyExtractor = useCallback((turn: ChatTurnEntry) => turn.id, []);
 
+  const anchoredMinHeight =
+    anchorLastTurn && !activeInteraction
+      ? computeAnchoredTurnMinHeight(viewportHeight)
+      : 0;
+
+  useEffect(() => {
+    if (anchoredMinHeight <= 0 || !nearBottomRef.current) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      if (nearBottomRef.current) {
+        scrollToBottomProgrammatically(false, 400);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [anchoredMinHeight, scrollToBottomProgrammatically]);
+
   const renderTurnItem = useCallback(
-    ({ item }: { item: ChatTurnEntry }) => (
+    ({ item, index }: { item: ChatTurnEntry; index: number }) => (
       <ChatTurnRow
         turn={item}
         editSummary={editSummariesByTurnId?.[item.id]}
@@ -433,6 +549,7 @@ const ChatFeedList = memo(function ChatFeedList({
         onReusePrompt={onReusePrompt}
         onSelectUrl={onSelectUrl}
         onOpenInTerminal={onOpenInTerminal}
+        minHeight={index === turns.length - 1 ? anchoredMinHeight : 0}
       />
     ),
     [
@@ -445,6 +562,8 @@ const ChatFeedList = memo(function ChatFeedList({
       onReusePrompt,
       onSelectUrl,
       onOpenInTerminal,
+      turns.length,
+      anchoredMinHeight,
     ],
   );
 
@@ -519,6 +638,8 @@ const ChatFeedList = memo(function ChatFeedList({
         ListEmptyComponent={emptyElement}
         keyboardShouldPersistTaps="handled"
         onScroll={handleScroll}
+        onScrollBeginDrag={handleScrollBeginDrag}
+        onLayout={handleLayout}
         scrollEventThrottle={16}
         onContentSizeChange={handleContentSizeChange}
         initialNumToRender={12}
@@ -577,6 +698,8 @@ export function TerminalChatOverlay({
   revertResultsByTurnId,
   revertingTaskIds,
   onRevertTurn,
+  scrollToBottomSignal,
+  anchorLastTurn,
   uiTheme = DEFAULT_UI_THEME,
 }: TerminalChatOverlayProps) {
   const palette = resolveHomeTheme(uiTheme);
@@ -696,6 +819,8 @@ export function TerminalChatOverlay({
           onSendMenuSequences={onSendMenuSequences}
           onSubmitWriteIn={onSubmitWriteIn}
           onOpenInTerminal={onOpenInTerminal}
+          scrollToBottomSignal={scrollToBottomSignal}
+          anchorLastTurn={anchorLastTurn}
         />
 
         <TerminalUrlPopup

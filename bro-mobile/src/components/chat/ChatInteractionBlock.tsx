@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
   DEFAULT_UI_THEME,
@@ -7,6 +7,7 @@ import {
   resolveHomeTheme,
   type UiThemeId,
 } from "../../constants/homeThemes";
+import { computeMonospaceBlockMinWidth } from "../../services/session/planMarkdown";
 import type { ChatInteraction } from "../../types/protocol";
 import { SettingsMonoButton } from "../settings/SettingsPixelControls";
 
@@ -107,9 +108,19 @@ export function ChatInteractionBlock({
               },
             ]}
           >
-            <Text selectable style={[styles.fallbackText, { color: palette.textSecondary }]}>
-              {interaction.text}
-            </Text>
+            <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+              <View
+                style={
+                  computeMonospaceBlockMinWidth(interaction.text) > 0
+                    ? { minWidth: computeMonospaceBlockMinWidth(interaction.text) }
+                    : undefined
+                }
+              >
+                <Text selectable style={[styles.fallbackText, { color: palette.textSecondary }]}>
+                  {interaction.text}
+                </Text>
+              </View>
+            </ScrollView>
           </View>
         ) : null}
       </View>

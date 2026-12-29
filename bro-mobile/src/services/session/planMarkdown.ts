@@ -48,7 +48,11 @@ const CHECKBOX_RE = /^[-*+]\s+\[([ xX])\]\s+(.+)$/;
 const BULLET_RE = /^[-*+]\s+(.+)$/;
 const NUMBERED_RE = /^(\d+)\.\s+(.+)$/;
 const CALLOUT_TAG_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i;
-const TABLE_SEP_CELL_RE = /^:?-{2,}:?$/;
+const TABLE_PIPE_CHAR_RE = /[|│┃]/;
+const TABLE_SEP_CELL_RE = /^:?[-─━═]{2,}:?$/;
+const TABLE_SEP_SPLIT_RE = /[|│┃┼╋╬+]/;
+const TREE_LINE_RE = /^(?:[│┃]\s*)*[├└┣┗][─━]{1,3}\s+\S/;
+const TREE_ROOT_RE = /^[^\s│┃├└]+\/$/;
 const TOOL_LINE_RE = /[ \t]*\[tool\][ \t]+([^\r\n]+?)[ \t]*(?:\r?\n|$)/g;
 
 const TOOL_ACTION_LABELS: Record<string, string> = {
@@ -130,15 +134,20 @@ export function stripInlineMarkdown(text: string): string {
 
 function splitTableRow(line: string): string[] {
   const trimmed = line.trim();
-  const stripped = trimmed.replace(/^\|/, "").replace(/\|$/, "");
-  return stripped.split("|").map((cell) => cell.trim());
+  const stripped = trimmed.replace(/^[|│┃]/, "").replace(/[|│┃]$/, "");
+  return stripped.split(/[|│┃]/).map((cell) => cell.trim());
 }
 
 function isTableSeparatorLine(line: string): boolean {
-  if (!line.includes("|") && !/^:?-{2,}:?$/.test(line.trim())) {
+  const trimmed = line.trim();
+  if (!trimmed) {
     return false;
   }
-  const cells = splitTableRow(line);
+  if (!TABLE_SEP_SPLIT_RE.test(trimmed)) {
+    return TABLE_SEP_CELL_RE.test(trimmed);
+  }
+  const stripped = trimmed.replace(/^[|│┃├┤+]/, "").replace(/[|│┃├┤+]$/, "");
+  const cells = stripped.split(TABLE_SEP_SPLIT_RE).map((cell) => cell.trim());
   return cells.length > 0 && cells.every((cell) => TABLE_SEP_CELL_RE.test(cell));
 }
 
@@ -148,7 +157,7 @@ function isTableStart(lines: readonly string[], start: number): boolean {
   }
   const header = lines[start].trim();
   const separator = lines[start + 1].trim();
-  if (!header.includes("|") || !isTableSeparatorLine(separator)) {
+  if (!TABLE_PIPE_CHAR_RE.test(header) || !isTableSeparatorLine(separator)) {
     return false;
   }
   return splitTableRow(header).length > 0;
@@ -163,7 +172,14 @@ function parseTableBlock(
   let idx = start + 2;
   while (idx < lines.length) {
     const trimmed = lines[idx].trim();
-    if (!trimmed || !trimmed.includes("|")) {
+    if (!trimmed) {
+      break;
+    }
+    if (isTableSeparatorLine(trimmed)) {
+      idx += 1;
+      continue;
+    }
+    if (!TABLE_PIPE_CHAR_RE.test(trimmed)) {
       break;
     }
     const rawCells = splitTableRow(trimmed);
@@ -176,6 +192,53 @@ function parseTableBlock(
   return { block: { type: "table", headers, rows }, next: idx };
 }
 
+function isTreeBlockStart(lines: readonly string[], idx: number): boolean {
+  const trimmed = lines[idx].trim();
+  if (TREE_LINE_RE.test(trimmed)) {
+    return true;
+  }
+  return (
+    TREE_ROOT_RE.test(trimmed) &&
+    idx + 1 < lines.length &&
+    TREE_LINE_RE.test(lines[idx + 1].trim())
+  );
+}
+
+function parseTreeBlock(
+  lines: readonly string[],
+  start: number,
+): { block: PlanBlock; next: number } {
+  const treeLines: string[] = [];
+  let idx = start;
+  if (TREE_ROOT_RE.test(lines[idx].trim())) {
+    treeLines.push(lines[idx].trimEnd());
+    idx += 1;
+  }
+  while (idx < lines.length) {
+    const trimmed = lines[idx].trim();
+    if (TREE_LINE_RE.test(trimmed)) {
+      treeLines.push(lines[idx].trimEnd());
+      idx += 1;
+      continue;
+    }
+    if (!trimmed) {
+      let peek = idx + 1;
+      while (peek < lines.length && !lines[peek].trim()) {
+        peek += 1;
+      }
+      if (peek < lines.length && TREE_LINE_RE.test(lines[peek].trim())) {
+        idx = peek;
+        continue;
+      }
+    }
+    break;
+  }
+  return {
+    block: { type: "code_block", language: "text", code: treeLines.join("\n") },
+    next: idx,
+  };
+}
+
 function isBlockStart(lines: readonly string[], idx: number): boolean {
   const trimmed = lines[idx].trim();
   return (
@@ -186,7 +249,8 @@ function isBlockStart(lines: readonly string[], idx: number): boolean {
     CHECKBOX_RE.test(trimmed) ||
     BULLET_RE.test(trimmed) ||
     NUMBERED_RE.test(trimmed) ||
-    isTableStart(lines, idx)
+    isTableStart(lines, idx) ||
+    isTreeBlockStart(lines, idx)
   );
 }
 
@@ -332,6 +396,12 @@ export function parsePlanMarkdown(markdown: string): PlanBlock[] {
       idx = res.next;
       continue;
     }
+    if (isTreeBlockStart(lines, idx)) {
+      const res = parseTreeBlock(lines, idx);
+      blocks.push(res.block);
+      idx = res.next;
+      continue;
+    }
 
     const paraLines: string[] = [trimmed];
     idx += 1;
@@ -351,6 +421,45 @@ export function parsePlanMarkdown(markdown: string): PlanBlock[] {
 
 function spansToPlain(spans: readonly InlineSpan[]): string {
   return spans.map((span) => (span.type === "link" ? span.label : span.text)).join("");
+}
+
+/** Estimate minimum horizontal width (px) so Android Text inside horizontal ScrollView won't wrap. */
+export function computeMonospaceBlockMinWidth(text: string, charWidthPx = 7.4): number {
+  if (!text) {
+    return 0;
+  }
+  let maxCols = 0;
+  for (const line of text.split(/\r\n?|\n/)) {
+    let cols = 0;
+    for (let i = 0; i < line.length; i += 1) {
+      cols += line.charCodeAt(i) > 0x7f ? 1.35 : 1;
+    }
+    if (cols > maxCols) {
+      maxCols = cols;
+    }
+  }
+  return maxCols <= 0 ? 0 : Math.ceil(maxCols * charWidthPx + 12);
+}
+
+/** Compute shared aligned column widths (px) clamped to [96, 240] for Markdown tables. */
+export function computeTableColumnWidths(
+  headers: readonly InlineSpan[][],
+  rows: readonly InlineSpan[][][],
+): number[] {
+  return headers.map((headerSpans, colIdx) => {
+    let maxLen = spansToPlain(headerSpans).length;
+    for (const row of rows) {
+      const cell = row[colIdx];
+      if (!cell) {
+        continue;
+      }
+      const len = spansToPlain(cell).length;
+      if (len > maxLen) {
+        maxLen = len;
+      }
+    }
+    return Math.min(240, Math.max(96, Math.ceil(maxLen * 7.4 + 24)));
+  });
 }
 
 function collectFileChips(blocks: readonly PlanBlock[], limit = 4): string[] {

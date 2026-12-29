@@ -15,6 +15,123 @@ export type TabViewMode = "chat" | "terminal";
 export const TERMINAL_RESIZE_DEBOUNCE_MS = 220;
 export const TERMINAL_MIN_CONTAINER_DELTA_PX = 2;
 export const JUMP_TO_BOTTOM_THRESHOLD_PX = 80;
+export const PROGRAMMATIC_SCROLL_GRACE_MS = 600;
+export const CHAT_LIST_VERTICAL_PADDING_PX = 28;
+export const ANCHORED_TURN_BOTTOM_OFFSET_PX = 18;
+
+const SILENT_CLI_COMMANDS = new Set(["/model", "/effort"]);
+
+export interface PendingOptimisticTurn {
+  turn: ChatTurnEntry;
+  baselineTurnCount: number;
+  baselineLastTurnId: string | null;
+}
+
+export function isSilentCliPrompt(text: string, provider: TerminalProvider): boolean {
+  if (provider === "shell") {
+    return false;
+  }
+  const first = text.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+  return SILENT_CLI_COMMANDS.has(first);
+}
+
+export function createOptimisticChatTurn(params: {
+  id: string;
+  input: string;
+  provider: TerminalProvider;
+}): ChatTurnEntry {
+  return {
+    id: params.id,
+    input: params.input.trim(),
+    output: {
+      kind: "loading",
+      activity: params.provider === "shell" ? "Running..." : "Thinking...",
+    },
+  };
+}
+
+export function shouldClearOptimisticTurn(
+  pending: PendingOptimisticTurn,
+  hostTurns: readonly ChatTurnEntry[],
+  options?: {
+    hasActiveInteraction?: boolean;
+    tabExited?: boolean;
+    hasError?: boolean;
+  },
+): boolean {
+  if (options?.tabExited || options?.hasError || options?.hasActiveInteraction) {
+    return true;
+  }
+  if (hostTurns.length > pending.baselineTurnCount) {
+    return true;
+  }
+  const last = hostTurns.length > 0 ? hostTurns[hostTurns.length - 1] : null;
+  if (
+    last !== null &&
+    last.id !== pending.baselineLastTurnId &&
+    last.input.trim() === pending.turn.input.trim()
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function mergeOptimisticTurn(
+  hostTurns: readonly ChatTurnEntry[],
+  pending: PendingOptimisticTurn | null,
+): readonly ChatTurnEntry[] {
+  if (!pending || shouldClearOptimisticTurn(pending, hostTurns)) {
+    return hostTurns;
+  }
+  return [...hostTurns, pending.turn];
+}
+
+export function computeAnchoredTurnMinHeight(
+  viewportHeight: number,
+  bottomOffsetPx: number = ANCHORED_TURN_BOTTOM_OFFSET_PX,
+): number {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= bottomOffsetPx) {
+    return 0;
+  }
+  return Math.floor(viewportHeight - bottomOffsetPx);
+}
+
+export interface FollowBottomScrollInput {
+  contentHeight: number;
+  offsetY: number;
+  viewportHeight: number;
+  ignoreUnpinUntilMs: number;
+  nowMs?: number;
+  thresholdPx?: number;
+}
+
+export interface FollowBottomScrollResult {
+  nearBottom: boolean;
+  showJumpToBottom: boolean;
+}
+
+export function resolveFollowBottomOnScroll(
+  input: FollowBottomScrollInput,
+): FollowBottomScrollResult {
+  const nowMs = input.nowMs ?? Date.now();
+  if (nowMs < input.ignoreUnpinUntilMs) {
+    return { nearBottom: true, showJumpToBottom: false };
+  }
+  const thresholdPx = input.thresholdPx ?? JUMP_TO_BOTTOM_THRESHOLD_PX;
+  const distanceFromBottom =
+    input.contentHeight - (input.offsetY + input.viewportHeight);
+  return {
+    nearBottom: distanceFromBottom < thresholdPx,
+    showJumpToBottom: shouldShowJumpToBottom(
+      {
+        contentHeight: input.contentHeight,
+        offsetY: input.offsetY,
+        viewportHeight: input.viewportHeight,
+      },
+      thresholdPx,
+    ),
+  };
+}
 
 export function shouldShowJumpToBottom(
   metrics: { contentHeight: number; offsetY: number; viewportHeight: number },

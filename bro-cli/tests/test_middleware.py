@@ -8,6 +8,7 @@ from typing import Literal
 from jsonschema import Draft202012Validator
 
 from bro_cli.middleware import TabChatMiddleware
+from bro_cli.middleware.adapters.ai_processing import clean_ai_reply_lines
 from bro_cli.middleware.screen import VirtualTerminalScreen
 
 SERVER_SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "schemas" / "ws-server.schema.json"
@@ -868,5 +869,159 @@ def test_middleware_concurrent_feed_resize_and_snapshot_is_thread_safe() -> None
     assert errors == []
     final_frame = mw.build_state_frame()
     _validate_state_frame(final_frame)
+
+
+def test_unicode_terminal_table_converts_to_gfm_and_reconstructs_wrapped_cells() -> None:
+    raw = [
+        "Comparison:",
+        "Tier /  │ Neon          │ Supabase",
+        "Feature │               │",
+        "────────┼───────────────┼─────────",
+        "**Credit card** │ $0/month (no  │ $0/month (no",
+        "**required**    │ card)         │ card)",
+        "**Database**    │ 500 MB /      │ 100 CU-",
+        "**storage**     │ project       │ hrs/month",
+        "                │ sites         │ full-stack",
+        "                │               │ only",
+        "",
+        "Takeaway: both tiers are free.",
+    ]
+    md, _thought, _activity, _working = clean_ai_reply_lines(raw)
+    assert md == "\n".join(
+        [
+            "Comparison:",
+            "| Tier / Feature | Neon | Supabase |",
+            "| --- | --- | --- |",
+            "| **Credit card required** | $0/month (no card) | $0/month (no card) |",
+            "| **Database storage** | 500 MB / project sites | 100 CU-hrs/month full-stack only |",
+            "",
+            "Takeaway: both tiers are free.",
+        ]
+    )
+
+
+def test_outer_bordered_unicode_table_preserved_while_promo_box_stripped() -> None:
+    raw = [
+        "┌──────────────────────────┐",
+        "│ Introducing Gemini 3.0   │",
+        "│ esc to dismiss           │",
+        "└──────────────────────────┘",
+        "┌─────────┬───────┐",
+        "│ Metric  │ Value │",
+        "├─────────┼───────┤",
+        "│ Speed   │ Fast  │",
+        "└─────────┴───────┘",
+    ]
+    md, _thought, _activity, _working = clean_ai_reply_lines(raw)
+    assert "Introducing Gemini" not in md
+    assert md == "\n".join(
+        [
+            "| Metric | Value |",
+            "| --- | --- |",
+            "| Speed | Fast |",
+        ]
+    )
+
+
+def test_directory_tree_code_fence_preserves_exact_lines_and_indentation() -> None:
+    raw = [
+        "Project structure:",
+        "```text",
+        "portfolio/",
+        "├── prisma/",
+        "│   └── schema.prisma # Post and PageView models",
+        "└── src/",
+        "    └── app/page.tsx # Public landing page",
+        "```",
+    ]
+    md, _thought, _activity, _working = clean_ai_reply_lines(raw)
+    assert md == "\n".join(raw)
+
+
+def test_unfenced_directory_tree_preserved_fenced_and_rejoins_wrapped_comments() -> None:
+    raw = [
+        "Improved Structure:",
+        "brogrammer-e2e-sandbox/",
+        "├── .agent/",
+        "├── .env.example   # Template for",
+        "SUPABASE_URL & SUPABASE_ANON_KEY",
+        "├── db/",
+        "│   ├── schema.sql   # Table definitions",
+        "and Row Level Security (RLS) policies",
+        "│   └── seed.sql",
+        "└── style.css",
+        "",
+        "Keep real keys out of git.",
+    ]
+    md, _thought, _activity, _working = clean_ai_reply_lines(raw)
+    assert md == "\n".join(
+        [
+            "Improved Structure:",
+            "```text",
+            "brogrammer-e2e-sandbox/",
+            "├── .agent/",
+            "├── .env.example   # Template for SUPABASE_URL & SUPABASE_ANON_KEY",
+            "├── db/",
+            "│   ├── schema.sql   # Table definitions and Row Level Security (RLS) policies",
+            "│   └── seed.sql",
+            "└── style.css",
+            "```",
+            "",
+            "Keep real keys out of git.",
+        ]
+    )
+
+
+def test_prefenced_directory_tree_rejoins_wrapped_comments_without_touching_prose() -> None:
+    raw = [
+        "```text",
+        "portfolio/",
+        "├── src/",
+        "│   └── page.tsx   # Public landing",
+        "page with featured projects",
+        "└── README.md",
+        "```",
+        "",
+        "Next step: run tests.",
+    ]
+    md, _thought, _activity, _working = clean_ai_reply_lines(raw)
+    assert md == "\n".join(
+        [
+            "```text",
+            "portfolio/",
+            "├── src/",
+            "│   └── page.tsx   # Public landing page with featured projects",
+            "└── README.md",
+            "```",
+            "",
+            "Next step: run tests.",
+        ]
+    )
+
+
+def test_split_directory_tree_across_blank_line_merges_into_single_fence() -> None:
+    raw = [
+        "brogrammer-e2e-sandbox/",
+        "├── .env.example   # Template for",
+        "",
+        "├── .gitignore     # Keep .brogrammer",
+        "├── js/",
+        "│   └── app.js     # Simple read/write",
+        "└── schema.sql",
+    ]
+    md, _thought, _activity, _working = clean_ai_reply_lines(raw)
+    assert md.count("```text") == 1
+    assert md == "\n".join(
+        [
+            "```text",
+            "brogrammer-e2e-sandbox/",
+            "├── .env.example   # Template for",
+            "├── .gitignore     # Keep .brogrammer",
+            "├── js/",
+            "│   └── app.js     # Simple read/write",
+            "└── schema.sql",
+            "```",
+        ]
+    )
 
 

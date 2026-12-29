@@ -207,6 +207,7 @@ export function useBrogrammerSession(
   const terminalStateRef = useRef<TerminalTabsState>(terminalState);
   terminalStateRef.current = terminalState;
   const autoCreatedTerminalRef = useRef(false);
+  const pendingSelectNewTabRef = useRef(false);
   const lastTerminalSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const [entries, setEntries] = useState<FeedEntry[]>(() => [...initialEntries]);
   const entriesRef = useRef<FeedEntry[]>(entries);
@@ -488,10 +489,12 @@ export function useBrogrammerSession(
   const handleServerMessage = useCallback(
     (msg: WsServerMessage) => {
       if (msg.type === "terminal_list") {
+        const selectNewest = pendingSelectNewTabRef.current;
+        pendingSelectNewTabRef.current = false;
         const validIds = new Set(msg.terminals.map((t) => t.tab_id));
         terminalBufferStoreRef.current?.prune(validIds);
         setTerminalState((prev) => {
-          const next = applyTerminalList(prev, msg.terminals);
+          const next = applyTerminalList(prev, msg.terminals, { selectNewest });
           terminalStateRef.current = next;
           return next;
         });
@@ -710,6 +713,7 @@ export function useBrogrammerSession(
         return;
       }
       if (msg.type === "error") {
+        pendingSelectNewTabRef.current = false;
         const targetId = msg.task_id;
         if (targetId) {
           setActiveTaskId((cur) => (cur === targetId ? null : cur));
@@ -1003,12 +1007,15 @@ export function useBrogrammerSession(
   const createTerminalTab = useCallback((cols?: number, rows?: number): boolean => {
     autoCreatedTerminalRef.current = true;
     const measured = lastTerminalSizeRef.current;
-    return (
+    const sent =
       clientRef.current?.sendCreateTerminal({
         cols: cols ?? measured?.cols,
         rows: rows ?? measured?.rows,
-      }) ?? false
-    );
+      }) ?? false;
+    if (sent) {
+      pendingSelectNewTabRef.current = true;
+    }
+    return sent;
   }, []);
 
   const restartTerminalTab = useCallback(

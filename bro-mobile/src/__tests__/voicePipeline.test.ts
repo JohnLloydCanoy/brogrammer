@@ -168,10 +168,17 @@ describe("voicePipeline (Native OS Offline STT + WakeLock + EchoGuardedSpeaker)"
     jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
     expect(getStartCount()).toBe(2);
 
-    // Pause during TTS playback and resume after echo buffer
+    // Pause during TTS playback, drop stray result while speaking, and resume after echo buffer + restart delay
     await speaker.speak("Are we confirming send?");
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "Are we confirming send", confidence: 0.99, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(results).toEqual([{ text: "run tests", confidence: 0.91, isFinal: true }]);
     speechCallbacks[0]?.onDone?.();
-    jest.advanceTimersByTime(ECHO_RESUME_BUFFER_MS + NORMAL_RESTART_DELAY_MS);
+    jest.advanceTimersByTime(ECHO_RESUME_BUFFER_MS + NORMAL_RESTART_DELAY_MS - 1);
+    expect(getStartCount()).toBe(2);
+    jest.advanceTimersByTime(1);
     expect(getStartCount()).toBe(3);
 
     await expect(controller.pause()).resolves.toBe(true);

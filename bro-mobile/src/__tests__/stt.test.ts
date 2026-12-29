@@ -14,6 +14,7 @@ import type {
 } from "expo-speech-recognition";
 import {
   MAX_CONSECUTIVE_TRANSIENT_ERRORS,
+  MAX_RAPID_EMPTY_CONTINUOUS_SESSIONS,
   MIN_SEND_CONFIDENCE,
   MIN_STT_CONFIDENCE,
   NORMAL_RESTART_DELAY_MS,
@@ -21,6 +22,7 @@ import {
   OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
   OFFLINE_STT_UNAVAILABLE_MESSAGE,
   OfflineSttEngine,
+  SPEECH_END_SETTLE_TIMEOUT_MS,
   STANDARD_STT_FALLBACK_NOTICE,
   TRANSIENT_BACKOFF_MS,
   checkOfflineEnglishSpeechPack,
@@ -470,7 +472,7 @@ describe("stt (Native OS Offline Recognizer)", () => {
 
     expect(startCalls).toHaveLength(1);
     expect(utterances).toEqual(["first sentence.", "second sentence."]);
-    expect(speechStates).toEqual([true, false, false, true, false]);
+    expect(speechStates).toEqual([true, false, true, false]);
     expect(interims).toEqual(["first sentence", "", "", "second sentence", ""]);
 
     await engine.stopContinuous();
@@ -535,6 +537,162 @@ describe("stt (Native OS Offline Recognizer)", () => {
     emit("end", null);
     jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
     expect(startCalls).toHaveLength(3);
+
+    await engine.stopContinuous();
+  });
+
+  it("ignores delayed end after error restart and ignores stale aborted errors without clobbering state", async () => {
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+    });
+    const speechStates: boolean[] = [];
+    const interims: string[] = [];
+
+    await engine.startContinuous({
+      onUtterance: () => undefined,
+      onSpeechStateChange: (active) => speechStates.push(active),
+      onInterimTranscript: (text) => interims.push(text),
+    });
+    expect(startCalls).toHaveLength(1);
+    emit("start", null);
+
+    // Emit no-speech error, let restart begin, then deliver delayed "end" from the dead turn.
+    emit("error", { error: "no-speech", message: "No speech" } as ExpoSpeechRecognitionErrorEvent);
+    jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
+    expect(startCalls).toHaveLength(2);
+
+    emit("result", {
+      isFinal: false,
+      results: [{ transcript: "hello world", confidence: 0.9, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(speechStates).toEqual([true]);
+    expect(interims[interims.length - 1]).toBe("hello world");
+
+    // Stale "end" from turn 1 must be consumed by pendingEnds without wiping turn 2.
+    emit("end", null);
+    jest.advanceTimersByTime(500);
+    expect(startCalls).toHaveLength(2);
+    expect(speechStates).toEqual([true]);
+    expect(interims[interims.length - 1]).toBe("hello world");
+
+    // Stale "aborted" must return before mutating recognizing, speechActive, or interim.
+    emit("error", { error: "aborted", message: "Aborted" } as ExpoSpeechRecognitionErrorEvent);
+    expect(speechStates).toEqual([true]);
+    expect(interims[interims.length - 1]).toBe("hello world");
+
+    await engine.stopContinuous();
+  });
+
+  it("ignores raw speechstart noise and keeps interim text across speechend until final or settle timeout", async () => {
+    const { adapter, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+    });
+    const speechStates: boolean[] = [];
+    const interims: string[] = [];
+
+    await engine.startContinuous({
+      onUtterance: () => undefined,
+      onSpeechStateChange: (active) => speechStates.push(active),
+      onInterimTranscript: (text) => interims.push(text),
+    });
+    emit("start", null);
+
+    // Noise-triggered speechstart/speechend with no interim result must not flicker speech state.
+    emit("speechstart", null);
+    emit("speechend", null);
+    expect(speechStates).toEqual([]);
+    expect(interims).toEqual([]);
+
+    // Active interim stays visible across speechend until isFinal clears it.
+    emit("result", {
+      isFinal: false,
+      results: [{ transcript: "run tests", confidence: 0.9, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    emit("speechend", null);
+    expect(speechStates).toEqual([true]);
+    expect(interims).toEqual(["run tests"]);
+
+    emit("result", {
+      isFinal: true,
+      results: [{ transcript: "run tests", confidence: 0.92, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    expect(speechStates).toEqual([true, false]);
+    expect(interims).toEqual(["run tests", ""]);
+
+    // If speechend fires with interim text and no follow-up event arrives, settle timeout clears it.
+    emit("result", {
+      isFinal: false,
+      results: [{ transcript: "dangling phrase", confidence: 0.85, segments: [] }],
+    } as ExpoSpeechRecognitionResultEvent);
+    emit("speechend", null);
+    jest.advanceTimersByTime(SPEECH_END_SETTLE_TIMEOUT_MS - 1);
+    expect(speechStates).toEqual([true, false, true]);
+    expect(interims[interims.length - 1]).toBe("dangling phrase");
+
+    jest.advanceTimersByTime(1);
+    expect(speechStates).toEqual([true, false, true, false]);
+    expect(interims[interims.length - 1]).toBe("");
+
+    await engine.stopContinuous();
+  });
+
+  it("falls back from continuous to single-shot with backoff after rapid empty deaths and does not reset on start", async () => {
+    const { adapter, startCalls, emit } = createFakeSpeechAdapter();
+    const engine = new OfflineSttEngine({
+      speechModule: adapter,
+      isNativeAvailable: () => true,
+    });
+    const errors: string[] = [];
+
+    await engine.startContinuous({
+      onUtterance: () => undefined,
+      onError: (err) => errors.push(err.message),
+    });
+    expect(MAX_RAPID_EMPTY_CONTINUOUS_SESSIONS).toBe(3);
+    expect(startCalls[0]?.continuous).toBe(true);
+
+    // Rapid empty death #1 -> normal restart delay.
+    emit("start", null);
+    jest.advanceTimersByTime(200);
+    emit("end", null);
+    jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS - 1);
+    expect(startCalls).toHaveLength(1);
+    jest.advanceTimersByTime(1);
+    expect(startCalls).toHaveLength(2);
+    expect(startCalls[1]?.continuous).toBe(true);
+
+    // Rapid empty death #2 -> backoff delay (500ms).
+    emit("start", null);
+    jest.advanceTimersByTime(200);
+    emit("end", null);
+    jest.advanceTimersByTime(TRANSIENT_BACKOFF_MS[0] - 1);
+    expect(startCalls).toHaveLength(2);
+    jest.advanceTimersByTime(1);
+    expect(startCalls).toHaveLength(3);
+    expect(startCalls[2]?.continuous).toBe(true);
+
+    // Rapid empty death #3 -> falls back to continuous: false immediately with normal delay.
+    emit("start", null);
+    jest.advanceTimersByTime(200);
+    emit("end", null);
+    jest.advanceTimersByTime(NORMAL_RESTART_DELAY_MS);
+    expect(startCalls).toHaveLength(4);
+    expect(startCalls[3]?.continuous).toBe(false);
+
+    // Transient error counter must not reset on "start".
+    for (let i = 0; i < MAX_CONSECUTIVE_TRANSIENT_ERRORS - 1; i += 1) {
+      emit("start", null);
+      emit("error", { error: "busy", message: "Still busy" } as ExpoSpeechRecognitionErrorEvent);
+      emit("end", null);
+      jest.advanceTimersByTime(TRANSIENT_BACKOFF_MS[i] ?? 4000);
+    }
+    emit("start", null);
+    emit("error", { error: "busy", message: "Still busy" } as ExpoSpeechRecognitionErrorEvent);
+    expect(errors).toEqual(["Still busy"]);
 
     await engine.stopContinuous();
   });

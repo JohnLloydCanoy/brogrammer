@@ -26,6 +26,7 @@ import {
   parseLivePolishResponse,
   parseLiveVoiceResponse,
   resolveDeterministicLiveVoice,
+  resolveStreamingPolishPreview,
   selectNextPolishBatch,
   shouldArmLiveSilenceTimer,
   shouldBargeInOnInterim,
@@ -381,10 +382,36 @@ describe("speechCleaner", () => {
     ).toBe(false);
   });
 
+  it("cleans streaming polish previews while suppressing partial NOOPs and hallucinations", () => {
+    expect(resolveStreamingPolishPreview("", "fix bug")).toBeNull();
+    expect(resolveStreamingPolishPreview("F", "fix bug")).toBeNull();
+    expect(resolveStreamingPolishPreview("NO", "fix bug")).toBeNull();
+    expect(resolveStreamingPolishPreview("NOO", "fix bug")).toBeNull();
+    expect(resolveStreamingPolishPreview("NOOP", "fix bug")).toBeNull();
+    expect(resolveStreamingPolishPreview("no_op", "fix bug")).toBeNull();
+    expect(resolveStreamingPolishPreview("NO-OP!", "fix bug")).toBeNull();
+    expect(
+      resolveStreamingPolishPreview(
+        "This is a very long hallucinated answer. ".repeat(8),
+        "what is this?",
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveStreamingPolishPreview('```\nCorrected: "Fix ChatScreen.tsx', "fix chat screen"),
+    ).toBe("Fix ChatScreen.tsx");
+    expect(
+      resolveStreamingPolishPreview('Corrected: "No, fix the login bug"', "no fix login bug"),
+    ).toBe("No, fix the login bug");
+    expect(resolveStreamingPolishPreview("not working yet", "not working yet")).toBe(
+      "not working yet",
+    );
+  });
+
   it("skips llama.rn polish for clean high-confidence speech and polishes low-confidence or messy input", () => {
     expect(LIVE_HIGH_CONFIDENCE_THRESHOLD).toBe(0.78);
     expect(MAX_LIVE_POLISH_INPUT_CHARS).toBe(450);
-    expect(TTS_ECHO_TAIL_MS).toBe(1800);
+    expect(TTS_ECHO_TAIL_MS).toBe(2500);
 
     // Long prompts bypass small-model polish so they are never truncated.
     expect(

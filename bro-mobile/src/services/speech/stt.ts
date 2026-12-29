@@ -21,7 +21,11 @@ export {
   OFFLINE_STT_DEVICE_UNSUPPORTED_MESSAGE,
   isConfidenceAcceptable,
 };
-export const NORMAL_RESTART_DELAY_MS = 80;
+export const NORMAL_RESTART_DELAY_MS = 250;
+export const RAPID_EMPTY_SESSION_MS = 1500;
+export const STABLE_SESSION_MS = 3000;
+export const MAX_RAPID_EMPTY_CONTINUOUS_SESSIONS = 3;
+export const SPEECH_END_SETTLE_TIMEOUT_MS = 1200;
 export const TRANSIENT_BACKOFF_MS = [500, 1000, 2000, 4000] as const;
 export const MAX_CONSECUTIVE_TRANSIENT_ERRORS = 5;
 
@@ -303,12 +307,15 @@ export class OfflineSttEngine {
   private callbacks: ContinuousSttCallbacks | null = null;
   private subscriptions: SpeechSubscription[] = [];
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private speechEndSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private running = false;
   private paused = false;
   private mutedForTts = false;
   private pausedForProcessing = false;
   private recognizing = false;
+  private speechActive = false;
+  private hasInterimText = false;
   private requireOfflineSpeech: boolean;
   private useOnDeviceRecognition = true;
   private useContinuousRecognition = true;
@@ -317,7 +324,9 @@ export class OfflineSttEngine {
   private fallbackNotifiedThisRun = false;
   private muteEpoch = 0;
   private sessionEpoch = 0;
-  private pendingAborts = 0;
+  private pendingEnds = 0;
+  private sessionStartedAt = 0;
+  private consecutiveRapidEmptySessions = 0;
   private consecutiveTransientErrors = 0;
 
   constructor(deps: SttDependencies = {}) {
@@ -350,6 +359,68 @@ export class OfflineSttEngine {
     }
   }
 
+  private clearSpeechEndSettleTimer(): void {
+    if (this.speechEndSettleTimer !== null) {
+      clearTimeout(this.speechEndSettleTimer);
+      this.speechEndSettleTimer = null;
+    }
+  }
+
+  private setSpeechActive(next: boolean): void {
+    if (this.speechActive === next) {
+      return;
+    }
+    this.speechActive = next;
+    this.callbacks?.onSpeechStateChange?.(next);
+  }
+
+  private clearInterim(): void {
+    this.clearSpeechEndSettleTimer();
+    this.hasInterimText = false;
+    this.callbacks?.onInterimTranscript?.("");
+  }
+
+  private recordSessionEnded(): { rapidEmpty: boolean } {
+    const elapsed =
+      this.sessionStartedAt > 0 ? Date.now() - this.sessionStartedAt : Infinity;
+    if (this.receivedResultInSession || elapsed >= STABLE_SESSION_MS) {
+      this.consecutiveRapidEmptySessions = 0;
+      this.consecutiveTransientErrors = 0;
+      return { rapidEmpty: false };
+    }
+    if (!this.receivedResultInSession && elapsed < RAPID_EMPTY_SESSION_MS) {
+      this.consecutiveRapidEmptySessions += 1;
+      return { rapidEmpty: true };
+    }
+    return { rapidEmpty: false };
+  }
+
+  private computeRestartDelay(baseDelayMs: number, rapidEmpty: boolean): number {
+    if (rapidEmpty && this.consecutiveRapidEmptySessions >= 2) {
+      const idx = Math.min(
+        this.consecutiveRapidEmptySessions - 2,
+        this.transientBackoffMs.length - 1,
+      );
+      return this.transientBackoffMs[idx] ?? baseDelayMs;
+    }
+    return baseDelayMs;
+  }
+
+  private maybeFallbackFromContinuous(forceFallback: boolean): boolean {
+    if (
+      this.useContinuousRecognition &&
+      !this.receivedResultInSession &&
+      (forceFallback ||
+        this.consecutiveRapidEmptySessions >= MAX_RAPID_EMPTY_CONTINUOUS_SESSIONS)
+    ) {
+      this.useContinuousRecognition = false;
+      this.consecutiveRapidEmptySessions = 0;
+      this.consecutiveTransientErrors = 0;
+      return true;
+    }
+    return false;
+  }
+
   private removeListeners(): void {
     for (const sub of this.subscriptions) {
       sub.remove();
@@ -362,10 +433,13 @@ export class OfflineSttEngine {
     this.paused = false;
     this.recognizing = false;
     this.muteEpoch += 1;
-    this.pendingAborts = 0;
+    this.pendingEnds = 0;
+    this.consecutiveRapidEmptySessions = 0;
+    this.sessionStartedAt = 0;
     this.clearRestartTimer();
-    this.callbacks?.onSpeechStateChange?.(false);
-    this.callbacks?.onInterimTranscript?.("");
+    this.clearSpeechEndSettleTimer();
+    this.setSpeechActive(false);
+    this.clearInterim();
     this.removeListeners();
   }
 
@@ -375,7 +449,10 @@ export class OfflineSttEngine {
     }
     const adapter = this.getAdapter();
     this.sessionEpoch = this.muteEpoch;
+    this.sessionStartedAt = Date.now();
     this.receivedResultInSession = false;
+    this.hasInterimText = false;
+    this.clearSpeechEndSettleTimer();
     this.recognizing = true;
     adapter.start({
       lang: this.locale,
@@ -412,14 +489,17 @@ export class OfflineSttEngine {
 
     if (!event.isFinal) {
       if (text) {
-        this.callbacks?.onSpeechStateChange?.(true);
+        this.clearSpeechEndSettleTimer();
+        this.hasInterimText = true;
+        this.setSpeechActive(true);
         this.callbacks?.onInterimTranscript?.(text);
       }
       return;
     }
 
-    this.callbacks?.onSpeechStateChange?.(false);
-    this.callbacks?.onInterimTranscript?.("");
+    this.clearSpeechEndSettleTimer();
+    this.setSpeechActive(false);
+    this.clearInterim();
     if (!text) {
       return;
     }
@@ -432,6 +512,7 @@ export class OfflineSttEngine {
     }
 
     this.consecutiveTransientErrors = 0;
+    this.consecutiveRapidEmptySessions = 0;
     this.callbacks?.onUtterance(result);
   };
 
@@ -439,16 +520,28 @@ export class OfflineSttEngine {
     if (!this.running) {
       return;
     }
-    this.recognizing = false;
-    this.callbacks?.onSpeechStateChange?.(false);
-    this.callbacks?.onInterimTranscript?.("");
-
     if (event.error === "aborted") {
       return;
     }
+    const wasRecognizing = this.recognizing;
+    this.recognizing = false;
+    if (wasRecognizing) {
+      // Android onError() always emits a trailing "end" event asynchronously.
+      this.pendingEnds += 1;
+    }
+    this.clearSpeechEndSettleTimer();
+    this.setSpeechActive(false);
+    this.clearInterim();
 
     if (event.error === "no-speech" || event.error === "speech-timeout") {
-      this.scheduleRestart(this.normalRestartDelayMs);
+      const { rapidEmpty } = this.recordSessionEnded();
+      if (this.maybeFallbackFromContinuous(false)) {
+        this.scheduleRestart(this.normalRestartDelayMs);
+        return;
+      }
+      this.scheduleRestart(
+        this.computeRestartDelay(this.normalRestartDelayMs, rapidEmpty),
+      );
       return;
     }
 
@@ -503,12 +596,9 @@ export class OfflineSttEngine {
     }
 
     if (
-      this.useContinuousRecognition &&
-      !this.receivedResultInSession &&
-      (event.error === "audio-capture" || event.error === "client")
+      (event.error === "audio-capture" || event.error === "client") &&
+      this.maybeFallbackFromContinuous(true)
     ) {
-      this.useContinuousRecognition = false;
-      this.consecutiveTransientErrors = 0;
       this.scheduleRestart(this.normalRestartDelayMs);
       return;
     }
@@ -538,24 +628,30 @@ export class OfflineSttEngine {
     this.removeListeners();
     this.subscriptions = [
       adapter.addListener("start", () => {
-        this.consecutiveTransientErrors = 0;
         this.recognizing = true;
-        this.pendingAborts = 0;
+        this.pendingEnds = 0;
+        this.sessionStartedAt = Date.now();
       }),
       adapter.addListener("speechstart", () => {
-        this.consecutiveTransientErrors = 0;
-        if (this.running && !this.paused && !this.isGated()) {
-          this.callbacks?.onSpeechStateChange?.(true);
-        }
+        // Ignore raw Android speechstart noise so the orb only turns green on verified interim words.
       }),
       adapter.addListener("speechend", () => {
-        this.callbacks?.onSpeechStateChange?.(false);
-        this.callbacks?.onInterimTranscript?.("");
+        if (!this.hasInterimText) {
+          this.setSpeechActive(false);
+          return;
+        }
+        this.clearSpeechEndSettleTimer();
+        this.speechEndSettleTimer = setTimeout(() => {
+          this.speechEndSettleTimer = null;
+          this.setSpeechActive(false);
+          this.clearInterim();
+        }, SPEECH_END_SETTLE_TIMEOUT_MS);
       }),
       adapter.addListener("result", this.handleResultEvent),
       adapter.addListener("nomatch", () => {
-        this.callbacks?.onSpeechStateChange?.(false);
-        this.callbacks?.onInterimTranscript?.("");
+        this.clearSpeechEndSettleTimer();
+        this.setSpeechActive(false);
+        this.clearInterim();
         if (!this.useContinuousRecognition) {
           this.recognizing = false;
           this.scheduleRestart(this.normalRestartDelayMs);
@@ -563,14 +659,22 @@ export class OfflineSttEngine {
       }),
       adapter.addListener("error", this.handleErrorEvent),
       adapter.addListener("end", () => {
-        if (this.pendingAborts > 0) {
-          this.pendingAborts -= 1;
+        if (this.pendingEnds > 0) {
+          this.pendingEnds -= 1;
           return;
         }
         this.recognizing = false;
-        this.callbacks?.onSpeechStateChange?.(false);
-        this.callbacks?.onInterimTranscript?.("");
-        this.scheduleRestart(this.normalRestartDelayMs);
+        this.clearSpeechEndSettleTimer();
+        this.setSpeechActive(false);
+        this.clearInterim();
+        const { rapidEmpty } = this.recordSessionEnded();
+        if (this.maybeFallbackFromContinuous(false)) {
+          this.scheduleRestart(this.normalRestartDelayMs);
+          return;
+        }
+        this.scheduleRestart(
+          this.computeRestartDelay(this.normalRestartDelayMs, rapidEmpty),
+        );
       }),
     ];
   }
@@ -616,6 +720,9 @@ export class OfflineSttEngine {
     this.running = true;
     this.paused = false;
     this.recognizing = false;
+    this.pendingEnds = 0;
+    this.sessionStartedAt = 0;
+    this.consecutiveRapidEmptySessions = 0;
     this.consecutiveTransientErrors = 0;
     this.muteEpoch += 1;
 
@@ -632,11 +739,12 @@ export class OfflineSttEngine {
     this.paused = true;
     this.muteEpoch += 1;
     this.clearRestartTimer();
-    this.callbacks?.onSpeechStateChange?.(false);
-    this.callbacks?.onInterimTranscript?.("");
+    this.clearSpeechEndSettleTimer();
+    this.setSpeechActive(false);
+    this.clearInterim();
     if (this.recognizing) {
       this.recognizing = false;
-      this.pendingAborts += 1;
+      this.pendingEnds += 1;
       this.getAdapter().abort();
     }
   }
@@ -698,11 +806,12 @@ export class OfflineSttEngine {
     if (!wasGated && nowGated) {
       this.muteEpoch += 1;
       this.clearRestartTimer();
-      this.callbacks?.onSpeechStateChange?.(false);
-      this.callbacks?.onInterimTranscript?.("");
+      this.clearSpeechEndSettleTimer();
+      this.setSpeechActive(false);
+      this.clearInterim();
       if (this.recognizing) {
         this.recognizing = false;
-        this.pendingAborts += 1;
+        this.pendingEnds += 1;
         this.getAdapter().abort();
       }
       return;
