@@ -1,6 +1,6 @@
 # Brogrammer System Architecture
 
-**Current Version:** `v0.4.2`  
+**Current Version:** `v0.5.2`  
 **Last Audited:** `2026-12-30`  
 **Stack:** Python `>= 3.11` (FastAPI / Uvicorn / Typer / Pydantic / psutil / pyte / pywinpty / cryptography) · React Native `0.88.1` (Expo `~58.1.1` / React `19.3.0` / `@xterm/xterm` `^6.0.0` / `react-native-webview` `^14.0.1` / `react-native-udp` `^4.1.7` / `llama.rn` `^0.13.0` / `expo-speech-recognition` `^58.2.0`) · JSON Schema Draft `2020-12`  
 **Companion Docs:** [User Manual](./MANUAL.md) · [Update Plans](../update/TEMPLATE.md) · [Release Notes](../release/TEMPLATE.md) · [Releasing Guide](../../RELEASING.md)
@@ -76,7 +76,7 @@ flowchart LR
 | | [`bro-cli/src/bro_cli/runners/dispatcher.py`](../../bro-cli/src/bro_cli/runners/dispatcher.py), [`shell_runner.py`](../../bro-cli/src/bro_cli/runners/shell_runner.py), [`agent_runner.py`](../../bro-cli/src/bro_cli/runners/agent_runner.py) | Legacy headless `command` path (`AgentRunner` includes wall-clock `turn_timeout_sec`, `akill_active()`, offloaded I/O, and pipe/line-limit recovery) |
 | | [`bro-cli/src/bro_cli/middleware/`](../../bro-cli/src/bro_cli/middleware/) | `pyte` virtual screen with immutable `history.top` caching, provider adapters (`agy`, `claude`, `codex`), `terminal_chat_patch` diffs, `terminal_plan_document` capture |
 | | [`bro-cli/src/bro_cli/monitor/mobile_logs.py`](../../bro-cli/src/bro_cli/monitor/mobile_logs.py) | `MobileLogMonitor` (`record_async()`, deque-cached O(1) JSONL append & atomic cap compaction, secret redaction) |
-| | [`bro-cli/src/bro_cli/services/`](../../bro-cli/src/bro_cli/services/) | `activity_log.py`, `agy_info.py`, `checks.py` (`check_runtime_bundle()`), `cli_models.py` (dynamic cache/config discovery), `context_map.py` (`load_or_generate_context_map()` + safe POSIX exit-code-preserving hook), `daemon.py` (PID reuse checks + `NoSuchProcess`-safe kill), `discovery.py` (adaptive `2s`/`15s` beacons), `file_reader.py` (guarded read-only UTF-8 file reader), `git_revert.py` (symlink-safe + post-turn edit guard + `discard_turn()`), `pairing.py`, `process_control.py` (Windows `KILL_ON_JOB_CLOSE` Job Object + low priority), `projects.py`, `skills.py`, `state.py` (cross-process locked `sessions.json` + `create_time`), `stats.py`, `tls.py` |
+| | [`bro-cli/src/bro_cli/services/`](../../bro-cli/src/bro_cli/services/) | `activity_log.py` (`ShutdownCancellationFilter`, `ActivityLogHandler`), `agy_info.py`, `attachments.py` (`AttachmentStore`), `checks.py` (`check_runtime_bundle()`), `cli_models.py` (dynamic cache/config discovery), `context_map.py` (`load_or_generate_context_map()` + atomic writes + safe POSIX exit-code-preserving hook), `daemon.py` (PID reuse checks + `NoSuchProcess`-safe kill), `discovery.py` (adaptive `2s`/`15s` beacons), `file_reader.py` (guarded read-only UTF-8 file reader), `git_revert.py` (symlink-safe + post-turn edit guard + `discard_turn()`), `pairing.py`, `process_control.py` (Windows `KILL_ON_JOB_CLOSE` Job Object + low priority), `project_watcher.py` (10s debounced `watchfiles` watcher paused when disconnected), `projects.py`, `skills.py`, `state.py` (cross-process locked `sessions.json` + `create_time`), `stats.py`, `tls.py` |
 | **Mobile (`bro-mobile`)** | [`bro-mobile/App.tsx`](../../bro-mobile/App.tsx) | Root state (Booting → Home/Scanning → Paired `ChatScreen`), beacon IP/`ips`/`tls_fp` sync, drawer online refresh |
 | | [`bro-mobile/src/screens/`](../../bro-mobile/src/screens/) | `Home.tsx`, `ScanningScreen.tsx`, `ChatScreen.tsx`, `SettingsScreen.tsx` |
 | | [`bro-mobile/src/hooks/`](../../bro-mobile/src/hooks/) | `useAppBoot.ts`, `useAsyncResource.ts`, `useBrogrammerSession.ts`, `useKeyboardVisible.ts`, `useLocalModelManager.ts`, `usePairingFlow.ts`, `useVoiceAssistant.ts`, `useVoiceRecorder.ts` |
@@ -112,7 +112,8 @@ All routes except `POST /pair/exchange` require `Authorization: Bearer <64-hex-k
 | `/pair/verify` | `POST` | `host_id`, `project_id`, `project_name`, `session_boot_id`, `sessions[]` | Verifies pairing & prunes expired sessions (`?max_age_hours=`, default `24.0`) |
 | `/terminals` | `GET` | `terminals[]` | Lists active/exited PTY tabs |
 | `/sessions` | `GET` | `sessions[]` | Reads locked project slice of `~/.brogrammer/sessions.json` |
-| `/context-map` | `GET` | `project_root`, `generated_at`, `files[]` | Offloaded via `asyncio.to_thread(load_or_generate_context_map, ...)`; regenerates if missing/corrupt |
+| `/context-map` | `GET` | `project_root`, `generated_at`, `files[]` | Offloaded via `asyncio.to_thread(load_or_generate_context_map, ...)`; `?refresh=1` regenerates atomically |
+| `/attachments` | `POST` | `id`, `filename`, `mime_type`, `size_bytes`, `rel_path` | Dependency-free JSON/base64 upload (`10 MiB` decoded / `14 MiB` route body cap / `50 MiB` session quota) staged under `.brogrammer/attachments/<boot_id>/` |
 | `/file` | `GET` | `path`, `content`, `mime_type`, `size_bytes` | Authenticated read-only UTF-8 project file reader (`?path=`, `512 KiB` cap, `.gitignore` + secret denylist, symlink guard, `Cache-Control: no-store`) |
 | `/models` | `GET` | `fetched_at`, `models[]` | `provider=agy|claude|codex`; dynamic local discovery for Claude (`settings.json`/`settings.local.json`/`availableModels`/env) and Codex (`models_cache.json`/`config.toml` profiles/env) |
 | `/usage` | `GET` | `fetched_at`, `buckets[]` | Async `agy usage` (`8.0s` timeout; `503` on error) |
@@ -142,7 +143,7 @@ All routes except `POST /pair/exchange` require `Authorization: Bearer <64-hex-k
 JSON Schema Draft `2020-12` contracts live in [`shared/schemas/`](../../shared/schemas/) (`rest.schema.json`, `ws-client.schema.json`, `ws-server.schema.json`, all `"additionalProperties": false`).
 
 - **WS Client → Server (14):** Primary PTY (`create_terminal`, `restart_terminal`, `close_terminal`, `terminal_input`, `terminal_resize`, `terminal_chat_submit`, `terminal_set_model`) + session/legacy (`command`, `confirm_response`, `revert_changes`, `cancel`, `end_session`, `resume_stream`, `client_log`).
-- **WS Server → Client (16, monotonic `seq >= 1`):** Primary PTY (`terminal_list`, `terminal_output`, `terminal_provider_changed`, `terminal_exited`, `terminal_closed`, `terminal_chat_state`, `terminal_chat_patch`, `terminal_plan_document`) + session/legacy (`ack`, `output_chunk`, `confirm_request`, `edit_summary`, `revert_result`, `done`, `error`, `session_ended`).
+- **WS Server → Client (17, monotonic `seq >= 1`):** Primary PTY (`terminal_list`, `terminal_output`, `terminal_provider_changed`, `terminal_exited`, `terminal_closed`, `terminal_chat_state`, `terminal_chat_patch`, `terminal_plan_document`) + sync/session/legacy (`project_files_updated`, `ack`, `output_chunk`, `confirm_request`, `edit_summary`, `revert_result`, `done`, `error`, `session_ended`).
 
 | Limit / Constant | Value | Enforced At |
 |---|---|---|

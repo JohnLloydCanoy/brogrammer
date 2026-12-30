@@ -26,6 +26,25 @@ See [RELEASING.md](RELEASING.md) for how versions are assigned and released.
 ### Security
 <!-- Vulnerability fixes or security improvements -->
 
+## [0.5.2] - 2026-12-30
+
+### Added
+- **Real-Time Project Files Sync (`shared`, `bro-cli`, `bro-mobile`):** Added event-driven `project_watcher.py` using `watchfiles.awatch` (explicitly declared in `bro-cli/pyproject.toml`, bundled in `brogrammer.spec`, and verified in `checks.py`) with two-layer ignore filtering (build/cache dirs + batched `git check-ignore --stdin -z`) and a 10-second trailing quiet-window debounce. Pauses watching when no mobile client is connected and refreshes atomically on flush and `GET /context-map?refresh=1`. Added `project_files_updated` WS event and automatic `FileTreeModal` / `FilePreviewPane` updates (preserving expanded folders, pruning deleted selections, and seq-gated preview reloads including Markdown image assets).
+- **Device Images & Files Attachments (`shared`, `bro-cli`, `bro-mobile`):** Added **Images** (`expo-image-picker`) and **Files** (`expo-document-picker`) directly below **Project Files** in `SessionHeader`'s `ActionMenu`, removable thumbnail/file chips and upload spinner in `TerminalChatOverlay.tsx`, auto-switch from Terminal View to Chat View on pick, and `POST /attachments` (`10 MiB` per file / `50 MiB` session cap / `14 MiB` route-scoped body cap) staging files under `.brogrammer/attachments/<boot_id>/` with startup/shutdown cleanup and `attachment_ids` forwarding on `terminal_chat_submit` and `command`.
+
+### Changed
+- **Always Display Actual Model & Effort Names (`bro-mobile`):** Replaced the `"Model & Effort"` placeholder in `SessionHeader.tsx` and `models.ts` with a 5-tier resolver (live `ChatMeta` → cached per-tab/per-provider `ChatMeta` → explicit tab selection → provider model catalog → provider defaults `Neon · Med` / `Sonnet · Med` / `Codex · Med`) retained across tab switches and reconnects.
+- **Atomic `context-map.json` Writes (`bro-cli`):** Switched `generate_context_map()` to `write_json_atomic()` so concurrent `GET /context-map` requests never observe partial JSON.
+
+### Removed
+- **Home Screen `HeroSceneLoop` (`bro-mobile`):** Removed the monster-firing `HeroSceneLoop` animation from `Home.tsx` and deleted `HeroSceneLoop.tsx`, `homeHeroLoop.ts`, and `homeHeroLoop.test.ts`, extracting only the shared static gorilla mark (`PixelRect`, `LOOK_OUTLINE_RECTS`, `LOOK_FACE_RECTS`) into `src/services/ui/pixelMark.ts`.
+
+### Fixed
+- **Graceful Host Daemon Shutdown & Clean CLI Logs (`bro-cli`):** Added `_BrogrammerServer(uvicorn.Server)` in `cli.py`, post-startup `asyncio.CancelledError` lifespan handling and nested async teardown in `app.py`, and `ShutdownCancellationFilter` / `ActivityLogHandler` in `activity_log.py` so `Ctrl+C` (`SIGINT`) / double `Ctrl+C` on Windows/POSIX Python 3.11+ exits cleanly without `CancelledError` / `KeyboardInterrupt` / Starlette `lifespan` `ERROR:` tracebacks, while formatting genuine non-verbose runtime/startup errors as `[HH:MM:SS] [ERR]`.
+
+### Security
+- **Attachment Upload Validation (`bro-cli`, `bro-mobile`):** Enforced strict MIME/extension allowlist + dangerous-extension blocklist (`.exe`, `.dll`, `.apk`, archives, etc.), filename sanitization, path containment inside `.brogrammer/attachments/<boot_id>/`, per-route body limits (preserving `256 KiB` cap on all other routes), stale prior-boot cleanup, and shell guardrails on shell-mode attachment prompts.
+
 ## [0.4.2] - 2026-12-30
 
 ### Added

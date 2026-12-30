@@ -3,7 +3,7 @@
     "name": "Brogrammer",
     "slug": "brogrammer",
     "scheme": "brogrammer",
-    "version": "0.4.2",
+    "version": "0.5.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
