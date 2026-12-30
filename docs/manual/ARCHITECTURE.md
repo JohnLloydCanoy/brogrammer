@@ -1,7 +1,7 @@
 # Brogrammer System Architecture
 
-**Current Version:** `v0.4.1`  
-**Last Audited:** `2026-12-29`  
+**Current Version:** `v0.4.2`  
+**Last Audited:** `2026-12-30`  
 **Stack:** Python `>= 3.11` (FastAPI / Uvicorn / Typer / Pydantic / psutil / pyte / pywinpty / cryptography) · React Native `0.88.1` (Expo `~58.1.1` / React `19.3.0` / `@xterm/xterm` `^6.0.0` / `react-native-webview` `^14.0.1` / `react-native-udp` `^4.1.7` / `llama.rn` `^0.13.0` / `expo-speech-recognition` `^58.2.0`) · JSON Schema Draft `2020-12`  
 **Companion Docs:** [User Manual](./MANUAL.md) · [Update Plans](../update/TEMPLATE.md) · [Release Notes](../release/TEMPLATE.md) · [Releasing Guide](../../RELEASING.md)
 

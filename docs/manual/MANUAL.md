@@ -1,7 +1,7 @@
 # Brogrammer User Manual
 
-**Applies to:** Brogrammer `v0.4.1`  
-**Last Updated:** `2026-12-29`  
+**Applies to:** Brogrammer `v0.4.2`  
+**Last Updated:** `2026-12-30`  
 **Companion Docs:** [System Architecture](./ARCHITECTURE.md) · [README](../../README.md) · [Changelog](../../CHANGELOG.md) · [Releasing Guide](../../RELEASING.md)
 
 ---
@@ -14,7 +14,7 @@
 - **Laptop (Host):** `git` on `PATH` *(required)*; authenticated `agy` CLI on `PATH` *(optional — required for Agent Mode)*; Python `>= 3.11` *(only if installing from PyPI)*.
 - **Phone:** Android `7.0+` (API 24+) on the **same local Wi-Fi network** as your laptop. Pairing and manual typing work immediately with zero downloads; for hands-free AI voice, complete **Resources Download** once (`0.73–1.12 GB` + `200 MB` free headroom), which downloads the AI model and prepares Android English speech recognition together.
 
-### Platform Support Matrix (`v0.4.1`)
+### Platform Support Matrix (`v0.4.2`)
 
 | Platform / Architecture | Standalone Binary | PyPI (`pipx` / `uv` / `pip`) | Mobile App |
 |---|---|---|---|
@@ -25,7 +25,7 @@
 | Linux `x86_64` (glibc) | Supported (`brogrammer-linux-amd64`) | Supported | — |
 | Linux `ARM64` / Alpine (`musl`) | Not supported | Supported | — |
 | Android | — | — | Supported (`brogrammer-mobile.apk`) |
-| iOS | — | — | Not supported in `v0.4.1` |
+| iOS | — | — | Not supported in `v0.4.2` |
 
 ---
 
@@ -220,7 +220,7 @@ Tap **`≡`** (from the workspace top-left, or **Settings** on the Home screen) 
 
 ---
 
-## 6. Security & Current Limits (`v0.4.1`)
+## 6. Security & Current Limits (`v0.4.2`)
 
 - **Use on Trusted Private Wi-Fi:** LAN traffic uses pinned HTTPS + WSS by default (`--no-tls` plaintext fallback exists only for legacy clients); avoid public or untrusted networks.
 - **100% Local Voice & Zero Cloud AI Calls:** Spoken audio and CLI reply summaries never leave your phone; the only external mobile network request is user-initiated downloading of a curated `Q4_K_M` GGUF model from Hugging Face.

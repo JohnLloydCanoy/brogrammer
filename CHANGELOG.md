@@ -26,6 +26,23 @@ See [RELEASING.md](RELEASING.md) for how versions are assigned and released.
 ### Security
 <!-- Vulnerability fixes or security improvements -->
 
+## [0.4.2] - 2026-12-30
+
+### Added
+- **Safe Image Support on `GET /file` (`shared`, `bro-cli`, `bro-mobile`):** Added optional `encoding: "utf-8" | "base64"` on `FileContentResponse` and opt-in `allow_images=true` query support in `file_reader.py`, `routes.py`, and `fetchFileContent()` for allowlisted raster images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`) up to `2 MiB`, while preserving path-jail, symlink, `.gitignore`, and secret checks.
+
+### Changed
+- **Rich GFM + Safe HTML Markdown Preview (`bro-mobile`):** Added zero-dependency `src/services/session/markdownPreview.ts` and upgraded `FilePreviewPane.tsx` to render `.md` previews in a sandboxed, themed, JS-disabled `WebView` with CSP (`default-src 'none'; style-src 'unsafe-inline'; img-src data: https:`), embedded HTML (`<p align="center">`, `<img>`, `<a>`, `<table>`, `<details>`), relative local `.svg`/raster data-URI inlining (capped at `24` assets), horizontal table scrolling, and external link interception via `Linking.openURL`.
+- **Chat Feed Scroll Architecture (`bro-mobile`):** Replaced `FlatList` in `TerminalChatOverlay.tsx` with a `ScrollView` of `React.memo`-isolated turn rows driven by a deterministic scroll-intent state machine (`terminalChatView.ts`), removing `nestedScrollEnabled` from nested horizontal `ScrollView`s in `TerminalChatOverlay.tsx`, `MarkdownBlocks.tsx`, and `ChatInteractionBlock.tsx`.
+
+### Fixed
+- **Chat Scroll Glitches & Broken Jump-to-Bottom (`bro-mobile`):** Stopped scrolling lockups over code blocks/tables, stopped auto-scroll fighting user drag or TTS/dock layout resizes, and made the jump-to-bottom (`↓`) button reliably settle at the exact bottom even while streaming.
+- **`/clear` & `/new` Desync Between Terminal and Chat Modes (`bro-cli`, `bro-mobile`):** Cleared Chat turns, `pyte` scrollback, replay buffer, and per-tab plans/git/edit-summary tracking when `/clear` or `/new` is run in AI CLI tabs from either Chat submit, raw Terminal input (including autocomplete Enter), or `\x1b[3J` scrollback-clear output — without breaking `\x1b[2J` TUI redraws or Shell history preservation.
+- **Markdown Formatting (`bro-mobile`):** Fixed raw HTML display, local/remote image rendering, and word-boundary-safe `_italic_` / `__bold__` matching in both `markdownPreview.ts` and `planMarkdown.ts` (keeping `snake_case_ids` un-italicized).
+
+### Security
+- **Markdown Preview HTML Sanitization (`bro-mobile`):** Stripped dangerous tags (`<script>`, `<iframe>`, `<object>`, `<embed>`, `<form>`, `<style>`, raw `<svg>`, etc.), all `on*` / `style` attributes, and unsafe URL schemes (`javascript:`, `vbscript:`, `data:text/html`, cleartext `http://` images), and sanitized every inlined `.svg` via `sanitizeSvgMarkup()`.
+
 ## [0.4.1] - 2026-12-29
 
 ### Added
@@ -101,7 +118,8 @@ See [RELEASING.md](RELEASING.md) for how versions are assigned and released.
 - Android mobile app (`bro-mobile`) with offline Whisper STT (`ggml-tiny.en-q5_1.bin`), QR scanner, reconnect replay buffer, and remote session shutdown.
 - Automated release pipeline for PyPI, standalone Windows/Linux/macOS binaries, Android APK (EAS), and `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.4.0...v0.4.1
 [0.3.0]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JohnLloydCanoy/brogrammer/compare/v0.1.0...v0.2.0
