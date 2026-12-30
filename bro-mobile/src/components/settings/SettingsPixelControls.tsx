@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import Svg, { Rect } from "react-native-svg";
 import { HOME_FONTS, type HomeThemePalette } from "../../constants/homeThemes";
-import { LOOK_FACE_RECTS, LOOK_OUTLINE_RECTS } from "../../services/ui/homeHeroLoop";
+import { LOOK_FACE_RECTS, LOOK_OUTLINE_RECTS } from "../../services/ui/pixelMark";
 import {
   buildSettingsHorizonRects,
   SETTINGS_HORIZON_HEIGHT,

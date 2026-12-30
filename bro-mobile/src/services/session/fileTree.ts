@@ -138,6 +138,37 @@ export function toggleTreePath(current: ReadonlySet<string>, path: string): Set<
   return next;
 }
 
+function collectTreePaths(nodes: readonly FileTreeNode[], out: Set<string>): void {
+  for (const node of nodes) {
+    out.add(node.path);
+    if (node.children.length > 0) {
+      collectTreePaths(node.children, out);
+    }
+  }
+}
+
+/** Drop deleted paths from the current selection; returns the same Set reference when unchanged. */
+export function pruneFileTreeSelection(
+  selectedPaths: Set<string>,
+  tree: readonly FileTreeNode[],
+): Set<string> {
+  if (selectedPaths.size === 0) {
+    return selectedPaths;
+  }
+  const existing = new Set<string>();
+  collectTreePaths(tree, existing);
+  let changed = false;
+  const next = new Set<string>();
+  for (const path of selectedPaths) {
+    if (existing.has(path)) {
+      next.add(path);
+    } else {
+      changed = true;
+    }
+  }
+  return changed ? next : selectedPaths;
+}
+
 /** Auto-expand the root folder when there is only one top-level directory. */
 export function getInitialExpandedPaths(tree: readonly FileTreeNode[]): Set<string> {
   const topFolders = tree.filter((node) => node.type === "folder");

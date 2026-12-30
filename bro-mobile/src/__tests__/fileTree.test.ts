@@ -5,6 +5,7 @@ import {
   formatFileSelectionLabel,
   getInitialExpandedPaths,
   insertFileMentionsIntoDraft,
+  pruneFileTreeSelection,
   toggleTreePath,
 } from "../services/session/fileTree";
 
@@ -108,5 +109,16 @@ describe("fileTree helpers", () => {
   it("formats uppercase selection counter labels cleanly", () => {
     expect(formatFileSelectionLabel(1)).toBe("1 ITEM SELECTED");
     expect(formatFileSelectionLabel(3)).toBe("3 ITEMS SELECTED");
+  });
+
+  it("prunes deleted paths from selection while keeping reference when unchanged", () => {
+    const tree = buildFileTree(["src/a.ts", "src/b.ts", "README.md"]);
+    const unchanged = new Set<string>(["src", "src/a.ts", "README.md"]);
+    expect(pruneFileTreeSelection(unchanged, tree)).toBe(unchanged);
+
+    const withDeleted = new Set<string>(["src", "src/a.ts", "src/deleted.ts", "gone-dir"]);
+    const pruned = pruneFileTreeSelection(withDeleted, tree);
+    expect(pruned).not.toBe(withDeleted);
+    expect(Array.from(pruned)).toEqual(["src", "src/a.ts"]);
   });
 });

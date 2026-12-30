@@ -1,4 +1,6 @@
 import type {
+  AttachmentUploadRequest,
+  AttachmentUploadResponse,
   CommandsResponse,
   ContextMapResponse,
   CreateSkillRequest,
@@ -245,8 +247,10 @@ export function fetchContextMap(
   qr: PairingQR,
   timeoutMs = 3000,
   fetchFn: typeof fetch = fetch,
+  refresh = false,
 ): Promise<ContextMapResponse> {
-  return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
+  const path = refresh ? "/context-map?refresh=1" : "/context-map";
+  return requestJson<ContextMapResponse>(qr, path, "GET", timeoutMs, fetchFn);
 }
 
 export interface FetchFileContentOptions {
@@ -272,6 +276,22 @@ export function fetchFileContent(
     "GET",
     resolvedTimeout,
     resolvedFetch,
+  );
+}
+
+export function uploadAttachment(
+  qr: PairingQR,
+  payload: AttachmentUploadRequest,
+  timeoutMs = 15000,
+  fetchFn: typeof fetch = fetch,
+): Promise<AttachmentUploadResponse> {
+  return requestJson<AttachmentUploadResponse>(
+    qr,
+    "/attachments",
+    "POST",
+    timeoutMs,
+    fetchFn,
+    payload,
   );
 }
 

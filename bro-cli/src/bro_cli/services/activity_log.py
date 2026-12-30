@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
 import sys
 import threading
+import traceback
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Literal, TextIO
@@ -112,6 +114,86 @@ class SecretRedactingFilter(logging.Filter):
         return True
 
 
+_CANCELLED_TRACEBACK_NAMES = (
+    "asyncio.exceptions.CancelledError",
+    "CancelledError",
+    "KeyboardInterrupt",
+)
+
+
+def _is_shutdown_cancellation_record(record: logging.LogRecord) -> bool:
+    if isinstance(record.exc_info, tuple) and record.exc_info:
+        exc_type, exc_value = record.exc_info[0], record.exc_info[1]
+        if isinstance(exc_type, type) and issubclass(
+            exc_type, (asyncio.CancelledError, KeyboardInterrupt)
+        ):
+            return True
+        if isinstance(exc_value, (asyncio.CancelledError, KeyboardInterrupt)):
+            return True
+
+    message = record.getMessage()
+    if "Traceback (most recent call last):" not in message:
+        return False
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    if not lines:
+        return False
+    last_line = lines[-1]
+    return any(
+        last_line == name or last_line.startswith((f"{name}:", f"{name} "))
+        for name in _CANCELLED_TRACEBACK_NAMES
+    )
+
+
+class ShutdownCancellationFilter(logging.Filter):
+    """Suppress expected cancellation/interrupt tracebacks only once shutdown begins."""
+
+    def __init__(self, is_shutting_down: Callable[[], bool]) -> None:
+        super().__init__()
+        self._is_shutting_down = is_shutting_down
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not self._is_shutting_down():
+            return True
+        return not _is_shutdown_cancellation_record(record)
+
+
+class ActivityLogHandler(logging.Handler):
+    """Route non-verbose Uvicorn error/warning records through ActivityLog."""
+
+    def __init__(self, activity_log: ActivityLog, *, secrets: Iterable[str] = ()) -> None:
+        super().__init__()
+        self._activity_log = activity_log
+        self._secrets = tuple(s for s in secrets if s)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        tag: ActivityTag = "ERR" if record.levelno >= logging.ERROR else "HOST"
+        msg = redact_secrets(record.getMessage().strip(), self._secrets)
+        tb_text = ""
+        if isinstance(record.exc_info, tuple) and len(record.exc_info) == 3 and record.exc_info[0] is not None:
+            tb_text = redact_secrets(
+                "".join(traceback.format_exception(*record.exc_info)).rstrip(),
+                self._secrets,
+            )
+
+        if msg:
+            lines = msg.splitlines()
+            first_non_empty_idx = next(
+                (idx for idx, line in enumerate(lines) if line.strip()),
+                None,
+            )
+            if first_non_empty_idx is not None:
+                self._activity_log.log(tag, lines[first_non_empty_idx])
+                rest = "\n".join(lines[first_non_empty_idx + 1 :]).rstrip()
+                if rest:
+                    self._activity_log.write_detail(rest)
+        elif tb_text:
+            tb_lines = [line.strip() for line in tb_text.splitlines() if line.strip()]
+            self._activity_log.log(tag, tb_lines[-1] if tb_lines else "Unexpected error")
+
+        if tb_text:
+            self._activity_log.write_detail(tb_text)
+
+
 class ActivityLog:
     """Thread-safe, timestamped, color-coded scrolling CLI activity stream."""
 
@@ -157,6 +239,18 @@ class ActivityLog:
             msg_part = clean
         return f"{ts_part} {tag_part} {msg_part}"
 
+    def write_detail(self, text: str) -> None:
+        """Write redacted multi-line detail (e.g., tracebacks) below a log header."""
+        if not self.enabled:
+            return
+        clean = redact_secrets(text, self._secrets)
+        target = self._stream or sys.stdout
+        with self._lock:
+            click.echo(clean, file=target, color=False)
+            flush = getattr(target, "flush", None)
+            if callable(flush):
+                flush()
+
     def log(self, tag: ActivityTag, message: str) -> str | None:
         """Format and write one activity line to the configured stream."""
         if not self.enabled:
@@ -172,8 +266,14 @@ class ActivityLog:
         return line
 
 
-def configure_verbose_logging(verbose: bool, secrets: Iterable[str] = ()) -> None:
-    """Attach secret redaction filters and configure bro_cli debug logging."""
+def configure_verbose_logging(
+    verbose: bool,
+    secrets: Iterable[str] = (),
+    *,
+    activity_log: ActivityLog | None = None,
+    is_shutting_down: Callable[[], bool] | None = None,
+) -> None:
+    """Attach secret/shutdown filters and configure bro_cli and Uvicorn logging."""
     target_names = ("bro_cli", "uvicorn", "uvicorn.access", "uvicorn.error")
     secret_tuple = tuple(s for s in secrets if s)
     for name in target_names:
@@ -182,6 +282,24 @@ def configure_verbose_logging(verbose: bool, secrets: Iterable[str] = ()) -> Non
             if isinstance(existing, SecretRedactingFilter):
                 target_logger.removeFilter(existing)
         target_logger.addFilter(SecretRedactingFilter(secret_tuple))
+
+    for name in ("uvicorn", "uvicorn.error"):
+        target_logger = logging.getLogger(name)
+        for existing in list(target_logger.filters):
+            if isinstance(existing, ShutdownCancellationFilter):
+                target_logger.removeFilter(existing)
+        if is_shutting_down is not None:
+            target_logger.addFilter(ShutdownCancellationFilter(is_shutting_down))
+
+    uvicorn_error_logger = logging.getLogger("uvicorn.error")
+    for handler in list(uvicorn_error_logger.handlers):
+        if isinstance(handler, ActivityLogHandler):
+            uvicorn_error_logger.removeHandler(handler)
+    if not verbose and activity_log is not None:
+        uvicorn_error_logger.addHandler(ActivityLogHandler(activity_log, secrets=secret_tuple))
+        uvicorn_error_logger.propagate = False
+    else:
+        uvicorn_error_logger.propagate = True
 
     bro_logger = logging.getLogger("bro_cli")
     if verbose:

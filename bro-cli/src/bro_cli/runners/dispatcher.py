@@ -14,6 +14,7 @@ from bro_cli.runners.guardrails import ConfirmationManager, inspect_shell_comman
 from bro_cli.runners.shell_runner import ShellRunner
 from bro_cli.services.activity_log import ActivityLog
 from bro_cli.services.agy_info import AgyInfoError, AgyInfoService, format_quota_summary
+from bro_cli.services.attachments import AttachmentStore, format_prompt_with_attachments
 from bro_cli.services.git_revert import TurnChangeTracker
 from bro_cli.services.state import append_usage_record
 
@@ -35,6 +36,7 @@ class TurnDispatcher:
         activity_log: ActivityLog,
         agy_info: AgyInfoService,
         log_quota: bool,
+        attachment_store: AttachmentStore | None = None,
     ) -> None:
         self.project_root = project_root
         self.api_key = api_key
@@ -45,6 +47,7 @@ class TurnDispatcher:
         self.activity_log = activity_log
         self.agy_info = agy_info
         self.log_quota = log_quota
+        self.attachment_store = attachment_store
 
     async def emit_edit_summary(
         self, task_id: str, conversation_id: str, response: str, emit: EmitFn
@@ -127,6 +130,28 @@ class TurnDispatcher:
             )
 
     async def dispatch(self, msg: CommandMessage, emit: EmitFn) -> None:
+        if msg.attachment_ids:
+            if self.attachment_store is None:
+                await emit(
+                    {
+                        "type": "error",
+                        "task_id": msg.task_id,
+                        "message": "attachment store not configured",
+                    }
+                )
+                return
+            try:
+                rel_paths = self.attachment_store.resolve_rel_paths(msg.attachment_ids)
+                effective_text = format_prompt_with_attachments(
+                    msg.text,
+                    rel_paths,
+                    provider="shell" if msg.mode == "shell" else "agent",
+                )
+            except (KeyError, ValueError) as exc:
+                await emit({"type": "error", "task_id": msg.task_id, "message": str(exc)})
+                return
+            msg = msg.model_copy(update={"text": effective_text})
+
         started = time.monotonic()
         turn_status = "ok"
         exit_code: int | None = None

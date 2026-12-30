@@ -9,9 +9,10 @@ spec_dir = Path(SPECPATH)
 crypto_datas, crypto_binaries, crypto_hiddenimports = collect_all("cryptography")
 pyte_datas, pyte_binaries, pyte_hiddenimports = collect_all("pyte")
 wcwidth_datas, wcwidth_binaries, wcwidth_hiddenimports = collect_all("wcwidth")
+watchfiles_datas, watchfiles_binaries, watchfiles_hiddenimports = collect_all("watchfiles")
 
-extra_datas = [*crypto_datas, *pyte_datas, *wcwidth_datas]
-extra_binaries = [*crypto_binaries, *pyte_binaries, *wcwidth_binaries]
+extra_datas = [*crypto_datas, *pyte_datas, *wcwidth_datas, *watchfiles_datas]
+extra_binaries = [*crypto_binaries, *pyte_binaries, *wcwidth_binaries, *watchfiles_binaries]
 winpty_hiddenimports: list[str] = []
 
 if sys.platform == "win32":
@@ -74,6 +75,7 @@ hiddenimports = [
     *crypto_hiddenimports,
     *pyte_hiddenimports,
     *wcwidth_hiddenimports,
+    *watchfiles_hiddenimports,
     *winpty_hiddenimports,
     "uvicorn.logging",
     "uvicorn.loops",

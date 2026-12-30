@@ -32,6 +32,7 @@ from bro_cli.services.activity_log import ActivityLog, preview_text
 
 if TYPE_CHECKING:
     from bro_cli.runners.terminal_manager import TerminalManager
+    from bro_cli.services.attachments import AttachmentStore
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,7 @@ class WsSessionManager:
         on_end_session: EndSessionCallback | None = None,
         activity_log: ActivityLog | None = None,
         terminal_manager: TerminalManager | None = None,
+        attachment_store: AttachmentStore | None = None,
         on_client_connection_change: Callable[[bool], None] | None = None,
     ) -> None:
         self.session_boot_id = session_boot_id
@@ -103,6 +105,7 @@ class WsSessionManager:
         self._on_end_session = on_end_session
         self._activity_log = activity_log if activity_log is not None else ActivityLog(enabled=False)
         self._terminal_manager = terminal_manager
+        self._attachment_store = attachment_store
         self._on_client_connection_change = on_client_connection_change
         if self._terminal_manager is not None:
             self._terminal_manager.set_emit(self.emit)
@@ -121,6 +124,10 @@ class WsSessionManager:
     @property
     def active_task_id(self) -> str | None:
         return self._active_task_id
+
+    @property
+    def has_connected_client(self) -> bool:
+        return self._conn is not None and not self._conn.closed
 
     def _start_connection(
         self, websocket: WebSocket, *, awaiting_resume: bool
@@ -438,7 +445,11 @@ class WsSessionManager:
             return
 
         self._active_task_id = msg.task_id
-        self._activity_log.log("IN", f"[{msg.mode}] ({msg.task_id}) {preview_text(msg.text)}")
+        attach_note = (
+            f" (+{len(msg.attachment_ids)} attachment(s))" if msg.attachment_ids else ""
+        )
+        body = preview_text(msg.text) if msg.text.strip() else "(attachments only)"
+        self._activity_log.log("IN", f"[{msg.mode}] ({msg.task_id}) {body}{attach_note}")
         await self.emit(
             {
                 "type": "ack",
@@ -643,15 +654,36 @@ class WsSessionManager:
                 {"type": "error", "tab_id": msg.tab_id, "message": "terminal manager not configured"}
             )
             return
+        attachment_paths: list[str] = []
+        if msg.attachment_ids:
+            if self._attachment_store is None:
+                await self.emit(
+                    {
+                        "type": "error",
+                        "tab_id": msg.tab_id,
+                        "message": "attachment store not configured",
+                    }
+                )
+                return
+            try:
+                attachment_paths = self._attachment_store.resolve_rel_paths(msg.attachment_ids)
+            except KeyError as exc:
+                await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
+                return
         if not msg.sensitive:
-            self._activity_log.log("IN", f"[chat] ({msg.tab_id}) {preview_text(msg.text)}")
+            attach_note = (
+                f" (+{len(attachment_paths)} attachment(s))" if attachment_paths else ""
+            )
+            body = preview_text(msg.text) if msg.text.strip() else "(attachments only)"
+            self._activity_log.log("IN", f"[chat] ({msg.tab_id}) {body}{attach_note}")
         try:
             await self._terminal_manager.submit_chat_prompt_guarded(
                 msg.tab_id,
                 msg.text,
                 sensitive=msg.sensitive,
+                attachment_paths=attachment_paths,
             )
-        except (KeyError, RuntimeError, OSError) as exc:
+        except (KeyError, RuntimeError, OSError, ValueError) as exc:
             await self.emit({"type": "error", "tab_id": msg.tab_id, "message": str(exc)})
 
     async def _handle_terminal_set_model(self, msg: TerminalSetModelMessage) -> None:

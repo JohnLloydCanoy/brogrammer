@@ -3,7 +3,7 @@
     "name": "Brogrammer",
     "slug": "brogrammer",
     "scheme": "brogrammer",
-    "version": "0.4.2",
+    "version": "0.5.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -53,6 +53,12 @@
         "expo-camera",
         {
           "cameraPermission": "Brogrammer uses the camera to scan your laptop's pairing QR code."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Brogrammer accesses your photos only when you attach images to a prompt."
         }
       ],
       "expo-asset",

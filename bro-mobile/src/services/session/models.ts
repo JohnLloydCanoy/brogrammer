@@ -288,16 +288,120 @@ export function formatModelSelectionLabel(selection: ModelSelection): string {
   return `Orchestrator: ${planner} -> ${executor}`;
 }
 
-export function formatHeaderModelEffortLabel(selection: ModelSelection): string {
-  if (selection.kind === "default") {
-    return "Model & Effort";
-  }
-  if (selection.kind === "standard") {
-    const modelName = selection.familyLabel
+export interface CachedModelMeta {
+  model: string;
+  effort?: string | null;
+}
+
+export const PROVIDER_DEFAULT_HEADER_LABELS: Record<Exclude<TerminalProvider, "shell">, string> = {
+  agy: "Neon · Med",
+  claude: "Sonnet · Med",
+  codex: "Codex · Med",
+};
+
+function compactModelName(rawModel: string): string {
+  return (
+    rawModel
       .replace(/^Gemini\s+(?:\d+(?:\.\d+)*\s+)?/i, "")
       .replace(/^Claude\s+/i, "")
-      .trim();
-    return `${modelName || selection.familyLabel} · ${EFFORT_SHORT_LABELS[selection.effort]}`;
+      .trim() || rawModel
+  );
+}
+
+function formatEffortShort(rawEffort: string | null | undefined): string | null {
+  const trimmed = rawEffort?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = normalizeEffortToken(trimmed);
+  if (normalized) {
+    return EFFORT_SHORT_LABELS[normalized];
+  }
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+export function mergeCachedModelMeta(
+  prev: CachedModelMeta | null | undefined,
+  nextMeta: Pick<ChatMeta, "model" | "effort"> | null | undefined,
+): CachedModelMeta | null {
+  const model = nextMeta?.model?.trim();
+  if (!model) {
+    return prev ?? null;
+  }
+  const nextEffort = nextMeta?.effort?.trim() || null;
+  if (
+    !nextEffort &&
+    prev?.effort?.trim() &&
+    compactModelName(prev.model).toLowerCase() === compactModelName(model).toLowerCase()
+  ) {
+    return { model, effort: prev.effort.trim() };
+  }
+  return { model, effort: nextEffort };
+}
+
+function resolveDefaultHeaderLabel(
+  provider?: TerminalProvider,
+  providerModels?: readonly ModelOption[],
+): string {
+  if (providerModels && providerModels.length > 0) {
+    const firstStandard = groupModelOptions(providerModels).find(
+      (family): family is StandardModelFamily => family.kind === "standard",
+    );
+    if (firstStandard && firstStandard.options.length > 0) {
+      const defaultOpt = pickDefaultEffortOption(firstStandard);
+      return `${compactModelName(firstStandard.familyLabel)} · ${EFFORT_SHORT_LABELS[defaultOpt.effort]}`;
+    }
+  }
+  if (provider && provider !== "shell") {
+    return PROVIDER_DEFAULT_HEADER_LABELS[provider];
+  }
+  return PROVIDER_DEFAULT_HEADER_LABELS.agy;
+}
+
+function resolveEffortFallback(
+  compactModel: string,
+  fallbackSelection: ModelSelection,
+  lastKnownMeta?: CachedModelMeta | null,
+  providerModels?: readonly ModelOption[],
+): string {
+  if (
+    lastKnownMeta?.effort &&
+    compactModelName(lastKnownMeta.model).toLowerCase() === compactModel.toLowerCase()
+  ) {
+    const cachedShort = formatEffortShort(lastKnownMeta.effort);
+    if (cachedShort) {
+      return cachedShort;
+    }
+  }
+  if (fallbackSelection.kind === "standard") {
+    return EFFORT_SHORT_LABELS[fallbackSelection.effort];
+  }
+  if (providerModels && providerModels.length > 0) {
+    const match = groupModelOptions(providerModels).find(
+      (family): family is StandardModelFamily =>
+        family.kind === "standard" &&
+        compactModelName(family.familyLabel).toLowerCase() === compactModel.toLowerCase(),
+    );
+    if (match && match.options.length > 0) {
+      return EFFORT_SHORT_LABELS[pickDefaultEffortOption(match).effort];
+    }
+  }
+  return "Med";
+}
+
+export function formatHeaderModelEffortLabel(
+  selection: ModelSelection,
+  options?: {
+    provider?: TerminalProvider;
+    providerModels?: readonly ModelOption[];
+  },
+): string {
+  if (selection.kind === "default") {
+    return resolveDefaultHeaderLabel(options?.provider, options?.providerModels);
+  }
+  if (selection.kind === "standard") {
+    const modelName = compactModelName(selection.familyLabel);
+    return `${modelName} · ${EFFORT_SHORT_LABELS[selection.effort]}`;
   }
   const planner = `${shortenFamilyName(selection.plannerLabel)} (${EFFORT_SHORT_LABELS[selection.plannerEffort]})`;
   const executor = `${shortenFamilyName(selection.executorLabel)} (${EFFORT_SHORT_LABELS[selection.executorEffort]})`;
@@ -307,25 +411,41 @@ export function formatHeaderModelEffortLabel(selection: ModelSelection): string 
 export function formatHeaderLabelFromMeta(
   meta: ChatMeta | null | undefined,
   fallbackSelection: ModelSelection,
+  options?: {
+    provider?: TerminalProvider;
+    lastKnownMeta?: CachedModelMeta | null;
+    providerModels?: readonly ModelOption[];
+  },
 ): string {
+  const effectiveProvider = options?.provider ?? meta?.provider;
   const rawModel = meta?.model?.trim();
-  if (!rawModel) {
-    return formatHeaderModelEffortLabel(fallbackSelection);
+  if (rawModel) {
+    if (/^orchestrator\b/i.test(rawModel) && fallbackSelection.kind === "orchestrator") {
+      return formatHeaderModelEffortLabel(fallbackSelection, {
+        provider: effectiveProvider,
+        providerModels: options?.providerModels,
+      });
+    }
+    const compact = compactModelName(rawModel);
+    const effort =
+      formatEffortShort(meta?.effort) ??
+      resolveEffortFallback(compact, fallbackSelection, options?.lastKnownMeta, options?.providerModels);
+    return `${compact} · ${effort}`;
   }
-  const compactModel =
-    rawModel
-      .replace(/^Gemini\s+(?:\d+(?:\.\d+)*\s+)?/i, "")
-      .replace(/^Claude\s+/i, "")
-      .trim() || rawModel;
-  const rawEffort = meta?.effort?.trim();
-  if (!rawEffort) {
-    return compactModel;
+
+  const cachedModel = options?.lastKnownMeta?.model?.trim();
+  if (cachedModel) {
+    const compact = compactModelName(cachedModel);
+    const effort =
+      formatEffortShort(options?.lastKnownMeta?.effort) ??
+      resolveEffortFallback(compact, fallbackSelection, options?.lastKnownMeta, options?.providerModels);
+    return `${compact} · ${effort}`;
   }
-  const normalizedEffort = normalizeEffortToken(rawEffort);
-  const shortEffort = normalizedEffort
-    ? EFFORT_SHORT_LABELS[normalizedEffort]
-    : rawEffort.charAt(0).toUpperCase() + rawEffort.slice(1);
-  return `${compactModel} · ${shortEffort}`;
+
+  return formatHeaderModelEffortLabel(fallbackSelection, {
+    provider: effectiveProvider,
+    providerModels: options?.providerModels,
+  });
 }
 
 export function selectQuotaBucketForSelection(

@@ -323,6 +323,28 @@
         "size_bytes": { "type": "integer", "minimum": 0 },
         "encoding": { "type": "string", "enum": ["utf-8", "base64"] }
       }
+    },
+    "AttachmentUploadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filename", "mime_type", "data_base64"],
+      "properties": {
+        "filename": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "mime_type": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "data_base64": { "type": "string", "minLength": 1 }
+      }
+    },
+    "AttachmentUploadResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "filename", "mime_type", "size_bytes", "rel_path"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-f0-9]{16,32}$" },
+        "filename": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "mime_type": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "rel_path": { "type": "string", "minLength": 1, "maxLength": 500 }
+      }
     }
   }
 }

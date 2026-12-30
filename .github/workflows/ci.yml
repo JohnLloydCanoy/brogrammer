@@ -15,6 +15,7 @@ jobs:
   bro-cli-lint-typecheck:
     name: bro-cli (ruff & mypy)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -40,6 +41,7 @@ jobs:
   bro-cli-tests:
     name: bro-cli (${{ matrix.os }}, py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +79,7 @@ jobs:
   bro-mobile-tests:
     name: bro-mobile (typecheck & jest)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: bro-mobile

@@ -117,8 +117,8 @@ def test_spec_collects_pyte_wcwidth_and_cryptography_on_linux(
 ) -> None:
     captured, collected = _eval_spec(monkeypatch, platform_name="linux")
 
-    assert set(collected) == {"cryptography", "pyte", "wcwidth"}
-    for pkg in ("cryptography", "pyte", "wcwidth"):
+    assert set(collected) == {"cryptography", "pyte", "wcwidth", "watchfiles"}
+    for pkg in ("cryptography", "pyte", "wcwidth", "watchfiles"):
         assert (f"<{pkg}-data>", pkg) in captured["datas"]
         assert (f"<{pkg}-bin>", pkg) in captured["binaries"]
         assert f"{pkg}.__sentinel__" in captured["hiddenimports"]
@@ -132,7 +132,7 @@ def test_spec_collects_winpty_native_binaries_and_excludes_tests_on_windows(
     winpty_dir = _make_fake_winpty_dir(tmp_path, include_binaries=True)
     captured, collected = _eval_spec(monkeypatch, platform_name="win32", winpty_dir=winpty_dir)
 
-    assert set(collected) == {"cryptography", "pyte", "wcwidth", "winpty"}
+    assert set(collected) == {"cryptography", "pyte", "wcwidth", "watchfiles", "winpty"}
     binary_entries = [(Path(src).name.lower(), dest) for src, dest in captured["binaries"]]
     for expected in (
         "_winpty.cp311-win_amd64.pyd",
@@ -175,6 +175,7 @@ def test_real_windows_winpty_installation_matches_spec(monkeypatch: pytest.Monke
     assert "winpty" in collected
     assert "pyte" in collected
     assert "wcwidth" in collected
+    assert "watchfiles" in collected
 
     winpty_bins = {
         Path(src).name.lower() for src, dest in captured["binaries"] if dest == "winpty"

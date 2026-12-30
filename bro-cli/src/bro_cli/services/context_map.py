@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from bro_cli.common import utc_now_iso
+from bro_cli.common import utc_now_iso, write_json_atomic
 from bro_cli.services.state import context_map_path, init_project_state
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ def generate_context_map(project_root: Path) -> dict[str, Any]:
         "files": collect_project_files(project_root),
     }
     out_path = context_map_path(project_root)
-    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(out_path, payload)
     return payload
 
 

@@ -14,10 +14,11 @@ import {
   getDefaultFileViewMode,
   parseSvgDimensions,
   sanitizeSvgMarkup,
+  shouldReloadPreviewForProjectUpdate,
   splitParentAndFileName,
 } from "../services/session/filePreview";
 import { fetchFileContent } from "../services/network/api";
-import type { PairingQR } from "../types/protocol";
+import type { PairingQR, ProjectFilesUpdatedMessage } from "../types/protocol";
 
 describe("filePreview helpers", () => {
   test("detects preview kinds and defaults by extension or mime type", () => {
@@ -177,5 +178,30 @@ describe("filePreview helpers", () => {
       "http://192.168.1.10:8765/file?path=assets%2Fimg.png&allow_images=true",
       expect.objectContaining({ method: "GET" }),
     );
+  });
+
+  test("shouldReloadPreviewForProjectUpdate handles normalization, assets, and truncation", () => {
+    const baseUpdate: ProjectFilesUpdatedMessage = {
+      type: "project_files_updated",
+      seq: 5,
+      project: "brogrammer",
+      changed_paths: ["src\\app.ts", "./docs/diagram.png"],
+      changed_count: 2,
+      timestamp: "2026-12-30T10:30:00Z",
+    };
+
+    expect(shouldReloadPreviewForProjectUpdate("src/app.ts", null)).toBe(false);
+    expect(shouldReloadPreviewForProjectUpdate("./src/app.ts", baseUpdate)).toBe(true);
+    expect(shouldReloadPreviewForProjectUpdate("README.md", baseUpdate)).toBe(false);
+    expect(
+      shouldReloadPreviewForProjectUpdate("docs/guide.md", baseUpdate, ["docs/diagram.png"]),
+    ).toBe(true);
+
+    const truncated: ProjectFilesUpdatedMessage = {
+      ...baseUpdate,
+      changed_paths: ["other.ts"],
+      changed_count: 250,
+    };
+    expect(shouldReloadPreviewForProjectUpdate("README.md", truncated)).toBe(true);
   });
 });

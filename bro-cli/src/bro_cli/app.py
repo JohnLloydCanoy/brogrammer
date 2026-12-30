@@ -21,6 +21,7 @@ from bro_cli.api.ws import (
     RevertHandler,
     WsSessionManager,
 )
+from bro_cli.common import utc_now_iso
 from bro_cli.monitor import MobileLogMonitor, mobile_logs_path
 from bro_cli.runners.agent_runner import AgentRunner
 from bro_cli.runners.dispatcher import TurnDispatcher
@@ -34,9 +35,12 @@ from bro_cli.runners.terminal_manager import (
 )
 from bro_cli.services.activity_log import ActivityLog
 from bro_cli.services.agy_info import AgyInfoService
+from bro_cli.services.attachments import MAX_ATTACHMENT_HTTP_BODY_BYTES, AttachmentStore
+from bro_cli.services.context_map import generate_context_map
 from bro_cli.services.discovery import DiscoveryBroadcaster
 from bro_cli.services.git_revert import TurnChangeTracker
 from bro_cli.services.pairing import PairingPinManager
+from bro_cli.services.project_watcher import ProjectFileWatcher
 from bro_cli.services.projects import compute_project_id, load_or_create_host_id
 
 MAX_HTTP_BODY_BYTES = 256 * 1024
@@ -46,19 +50,28 @@ MAX_WS_MESSAGE_BYTES = 128 * 1024
 class _MaxBodySizeMiddleware:
     """ASGI middleware capping incoming HTTP request bodies (Content-Length and streamed)."""
 
-    def __init__(self, app: ASGIApp, max_body_bytes: int = MAX_HTTP_BODY_BYTES) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_body_bytes: int = MAX_HTTP_BODY_BYTES,
+        path_body_limits: dict[tuple[str, str], int] | None = None,
+    ) -> None:
         self.app = app
         self.max_body_bytes = max_body_bytes
+        self.path_body_limits = path_body_limits or {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        route_key = (str(scope.get("method", "")).upper(), str(scope.get("path", "")))
+        limit_bytes = self.path_body_limits.get(route_key, self.max_body_bytes)
+
         for header_name, header_value in scope.get("headers", ()):
             if header_name.lower() == b"content-length":
                 try:
-                    if int(header_value.decode("latin-1").strip()) > self.max_body_bytes:
+                    if int(header_value.decode("latin-1").strip()) > limit_bytes:
                         response = JSONResponse(
                             {"detail": "Request body too large."},
                             status_code=413,
@@ -79,7 +92,7 @@ class _MaxBodySizeMiddleware:
             if message["type"] == "http.request":
                 body = message.get("body", b"")
                 received += len(body)
-                if received > self.max_body_bytes:
+                if received > limit_bytes:
                     # Stop FastAPI from buffering more bytes; emit 413 after app unwinds.
                     too_large = True
                     return {"type": "http.request", "body": b"", "more_body": False}
@@ -116,10 +129,12 @@ class ServerState:
     agy_info: AgyInfoService
     mobile_monitor: MobileLogMonitor
     terminal_manager: TerminalManager
+    attachment_store: AttachmentStore
     host_id: str
     project_id: str
     pairing_pin_manager: PairingPinManager | None = None
     discovery_broadcaster: DiscoveryBroadcaster | None = None
+    project_watcher: ProjectFileWatcher | None = None
     user_config_dir: Path | None = None
     tls_fingerprint: str | None = None
     auth_rate_limiter: AuthRateLimiter = field(default_factory=AuthRateLimiter)
@@ -149,6 +164,7 @@ def create_app(
     project_id: str | None = None,
     pairing_pin_manager: PairingPinManager | None = None,
     discovery_broadcaster: DiscoveryBroadcaster | None = None,
+    project_watcher: ProjectFileWatcher | None = None,
     terminal_manager: TerminalManager | None = None,
     tls_fingerprint: str | None = None,
     auth_rate_limiter: AuthRateLimiter | None = None,
@@ -165,6 +181,7 @@ def create_app(
     log = activity_log if activity_log is not None else ActivityLog(enabled=False, secrets=(api_key,))
     has_custom_agy_info = agy_info is not None
     active_agy_info = agy_info or AgyInfoService()
+    attachment_store = AttachmentStore(project_root=resolved_root, session_boot_id=boot_id)
     shell_runner = ShellRunner(project_root=resolved_root, timeout_sec=shell_timeout_sec)
     change_tracker = TurnChangeTracker(project_root=resolved_root)
     confirm_manager = ConfirmationManager(timeout_sec=confirm_timeout_sec)
@@ -189,6 +206,7 @@ def create_app(
         activity_log=log,
         agy_info=active_agy_info,
         log_quota=has_custom_agy_info,
+        attachment_store=attachment_store,
     )
     if active_agent_runner.on_turn_success is None:
         active_agent_runner.on_turn_success = dispatcher.emit_edit_summary
@@ -213,6 +231,12 @@ def create_app(
         )
     )
 
+    def _on_client_connection_change(connected: bool) -> None:
+        if discovery_broadcaster is not None:
+            discovery_broadcaster.set_client_connected(connected)
+        if project_watcher is not None:
+            project_watcher.set_client_connected(connected)
+
     ws_manager = WsSessionManager(
         session_boot_id=boot_id,
         command_handler=command_handler or dispatcher.dispatch,
@@ -222,12 +246,32 @@ def create_app(
         on_end_session=_handle_session_end,
         activity_log=log,
         terminal_manager=active_terminal_manager,
+        attachment_store=attachment_store,
         on_client_connection_change=(
-            discovery_broadcaster.set_client_connected
-            if discovery_broadcaster is not None
+            _on_client_connection_change
+            if (discovery_broadcaster is not None or project_watcher is not None)
             else None
         ),
     )
+
+    if project_watcher is not None and not project_watcher.has_flush_callback:
+        async def _flush_project_files(changed_paths: list[str], changed_count: int) -> bool:
+            await asyncio.to_thread(generate_context_map, resolved_root)
+            if not ws_manager.has_connected_client:
+                return False
+            await ws_manager.emit(
+                {
+                    "type": "project_files_updated",
+                    "project": resolved_root.name[:128],
+                    "changed_paths": changed_paths,
+                    "changed_count": changed_count,
+                    "timestamp": utc_now_iso(),
+                }
+            )
+            return True
+
+        project_watcher.set_on_flush(_flush_project_files)
+
     state = ServerState(
         project_root=resolved_root,
         api_key=api_key,
@@ -241,10 +285,12 @@ def create_app(
         agy_info=active_agy_info,
         mobile_monitor=active_mobile_monitor,
         terminal_manager=active_terminal_manager,
+        attachment_store=attachment_store,
         host_id=resolved_host_id,
         project_id=resolved_project_id,
         pairing_pin_manager=pairing_pin_manager,
         discovery_broadcaster=discovery_broadcaster,
+        project_watcher=project_watcher,
         user_config_dir=user_config_dir,
         tls_fingerprint=tls_fingerprint,
         auth_rate_limiter=auth_rate_limiter if auth_rate_limiter is not None else AuthRateLimiter(),
@@ -253,26 +299,49 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        await asyncio.to_thread(attachment_store.cleanup_stale)
         if discovery_broadcaster is not None:
             discovery_broadcaster.start()
+        if project_watcher is not None:
+            project_watcher.start()
         if on_startup is not None:
             startup_outcome = on_startup()
             if asyncio.iscoroutine(startup_outcome):
                 await startup_outcome
         try:
             yield
+        except asyncio.CancelledError:
+            # Forced ASGI teardown can cancel an idle lifespan task; avoid reporting shutdown.failed.
+            pass
         finally:
             if discovery_broadcaster is not None:
                 discovery_broadcaster.stop()
             confirm_manager.cancel_all()
             shell_runner.kill_active()
-            await active_agent_runner.akill_active()
-            await active_terminal_manager.kill_all()
-            if on_shutdown is not None:
-                on_shutdown()
+            try:
+                if project_watcher is not None:
+                    await project_watcher.stop()
+            finally:
+                try:
+                    await active_agent_runner.akill_active()
+                finally:
+                    try:
+                        await active_terminal_manager.kill_all()
+                    finally:
+                        try:
+                            await asyncio.to_thread(attachment_store.cleanup)
+                        finally:
+                            if on_shutdown is not None:
+                                on_shutdown()
 
     app = FastAPI(title="Brogrammer Host Daemon", version=__version__, lifespan=lifespan)
-    app.add_middleware(_MaxBodySizeMiddleware, max_body_bytes=max_http_body_bytes)
+    app.add_middleware(
+        _MaxBodySizeMiddleware,
+        max_body_bytes=max_http_body_bytes,
+        path_body_limits={
+            ("POST", "/attachments"): max(max_http_body_bytes, MAX_ATTACHMENT_HTTP_BODY_BYTES)
+        },
+    )
     app.state.bro = state
     app.include_router(build_pairing_router(state))
     app.include_router(build_rest_router(state))

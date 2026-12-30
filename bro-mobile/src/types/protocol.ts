@@ -162,12 +162,27 @@ export interface FileContentResponse {
   encoding?: "utf-8" | "base64";
 }
 
+export interface AttachmentUploadRequest {
+  filename: string;
+  mime_type: string;
+  data_base64: string;
+}
+
+export interface AttachmentUploadResponse {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  rel_path: string;
+}
+
 export interface CommandMessage {
   type: "command";
   task_id: string;
   mode: CommandMode;
   agent_mode: AgentMode;
   text: string;
+  attachment_ids?: string[];
   conversation_id?: string;
   tab_id?: string;
   model?: string;
@@ -256,6 +271,7 @@ export interface TerminalChatSubmitMessage {
   type: "terminal_chat_submit";
   tab_id: string;
   text: string;
+  attachment_ids?: string[];
   sensitive?: boolean;
 }
 
@@ -542,6 +558,15 @@ export interface TerminalPlanDocumentMessage {
   source: "artifact" | "inline";
 }
 
+export interface ProjectFilesUpdatedMessage {
+  type: "project_files_updated";
+  seq: number;
+  project: string;
+  changed_paths: string[];
+  changed_count: number;
+  timestamp: string;
+}
+
 export type WsServerMessage =
   | AckMessage
   | OutputChunkMessage
@@ -558,4 +583,5 @@ export type WsServerMessage =
   | TerminalClosedMessage
   | TerminalChatStateMessage
   | TerminalChatPatchMessage
-  | TerminalPlanDocumentMessage;
+  | TerminalPlanDocumentMessage
+  | ProjectFilesUpdatedMessage;

@@ -24,6 +24,7 @@ import {
   getDefaultFileViewMode,
   getSvgBackdropLabel,
   sanitizeSvgMarkup,
+  shouldReloadPreviewForProjectUpdate,
   splitParentAndFileName,
   type FileViewMode,
   type SvgBackdrop,
@@ -38,7 +39,10 @@ import {
   computeMonospaceBlockMinWidth,
   parsePlanMarkdown,
 } from "../../services/session/planMarkdown";
-import type { FileContentResponse } from "../../types/protocol";
+import type {
+  FileContentResponse,
+  ProjectFilesUpdatedMessage,
+} from "../../types/protocol";
 import { MarkdownBlocks } from "../chat/MarkdownBlocks";
 import { CopyButton } from "../ui";
 
@@ -75,6 +79,7 @@ interface FilePreviewPaneProps {
   isSelected: boolean;
   uiTheme: UiThemeId;
   projectFiles: readonly string[];
+  lastProjectFilesUpdate?: ProjectFilesUpdatedMessage | null;
   topInset: number;
   bottomInset: number;
   onReadFile: (
@@ -90,6 +95,7 @@ export function FilePreviewPane({
   isSelected,
   uiTheme,
   projectFiles,
+  lastProjectFilesUpdate = null,
   topInset,
   bottomInset,
   onReadFile,
@@ -115,6 +121,7 @@ export function FilePreviewPane({
   const [markdownAssets, setMarkdownAssets] = useState<Record<string, string>>({});
 
   const requestSeqRef = useRef(0);
+  const lastSeenUpdateSeqRef = useRef(lastProjectFilesUpdate?.seq ?? 0);
 
   const loadFile = useCallback(async () => {
     const reqId = requestSeqRef.current + 1;
@@ -170,6 +177,33 @@ export function FilePreviewPane({
     [file, filePath],
   );
   const canToggle = canToggleFilePreview(kind);
+  const markdownAssetPaths = useMemo(
+    () =>
+      kind === "markdown" && file
+        ? extractRelativeMarkdownImagePaths(file.content, file.path)
+        : [],
+    [kind, file],
+  );
+
+  useEffect(() => {
+    if (!lastProjectFilesUpdate) {
+      lastSeenUpdateSeqRef.current = 0;
+      return;
+    }
+    if (lastProjectFilesUpdate.seq <= lastSeenUpdateSeqRef.current) {
+      return;
+    }
+    lastSeenUpdateSeqRef.current = lastProjectFilesUpdate.seq;
+    if (
+      shouldReloadPreviewForProjectUpdate(
+        filePath,
+        lastProjectFilesUpdate,
+        markdownAssetPaths,
+      )
+    ) {
+      setReloadTick((n) => n + 1);
+    }
+  }, [lastProjectFilesUpdate, filePath, markdownAssetPaths]);
 
   const parsedBlocks = useMemo(
     () =>

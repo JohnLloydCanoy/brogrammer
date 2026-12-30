@@ -11,6 +11,9 @@ CLIENT_LOG_MAX_CHARS = 500
 TERMINAL_INPUT_MAX_CHARS = 16000
 CONVERSATION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
 CONVERSATION_ID_RE = re.compile(CONVERSATION_ID_PATTERN)
+ATTACHMENT_ID_PATTERN = r"^[a-f0-9]{16,32}$"
+ATTACHMENT_ID_RE = re.compile(ATTACHMENT_ID_PATTERN)
+MAX_ATTACHMENTS_PER_PROMPT = 5
 
 EffortLevel = Literal["none", "low", "medium", "high", "xhigh", "max"]
 ClientLogLevel = Literal["info", "warn", "error"]
@@ -38,7 +41,10 @@ class CommandMessage(_StrictModel):
     task_id: str = Field(min_length=1)
     mode: Literal["shell", "agent"]
     agent_mode: Literal["safe", "auto"]
-    text: str = Field(min_length=1, max_length=AGENT_MAX_CHARS)
+    text: str = Field(max_length=AGENT_MAX_CHARS)
+    attachment_ids: list[str] | None = Field(
+        default=None, min_length=1, max_length=MAX_ATTACHMENTS_PER_PROMPT
+    )
     conversation_id: str | None = Field(
         default=None, min_length=1, max_length=128, pattern=CONVERSATION_ID_PATTERN
     )
@@ -48,7 +54,13 @@ class CommandMessage(_StrictModel):
     orchestrator: OrchestratorConfig | None = None
 
     @model_validator(mode="after")
-    def _enforce_shell_limit(self) -> CommandMessage:
+    def _validate_command(self) -> CommandMessage:
+        if self.attachment_ids:
+            for aid in self.attachment_ids:
+                if ATTACHMENT_ID_RE.match(aid) is None:
+                    raise ValueError(f"invalid attachment id: {aid!r}")
+        if not self.text and not self.attachment_ids:
+            raise ValueError("text or attachment_ids is required")
         if self.mode == "shell" and len(self.text) > SHELL_MAX_CHARS:
             raise ValueError(f"shell commands are limited to {SHELL_MAX_CHARS} characters")
         return self
@@ -124,8 +136,21 @@ class TerminalResizeMessage(_StrictModel):
 class TerminalChatSubmitMessage(_StrictModel):
     type: Literal["terminal_chat_submit"]
     tab_id: str = Field(min_length=1, max_length=64)
-    text: str = Field(min_length=1, max_length=TERMINAL_INPUT_MAX_CHARS)
+    text: str = Field(max_length=TERMINAL_INPUT_MAX_CHARS)
+    attachment_ids: list[str] | None = Field(
+        default=None, min_length=1, max_length=MAX_ATTACHMENTS_PER_PROMPT
+    )
     sensitive: bool = False
+
+    @model_validator(mode="after")
+    def _validate_submit(self) -> TerminalChatSubmitMessage:
+        if self.attachment_ids:
+            for aid in self.attachment_ids:
+                if ATTACHMENT_ID_RE.match(aid) is None:
+                    raise ValueError(f"invalid attachment id: {aid!r}")
+        if not self.text and not self.attachment_ids:
+            raise ValueError("text or attachment_ids is required")
+        return self
 
 
 class TerminalSetModelMessage(_StrictModel):
@@ -163,3 +188,17 @@ class FileContentResponse(_StrictModel):
     mime_type: str = Field(min_length=1)
     size_bytes: int = Field(ge=0)
     encoding: Literal["utf-8", "base64"] = "utf-8"
+
+
+class AttachmentUploadBody(_StrictModel):
+    filename: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=128)
+    data_base64: str = Field(min_length=1)
+
+
+class AttachmentUploadResponse(_StrictModel):
+    id: str = Field(pattern=ATTACHMENT_ID_PATTERN)
+    filename: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(min_length=1, max_length=128)
+    size_bytes: int = Field(ge=1)
+    rel_path: str = Field(min_length=1, max_length=500)
