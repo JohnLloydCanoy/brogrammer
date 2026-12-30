@@ -162,3 +162,4 @@ class FileContentResponse(_StrictModel):
     content: str
     mime_type: str = Field(min_length=1)
     size_bytes: int = Field(ge=0)
+    encoding: Literal["utf-8", "base64"] = "utf-8"

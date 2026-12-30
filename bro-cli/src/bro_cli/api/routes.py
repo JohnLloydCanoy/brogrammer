@@ -192,10 +192,13 @@ def build_rest_router(state: ServerState) -> APIRouter:
     async def file_content(
         response: Response,
         path: str = Query(..., min_length=1),
+        allow_images: bool = Query(default=False),
     ) -> FileContentResponse:
         response.headers["Cache-Control"] = "no-store"
         try:
-            return await asyncio.to_thread(read_project_file, state.project_root, path)
+            return await asyncio.to_thread(
+                read_project_file, state.project_root, path, allow_images=allow_images
+            )
         except FileReadError as exc:
             raise HTTPException(
                 status_code=exc.status_code,

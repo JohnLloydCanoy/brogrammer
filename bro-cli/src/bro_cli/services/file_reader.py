@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import mimetypes
 import subprocess
 from pathlib import Path, PureWindowsPath
@@ -8,6 +9,16 @@ from bro_cli.api.schemas import FileContentResponse
 from bro_cli.services.context_map import FALLBACK_IGNORE_DIRS
 
 MAX_FILE_READ_BYTES = 512 * 1024
+MAX_IMAGE_READ_BYTES = 2 * 1024 * 1024
+
+_ALLOWED_BINARY_IMAGE_MIMES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+}
 
 _BLOCKED_INTERNAL_DIRS = frozenset({".git", ".brogrammer"})
 _ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.template", ".env.sample"})
@@ -118,8 +129,10 @@ def read_project_file(
     project_root: Path,
     rel_path: str,
     max_bytes: int = MAX_FILE_READ_BYTES,
+    *,
+    allow_images: bool = False,
 ) -> FileContentResponse:
-    """Safely read a UTF-8 project file inside project_root for read-only inspection."""
+    """Safely read a UTF-8 project file (or allowlisted base64 image) inside project_root."""
     parts = _normalize_relative_parts(rel_path)
     sensitive_reason = _is_sensitive_parts(parts)
     if sensitive_reason is not None:
@@ -146,12 +159,29 @@ def read_project_file(
     if _is_gitignored(root_resolved, posix_rel_path, resolved_parts):
         raise FileReadError(403, "File is ignored by .gitignore.")
 
-    if resolved.stat().st_size > max_bytes:
-        raise FileReadError(413, f"File exceeds {max_bytes // 1024} KiB preview limit.")
+    image_mime = (
+        _ALLOWED_BINARY_IMAGE_MIMES.get(resolved.suffix.lower())
+        if allow_images
+        else None
+    )
+    effective_max = max(max_bytes, MAX_IMAGE_READ_BYTES) if image_mime else max_bytes
+
+    if resolved.stat().st_size > effective_max:
+        raise FileReadError(413, f"File exceeds {effective_max // 1024} KiB preview limit.")
 
     raw = resolved.read_bytes()
-    if len(raw) > max_bytes:
-        raise FileReadError(413, f"File exceeds {max_bytes // 1024} KiB preview limit.")
+    if len(raw) > effective_max:
+        raise FileReadError(413, f"File exceeds {effective_max // 1024} KiB preview limit.")
+
+    if image_mime is not None:
+        return FileContentResponse(
+            path=posix_rel_path,
+            content=base64.b64encode(raw).decode("ascii"),
+            mime_type=image_mime,
+            size_bytes=len(raw),
+            encoding="base64",
+        )
+
     if b"\x00" in raw:
         raise FileReadError(415, "Binary files cannot be displayed as text.")
 
@@ -165,4 +195,5 @@ def read_project_file(
         content=content,
         mime_type=_detect_mime_type(resolved.name),
         size_bytes=len(raw),
+        encoding="utf-8",
     )

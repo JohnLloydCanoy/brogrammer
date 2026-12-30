@@ -100,6 +100,12 @@ describe("planMarkdown parser and inline spans", () => {
     expect(plain).not.toContain("**");
     expect(plain).not.toContain("`");
     expect(plain).not.toContain("](");
+
+    const underscoreSpans = parseInlineSpans("_Coming soon._ Use snake_case_var for IDs.");
+    expect(underscoreSpans).toEqual([
+      { type: "italic", text: "Coming soon." },
+      { type: "text", text: " Use snake_case_var for IDs." },
+    ]);
   });
 
   it("parses headings, callouts, lists, dividers, and fenced code blocks", () => {

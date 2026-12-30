@@ -526,3 +526,72 @@ def test_file_endpoint_enforces_security_size_and_binary_guards(
         raise AssertionError("Expected FileReadError for symlink targeting .env")
     except FileReadError as exc:
         assert exc.status_code == 403
+
+
+def test_file_endpoint_supports_allowlisted_base64_images_only(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    import base64
+
+    from bro_cli.services.file_reader import MAX_IMAGE_READ_BYTES
+
+    monkeypatch.setenv("BROGRAMMER_HOME", str(tmp_path / "bro_home"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text("secret.png\n", encoding="utf-8")
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake"
+    (repo / "logo.png").write_bytes(png_bytes)
+    (repo / "secret.png").write_bytes(png_bytes)
+    (repo / "bin.dat").write_bytes(b"\x00\x01\x02\x03")
+    (repo / "huge.png").write_bytes(b"x" * (MAX_IMAGE_READ_BYTES + 1))
+
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    key = generate_api_key()
+    headers = {"Authorization": f"Bearer {key}"}
+    client = TestClient(create_app(repo, api_key=key))
+
+    # Default allow_images=False rejects binary PNG with 415.
+    assert client.get("/file", params={"path": "logo.png"}, headers=headers).status_code == 415
+
+    # Opt-in allow_images=True serves allowlisted raster image as base64.
+    resp = client.get(
+        "/file",
+        params={"path": "logo.png", "allow_images": "true"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("Cache-Control") == "no-store"
+    body = resp.json()
+    _validate_rest_def("FileContentResponse", body)
+    assert body["path"] == "logo.png"
+    assert body["mime_type"] == "image/png"
+    assert body["encoding"] == "base64"
+    assert body["size_bytes"] == len(png_bytes)
+    assert base64.b64decode(body["content"]) == png_bytes
+
+    # Non-image binary files remain blocked even with allow_images=true.
+    assert (
+        client.get(
+            "/file", params={"path": "bin.dat", "allow_images": "true"}, headers=headers
+        ).status_code
+        == 415
+    )
+    # .gitignore, traversal, and size caps still apply.
+    assert (
+        client.get(
+            "/file", params={"path": "secret.png", "allow_images": "true"}, headers=headers
+        ).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            "/file", params={"path": "../logo.png", "allow_images": "true"}, headers=headers
+        ).status_code
+        == 400
+    )
+    assert (
+        client.get(
+            "/file", params={"path": "huge.png", "allow_images": "true"}, headers=headers
+        ).status_code
+        == 413
+    )

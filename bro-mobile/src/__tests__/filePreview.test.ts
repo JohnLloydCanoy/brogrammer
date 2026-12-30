@@ -156,5 +156,26 @@ describe("filePreview helpers", () => {
     await expect(fetchFileContent(qr, "big.log", 5000, failFetch)).rejects.toThrow(
       "File exceeds 512 KiB preview limit.",
     );
+
+    const imgFetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        path: "assets/img.png",
+        content: "aGVsbG8=",
+        mime_type: "image/png",
+        size_bytes: 5,
+        encoding: "base64",
+      }),
+    }) as unknown as typeof fetch;
+    const imgData = await fetchFileContent(qr, "assets/img.png", {
+      allowImages: true,
+      fetchFn: imgFetch,
+    });
+    expect(imgData.encoding).toBe("base64");
+    expect(imgFetch).toHaveBeenCalledWith(
+      "http://192.168.1.10:8765/file?path=assets%2Fimg.png&allow_images=true",
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 });
