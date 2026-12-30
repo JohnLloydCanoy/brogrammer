@@ -29,7 +29,7 @@ from bro_cli.api.schemas import (
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
 from bro_cli.services.cli_models import get_provider_models
-from bro_cli.services.context_map import load_or_generate_context_map
+from bro_cli.services.context_map import generate_context_map, load_or_generate_context_map
 from bro_cli.services.file_reader import FileReadError, read_project_file
 from bro_cli.services.skills import CommandProvider, SkillScope, create_skill, discover_slash_commands
 from bro_cli.services.state import (
@@ -185,8 +185,9 @@ def build_rest_router(state: ServerState) -> APIRouter:
         return {"sessions": remaining}
 
     @router.get("/context-map")
-    async def context_map() -> dict[str, Any]:
-        return await asyncio.to_thread(load_or_generate_context_map, state.project_root)
+    async def context_map(refresh: bool = Query(default=False)) -> dict[str, Any]:
+        loader = generate_context_map if refresh else load_or_generate_context_map
+        return await asyncio.to_thread(loader, state.project_root)
 
     @router.get("/file", response_model=FileContentResponse)
     async def file_content(

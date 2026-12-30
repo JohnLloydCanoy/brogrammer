@@ -245,8 +245,10 @@ export function fetchContextMap(
   qr: PairingQR,
   timeoutMs = 3000,
   fetchFn: typeof fetch = fetch,
+  refresh = false,
 ): Promise<ContextMapResponse> {
-  return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
+  const path = refresh ? "/context-map?refresh=1" : "/context-map";
+  return requestJson<ContextMapResponse>(qr, path, "GET", timeoutMs, fetchFn);
 }
 
 export interface FetchFileContentOptions {

@@ -18,7 +18,8 @@
     { "$ref": "#/$defs/TerminalClosedMessage" },
     { "$ref": "#/$defs/TerminalChatStateMessage" },
     { "$ref": "#/$defs/TerminalChatPatchMessage" },
-    { "$ref": "#/$defs/TerminalPlanDocumentMessage" }
+    { "$ref": "#/$defs/TerminalPlanDocumentMessage" },
+    { "$ref": "#/$defs/ProjectFilesUpdatedMessage" }
   ],
   "$defs": {
     "EditedFile": {
@@ -483,6 +484,24 @@
         "turn_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "markdown": { "type": "string", "minLength": 1 },
         "source": { "type": "string", "enum": ["artifact", "inline"] }
+      }
+    },
+    "ProjectFilesUpdatedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "project", "changed_paths", "changed_count", "timestamp"],
+      "properties": {
+        "type": { "const": "project_files_updated" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "project": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "changed_paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "changed_count": { "type": "integer", "minimum": 1 },
+        "timestamp": { "type": "string", "format": "date-time" }
       }
     }
   }

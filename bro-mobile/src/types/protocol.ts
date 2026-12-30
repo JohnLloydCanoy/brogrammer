@@ -542,6 +542,15 @@ export interface TerminalPlanDocumentMessage {
   source: "artifact" | "inline";
 }
 
+export interface ProjectFilesUpdatedMessage {
+  type: "project_files_updated";
+  seq: number;
+  project: string;
+  changed_paths: string[];
+  changed_count: number;
+  timestamp: string;
+}
+
 export type WsServerMessage =
   | AckMessage
   | OutputChunkMessage
@@ -558,4 +567,5 @@ export type WsServerMessage =
   | TerminalClosedMessage
   | TerminalChatStateMessage
   | TerminalChatPatchMessage
-  | TerminalPlanDocumentMessage;
+  | TerminalPlanDocumentMessage
+  | ProjectFilesUpdatedMessage;

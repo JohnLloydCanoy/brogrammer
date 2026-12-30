@@ -1,3 +1,5 @@
+import type { ProjectFilesUpdatedMessage } from "../../types/protocol";
+
 export type FilePreviewKind = "markdown" | "svg" | "text";
 export type FileViewMode = "preview" | "raw";
 export type SvgBackdrop = "dark" | "light" | "checkerboard";
@@ -278,4 +280,40 @@ export function splitParentAndFileName(filePath: string): {
     fileName: normalized.slice(idx + 1),
     parentDir: normalized.slice(0, idx),
   };
+}
+
+export function normalizePreviewRelativePath(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^(?:\.\/)+/, "")
+    .replace(/^\/+/, "");
+}
+
+export function shouldReloadPreviewForProjectUpdate(
+  filePath: string,
+  update: ProjectFilesUpdatedMessage | null,
+  extraWatchedPaths: readonly string[] = [],
+): boolean {
+  if (!update) {
+    return false;
+  }
+  if (update.changed_count > update.changed_paths.length) {
+    return true;
+  }
+  const targets = new Set<string>();
+  const primary = normalizePreviewRelativePath(filePath);
+  if (primary) {
+    targets.add(primary);
+  }
+  for (const extra of extraWatchedPaths) {
+    const clean = normalizePreviewRelativePath(extra);
+    if (clean) {
+      targets.add(clean);
+    }
+  }
+  if (targets.size === 0) {
+    return false;
+  }
+  return update.changed_paths.some((changed) => targets.has(normalizePreviewRelativePath(changed)));
 }

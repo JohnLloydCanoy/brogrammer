@@ -731,6 +731,14 @@
         "conversation_id": "tab-1",
         "files": [{ "path": "README.md", "status": "modified" }],
         "summary": "Updated README."
+      },
+      {
+        "type": "project_files_updated",
+        "seq": 23,
+        "project": "brogrammer",
+        "changed_paths": ["bro-cli/src/bro_cli/app.py", "README.md"],
+        "changed_count": 2,
+        "timestamp": "2026-12-30T10:30:00Z"
       }
     ],
     "invalid": [
@@ -828,6 +836,31 @@
         "turn_id": "turn-2",
         "markdown": "# Plan",
         "source": "unknown"
+      },
+      {
+        "type": "project_files_updated",
+        "seq": 25,
+        "project": "brogrammer",
+        "changed_paths": [],
+        "changed_count": 1,
+        "timestamp": "2026-12-30T10:30:00Z"
+      },
+      {
+        "type": "project_files_updated",
+        "seq": 26,
+        "project": "brogrammer",
+        "changed_paths": ["README.md"],
+        "changed_count": 0,
+        "timestamp": "2026-12-30T10:30:00Z"
+      },
+      {
+        "type": "project_files_updated",
+        "seq": 27,
+        "project": "brogrammer",
+        "changed_paths": ["README.md"],
+        "changed_count": 1,
+        "timestamp": "2026-12-30T10:30:00Z",
+        "extra": true
       }
     ]
   }

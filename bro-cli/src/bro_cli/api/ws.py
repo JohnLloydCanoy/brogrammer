@@ -122,6 +122,10 @@ class WsSessionManager:
     def active_task_id(self) -> str | None:
         return self._active_task_id
 
+    @property
+    def has_connected_client(self) -> bool:
+        return self._conn is not None and not self._conn.closed
+
     def _start_connection(
         self, websocket: WebSocket, *, awaiting_resume: bool
     ) -> _SocketConnection:

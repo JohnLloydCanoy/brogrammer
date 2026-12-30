@@ -56,6 +56,7 @@ from bro_cli.services.pairing import (
     select_best_lan_ips,
 )
 from bro_cli.services.process_control import apply_low_priority
+from bro_cli.services.project_watcher import ProjectFileWatcher
 from bro_cli.services.projects import compute_project_id, load_or_create_host_id
 from bro_cli.services.state import (
     init_global_state,
@@ -316,6 +317,7 @@ def _run_server(
         project_id=project_id,
         pairing_pin_manager=pin_manager,
         discovery_broadcaster=discovery_broadcaster,
+        project_watcher=ProjectFileWatcher(project_root, activity_log=activity_log),
         tls_fingerprint=tls_fp,
         max_tabs=resolved_max_tabs,
         chat_debounce_sec=chat_debounce_sec,

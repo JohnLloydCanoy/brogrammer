@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -25,13 +25,18 @@ import {
   flattenFileTree,
   formatFileSelectionLabel,
   getInitialExpandedPaths,
+  pruneFileTreeSelection,
   toggleTreePath,
   type FileMentionTemplate,
   type FlattenedTreeRow,
 } from "../../services/session/fileTree";
 import { detectFilePreviewKind } from "../../services/session/filePreview";
 import { getKeyboardAvoidingConfig } from "../../services/ui/layout";
-import type { CommandMode, FileContentResponse } from "../../types/protocol";
+import type {
+  CommandMode,
+  FileContentResponse,
+  ProjectFilesUpdatedMessage,
+} from "../../types/protocol";
 import { PixelGridBackground } from "../home/PixelGridBackground";
 import {
   SettingsDockHorizon,
@@ -44,6 +49,7 @@ interface FileTreeModalProps {
   visible: boolean;
   projectName: string;
   files: readonly string[];
+  lastProjectFilesUpdate?: ProjectFilesUpdatedMessage | null;
   mode: CommandMode;
   uiTheme?: UiThemeId;
   onRefresh: () => void;
@@ -81,6 +87,7 @@ export function FileTreeModal({
   visible,
   projectName,
   files,
+  lastProjectFilesUpdate = null,
   mode,
   uiTheme = DEFAULT_UI_THEME,
   onRefresh,
@@ -106,15 +113,23 @@ export function FileTreeModal({
     [filteredTree, expandedPaths, isSearching],
   );
 
+  const initializedExpansionRef = useRef(false);
+
   useEffect(() => {
-    if (visible) {
-      setExpandedPaths(getInitialExpandedPaths(tree));
+    if (!visible) {
+      initializedExpansionRef.current = false;
+      setExpandedPaths(new Set());
+      setQuery("");
+      setSearchFocused(false);
+      setSelectedPaths(new Set());
+      setPreviewPath(null);
       return;
     }
-    setQuery("");
-    setSearchFocused(false);
-    setSelectedPaths(new Set());
-    setPreviewPath(null);
+    if (!initializedExpansionRef.current && tree.length > 0) {
+      initializedExpansionRef.current = true;
+      setExpandedPaths(getInitialExpandedPaths(tree));
+    }
+    setSelectedPaths((prev) => pruneFileTreeSelection(prev, tree));
   }, [visible, tree]);
 
   function applySelection(template: FileMentionTemplate) {
@@ -285,6 +300,7 @@ export function FileTreeModal({
             isSelected={selectedPaths.has(previewPath)}
             uiTheme={uiTheme}
             projectFiles={files}
+            lastProjectFilesUpdate={lastProjectFilesUpdate}
             topInset={safeArea.paddingTop}
             bottomInset={bottomInset}
             onReadFile={onReadFile}

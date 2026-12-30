@@ -75,6 +75,11 @@ def check_runtime_bundle(*, platform_name: str | None = None) -> list[str]:
     except Exception as exc:
         errors.append(f"cryptography runtime check failed: {exc}")
 
+    try:
+        importlib.import_module("watchfiles")
+    except Exception as exc:
+        errors.append(f"watchfiles runtime check failed: {exc}")
+
     if plat == "win32":
         try:
             import winpty

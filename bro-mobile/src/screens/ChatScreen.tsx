@@ -1114,6 +1114,7 @@ export function ChatScreen({
         uiTheme={settings.uiTheme}
         projectName={paired.host.project_name}
         files={session.contextFiles}
+        lastProjectFilesUpdate={session.lastProjectFilesUpdate}
         mode={isAiCliTab ? "agent" : "shell"}
         onRefresh={() => void session.refreshMetadata()}
         onApplyMentions={handleApplyFileMentions}

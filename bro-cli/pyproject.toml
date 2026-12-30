@@ -29,6 +29,7 @@ dependencies = [
     "pyte>=0.8.2",
     "pywinpty>=2.0.14; sys_platform == 'win32'",
     "cryptography>=43.0.0",
+    "watchfiles>=0.24.0",
 ]
 
 [project.urls]

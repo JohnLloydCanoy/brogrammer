@@ -77,6 +77,7 @@ import type {
   ModelOption,
   PairVerifyResponse,
   PairingQR,
+  ProjectFilesUpdatedMessage,
   RevertResultMessage,
   SessionRecord,
   SlashCommandItem,
@@ -97,6 +98,7 @@ export interface UseBrogrammerSessionResult {
   pendingConfirm: ConfirmRequestMessage | null;
   sessions: SessionRecord[];
   contextFiles: string[];
+  lastProjectFilesUpdate: ProjectFilesUpdatedMessage | null;
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
   startNewChat: () => void;
@@ -221,6 +223,10 @@ export function useBrogrammerSession(
     filterActiveSessions(initialHost.sessions, retentionHours),
   );
   const [contextFiles, setContextFiles] = useState<string[]>([]);
+  const [lastProjectFilesUpdate, setLastProjectFilesUpdate] =
+    useState<ProjectFilesUpdatedMessage | null>(null);
+  const contextMapReqSeqRef = useRef(0);
+  const prevStatusRef = useRef<WsConnectionStatus>("connecting");
   const [activeConversationId, setActiveConversationIdState] = useState<string | null>(
     initialConversationId,
   );
@@ -446,11 +452,29 @@ export function useBrogrammerSession(
     [qr, refreshCommands],
   );
 
+  const refreshContextMap = useCallback(
+    async (refresh = false): Promise<void> => {
+      const reqSeq = contextMapReqSeqRef.current + 1;
+      contextMapReqSeqRef.current = reqSeq;
+      try {
+        const res = await fetchContextMap(qr, 3000, fetch, refresh);
+        if (contextMapReqSeqRef.current === reqSeq) {
+          setContextFiles(res.files);
+        }
+      } catch (err) {
+        reportClientError("network", "fetchContextMap", err, "warn");
+      }
+    },
+    [qr],
+  );
+
   const refreshMetadata = useCallback(async () => {
     const activeRetention = retentionHoursRef.current;
+    const mapReqSeq = contextMapReqSeqRef.current + 1;
+    contextMapReqSeqRef.current = mapReqSeq;
     const [sessResult, mapResult, cmdResult] = await Promise.allSettled([
       fetchSessions(qr, 3000, fetch, activeRetention),
-      fetchContextMap(qr),
+      fetchContextMap(qr, 3000, fetch, true),
       fetchCommands(qr),
     ]);
     if (sessResult.status === "fulfilled") {
@@ -461,7 +485,9 @@ export function useBrogrammerSession(
       reportClientError("network", "fetchSessions", sessResult.reason, "warn");
     }
     if (mapResult.status === "fulfilled") {
-      setContextFiles(mapResult.value.files);
+      if (contextMapReqSeqRef.current === mapReqSeq) {
+        setContextFiles(mapResult.value.files);
+      }
     } else {
       reportClientError("network", "fetchContextMap", mapResult.reason, "warn");
     }
@@ -601,6 +627,11 @@ export function useBrogrammerSession(
       }
       if (msg.type === "terminal_plan_document") {
         setPlansByConversation((prev) => recordPlanFromTerminal(prev, msg));
+        return;
+      }
+      if (msg.type === "project_files_updated") {
+        setLastProjectFilesUpdate(msg);
+        void refreshContextMap(false);
         return;
       }
       if (msg.type === "terminal_chat_state") {
@@ -804,7 +835,7 @@ export function useBrogrammerSession(
         onEndedRef.current?.();
       }
     },
-    [refreshMetadata, refreshUsage, persistActiveConversation, persistEntriesFor],
+    [refreshMetadata, refreshContextMap, refreshUsage, persistActiveConversation, persistEntriesFor],
   );
 
   useEffect(() => {
@@ -815,9 +846,14 @@ export function useBrogrammerSession(
     client = new BrogrammerWsClient(qr, initialHost.session_boot_id, {
       onMessage: handleServerMessage,
       onStatusChange: (next) => {
+        const prev = prevStatusRef.current;
+        prevStatusRef.current = next;
         setStatus(next);
         if (next === "connected") {
           attachClientLogSender(sendLog);
+          if (prev === "reconnecting") {
+            void refreshContextMap(true);
+          }
         } else if (next === "reconnecting") {
           if (terminalStateRef.current.tabs.length === 0) {
             autoCreatedTerminalRef.current = false;
@@ -843,6 +879,7 @@ export function useBrogrammerSession(
         }
         setActiveTaskId(null);
         setPendingConfirm(null);
+        setLastProjectFilesUpdate(null);
         void refreshMetadata();
       },
     });
@@ -864,7 +901,7 @@ export function useBrogrammerSession(
       client.disconnect();
       clientRef.current = null;
     };
-  }, [qr, initialHost.session_boot_id, handleServerMessage, refreshMetadata]);
+  }, [qr, initialHost.session_boot_id, handleServerMessage, refreshMetadata, refreshContextMap]);
 
   const sendCommand = useCallback(
     (text: string, mode: CommandMode, agentMode: AgentMode): boolean => {
@@ -1249,6 +1286,7 @@ export function useBrogrammerSession(
     pendingConfirm,
     sessions,
     contextFiles,
+    lastProjectFilesUpdate,
     activeConversationId,
     setActiveConversationId: selectConversation,
     startNewChat,
