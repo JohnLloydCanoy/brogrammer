@@ -261,15 +261,22 @@ def create_app(
                 await startup_outcome
         try:
             yield
+        except asyncio.CancelledError:
+            # Forced ASGI teardown can cancel an idle lifespan task; avoid reporting shutdown.failed.
+            pass
         finally:
             if discovery_broadcaster is not None:
                 discovery_broadcaster.stop()
             confirm_manager.cancel_all()
             shell_runner.kill_active()
-            await active_agent_runner.akill_active()
-            await active_terminal_manager.kill_all()
-            if on_shutdown is not None:
-                on_shutdown()
+            try:
+                await active_agent_runner.akill_active()
+            finally:
+                try:
+                    await active_terminal_manager.kill_all()
+                finally:
+                    if on_shutdown is not None:
+                        on_shutdown()
 
     app = FastAPI(title="Brogrammer Host Daemon", version=__version__, lifespan=lifespan)
     app.add_middleware(_MaxBodySizeMiddleware, max_body_bytes=max_http_body_bytes)

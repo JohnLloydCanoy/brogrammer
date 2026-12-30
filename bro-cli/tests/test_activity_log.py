@@ -292,3 +292,120 @@ def test_agent_activity_log_includes_model_quota_and_usage_record(
     assert records[0]["effort"] == "high"
     assert key not in records[0]["prompt_preview"]
     assert REDACTED in records[0]["prompt_preview"]
+
+
+def test_shutdown_cancellation_filter_only_suppresses_during_shutdown() -> None:
+    import asyncio
+
+    from bro_cli.services.activity_log import ShutdownCancellationFilter
+
+    shutting_down = False
+    filt = ShutdownCancellationFilter(lambda: shutting_down)
+
+    def _make_record(msg: str, exc: BaseException | None = None) -> logging.LogRecord:
+        exc_info = (type(exc), exc, None) if exc is not None else None
+        return logging.LogRecord(
+            name="uvicorn.error",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg=msg,
+            args=(),
+            exc_info=exc_info,
+        )
+
+    cancelled_rec = _make_record("Exception in 'lifespan' protocol", asyncio.CancelledError())
+    kb_rec = _make_record("Interrupted", KeyboardInterrupt())
+    starlette_tb_rec = _make_record(
+        "Traceback (most recent call last):\n"
+        "  File 'queues.py', line 158, in get\n"
+        "asyncio.exceptions.CancelledError\n"
+    )
+    runtime_rec = _make_record("Real failure", RuntimeError("boom"))
+    warn_rec = logging.LogRecord(
+        name="uvicorn.error",
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg="Graceful shutdown warning",
+        args=(),
+        exc_info=None,
+    )
+
+    # During normal runtime, nothing is suppressed.
+    for rec in (cancelled_rec, kb_rec, starlette_tb_rec, runtime_rec, warn_rec):
+        assert filt.filter(rec) is True
+
+    # During shutdown, only expected cancellations/interrupts are suppressed.
+    shutting_down = True
+    assert filt.filter(cancelled_rec) is False
+    assert filt.filter(kb_rec) is False
+    assert filt.filter(starlette_tb_rec) is False
+    assert filt.filter(runtime_rec) is True
+    assert filt.filter(warn_rec) is True
+
+
+def test_activity_log_handler_formats_uvicorn_errors_and_respects_verbose() -> None:
+    from bro_cli.services.activity_log import ActivityLogHandler
+
+    runtime_key = generate_api_key()
+    buf = io.StringIO()
+    log = ActivityLog(
+        stream=buf,
+        color=False,
+        secrets=(runtime_key,),
+        clock=lambda: datetime(2026, 12, 30, 18, 0, 0),
+    )
+
+    uvicorn_logger = logging.getLogger("uvicorn")
+    uvicorn_error = logging.getLogger("uvicorn.error")
+    bro_logger = logging.getLogger("bro_cli")
+    saved = (
+        uvicorn_logger.filters[:],
+        uvicorn_error.filters[:],
+        uvicorn_error.handlers[:],
+        uvicorn_error.propagate,
+        uvicorn_error.level,
+        bro_logger.level,
+        bro_logger.filters[:],
+    )
+    try:
+        configure_verbose_logging(
+            False,
+            secrets=(runtime_key,),
+            activity_log=log,
+            is_shutting_down=lambda: False,
+        )
+        assert uvicorn_error.propagate is False
+        assert any(isinstance(h, ActivityLogHandler) for h in uvicorn_error.handlers)
+
+        uvicorn_error.warning("warn token %s", runtime_key)
+        try:
+            raise RuntimeError(f"boom {runtime_key}")
+        except RuntimeError:
+            uvicorn_error.exception("Exception in ASGI application")
+
+        output = buf.getvalue()
+        assert f"[18:00:00] [HOST] warn token {REDACTED}" in output
+        assert "[18:00:00] [ERR] Exception in ASGI application" in output
+        assert f"RuntimeError: boom {REDACTED}" in output
+        assert runtime_key not in output
+
+        configure_verbose_logging(
+            True,
+            secrets=(runtime_key,),
+            activity_log=log,
+            is_shutting_down=lambda: False,
+        )
+        assert uvicorn_error.propagate is True
+        assert not any(isinstance(h, ActivityLogHandler) for h in uvicorn_error.handlers)
+    finally:
+        (
+            uvicorn_logger.filters[:],
+            uvicorn_error.filters[:],
+            uvicorn_error.handlers[:],
+            uvicorn_error.propagate,
+            uvicorn_error.level,
+            bro_logger.level,
+            bro_logger.filters[:],
+        ) = saved

@@ -198,3 +198,253 @@ def test_live_daemon_shuts_down_on_ws_end_session_within_2s(
     sessions = load_sessions(repo)
     assert len(sessions) == 1
     assert sessions[0]["conversation_id"] == "conv-survive"
+
+
+def test_lifespan_cancelled_error_emits_shutdown_complete(tmp_path: Path) -> None:
+    key = generate_api_key()
+    shutdown_called = False
+
+    def _on_shutdown() -> None:
+        nonlocal shutdown_called
+        shutdown_called = True
+
+    fast_app = create_app(tmp_path, api_key=key, on_shutdown=_on_shutdown)
+    sent: list[dict] = []
+    calls = 0
+
+    async def _receive() -> dict:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {"type": "lifespan.startup"}
+        raise asyncio.CancelledError()
+
+    async def _send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "lifespan",
+        "asgi": {"version": "3.0", "spec_version": "2.0"},
+        "state": {},
+    }
+    asyncio.run(fast_app(scope, _receive, _send))
+
+    assert shutdown_called is True
+    assert [m["type"] for m in sent] == [
+        "lifespan.startup.complete",
+        "lifespan.shutdown.complete",
+    ]
+
+
+def test_live_sigint_shutdown_with_active_ws_is_clean(tmp_path: Path, capsys) -> None:
+    import io
+    import logging
+    import signal
+    import threading
+    from datetime import datetime
+
+    from bro_cli.cli import _BrogrammerServer, build_uvicorn_config
+    from bro_cli.services.activity_log import ActivityLog, configure_verbose_logging
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    uvicorn_logger = logging.getLogger("uvicorn")
+    uvicorn_error = logging.getLogger("uvicorn.error")
+    uvicorn_access = logging.getLogger("uvicorn.access")
+    bro_logger = logging.getLogger("bro_cli")
+    saved = (
+        uvicorn_logger.filters[:],
+        uvicorn_logger.handlers[:],
+        uvicorn_logger.level,
+        uvicorn_error.filters[:],
+        uvicorn_error.handlers[:],
+        uvicorn_error.propagate,
+        uvicorn_error.level,
+        uvicorn_access.filters[:],
+        uvicorn_access.handlers[:],
+        uvicorn_access.propagate,
+        uvicorn_access.level,
+        bro_logger.filters[:],
+        bro_logger.level,
+    )
+    try:
+        key = generate_api_key()
+        buf = io.StringIO()
+        log = ActivityLog(
+            stream=buf,
+            color=False,
+            secrets=(key,),
+            clock=lambda: datetime(2026, 12, 30, 18, 10, 0),
+        )
+        shutdown_called = False
+
+        def _on_shutdown() -> None:
+            nonlocal shutdown_called
+            shutdown_called = True
+
+        fast_app = create_app(
+            tmp_path,
+            api_key=key,
+            activity_log=log,
+            on_shutdown=_on_shutdown,
+        )
+        cfg = build_uvicorn_config(fast_app, "127.0.0.1", port, verbose=False)
+        server = _BrogrammerServer(cfg, activity_log=log)
+        configure_verbose_logging(
+            False,
+            secrets=(key,),
+            activity_log=log,
+            is_shutting_down=lambda: server.should_exit or server.force_exit,
+        )
+
+        client_error: list[BaseException] = []
+
+        def _client_worker() -> None:
+            async def _connect_and_wait() -> None:
+                deadline = time.monotonic() + 5.0
+                while not server.started and time.monotonic() < deadline:
+                    await asyncio.sleep(0.02)
+                async with websockets.connect(
+                    f"ws://127.0.0.1:{port}/ws",
+                    additional_headers={"Authorization": f"Bearer {key}"},
+                    proxy=None,
+                ) as ws:
+                    wait_deadline = time.monotonic() + 2.0
+                    while "Mobile connected" not in buf.getvalue() and time.monotonic() < wait_deadline:
+                        await asyncio.sleep(0.02)
+                    signal.raise_signal(signal.SIGINT)
+                    try:
+                        await asyncio.wait_for(ws.recv(), timeout=3.0)
+                    except websockets.ConnectionClosed:
+                        pass
+
+            try:
+                asyncio.run(_connect_and_wait())
+            except BaseException as exc:
+                client_error.append(exc)
+
+        worker = threading.Thread(target=_client_worker, daemon=True)
+        worker.start()
+        server.run()
+        worker.join(timeout=3.0)
+
+        assert not client_error, client_error
+        assert shutdown_called is True
+        output = buf.getvalue()
+        stderr = capsys.readouterr().err
+        assert "[WS] Mobile connected" in output
+        assert "[WS] Mobile disconnected" in output
+        assert "[HOST] Stopping host daemon..." in output
+        assert "ERROR:" not in output
+        assert "Traceback" not in output
+        assert "ERROR:" not in stderr
+        assert "Traceback" not in stderr
+    finally:
+        (
+            uvicorn_logger.filters[:],
+            uvicorn_logger.handlers[:],
+            uvicorn_logger.level,
+            uvicorn_error.filters[:],
+            uvicorn_error.handlers[:],
+            uvicorn_error.propagate,
+            uvicorn_error.level,
+            uvicorn_access.filters[:],
+            uvicorn_access.handlers[:],
+            uvicorn_access.propagate,
+            uvicorn_access.level,
+            bro_logger.filters[:],
+            bro_logger.level,
+        ) = saved
+
+
+def test_unhandled_endpoint_runtime_error_still_logs_err(tmp_path: Path) -> None:
+    import io
+    import logging
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from bro_cli.cli import _BrogrammerServer, build_uvicorn_config
+    from bro_cli.services.activity_log import ActivityLog, configure_verbose_logging
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    uvicorn_logger = logging.getLogger("uvicorn")
+    uvicorn_error = logging.getLogger("uvicorn.error")
+    uvicorn_access = logging.getLogger("uvicorn.access")
+    bro_logger = logging.getLogger("bro_cli")
+    saved = (
+        uvicorn_logger.filters[:],
+        uvicorn_logger.handlers[:],
+        uvicorn_logger.level,
+        uvicorn_error.filters[:],
+        uvicorn_error.handlers[:],
+        uvicorn_error.propagate,
+        uvicorn_error.level,
+        uvicorn_access.filters[:],
+        uvicorn_access.handlers[:],
+        uvicorn_access.propagate,
+        uvicorn_access.level,
+        bro_logger.filters[:],
+        bro_logger.level,
+    )
+    try:
+        buf = io.StringIO()
+        log = ActivityLog(stream=buf, color=False)
+        fast_app = create_app(tmp_path, api_key=generate_api_key(), activity_log=log)
+
+        @fast_app.get("/boom")
+        async def _boom() -> dict[str, str]:
+            raise RuntimeError("boom-endpoint-failure")
+
+        cfg = build_uvicorn_config(fast_app, "127.0.0.1", port, verbose=False)
+        server = _BrogrammerServer(cfg, activity_log=log)
+        configure_verbose_logging(
+            False,
+            activity_log=log,
+            is_shutting_down=lambda: server.should_exit or server.force_exit,
+        )
+
+        status_codes: list[int] = []
+
+        def _hit_boom() -> None:
+            deadline = time.monotonic() + 5.0
+            while not server.started and time.monotonic() < deadline:
+                time.sleep(0.02)
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/boom", timeout=3.0) as resp:
+                    status_codes.append(resp.status)
+            except urllib.error.HTTPError as exc:
+                status_codes.append(exc.code)
+            finally:
+                server.should_exit = True
+
+        worker = threading.Thread(target=_hit_boom, daemon=True)
+        worker.start()
+        server.run()
+        worker.join(timeout=3.0)
+
+        output = buf.getvalue()
+        assert status_codes == [500]
+        assert "[ERR]" in output
+        assert "boom-endpoint-failure" in output
+    finally:
+        (
+            uvicorn_logger.filters[:],
+            uvicorn_logger.handlers[:],
+            uvicorn_logger.level,
+            uvicorn_error.filters[:],
+            uvicorn_error.handlers[:],
+            uvicorn_error.propagate,
+            uvicorn_error.level,
+            uvicorn_access.filters[:],
+            uvicorn_access.handlers[:],
+            uvicorn_access.propagate,
+            uvicorn_access.level,
+            bro_logger.filters[:],
+            bro_logger.level,
+        ) = saved

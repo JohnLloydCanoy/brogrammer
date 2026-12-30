@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import socket
 import sys
 import uuid
 from pathlib import Path
+from types import FrameType
 from typing import Any, cast
 
 import typer
@@ -74,6 +76,43 @@ from bro_cli.services.tls import (
 _API_KEY_ENV = "BROGRAMMER_API_KEY"
 _PAIRING_PIN_ENV = "BROGRAMMER_PAIRING_PIN"
 _DAEMON_CHILD_ENV = "BROGRAMMER_DAEMON_CHILD"
+DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT_SEC = 3
+
+
+class _BrogrammerServer(uvicorn.Server):
+    """Uvicorn server that shuts down cleanly on SIGINT without re-raising into asyncio.Runner."""
+
+    def __init__(self, config: uvicorn.Config, *, activity_log: ActivityLog) -> None:
+        super().__init__(config)
+        self._activity_log = activity_log
+        self._logged_stopping = False
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        # Omit _captured_signals append so capture_signals() does not re-raise SIGINT into Runner.
+        if self.should_exit and sig == signal.SIGINT:
+            self.force_exit = True
+        else:
+            self.should_exit = True
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        if not self._logged_stopping:
+            self._logged_stopping = True
+            self._activity_log.log("HOST", "Stopping host daemon...")
+        await super().shutdown(sockets=sockets)
+        if self.force_exit:
+            lifespan = getattr(self, "lifespan", None)
+            shutdown_event = getattr(lifespan, "shutdown_event", None)
+            if (
+                lifespan is not None
+                and shutdown_event is not None
+                and not shutdown_event.is_set()
+                and not getattr(lifespan, "error_occurred", False)
+            ):
+                try:
+                    async with asyncio.timeout(float(DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT_SEC)):
+                        await lifespan.shutdown()
+                except (TimeoutError, asyncio.CancelledError):
+                    pass
 
 app = typer.Typer(
     name="brogrammer",
@@ -118,6 +157,7 @@ def build_uvicorn_config(
     verbose: bool = False,
     ssl_certfile: str | None = None,
     ssl_keyfile: str | None = None,
+    timeout_graceful_shutdown: int = DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT_SEC,
 ) -> uvicorn.Config:
     """Build Uvicorn configuration with access/debug logs suppressed unless verbose."""
     kwargs: dict[str, Any] = {
@@ -125,6 +165,7 @@ def build_uvicorn_config(
         "port": port,
         "access_log": verbose,
         "log_level": "debug" if verbose else "warning",
+        "timeout_graceful_shutdown": timeout_graceful_shutdown,
     }
     if ssl_certfile and ssl_keyfile:
         kwargs["ssl_certfile"] = ssl_certfile
@@ -149,7 +190,6 @@ def _run_server(
     eco: bool = False,
 ) -> None:
     activity_log = ActivityLog(secrets=(api_key,))
-    configure_verbose_logging(verbose, secrets=(api_key,))
     apply_low_priority()
     resolved_max_tabs = max_tabs if max_tabs is not None else (ECO_MAX_TABS if eco else MAX_TABS)
     chat_debounce_sec = ECO_CHAT_STATE_DEBOUNCE_SEC if eco else CHAT_STATE_DEBOUNCE_SEC
@@ -289,10 +329,18 @@ def _run_server(
         ssl_certfile=str(tls_cert.cert_path) if tls_cert is not None else None,
         ssl_keyfile=str(tls_cert.key_path) if tls_cert is not None else None,
     )
-    server = uvicorn.Server(config)
+    server = _BrogrammerServer(config, activity_log=activity_log)
     server_ref.append(server)
+    configure_verbose_logging(
+        verbose,
+        secrets=(api_key,),
+        activity_log=activity_log,
+        is_shutting_down=lambda: server.should_exit or server.force_exit,
+    )
     try:
         server.run()
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        pass
     finally:
         activity_log.log("HOST", "Host daemon stopped.")
         remove_pid(project_root)
