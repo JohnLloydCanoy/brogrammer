@@ -19,6 +19,10 @@ import psutil
 from bro_cli.api.schemas import EffortLevel, TerminalProvider
 from bro_cli.common import utc_now_iso
 from bro_cli.middleware import TabChatMiddleware
+from bro_cli.middleware.adapters.agy import (
+    extract_cli_prompt_line,
+    is_clear_conversation_prompt,
+)
 from bro_cli.middleware.adapters.common import (
     detect_write_in_prompt,
     is_bare_prompt_line,
@@ -788,6 +792,29 @@ class TerminalManager:
         tab.captured_plan_turns.clear()
         tab.pending_input_line = ""
 
+    def _clear_tab_conversation(
+        self, tab: _TerminalTab, *, clear_screen: bool = True, clear_buffer: bool = True
+    ) -> None:
+        self._reset_tab_tracking(tab)
+        if clear_buffer:
+            tab.buffer.clear()
+        if clear_screen:
+            tab.chat_middleware.clear_conversation()
+
+    def _extract_active_cli_line(self, tab: _TerminalTab) -> str:
+        _base, plain_lines, _total = tab.chat_middleware.screen.snapshot_lines()
+        checked = 0
+        for line in reversed(plain_lines):
+            if not line.strip():
+                continue
+            parsed = extract_cli_prompt_line(line)
+            if parsed:
+                return parsed
+            checked += 1
+            if checked >= 10:
+                break
+        return tab.pending_input_line.strip()
+
     def list_tabs(self) -> list[dict[str, Any]]:
         return [tab.to_info() for tab in self._tabs.values()]
 
@@ -972,6 +999,12 @@ class TerminalManager:
     async def _execute_chat_submit(
         self, tab: _TerminalTab, text: str, *, sensitive: bool = False
     ) -> None:
+        if not sensitive and is_clear_conversation_prompt(text, tab.provider):
+            self._clear_tab_conversation(tab, clear_screen=True, clear_buffer=True)
+            tab.last_activity_at = time.monotonic()
+            await asyncio.to_thread(tab.backend.write, f"{text}\r")
+            self._schedule_chat_emit(tab)
+            return
         if tab.active_git_turn_id is not None:
             await self._settle_git_turn(tab, "")
         turn = tab.chat_middleware.record_chat_submit(text, sensitive=sensitive)
@@ -1068,6 +1101,35 @@ class TerminalManager:
             await asyncio.to_thread(tab.backend.write, data)
             return
 
+        if (
+            tab.provider != "shell"
+            and not tab.model_switch_lock.locked()
+            and not self._is_write_in_prompt_active(tab)
+        ):
+            if "\r" in data or "\n" in data:
+                if data in ("\r", "\n", "\r\n"):
+                    pending_cmd = tab.pending_input_line.strip()
+                    screen_cmd = self._extract_active_cli_line(tab)
+                    is_clear = is_clear_conversation_prompt(
+                        pending_cmd, tab.provider
+                    ) or is_clear_conversation_prompt(screen_cmd, tab.provider)
+                else:
+                    stripped = data
+                    if stripped.endswith("\r\n"):
+                        stripped = stripped[:-2]
+                    elif stripped.endswith(("\r", "\n")):
+                        stripped = stripped[:-1]
+                    combined = (tab.pending_input_line + stripped).strip()
+                    is_clear = is_clear_conversation_prompt(combined, tab.provider)
+                if is_clear:
+                    self._clear_tab_conversation(tab, clear_screen=True, clear_buffer=True)
+                    await asyncio.to_thread(tab.backend.write, data)
+                    self._schedule_chat_emit(tab)
+                    return
+                tab.pending_input_line = ""
+            else:
+                tab.pending_input_line = _update_pending_input_line(tab.pending_input_line, data)
+
         await asyncio.to_thread(tab.backend.write, data)
 
     async def submit_chat_prompt_guarded(
@@ -1138,6 +1200,11 @@ class TerminalManager:
         if tab.status != "running":
             raise RuntimeError("terminal has exited; restart tab to continue")
         tab.last_activity_at = time.monotonic()
+        if not sensitive and is_clear_conversation_prompt(text, tab.provider):
+            self._clear_tab_conversation(tab, clear_screen=True, clear_buffer=True)
+            tab.backend.write(f"{text}\r")
+            self._schedule_chat_emit(tab)
+            return
         tab.chat_middleware.record_chat_submit(text, sensitive=sensitive)
         tab.backend.write(f"{text}\r")
         if not sensitive:
@@ -1216,7 +1283,10 @@ class TerminalManager:
                 if chunk:
                     tab.last_activity_at = time.monotonic()
                     tab.buffer.append(chunk)
-                    tab.chat_middleware.feed_output(chunk)
+                    if tab.chat_middleware.feed_output(chunk):
+                        self._clear_tab_conversation(
+                            tab, clear_screen=False, clear_buffer=False
+                        )
                     if self._client_connected:
                         should_flush = self._enqueue_output(tab, chunk)
                         if should_flush:

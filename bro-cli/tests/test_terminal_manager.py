@@ -676,3 +676,86 @@ def test_terminal_manager_coalesces_output_and_pauses_when_disconnected(tmp_path
     asyncio.run(_run())
 
 
+def test_terminal_manager_clear_from_chat_and_raw_terminal_syncs_state(tmp_path: Path) -> None:
+    async def _run() -> None:
+        created: list[FakeBackend] = []
+        frames: list[dict[str, Any]] = []
+        seq = 0
+
+        async def emit(frame: dict[str, Any]) -> dict[str, Any]:
+            nonlocal seq
+            seq += 1
+            stamped = {**frame, "seq": seq}
+            _WS_SERVER_VALIDATOR.validate(stamped)
+            frames.append(stamped)
+            return stamped
+
+        def factory(argv: list[str], cwd: Path, cols: int, rows: int) -> FakeBackend:
+            b = FakeBackend(argv, cwd, cols, rows, pid=3000 + len(created))
+            created.append(b)
+            return b
+
+        manager = TerminalManager(
+            tmp_path,
+            emit=emit,
+            backend_factory=factory,
+            provider_detector=lambda _pid: "agy",
+            shell_resolver=lambda: ["fake-shell"],
+            provider_poll_sec=0.05,
+        )
+
+        tab = await manager.create_tab(title="agy-clr", cols=80, rows=24)
+        tab_id = tab["tab_id"]
+        backend = created[0]
+        await asyncio.sleep(0.1)  # let monitor detect provider="agy"
+        manager.get_chat_state(tab_id)
+
+        # Path 1: Chat submit /clear clears middleware, buffer, plans, and emits empty turns.
+        await manager.submit_chat_prompt_guarded(tab_id, "hello")
+        backend.push("hello\r\nHi there!\r\n> ")
+        await asyncio.sleep(0.25)
+        internal_tab = manager._tabs[tab_id]
+        internal_tab.plans.append({"turn_id": "turn-1", "markdown": "# plan"})
+        assert len(manager.get_chat_state(tab_id)["turns"]) == 1
+
+        frames.clear()
+        await manager.submit_chat_prompt_guarded(tab_id, "/clear")
+        await asyncio.sleep(0.25)
+        assert manager.get_replay_data(tab_id) == ""
+        assert internal_tab.plans == []
+        clear_states = [f for f in frames if f["type"] == "terminal_chat_state"]
+        assert clear_states and clear_states[-1]["turns"] == []
+
+        # Path 2: Raw Terminal keystrokes typing "/clear" + "\r" clear Chat state.
+        await manager.submit_chat_prompt_guarded(tab_id, "second")
+        backend.push("second\r\nSecond reply\r\n> ")
+        await asyncio.sleep(0.25)
+        assert len(manager.get_chat_state(tab_id)["turns"]) == 1
+
+        frames.clear()
+        await manager.send_input_guarded(tab_id, "/cl")
+        await manager.send_input_guarded(tab_id, "ear")
+        await manager.send_input_guarded(tab_id, "\r")
+        await asyncio.sleep(0.25)
+        assert manager.get_replay_data(tab_id) == ""
+        clear_states = [f for f in frames if f["type"] == "terminal_chat_state"]
+        assert clear_states and clear_states[-1]["turns"] == []
+
+        # Path 3: Autocomplete Enter when visible screen prompt holds "> /clear".
+        await manager.submit_chat_prompt_guarded(tab_id, "third")
+        backend.push("third\r\nThird reply\r\n> /clear\r\nctrl+c to exit")
+        await asyncio.sleep(0.25)
+        assert len(manager.get_chat_state(tab_id)["turns"]) == 1
+
+        frames.clear()
+        await manager.send_input_guarded(tab_id, "\r")
+        await asyncio.sleep(0.25)
+        assert manager.get_replay_data(tab_id) == ""
+        clear_states = [f for f in frames if f["type"] == "terminal_chat_state"]
+        assert clear_states and clear_states[-1]["turns"] == []
+
+        await manager.kill_all()
+
+    asyncio.run(_run())
+
+

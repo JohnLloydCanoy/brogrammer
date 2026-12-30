@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
 import threading
 import uuid
 from typing import Any
 
 from bro_cli.api.schemas import TerminalProvider
 from bro_cli.middleware.adapters.agy import (
+    is_clear_conversation_prompt,
     is_cli_launch_prompt,
     is_silent_system_prompt,
     parse_agy_state,
@@ -23,6 +25,7 @@ from bro_cli.middleware.types import (
 )
 
 _EXIT_COMMANDS = frozenset({"/exit", "exit", "/quit", "quit"})
+_CLEAR_SCROLLBACK_RE = re.compile(r"\x1b\[3J")
 
 
 class TabChatMiddleware:
@@ -45,9 +48,25 @@ class TabChatMiddleware:
         self._last_state: TerminalChatStatePayload | None = None
         self._last_non_empty_line: str = ""
 
-    def feed_output(self, chunk: str) -> None:
+    def clear_conversation(self) -> None:
+        """Reset screen and turns while preserving provider, monotonic _turn_seq, and _last_state."""
         with self._lock:
+            self.screen.reset()
+            self._turns.clear()
+            self._shell_resume_line = 0
+            self._last_non_empty_line = ""
+
+    def feed_output(self, chunk: str) -> bool:
+        with self._lock:
+            cleared_scrollback = bool(
+                chunk and self.provider != "shell" and _CLEAR_SCROLLBACK_RE.search(chunk)
+            )
+            if cleared_scrollback:
+                self._turns.clear()
+                self._shell_resume_line = 0
+                self._last_non_empty_line = ""
             self.screen.feed(chunk)
+            return cleared_scrollback
 
     def resize(self, cols: int, rows: int) -> None:
         with self._lock:
@@ -99,6 +118,9 @@ class TabChatMiddleware:
                 return None
             # Meta-only CLI commands (`/model`, `/effort`) update ChatMeta, not chat history.
             if self.provider != "shell" and is_silent_system_prompt(clean):
+                return None
+            if is_clear_conversation_prompt(clean, self.provider):
+                self.clear_conversation()
                 return None
             base_line, plain_lines, _total = self.screen.snapshot_lines()
             start_line = resolve_shell_next_start_line(base_line, plain_lines)

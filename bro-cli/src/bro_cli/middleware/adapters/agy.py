@@ -76,12 +76,21 @@ _MIN_PREFIX_MATCH_LEN = 16
 _FOOTER_SCAN_LIMIT = 14
 _AGY_SCAN_WINDOW = 45
 _SILENT_SYSTEM_COMMANDS = frozenset({"/model", "/effort"})
+_CLEAR_CONVERSATION_COMMANDS = frozenset({"/clear", "/new"})
 
 
 def is_silent_system_prompt(prompt: str) -> bool:
     """Return True for meta-only CLI slash commands whose output lives in ChatMeta."""
     parts = prompt.strip().split(None, 1)
     return bool(parts and parts[0].lower() in _SILENT_SYSTEM_COMMANDS)
+
+
+def is_clear_conversation_prompt(prompt: str, provider: str) -> bool:
+    """Return True for AI CLI slash commands that wipe the current conversation."""
+    if provider == "shell":
+        return False
+    parts = prompt.strip().split()
+    return len(parts) == 1 and parts[0].lower() in _CLEAR_CONVERSATION_COMMANDS
 
 
 def is_cli_launch_prompt(prompt: str, provider: str) -> bool:
@@ -203,7 +212,7 @@ def _normalize_prompt(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip()).lower()
 
 
-def _extract_prompt_candidate(raw_line: str) -> str | None:
+def extract_cli_prompt_line(raw_line: str) -> str | None:
     trimmed = raw_line.strip()
     match = _PROMPT_MARKER_LINE_RE.match(trimmed)
     if not match:
@@ -212,6 +221,10 @@ def _extract_prompt_candidate(raw_line: str) -> str | None:
     if not text or _AUTO_MODE_LINE_RE.match(trimmed) or is_bare_prompt_line(text):
         return None
     return text
+
+
+def _extract_prompt_candidate(raw_line: str) -> str | None:
+    return extract_cli_prompt_line(raw_line)
 
 
 def _matches_prompt(raw_line: str, expected_prompt: str) -> bool:
@@ -591,6 +604,8 @@ def _merge_terminal_typed_ai_turns(
             if is_cli_launch_prompt(cand, provider):
                 continue
             if is_silent_system_prompt(cand):
+                continue
+            if is_clear_conversation_prompt(cand, provider):
                 continue
             if _normalize_prompt(cand) in known_norms:
                 continue

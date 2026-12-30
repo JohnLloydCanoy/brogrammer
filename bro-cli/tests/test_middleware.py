@@ -8,6 +8,7 @@ from typing import Literal
 from jsonschema import Draft202012Validator
 
 from bro_cli.middleware import TabChatMiddleware
+from bro_cli.middleware.adapters.agy import is_clear_conversation_prompt
 from bro_cli.middleware.adapters.ai_processing import clean_ai_reply_lines
 from bro_cli.middleware.screen import VirtualTerminalScreen
 
@@ -1023,5 +1024,80 @@ def test_split_directory_tree_across_blank_line_merges_into_single_fence() -> No
             "```",
         ]
     )
+
+
+def test_is_clear_conversation_prompt_rules() -> None:
+    for provider in ("agy", "claude", "codex"):
+        assert is_clear_conversation_prompt("/clear", provider) is True
+        assert is_clear_conversation_prompt("  /CLEAR  ", provider) is True
+        assert is_clear_conversation_prompt("/new", provider) is True
+        assert is_clear_conversation_prompt("/New", provider) is True
+        assert is_clear_conversation_prompt("/new feature", provider) is False
+        assert is_clear_conversation_prompt("/clear extra", provider) is False
+        assert is_clear_conversation_prompt("clear", provider) is False
+    assert is_clear_conversation_prompt("/clear", "shell") is False
+    assert is_clear_conversation_prompt("/new", "shell") is False
+
+
+def test_clear_conversation_resets_turns_keeps_monotonic_ids_and_ignores_echo() -> None:
+    for cmd in ("/clear", "/new"):
+        mw = TabChatMiddleware("tab-clr", cols=80, rows=24, provider="agy")
+        mw.feed_output("Antigravity CLI\r\n> ")
+        first = mw.record_chat_submit("hello")
+        assert first is not None
+        mw.feed_output("hello\r\nHi there!\r\n> ")
+        initial = mw.build_state_if_changed()
+        assert initial is not None
+        assert initial["type"] == "terminal_chat_state"
+        assert len(initial["turns"]) == 1
+
+        # Clear wipes turns and screen while keeping _last_state so a full empty snapshot is emitted.
+        assert mw.record_chat_submit(cmd) is None
+        cleared_frame = mw.build_state_if_changed()
+        assert cleared_frame is not None
+        assert cleared_frame["type"] == "terminal_chat_state"
+        _validate_state_frame(cleared_frame)
+        assert cleared_frame["turns"] == []
+
+        # Transiently echoed `> /clear` or `> /new` must not become a ghost turn.
+        mw.feed_output(f"> {cmd}\r\n> ")
+        assert mw.build_state().turns == []
+
+        # Turn sequence stays monotonic after clear.
+        after = mw.record_chat_submit("next question")
+        assert after is not None
+        assert after.id != first.id
+
+
+def test_feed_output_scrollback_clear_only_for_ai_cli_and_csi_3j() -> None:
+    mw = TabChatMiddleware("tab-3j", cols=80, rows=24, provider="claude")
+    mw.record_chat_submit("explain")
+    mw.feed_output("explain\r\nHere is the answer.\r\n> ")
+    assert len(mw.build_state().turns) == 1
+    assert mw.build_state_if_changed() is not None
+
+    # Normal TUI screen redraw (\x1b[2J) must NOT wipe turns.
+    assert mw.feed_output("\x1b[2J\x1b[H> ") is False
+    assert len(mw.build_state().turns) == 1
+
+    # Explicit scrollback clear (\x1b[3J) wipes AI CLI turns and returns True.
+    assert mw.feed_output("\x1b[3J\x1b[2J\x1b[H> ") is True
+    cleared = mw.build_state_if_changed()
+    assert cleared is not None
+    assert cleared["type"] == "terminal_chat_state"
+    _validate_state_frame(cleared)
+    assert cleared["turns"] == []
+
+    # Shell tabs ignore \x1b[3J and preserve history.
+    shell_mw = TabChatMiddleware("tab-sh", cols=80, rows=24, provider="shell")
+    shell_mw.feed_output("> ")
+    shell_mw.record_chat_submit("git status")
+    shell_mw.feed_output("git status\r\nOn branch main\r\n> ")
+    assert len(shell_mw.build_state().turns) == 1
+    assert shell_mw.feed_output("\x1b[3J\x1b[2J\x1b[H> ") is False
+    shell_state = shell_mw.build_state()
+    assert len(shell_state.turns) == 1
+    assert shell_state.turns[0].output is not None
+    assert shell_state.turns[0].output.text == "On branch main"
 
 
