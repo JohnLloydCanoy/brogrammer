@@ -151,7 +151,9 @@ function renderTableBlock(
     <ScrollView
       key={key}
       horizontal
-      nestedScrollEnabled
+      directionalLockEnabled
+      overScrollMode="never"
+      keyboardShouldPersistTaps="handled"
       showsHorizontalScrollIndicator
       style={styles.tableScroll}
     >
@@ -283,7 +285,13 @@ function renderMarkdownBlock(
             accessibilityLabel="Copy code snippet"
           />
         </View>
-        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+        <ScrollView
+          horizontal
+          directionalLockEnabled
+          overScrollMode="never"
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator
+        >
           <View style={minWidth > 0 ? { minWidth } : undefined}>
             <Text selectable style={[styles.codeBlockText, { color: palette.textPrimary }]}>
               {block.code}

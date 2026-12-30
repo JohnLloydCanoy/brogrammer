@@ -20,6 +20,7 @@ import {
 import { getMicButtonPresentation } from "../services/ui/composerHelpers";
 import {
   createOptimisticChatTurn,
+  isClearCliPrompt,
   isSilentCliPrompt,
   mergeOptimisticTurn,
   shouldAutoSwitchToTerminalOnAlternate,
@@ -258,7 +259,24 @@ export function ChatScreen({
       if (!sent) {
         return false;
       }
-      if (!sensitive && !isSilentCliPrompt(payload, tab.provider)) {
+      if (!sensitive && isClearCliPrompt(payload, tab.provider)) {
+        setPendingTurnsByTab((prev) => {
+          if (!(tab.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[tab.tab_id];
+          return next;
+        });
+        setAnchoredTabs((prev) => {
+          if (!(tab.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[tab.tab_id];
+          return next;
+        });
+      } else if (!sensitive && !isSilentCliPrompt(payload, tab.provider)) {
         const hostTurns = terminalChatStatesRef.current[tab.tab_id]?.turns ?? [];
         optimisticTurnSeqRef.current += 1;
         const pending: PendingOptimisticTurn = {
@@ -656,6 +674,20 @@ export function ChatScreen({
     session.globalError;
 
   const activePendingTurn = activeTabId ? (pendingTurnsByTab[activeTabId] ?? null) : null;
+
+  useEffect(() => {
+    if (!activeTabId || !activeChatState || activeChatState.turns.length > 0) {
+      return;
+    }
+    setAnchoredTabs((prev) => {
+      if (!(activeTabId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[activeTabId];
+      return next;
+    });
+  }, [activeTabId, activeChatState?.turns.length]);
 
   useEffect(() => {
     if (!activeTabId || !activePendingTurn) {

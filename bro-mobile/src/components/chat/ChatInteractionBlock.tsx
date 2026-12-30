@@ -108,7 +108,13 @@ export function ChatInteractionBlock({
               },
             ]}
           >
-            <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
+            <ScrollView
+              horizontal
+              directionalLockEnabled
+              overScrollMode="never"
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator
+            >
               <View
                 style={
                   computeMonospaceBlockMinWidth(interaction.text) > 0

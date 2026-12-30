@@ -196,6 +196,8 @@ export function useBrogrammerSession(
     [],
   );
   const [terminalChatStates, setTerminalChatStates] = useState<Record<string, TerminalChatState>>({});
+  const terminalChatStatesRef = useRef<Record<string, TerminalChatState>>(terminalChatStates);
+  terminalChatStatesRef.current = terminalChatStates;
   const [terminalEditSummaries, setTerminalEditSummaries] = useState<
     Record<string, EditSummaryMessage>
   >({});
@@ -613,6 +615,29 @@ export function useBrogrammerSession(
             delete pendingModelRollbackRef.current[state.tab_id];
           }
         }
+        const prevChatState = terminalChatStatesRef.current[state.tab_id] ?? null;
+        const reconciledState = reconcileTerminalChatState(prevChatState, state);
+        if (reconciledState !== prevChatState) {
+          terminalChatStatesRef.current = {
+            ...terminalChatStatesRef.current,
+            [state.tab_id]: reconciledState,
+          };
+        }
+        if (prevChatState && prevChatState.turns.length > 0 && reconciledState.turns.length === 0) {
+          setPlansByConversation((prev) => clearPlansForConversation(prev, state.tab_id));
+          setTerminalEditSummaries((prev) => {
+            const entriesToKeep = Object.entries(prev).filter(([, s]) => s.tab_id !== state.tab_id);
+            return entriesToKeep.length === Object.keys(prev).length
+              ? prev
+              : Object.fromEntries(entriesToKeep);
+          });
+          setTerminalRevertResults((prev) => {
+            const entriesToKeep = Object.entries(prev).filter(([, r]) => r.tab_id !== state.tab_id);
+            return entriesToKeep.length === Object.keys(prev).length
+              ? prev
+              : Object.fromEntries(entriesToKeep);
+          });
+        }
         setTerminalChatStates((prev) => {
           const current = prev[state.tab_id] ?? null;
           const reconciled = reconcileTerminalChatState(current, state);
@@ -634,6 +659,14 @@ export function useBrogrammerSession(
           ) {
             delete pendingModelRollbackRef.current[patch.tab_id];
           }
+        }
+        const prevPatched = terminalChatStatesRef.current[patch.tab_id] ?? null;
+        const nextPatched = applyTerminalChatPatch(prevPatched, patch);
+        if (nextPatched && nextPatched !== prevPatched) {
+          terminalChatStatesRef.current = {
+            ...terminalChatStatesRef.current,
+            [patch.tab_id]: nextPatched,
+          };
         }
         setTerminalChatStates((prev) => {
           const current = prev[patch.tab_id] ?? null;

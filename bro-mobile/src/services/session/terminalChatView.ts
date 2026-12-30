@@ -15,11 +15,14 @@ export type TabViewMode = "chat" | "terminal";
 export const TERMINAL_RESIZE_DEBOUNCE_MS = 220;
 export const TERMINAL_MIN_CONTAINER_DELTA_PX = 2;
 export const JUMP_TO_BOTTOM_THRESHOLD_PX = 80;
-export const PROGRAMMATIC_SCROLL_GRACE_MS = 600;
+export const REPIN_BOTTOM_THRESHOLD_PX = 24;
+export const UPWARD_DRAG_EPSILON_PX = 2;
+export const JUMP_SETTLE_TIMEOUT_MS = 450;
 export const CHAT_LIST_VERTICAL_PADDING_PX = 28;
 export const ANCHORED_TURN_BOTTOM_OFFSET_PX = 18;
 
 const SILENT_CLI_COMMANDS = new Set(["/model", "/effort"]);
+const CLEAR_CLI_COMMANDS = new Set(["/clear", "/new"]);
 
 export interface PendingOptimisticTurn {
   turn: ChatTurnEntry;
@@ -33,6 +36,14 @@ export function isSilentCliPrompt(text: string, provider: TerminalProvider): boo
   }
   const first = text.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? "";
   return SILENT_CLI_COMMANDS.has(first);
+}
+
+export function isClearCliPrompt(text: string, provider: TerminalProvider): boolean {
+  if (provider === "shell") {
+    return false;
+  }
+  const parts = text.trim().split(/\s+/);
+  return parts.length === 1 && CLEAR_CLI_COMMANDS.has(parts[0].toLowerCase());
 }
 
 export function createOptimisticChatTurn(params: {
@@ -62,7 +73,7 @@ export function shouldClearOptimisticTurn(
   if (options?.tabExited || options?.hasError || options?.hasActiveInteraction) {
     return true;
   }
-  if (hostTurns.length > pending.baselineTurnCount) {
+  if (hostTurns.length !== pending.baselineTurnCount) {
     return true;
   }
   const last = hostTurns.length > 0 ? hostTurns[hostTurns.length - 1] : null;
@@ -96,40 +107,247 @@ export function computeAnchoredTurnMinHeight(
   return Math.floor(viewportHeight - bottomOffsetPx);
 }
 
-export interface FollowBottomScrollInput {
+export type ChatScrollMode = "following" | "detached" | "jumping_to_bottom";
+
+export interface ChatScrollMetrics {
   contentHeight: number;
   offsetY: number;
   viewportHeight: number;
-  ignoreUnpinUntilMs: number;
-  nowMs?: number;
-  thresholdPx?: number;
 }
 
-export interface FollowBottomScrollResult {
-  nearBottom: boolean;
+export interface ChatScrollState {
+  mode: ChatScrollMode;
+  userDragging: boolean;
+  userMomentum: boolean;
+  lastOffsetY: number;
   showJumpToBottom: boolean;
 }
 
-export function resolveFollowBottomOnScroll(
-  input: FollowBottomScrollInput,
-): FollowBottomScrollResult {
-  const nowMs = input.nowMs ?? Date.now();
-  if (nowMs < input.ignoreUnpinUntilMs) {
-    return { nearBottom: true, showJumpToBottom: false };
+export function computeScrollToBottomOffset(
+  contentHeight: number,
+  viewportHeight: number,
+): number {
+  if (
+    !Number.isFinite(contentHeight) ||
+    !Number.isFinite(viewportHeight) ||
+    viewportHeight <= 0 ||
+    contentHeight <= viewportHeight
+  ) {
+    return 0;
   }
-  const thresholdPx = input.thresholdPx ?? JUMP_TO_BOTTOM_THRESHOLD_PX;
-  const distanceFromBottom =
-    input.contentHeight - (input.offsetY + input.viewportHeight);
+  return Math.max(0, contentHeight - viewportHeight);
+}
+
+export function computeDistanceFromBottom(metrics: ChatScrollMetrics): number {
+  const { contentHeight, offsetY, viewportHeight } = metrics;
+  if (
+    !Number.isFinite(contentHeight) ||
+    !Number.isFinite(offsetY) ||
+    !Number.isFinite(viewportHeight) ||
+    viewportHeight <= 0 ||
+    contentHeight <= viewportHeight
+  ) {
+    return 0;
+  }
+  return Math.max(0, contentHeight - (offsetY + viewportHeight));
+}
+
+export function createInitialChatScrollState(): ChatScrollState {
   return {
-    nearBottom: distanceFromBottom < thresholdPx,
-    showJumpToBottom: shouldShowJumpToBottom(
-      {
-        contentHeight: input.contentHeight,
-        offsetY: input.offsetY,
-        viewportHeight: input.viewportHeight,
+    mode: "following",
+    userDragging: false,
+    userMomentum: false,
+    lastOffsetY: 0,
+    showJumpToBottom: false,
+  };
+}
+
+export function shouldAutoScrollOnSizeOrLayout(state: ChatScrollState): boolean {
+  return state.mode === "following" && !state.userDragging && !state.userMomentum;
+}
+
+export function reduceChatScrollBeginDrag(state: ChatScrollState): ChatScrollState {
+  return {
+    ...state,
+    mode: state.mode === "jumping_to_bottom" ? "detached" : state.mode,
+    userDragging: true,
+    userMomentum: false,
+  };
+}
+
+export function reduceChatScrollEvent(
+  state: ChatScrollState,
+  metrics: ChatScrollMetrics,
+): ChatScrollState {
+  const distance = computeDistanceFromBottom(metrics);
+  const showJump = shouldShowJumpToBottom(metrics);
+
+  if (state.mode === "jumping_to_bottom" && !state.userDragging && !state.userMomentum) {
+    if (distance <= REPIN_BOTTOM_THRESHOLD_PX) {
+      return {
+        ...state,
+        mode: "following",
+        lastOffsetY: metrics.offsetY,
+        showJumpToBottom: false,
+      };
+    }
+    return {
+      ...state,
+      lastOffsetY: metrics.offsetY,
+      showJumpToBottom: false,
+    };
+  }
+
+  if (state.userDragging || state.userMomentum) {
+    const movedUp = metrics.offsetY < state.lastOffsetY - UPWARD_DRAG_EPSILON_PX;
+    const atBottom = distance <= REPIN_BOTTOM_THRESHOLD_PX;
+
+    if (movedUp && !atBottom) {
+      return {
+        ...state,
+        mode: "detached",
+        lastOffsetY: metrics.offsetY,
+        showJumpToBottom: showJump,
+      };
+    }
+    if (atBottom) {
+      return {
+        ...state,
+        mode: "following",
+        lastOffsetY: metrics.offsetY,
+        showJumpToBottom: false,
+      };
+    }
+    if (state.mode === "following" && distance >= JUMP_TO_BOTTOM_THRESHOLD_PX) {
+      return {
+        ...state,
+        mode: "detached",
+        lastOffsetY: metrics.offsetY,
+        showJumpToBottom: showJump,
+      };
+    }
+    return {
+      ...state,
+      lastOffsetY: metrics.offsetY,
+      showJumpToBottom: state.mode === "following" ? false : showJump,
+    };
+  }
+
+  // Passive scroll (e.g. content shrink or layout change) never re-pins a detached user.
+  return {
+    ...state,
+    lastOffsetY: metrics.offsetY,
+    showJumpToBottom: state.mode === "following" ? false : showJump,
+  };
+}
+
+export function reduceChatScrollEndDrag(
+  state: ChatScrollState,
+  metrics: ChatScrollMetrics,
+): ChatScrollState {
+  const distance = computeDistanceFromBottom(metrics);
+  const showJump = shouldShowJumpToBottom(metrics);
+  let mode: ChatScrollMode = state.mode;
+
+  if (state.mode === "detached" && distance <= REPIN_BOTTOM_THRESHOLD_PX) {
+    mode = "following";
+  } else if (state.mode === "following" && distance > REPIN_BOTTOM_THRESHOLD_PX) {
+    mode = "detached";
+  }
+
+  return {
+    ...state,
+    mode,
+    userDragging: false,
+    lastOffsetY: metrics.offsetY,
+    showJumpToBottom: mode === "following" ? false : showJump,
+  };
+}
+
+export function reduceChatMomentumBegin(state: ChatScrollState): ChatScrollState {
+  if (state.mode === "jumping_to_bottom") {
+    return state;
+  }
+  return {
+    ...state,
+    userMomentum: true,
+  };
+}
+
+export function reduceChatMomentumEnd(
+  state: ChatScrollState,
+  metrics: ChatScrollMetrics,
+): { state: ChatScrollState; needsFinalAlign: boolean } {
+  const distance = computeDistanceFromBottom(metrics);
+  const showJump = shouldShowJumpToBottom(metrics);
+
+  if (state.mode === "jumping_to_bottom") {
+    return {
+      state: {
+        ...state,
+        mode: "following",
+        userDragging: false,
+        userMomentum: false,
+        lastOffsetY: metrics.offsetY,
+        showJumpToBottom: false,
       },
-      thresholdPx,
-    ),
+      needsFinalAlign: distance > REPIN_BOTTOM_THRESHOLD_PX,
+    };
+  }
+
+  if (distance <= REPIN_BOTTOM_THRESHOLD_PX) {
+    return {
+      state: {
+        ...state,
+        mode: "following",
+        userDragging: false,
+        userMomentum: false,
+        lastOffsetY: metrics.offsetY,
+        showJumpToBottom: false,
+      },
+      needsFinalAlign: false,
+    };
+  }
+
+  return {
+    state: {
+      ...state,
+      mode: "detached",
+      userDragging: false,
+      userMomentum: false,
+      lastOffsetY: metrics.offsetY,
+      showJumpToBottom: showJump,
+    },
+    needsFinalAlign: false,
+  };
+}
+
+export function reduceChatJumpToBottom(state: ChatScrollState): ChatScrollState {
+  return {
+    ...state,
+    mode: "jumping_to_bottom",
+    userDragging: false,
+    userMomentum: false,
+    showJumpToBottom: false,
+  };
+}
+
+export function reduceChatJumpSettled(
+  state: ChatScrollState,
+  metrics: ChatScrollMetrics,
+): { state: ChatScrollState; needsFinalAlign: boolean } {
+  if (state.mode !== "jumping_to_bottom" || state.userDragging || state.userMomentum) {
+    return { state, needsFinalAlign: false };
+  }
+  const distance = computeDistanceFromBottom(metrics);
+  return {
+    state: {
+      ...state,
+      mode: "following",
+      lastOffsetY: metrics.offsetY,
+      showJumpToBottom: false,
+    },
+    needsFinalAlign: distance > REPIN_BOTTOM_THRESHOLD_PX,
   };
 }
 
