@@ -1,7 +1,6 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { HeroSceneLoop } from "../components/home/HeroSceneLoop";
 import { PixelGridBackground } from "../components/home/PixelGridBackground";
 import { PixelWaveDock } from "../components/home/PixelWaveDock";
 import {
@@ -268,7 +267,6 @@ export function Home({
       ) : null}
 
       <View style={styles.heroStage}>
-        <HeroSceneLoop palette={palette} />
         <View style={styles.wordmarkGroup}>
           <Text style={[styles.wordmark, { color: palette.textPrimary }]}>
             BROGRAMMER

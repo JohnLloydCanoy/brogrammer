@@ -37,6 +37,7 @@ from bro_cli.runners.agent_runner import (
 from bro_cli.runners.guardrails import ConfirmationManager, inspect_shell_command
 from bro_cli.runners.model_switcher import switch_terminal_model
 from bro_cli.services.activity_log import ActivityLog
+from bro_cli.services.attachments import format_prompt_with_attachments
 from bro_cli.services.daemon import terminate_process_tree
 from bro_cli.services.git_revert import TurnChangeTracker
 from bro_cli.services.process_control import get_default_process_job
@@ -1133,7 +1134,12 @@ class TerminalManager:
         await asyncio.to_thread(tab.backend.write, data)
 
     async def submit_chat_prompt_guarded(
-        self, tab_id: str, text: str, *, sensitive: bool = False
+        self,
+        tab_id: str,
+        text: str,
+        *,
+        sensitive: bool = False,
+        attachment_paths: Sequence[str] = (),
     ) -> None:
         tab = self._tabs.get(tab_id)
         if tab is None:
@@ -1151,9 +1157,15 @@ class TerminalManager:
             )
             return
 
+        effective_text = (
+            format_prompt_with_attachments(text, attachment_paths, provider=tab.provider)
+            if attachment_paths
+            else text
+        )
+
         if not sensitive and self._should_guard_shell_tab(tab):
             tab_cwd = await asyncio.to_thread(self._resolve_tab_cwd, tab)
-            decision = inspect_shell_command(text, self.project_root, tab_cwd)
+            decision = inspect_shell_command(effective_text, self.project_root, tab_cwd)
             if decision.action == "block":
                 self._activity_log.log(
                     "GUARD", f"Blocked chat command ({tab_id}): {decision.reason}"
@@ -1176,13 +1188,15 @@ class TerminalManager:
                     self._confirm_and_run(
                         tab,
                         decision.reason,
-                        on_approved=lambda: self._execute_chat_submit(tab, text, sensitive=False),
+                        on_approved=lambda: self._execute_chat_submit(
+                            tab, effective_text, sensitive=False
+                        ),
                         on_denied=None,
                     )
                 )
                 return
 
-        await self._execute_chat_submit(tab, text, sensitive=sensitive)
+        await self._execute_chat_submit(tab, effective_text, sensitive=sensitive)
 
     def send_input(self, tab_id: str, data: str) -> None:
         tab = self._tabs.get(tab_id)
@@ -1193,20 +1207,32 @@ class TerminalManager:
         tab.last_activity_at = time.monotonic()
         tab.backend.write(data)
 
-    def submit_chat_prompt(self, tab_id: str, text: str, *, sensitive: bool = False) -> None:
+    def submit_chat_prompt(
+        self,
+        tab_id: str,
+        text: str,
+        *,
+        sensitive: bool = False,
+        attachment_paths: Sequence[str] = (),
+    ) -> None:
         tab = self._tabs.get(tab_id)
         if tab is None:
             raise KeyError(f"terminal tab not found: {tab_id}")
         if tab.status != "running":
             raise RuntimeError("terminal has exited; restart tab to continue")
         tab.last_activity_at = time.monotonic()
-        if not sensitive and is_clear_conversation_prompt(text, tab.provider):
+        effective_text = (
+            format_prompt_with_attachments(text, attachment_paths, provider=tab.provider)
+            if attachment_paths
+            else text
+        )
+        if not sensitive and is_clear_conversation_prompt(effective_text, tab.provider):
             self._clear_tab_conversation(tab, clear_screen=True, clear_buffer=True)
-            tab.backend.write(f"{text}\r")
+            tab.backend.write(f"{effective_text}\r")
             self._schedule_chat_emit(tab)
             return
-        tab.chat_middleware.record_chat_submit(text, sensitive=sensitive)
-        tab.backend.write(f"{text}\r")
+        tab.chat_middleware.record_chat_submit(effective_text, sensitive=sensitive)
+        tab.backend.write(f"{effective_text}\r")
         if not sensitive:
             self._schedule_chat_emit(tab)
 

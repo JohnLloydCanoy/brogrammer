@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
+  ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -24,6 +26,9 @@ import {
   resolveChatSuggestions,
   type AiCliProvider,
 } from "../../services/session/chatSuggestions";
+import { formatFileByteSize } from "../../services/session/filePreview";
+import type { PendingAttachment } from "../../services/session/attachments";
+import { canSubmitComposer } from "../../services/ui/composerHelpers";
 import {
   JUMP_SETTLE_TIMEOUT_MS,
   computeAnchoredTurnMinHeight,
@@ -87,6 +92,9 @@ export interface TerminalChatOverlayProps {
   recentBangCommands?: readonly string[];
   onOpenSlashCommandsModal?: () => void;
   onOpenFileTreeModal?: () => void;
+  attachments?: readonly PendingAttachment[];
+  uploadingAttachments?: boolean;
+  onRemoveAttachment?: (id: string) => void;
   editSummariesByTurnId?: Readonly<Record<string, EditSummaryMessage>>;
   revertResultsByTurnId?: Readonly<Record<string, RevertResultMessage>>;
   revertingTaskIds?: ReadonlySet<string>;
@@ -752,6 +760,9 @@ export function TerminalChatOverlay({
   recentBangCommands = [],
   onOpenSlashCommandsModal,
   onOpenFileTreeModal,
+  attachments = [],
+  uploadingAttachments = false,
+  onRemoveAttachment,
   editSummariesByTurnId,
   revertResultsByTurnId,
   revertingTaskIds,
@@ -767,7 +778,7 @@ export function TerminalChatOverlay({
   const isExited = activeTab.status === "exited";
   const exitCodeLabel = activeTab.exit_code ?? 0;
   const activeProvider = chatState?.meta.provider ?? activeTab.provider;
-  const canSend = !isExited && draft.trim().length > 0;
+  const canSend = canSubmitComposer(draft, attachments.length, isExited, uploadingAttachments);
 
   const suggestionResolution = useMemo(() => {
     if (isExited) {
@@ -954,6 +965,72 @@ export function TerminalChatOverlay({
             />
           ) : null}
 
+          {attachments.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.attachmentStrip}
+            >
+              {attachments.map((item) => (
+                <View
+                  key={item.id}
+                  style={[
+                    styles.attachmentChip,
+                    {
+                      backgroundColor: palette.card,
+                      borderColor: palette.borderDefault,
+                    },
+                  ]}
+                >
+                  {item.kind === "image" ? (
+                    <Image
+                      source={{ uri: item.uri }}
+                      style={styles.attachmentThumb}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.attachmentIconBox,
+                        { backgroundColor: palette.well },
+                      ]}
+                    >
+                      <Ionicons name="document-outline" size={16} color={palette.infoText} />
+                    </View>
+                  )}
+                  <View style={styles.attachmentMeta}>
+                    <Text
+                      style={[styles.attachmentName, { color: palette.textPrimary }]}
+                      numberOfLines={1}
+                    >
+                      {item.name}
+                    </Text>
+                    {item.sizeBytes !== null ? (
+                      <Text style={[styles.attachmentSize, { color: palette.textMuted }]}>
+                        {formatFileByteSize(item.sizeBytes)}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {onRemoveAttachment && !uploadingAttachments ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${item.name}`}
+                      hitSlop={6}
+                      onPress={() => onRemoveAttachment(item.id)}
+                      style={({ pressed }) => [
+                        styles.attachmentRemoveBtn,
+                        pressed ? { backgroundColor: palette.elevated } : undefined,
+                      ]}
+                    >
+                      <Ionicons name="close" size={14} color={palette.textSecondary} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
+
           <View style={styles.composerRow}>
             <TextInput
               style={[
@@ -992,7 +1069,11 @@ export function TerminalChatOverlay({
                 },
               ]}
             >
-              <Ionicons name="arrow-up" size={18} color={palette.onAccent} />
+              {uploadingAttachments ? (
+                <ActivityIndicator size="small" color={palette.onAccent} />
+              ) : (
+                <Ionicons name="arrow-up" size={18} color={palette.onAccent} />
+              )}
             </Pressable>
           </View>
         </View>
@@ -1196,6 +1277,59 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-end",
     gap: 8,
+  },
+  attachmentStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingBottom: 2,
+  },
+  attachmentChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingVertical: 5,
+    paddingLeft: 6,
+    paddingRight: 4,
+    maxWidth: 210,
+  },
+  attachmentThumb: {
+    width: 28,
+    height: 28,
+    borderRadius: 3,
+    flexShrink: 0,
+  },
+  attachmentIconBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 3,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  attachmentMeta: {
+    flexShrink: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  attachmentName: {
+    fontFamily: HOME_FONTS.monoMedium,
+    fontSize: 11,
+  },
+  attachmentSize: {
+    fontFamily: HOME_FONTS.monoSemiBold,
+    fontSize: 9,
+    fontVariant: ["tabular-nums"],
+  },
+  attachmentRemoveBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 3,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   composerInput: {
     flex: 1,

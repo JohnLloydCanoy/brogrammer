@@ -21,6 +21,8 @@ from fastapi import (
 
 from bro_cli.api.auth import verify_bearer_token
 from bro_cli.api.schemas import (
+    AttachmentUploadBody,
+    AttachmentUploadResponse,
     CreateSkillBody,
     FileContentResponse,
     PairExchangeBody,
@@ -28,6 +30,7 @@ from bro_cli.api.schemas import (
 )
 from bro_cli.common import utc_now_iso
 from bro_cli.services.agy_info import AgyInfoError
+from bro_cli.services.attachments import AttachmentError
 from bro_cli.services.cli_models import get_provider_models
 from bro_cli.services.context_map import generate_context_map, load_or_generate_context_map
 from bro_cli.services.file_reader import FileReadError, read_project_file
@@ -206,6 +209,32 @@ def build_rest_router(state: ServerState) -> APIRouter:
                 detail=exc.detail,
                 headers={"Cache-Control": "no-store"},
             ) from exc
+
+    @router.post(
+        "/attachments",
+        response_model=AttachmentUploadResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def upload_attachment(body: AttachmentUploadBody) -> AttachmentUploadResponse:
+        try:
+            staged = await asyncio.to_thread(
+                state.attachment_store.stage_base64,
+                filename=body.filename,
+                mime_type=body.mime_type,
+                data_base64=body.data_base64,
+            )
+        except AttachmentError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        state.activity_log.log(
+            "HOST", f"Staged attachment {staged.filename} ({staged.size_bytes} B)"
+        )
+        return AttachmentUploadResponse(
+            id=staged.id,
+            filename=staged.filename,
+            mime_type=staged.mime_type,
+            size_bytes=staged.size_bytes,
+            rel_path=staged.rel_path,
+        )
 
     @router.get("/models")
     async def models(

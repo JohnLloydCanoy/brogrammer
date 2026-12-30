@@ -213,6 +213,7 @@ export class BrogrammerWsClient {
     mode: CommandMode;
     agent_mode: AgentMode;
     text: string;
+    attachment_ids?: string[];
     conversation_id?: string;
     model?: string;
     effort?: EffortLevel;
@@ -224,6 +225,9 @@ export class BrogrammerWsClient {
       mode: params.mode,
       agent_mode: params.agent_mode,
       text: params.text,
+      ...(params.attachment_ids && params.attachment_ids.length > 0
+        ? { attachment_ids: params.attachment_ids }
+        : {}),
       ...(params.conversation_id ? { conversation_id: params.conversation_id } : {}),
       ...(params.model ? { model: params.model } : {}),
       ...(params.effort ? { effort: params.effort } : {}),
@@ -278,11 +282,19 @@ export class BrogrammerWsClient {
     return this.send({ type: "terminal_resize", tab_id: tabId, cols, rows });
   }
 
-  sendTerminalChatSubmit(tabId: string, text: string, sensitive?: boolean): boolean {
+  sendTerminalChatSubmit(
+    tabId: string,
+    text: string,
+    sensitive?: boolean,
+    attachmentIds?: string[],
+  ): boolean {
     return this.send({
       type: "terminal_chat_submit",
       tab_id: tabId,
       text,
+      ...(attachmentIds && attachmentIds.length > 0
+        ? { attachment_ids: attachmentIds }
+        : {}),
       ...(sensitive ? { sensitive: true } : {}),
     });
   }

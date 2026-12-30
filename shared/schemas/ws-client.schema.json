@@ -23,12 +23,22 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "task_id", "mode", "agent_mode", "text"],
+      "anyOf": [
+        { "properties": { "text": { "minLength": 1 } } },
+        { "required": ["attachment_ids"] }
+      ],
       "properties": {
         "type": { "const": "command" },
         "task_id": { "type": "string", "minLength": 1 },
         "mode": { "type": "string", "enum": ["shell", "agent"] },
         "agent_mode": { "type": "string", "enum": ["safe", "auto"] },
-        "text": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "text": { "type": "string", "maxLength": 16000 },
+        "attachment_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": { "type": "string", "pattern": "^[a-f0-9]{16,32}$" }
+        },
         "conversation_id": {
           "type": "string",
           "minLength": 1,
@@ -171,10 +181,20 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "tab_id", "text"],
+      "anyOf": [
+        { "properties": { "text": { "minLength": 1 } } },
+        { "required": ["attachment_ids"] }
+      ],
       "properties": {
         "type": { "const": "terminal_chat_submit" },
         "tab_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "text": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "text": { "type": "string", "maxLength": 16000 },
+        "attachment_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": { "type": "string", "pattern": "^[a-f0-9]{16,32}$" }
+        },
         "sensitive": { "type": "boolean" }
       }
     },

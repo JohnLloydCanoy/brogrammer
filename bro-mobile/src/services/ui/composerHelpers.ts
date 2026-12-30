@@ -8,7 +8,7 @@ import {
   type VoiceFlowState,
 } from "../voice/voiceSignals";
 import type { RecorderStatus } from "../voice/voiceLifecycle";
-import type { CommandMode } from "../../types/protocol";
+import type { CommandMode, TerminalProvider } from "../../types/protocol";
 
 export type { MicIconName };
 
@@ -163,4 +163,108 @@ export function trySubmitComposerDraft(params: {
     };
   }
   return { dispatched: true, shouldClearDraft: true, error: null };
+}
+
+/** Return true when the composer can submit text and/or staged attachments. */
+export function canSubmitComposer(
+  draft: string,
+  attachmentCount: number,
+  isExited: boolean,
+  uploading: boolean,
+): boolean {
+  if (isExited || uploading) {
+    return false;
+  }
+  return draft.trim().length > 0 || attachmentCount > 0;
+}
+
+/** Format the optimistic user bubble text when sending device attachments. */
+export function formatOptimisticAttachmentInput(
+  text: string,
+  attachments: readonly { name: string }[],
+): string {
+  const trimmed = text.trim();
+  if (attachments.length === 0) {
+    return trimmed;
+  }
+  const label =
+    attachments.length === 1
+      ? `[${attachments[0].name}]`
+      : `[${attachments.length} attachments]`;
+  return trimmed ? `${label} ${trimmed}` : label;
+}
+
+export interface HeaderMenuItemSpec {
+  id: string;
+  label: string;
+  icon:
+    | "folder-open-outline"
+    | "image-outline"
+    | "document-attach-outline"
+    | "document-text-outline"
+    | "terminal-outline";
+  badgeCount?: number;
+  accessibilityLabel: string;
+  onPress: () => void;
+}
+
+/** Build ordered SessionHeader ActionMenu items (Project Files, Images, Files, Plans, Slash Commands). */
+export function buildSessionHeaderMenuItems(params: {
+  projectName: string;
+  activeProvider: TerminalProvider;
+  planCount: number;
+  onOpenFileTree: () => void;
+  onPickImages?: () => void;
+  onPickFiles?: () => void;
+  onOpenPlans?: () => void;
+  onOpenSlashCommands?: () => void;
+}): HeaderMenuItemSpec[] {
+  const items: HeaderMenuItemSpec[] = [
+    {
+      id: "files",
+      label: "Project Files",
+      icon: "folder-open-outline",
+      accessibilityLabel: `Browse files in ${params.projectName}`,
+      onPress: params.onOpenFileTree,
+    },
+  ];
+  if (params.onPickImages) {
+    items.push({
+      id: "attach-images",
+      label: "Images",
+      icon: "image-outline",
+      accessibilityLabel: "Attach images from device",
+      onPress: params.onPickImages,
+    });
+  }
+  if (params.onPickFiles) {
+    items.push({
+      id: "attach-files",
+      label: "Files",
+      icon: "document-attach-outline",
+      accessibilityLabel: "Attach files from device",
+      onPress: params.onPickFiles,
+    });
+  }
+  if (params.onOpenPlans) {
+    items.push({
+      id: "plans",
+      label: "Plans",
+      icon: "document-text-outline",
+      badgeCount: params.planCount,
+      accessibilityLabel:
+        params.planCount > 0 ? `Open plans (${params.planCount})` : "Open plans",
+      onPress: params.onOpenPlans,
+    });
+  }
+  if (params.activeProvider !== "shell" && params.onOpenSlashCommands) {
+    items.push({
+      id: "slash",
+      label: "Slash Commands",
+      icon: "terminal-outline",
+      accessibilityLabel: "Open slash commands",
+      onPress: params.onOpenSlashCommands,
+    });
+  }
+  return items;
 }

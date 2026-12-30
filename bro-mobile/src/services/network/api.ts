@@ -1,4 +1,6 @@
 import type {
+  AttachmentUploadRequest,
+  AttachmentUploadResponse,
   CommandsResponse,
   ContextMapResponse,
   CreateSkillRequest,
@@ -274,6 +276,22 @@ export function fetchFileContent(
     "GET",
     resolvedTimeout,
     resolvedFetch,
+  );
+}
+
+export function uploadAttachment(
+  qr: PairingQR,
+  payload: AttachmentUploadRequest,
+  timeoutMs = 15000,
+  fetchFn: typeof fetch = fetch,
+): Promise<AttachmentUploadResponse> {
+  return requestJson<AttachmentUploadResponse>(
+    qr,
+    "/attachments",
+    "POST",
+    timeoutMs,
+    fetchFn,
+    payload,
   );
 }
 

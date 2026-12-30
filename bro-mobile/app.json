@@ -55,6 +55,12 @@
           "cameraPermission": "Brogrammer uses the camera to scan your laptop's pairing QR code."
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Brogrammer accesses your photos only when you attach images to a prompt."
+        }
+      ],
       "expo-asset",
       "llama.rn",
       [

@@ -169,6 +169,18 @@
         "content": "# Brogrammer\n",
         "mime_type": "text/markdown",
         "size_bytes": 13
+      },
+      "AttachmentUploadRequest": {
+        "filename": "shot.png",
+        "mime_type": "image/png",
+        "data_base64": "iVBORw0KGgo="
+      },
+      "AttachmentUploadResponse": {
+        "id": "0123456789abcdef01234567",
+        "filename": "shot.png",
+        "mime_type": "image/png",
+        "size_bytes": 8,
+        "rel_path": ".brogrammer/attachments/boot-001/0123456789abcdef01234567-shot.png"
       }
     },
     "invalid": {
@@ -252,6 +264,18 @@
         "cols": 80,
         "rows": 24,
         "created_at": "2026-12-22T09:00:00Z"
+      },
+      "AttachmentUploadRequest": {
+        "filename": "shot.png",
+        "mime_type": "image/png",
+        "data_base64": ""
+      },
+      "AttachmentUploadResponse": {
+        "id": "bad-id",
+        "filename": "shot.png",
+        "mime_type": "image/png",
+        "size_bytes": 0,
+        "rel_path": ".brogrammer/attachments/shot.png"
       }
     }
   },
@@ -371,6 +395,20 @@
         "model": "claude-opus@high",
         "display_name": "Claude Opus (High)",
         "effort": "high"
+      },
+      {
+        "type": "terminal_chat_submit",
+        "tab_id": "tab-1",
+        "text": "",
+        "attachment_ids": ["0123456789abcdef01234567"]
+      },
+      {
+        "type": "command",
+        "task_id": "task-attach-1",
+        "mode": "agent",
+        "agent_mode": "safe",
+        "text": "",
+        "attachment_ids": ["0123456789abcdef01234567"]
       }
     ],
     "invalid": [
@@ -452,6 +490,18 @@
         "type": "terminal_chat_submit",
         "tab_id": "tab-1",
         "text": ""
+      },
+      {
+        "type": "terminal_chat_submit",
+        "tab_id": "tab-1",
+        "text": "check this",
+        "attachment_ids": []
+      },
+      {
+        "type": "terminal_chat_submit",
+        "tab_id": "tab-1",
+        "text": "check this",
+        "attachment_ids": ["not-hex"]
       }
     ]
   },

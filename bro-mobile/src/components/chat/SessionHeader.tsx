@@ -11,6 +11,7 @@ import { ActionMenu, DrawerMenuButton, type ActionMenuAnchor, type ActionMenuIte
 import type { WsConnectionStatus } from "../../hooks/useBrogrammerSession";
 import { shouldShowReconnectBanner } from "../../services/network/pairingFlow";
 import type { TabViewMode } from "../../services/session/terminalChatView";
+import { buildSessionHeaderMenuItems } from "../../services/ui/composerHelpers";
 import type { TerminalProvider } from "../../types/protocol";
 
 export interface SessionHeaderProps {
@@ -19,6 +20,8 @@ export interface SessionHeaderProps {
   connectionStatus: WsConnectionStatus;
   onOpenMenu: () => void;
   onOpenFileTree: () => void;
+  onPickImages?: () => void;
+  onPickFiles?: () => void;
   onOpenSlashCommands?: () => void;
   onOpenPlans?: () => void;
   planCount?: number;
@@ -33,27 +36,6 @@ export interface SessionHeaderProps {
   uiTheme?: UiThemeId;
 }
 
-function stripVendorPrefix(text: string): string {
-  return text.replace(/\b(?:Gemini|Claude)(?:\s+\d+(?:\.\d+)*)?\s+/gi, "").trim();
-}
-
-export function splitModelAndEffortLabel(label: string): {
-  model: string;
-  effort: string | null;
-} {
-  if (label === "Host Default") {
-    return { model: "Model", effort: null };
-  }
-  const match = label.match(/^(.*\S)\s+\(([^()]+)\)$/);
-  if (!match || label.startsWith("Orchestrator:")) {
-    return { model: stripVendorPrefix(label), effort: null };
-  }
-  return {
-    model: stripVendorPrefix(match[1]),
-    effort: match[2],
-  };
-}
-
 export function SessionHeader({
   topInset,
   projectName,
@@ -62,6 +44,8 @@ export function SessionHeader({
   connectionStatus,
   onOpenMenu,
   onOpenFileTree,
+  onPickImages,
+  onPickFiles,
   onOpenSlashCommands,
   onOpenPlans,
   planCount = 0,
@@ -79,37 +63,29 @@ export function SessionHeader({
   const [menuAnchor, setMenuAnchor] = useState<ActionMenuAnchor | null>(null);
   const plusBtnRef = useRef<ComponentRef<typeof View> | null>(null);
 
-  const menuItems = useMemo<ActionMenuItem[]>(() => {
-    const items: ActionMenuItem[] = [
-      {
-        id: "files",
-        label: "Project Files",
-        icon: "folder-open-outline",
-        accessibilityLabel: `Browse files in ${projectName}`,
-        onPress: onOpenFileTree,
-      },
-    ];
-    if (onOpenPlans) {
-      items.push({
-        id: "plans",
-        label: "Plans",
-        icon: "document-text-outline",
-        badgeCount: planCount,
-        accessibilityLabel: planCount > 0 ? `Open plans (${planCount})` : "Open plans",
-        onPress: onOpenPlans,
-      });
-    }
-    if (activeProvider !== "shell" && onOpenSlashCommands) {
-      items.push({
-        id: "slash",
-        label: "Slash Commands",
-        icon: "terminal-outline",
-        accessibilityLabel: "Open slash commands",
-        onPress: onOpenSlashCommands,
-      });
-    }
-    return items;
-  }, [activeProvider, onOpenFileTree, onOpenPlans, onOpenSlashCommands, planCount, projectName]);
+  const menuItems = useMemo<ActionMenuItem[]>(
+    () =>
+      buildSessionHeaderMenuItems({
+        projectName,
+        activeProvider,
+        planCount,
+        onOpenFileTree,
+        onPickImages,
+        onPickFiles,
+        onOpenPlans,
+        onOpenSlashCommands,
+      }),
+    [
+      activeProvider,
+      onOpenFileTree,
+      onPickImages,
+      onPickFiles,
+      onOpenPlans,
+      onOpenSlashCommands,
+      planCount,
+      projectName,
+    ],
+  );
 
   function handleToggleMenu() {
     if (menuOpen) {
@@ -163,7 +139,7 @@ export function SessionHeader({
             <Ionicons name="chevron-down" size={13} color={palette.textPrimary} />
           </Pressable>
 
-          {showModelEffort ? (
+          {showModelEffort && activeModelLabel ? (
             <Pressable
               style={styles.modelEffortBtn}
               accessibilityRole="button"
@@ -175,7 +151,7 @@ export function SessionHeader({
                 numberOfLines={1}
                 ellipsizeMode="tail"
               >
-                {activeModelLabel ?? "Model & Effort"}
+                {activeModelLabel}
               </Text>
               <Ionicons name="chevron-down" size={11} color={palette.textMuted} />
             </Pressable>

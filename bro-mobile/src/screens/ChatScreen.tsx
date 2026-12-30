@@ -17,7 +17,19 @@ import {
   resolveComposerBanner,
   type ComposerBannerActionKind,
 } from "../services/voice/voiceMicGate";
-import { getMicButtonPresentation } from "../services/ui/composerHelpers";
+import {
+  formatOptimisticAttachmentInput,
+  getMicButtonPresentation,
+} from "../services/ui/composerHelpers";
+import {
+  MAX_ATTACHMENT_BYTES,
+  pickDeviceFiles,
+  pickDeviceImages,
+  readAttachmentBase64,
+  removePendingAttachment,
+  validateAndMergeAttachments,
+  type PendingAttachment,
+} from "../services/session/attachments";
 import {
   createOptimisticChatTurn,
   isClearCliPrompt,
@@ -60,7 +72,7 @@ import { useVoiceAssistant } from "../hooks/useVoiceAssistant";
 import { insertFileMentionsIntoDraft, type FileMentionTemplate } from "../services/session/fileTree";
 import type { SavedProjectRecord } from "../services/session/projects";
 import { getKeyboardAvoidingConfig } from "../services/ui/layout";
-import { fetchFileContent } from "../services/network/api";
+import { fetchFileContent, uploadAttachment } from "../services/network/api";
 import { reportClientError } from "../services/core/clientLogger";
 import type { AppSettings } from "../services/core/settings";
 import { COLORS } from "../theme";
@@ -125,6 +137,10 @@ export function ChatScreen({
   const [mode] = useState<CommandMode>("shell");
   const [agentMode] = useState<AgentMode>("safe");
   const [draft, setDraft] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [uploadingAttachments, setUploadingAttachments] = useState(false);
+  const uploadingRef = useRef(false);
   const [recentBangCommands, setRecentBangCommands] = useState<string[]>([]);
   const [focusSignal, setFocusSignal] = useState(0);
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
@@ -309,11 +325,81 @@ export function ChatScreen({
     [session.submitTerminalChatPrompt, triggerScrollToBottom],
   );
 
+  const submitPromptWithAttachments = useCallback(
+    async (rawText: string) => {
+      const clean = rawText.replace(/[\x00-\x1f\x7f]/g, "").trim();
+      const tab = activeTabRef.current;
+      const items = pendingAttachments;
+      if (items.length === 0 || !tab || tab.status !== "running" || uploadingRef.current) {
+        return;
+      }
+      uploadingRef.current = true;
+      setUploadingAttachments(true);
+      setAttachmentError(null);
+      try {
+        const uploadedIds: string[] = [];
+        for (const item of items) {
+          const { base64, sizeBytes } = await readAttachmentBase64(item.uri);
+          if (sizeBytes !== null && sizeBytes > MAX_ATTACHMENT_BYTES) {
+            throw new Error(
+              `${item.name} exceeds ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB limit.`,
+            );
+          }
+          const uploaded = await uploadAttachment(paired.qr, {
+            filename: item.name,
+            mime_type: item.mimeType,
+            data_base64: base64,
+          });
+          uploadedIds.push(uploaded.id);
+        }
+
+        const sent = session.submitTerminalChatPrompt(clean, tab.tab_id, false, uploadedIds);
+        if (!sent) {
+          setAttachmentError("Not connected to laptop host. Draft and attachments kept.");
+          return;
+        }
+        const hostTurns = terminalChatStatesRef.current[tab.tab_id]?.turns ?? [];
+        optimisticTurnSeqRef.current += 1;
+        const displayInput = formatOptimisticAttachmentInput(clean, items);
+        const pending: PendingOptimisticTurn = {
+          turn: createOptimisticChatTurn({
+            id: `optimistic-${optimisticTurnSeqRef.current}`,
+            input: displayInput,
+            provider: tab.provider,
+          }),
+          baselineTurnCount: hostTurns.length,
+          baselineLastTurnId:
+            hostTurns.length > 0 ? hostTurns[hostTurns.length - 1].id : null,
+        };
+        setPendingTurnsByTab((prev) => ({ ...prev, [tab.tab_id]: pending }));
+        setAnchoredTabs((prev) => (prev[tab.tab_id] ? prev : { ...prev, [tab.tab_id]: true }));
+        triggerScrollToBottom();
+        setDraft("");
+        setPendingAttachments([]);
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : "Could not upload attachment(s). Draft kept.";
+        setAttachmentError(msg);
+        reportClientError("network", "uploadAttachment", err, "warn");
+      } finally {
+        uploadingRef.current = false;
+        setUploadingAttachments(false);
+      }
+    },
+    [paired.qr, pendingAttachments, session.submitTerminalChatPrompt, triggerScrollToBottom],
+  );
+
   const handleSubmitPrompt = useCallback(
     (text: string) => {
+      if (pendingAttachments.length > 0) {
+        void submitPromptWithAttachments(text);
+        return;
+      }
       submitPromptToActiveTab(text);
     },
-    [submitPromptToActiveTab],
+    [pendingAttachments.length, submitPromptWithAttachments, submitPromptToActiveTab],
   );
 
   const handleSubmitWriteIn = useCallback(
@@ -371,9 +457,20 @@ export function ChatScreen({
   // Drive shell-only alternate-buffer auto-switch (300ms debounce) from host chatState.
   const activeChatState = activeTabId ? (session.terminalChatStates[activeTabId] ?? null) : null;
   const activeAltBuffer = activeChatState?.meta.is_alternate_buffer ?? false;
+  const activeLastKnownModelMeta =
+    (activeTabId ? session.lastKnownModelMetaByTab[activeTabId] : undefined) ??
+    (activeProvider !== "shell"
+      ? session.lastKnownModelMetaByProvider[activeProvider]
+      : undefined) ??
+    null;
   const activeHeaderModelLabel = formatHeaderLabelFromMeta(
     activeChatState?.meta,
     activeTabModelSelection,
+    {
+      provider: activeProvider,
+      lastKnownMeta: activeLastKnownModelMeta,
+      providerModels: activeProviderModels,
+    },
   );
   useEffect(() => {
     if (!activeTabId) {
@@ -640,6 +737,40 @@ export function ChatScreen({
     openModal({ type: "fileTree" });
   }, [openModal]);
 
+  const handleMergePickedAttachments = useCallback(
+    (result: { canceled: boolean; items: Omit<PendingAttachment, "id">[]; error: string | null }) => {
+      if (result.canceled) {
+        return;
+      }
+      if (result.error) {
+        setAttachmentError(result.error);
+        return;
+      }
+      const merged = validateAndMergeAttachments(pendingAttachments, result.items);
+      setPendingAttachments(merged.attachments);
+      setAttachmentError(merged.error);
+      if (result.items.length > 0 && activeViewMode === "terminal" && activeTabId) {
+        handleChangeViewMode("chat");
+      }
+    },
+    [pendingAttachments, activeViewMode, activeTabId, handleChangeViewMode],
+  );
+
+  const handlePickImages = useCallback(() => {
+    setAttachmentError(null);
+    void pickDeviceImages().then(handleMergePickedAttachments);
+  }, [handleMergePickedAttachments]);
+
+  const handlePickFiles = useCallback(() => {
+    setAttachmentError(null);
+    void pickDeviceFiles().then(handleMergePickedAttachments);
+  }, [handleMergePickedAttachments]);
+
+  const handleRemoveAttachment = useCallback((id: string) => {
+    setPendingAttachments((prev) => removePendingAttachment(prev, id));
+    setAttachmentError(null);
+  }, []);
+
   const handleReadProjectFile = useCallback(
     (filePath: string, options?: { allowImages?: boolean }) =>
       fetchFileContent(paired.qr, filePath, options),
@@ -738,7 +869,7 @@ export function ChatScreen({
   }, [activeTabId, activeProvider, activeChatState, activePendingTurn]);
 
   const banner = resolveComposerBanner({
-    validationError: null,
+    validationError: attachmentError,
     terminalError: activeTerminalError,
     voiceError: voice.recorderError,
     modelLoadError: voice.modelLoadError,
@@ -947,6 +1078,8 @@ export function ChatScreen({
         onToggleMute={voice.handleToggleMute}
         onOpenMenu={() => openModal({ type: "sessions" })}
         onOpenFileTree={() => openModal({ type: "fileTree" })}
+        onPickImages={handlePickImages}
+        onPickFiles={handlePickFiles}
         onOpenSlashCommands={isAiCliTab ? handleOpenSlashCommandsModal : undefined}
         onOpenPlans={() => openModal({ type: "plans" })}
         planCount={session.activePlans.length}
@@ -1021,6 +1154,9 @@ export function ChatScreen({
             recentBangCommands={recentBangCommands}
             onOpenSlashCommandsModal={handleOpenSlashCommandsModal}
             onOpenFileTreeModal={handleOpenFileTreeModal}
+            attachments={pendingAttachments}
+            uploadingAttachments={uploadingAttachments}
+            onRemoveAttachment={handleRemoveAttachment}
             editSummariesByTurnId={session.terminalEditSummaries}
             revertResultsByTurnId={session.terminalRevertResults}
             revertingTaskIds={session.revertingTaskIds}

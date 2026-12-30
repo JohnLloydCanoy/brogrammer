@@ -11,7 +11,9 @@ import {
 import { useAsyncResource } from "./useAsyncResource";
 import {
   DEFAULT_MODEL_SELECTION,
+  mergeCachedModelMeta,
   toCommandModelFields,
+  type CachedModelMeta,
   type ModelSelection,
 } from "../services/session/models";
 import { applyDoneToFeedEntries } from "../services/session/planMarkdown";
@@ -82,6 +84,7 @@ import type {
   SessionRecord,
   SlashCommandItem,
   TerminalChatState,
+  TerminalProvider,
   TerminalTabInfo,
   UsageResponse,
   WsServerMessage,
@@ -111,6 +114,8 @@ export interface UseBrogrammerSessionResult {
   modelsLoadingByProvider: Partial<Record<AiCliProvider, boolean>>;
   modelsErrorByProvider: Partial<Record<AiCliProvider, string | null>>;
   modelSelectionByTab: Record<string, ModelSelection>;
+  lastKnownModelMetaByTab: Record<string, CachedModelMeta>;
+  lastKnownModelMetaByProvider: Partial<Record<AiCliProvider, CachedModelMeta>>;
   commands: SlashCommandItem[];
   commandsByProvider: Partial<Record<AiCliProvider, SlashCommandItem[]>>;
   commandsLoadingByProvider: Partial<Record<AiCliProvider, boolean>>;
@@ -157,7 +162,12 @@ export interface UseBrogrammerSessionResult {
   closeTerminalTab: (tabId: string) => boolean;
   sendTerminalInput: (data: string, tabId?: string) => boolean;
   sendTerminalLine: (text: string, tabId?: string) => boolean;
-  submitTerminalChatPrompt: (text: string, tabId?: string, sensitive?: boolean) => boolean;
+  submitTerminalChatPrompt: (
+    text: string,
+    tabId?: string,
+    sensitive?: boolean,
+    attachmentIds?: string[],
+  ) => boolean;
   resizeTerminal: (tabId: string, cols: number, rows: number) => boolean;
   openActiveTabModelPicker: () => boolean;
 }
@@ -296,10 +306,25 @@ export function useBrogrammerSession(
   >({});
   const modelSelectionByTabRef = useRef<Record<string, ModelSelection>>(modelSelectionByTab);
   modelSelectionByTabRef.current = modelSelectionByTab;
+  const [lastKnownModelMetaByTab, setLastKnownModelMetaByTab] = useState<
+    Record<string, CachedModelMeta>
+  >({});
+  const lastKnownModelMetaByTabRef = useRef<Record<string, CachedModelMeta>>(
+    lastKnownModelMetaByTab,
+  );
+  lastKnownModelMetaByTabRef.current = lastKnownModelMetaByTab;
+  const [lastKnownModelMetaByProvider, setLastKnownModelMetaByProvider] = useState<
+    Partial<Record<AiCliProvider, CachedModelMeta>>
+  >({});
   const pendingModelRollbackRef = useRef<
     Record<
       string,
-      { prev: ModelSelection | undefined; hadPrev: boolean; targetHint: string | null }
+      {
+        prev: ModelSelection | undefined;
+        hadPrev: boolean;
+        prevCachedMeta: CachedModelMeta | undefined;
+        targetHint: string | null;
+      }
     >
   >({});
   const fetchedModelProvidersRef = useRef<Set<AiCliProvider>>(new Set());
@@ -514,6 +539,38 @@ export function useBrogrammerSession(
     }
   }, [status, refreshCommands, commandsResource.dataRef]);
 
+  const recordLiveModelMeta = useCallback(
+    (tabId: string, meta: { provider: TerminalProvider; model?: string | null; effort?: string | null } | undefined) => {
+      if (!meta || meta.provider === "shell" || !meta.model?.trim()) {
+        return;
+      }
+      const provider: AiCliProvider = meta.provider;
+      setLastKnownModelMetaByTab((prev) => {
+        const current = prev[tabId];
+        const merged = mergeCachedModelMeta(current, meta);
+        if (
+          !merged ||
+          (current && current.model === merged.model && current.effort === merged.effort)
+        ) {
+          return prev;
+        }
+        return { ...prev, [tabId]: merged };
+      });
+      setLastKnownModelMetaByProvider((prev) => {
+        const current = prev[provider];
+        const merged = mergeCachedModelMeta(current, meta);
+        if (
+          !merged ||
+          (current && current.model === merged.model && current.effort === merged.effort)
+        ) {
+          return prev;
+        }
+        return { ...prev, [provider]: merged };
+      });
+    },
+    [],
+  );
+
   const handleServerMessage = useCallback(
     (msg: WsServerMessage) => {
       if (msg.type === "terminal_list") {
@@ -564,6 +621,14 @@ export function useBrogrammerSession(
           delete next[msg.tab_id];
           return next;
         });
+        setLastKnownModelMetaByTab((prev) => {
+          if (!(msg.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[msg.tab_id];
+          return next;
+        });
         return;
       }
       if (msg.type === "terminal_exited") {
@@ -593,6 +658,14 @@ export function useBrogrammerSession(
           return next;
         });
         setModelSelectionByTab((prev) => {
+          if (!(msg.tab_id in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[msg.tab_id];
+          return next;
+        });
+        setLastKnownModelMetaByTab((prev) => {
           if (!(msg.tab_id in prev)) {
             return prev;
           }
@@ -636,6 +709,7 @@ export function useBrogrammerSession(
       }
       if (msg.type === "terminal_chat_state") {
         const { type: _type, seq: _seq, ...state } = msg;
+        recordLiveModelMeta(state.tab_id, state.meta);
         const pending = pendingModelRollbackRef.current[state.tab_id];
         if (pending && state.meta?.model) {
           const observed = state.meta.model.toLowerCase();
@@ -681,6 +755,7 @@ export function useBrogrammerSession(
       }
       if (msg.type === "terminal_chat_patch") {
         const { type: _type, seq: _seq, ...patch } = msg;
+        recordLiveModelMeta(patch.tab_id, patch.meta);
         const pending = pendingModelRollbackRef.current[patch.tab_id];
         if (pending && patch.meta?.model) {
           const observed = patch.meta.model.toLowerCase();
@@ -806,6 +881,10 @@ export function useBrogrammerSession(
               return next;
             });
             setModelSelection(pending.prev ?? DEFAULT_MODEL_SELECTION);
+            if (pending.prevCachedMeta) {
+              const restored = pending.prevCachedMeta;
+              setLastKnownModelMetaByTab((prev) => ({ ...prev, [tabId]: restored }));
+            }
           }
         } else {
           setGlobalError(msg.message);
@@ -821,6 +900,8 @@ export function useBrogrammerSession(
         terminalStateRef.current = resetTabs;
         setTerminalState(resetTabs);
         setTerminalChatStates({});
+        setLastKnownModelMetaByTab({});
+        setLastKnownModelMetaByProvider({});
         setTerminalEditSummaries({});
         setTerminalRevertResults({});
         setTerminalErrorsByTab({});
@@ -835,7 +916,14 @@ export function useBrogrammerSession(
         onEndedRef.current?.();
       }
     },
-    [refreshMetadata, refreshContextMap, refreshUsage, persistActiveConversation, persistEntriesFor],
+    [
+      refreshMetadata,
+      refreshContextMap,
+      refreshUsage,
+      persistActiveConversation,
+      persistEntriesFor,
+      recordLiveModelMeta,
+    ],
   );
 
   useEffect(() => {
@@ -1037,6 +1125,8 @@ export function useBrogrammerSession(
     terminalStateRef.current = resetTabs;
     setTerminalState(resetTabs);
     setTerminalChatStates({});
+    setLastKnownModelMetaByTab({});
+    setLastKnownModelMetaByProvider({});
     setTerminalEditSummaries({});
     setTerminalRevertResults({});
     entriesRef.current = [];
@@ -1115,6 +1205,14 @@ export function useBrogrammerSession(
           delete next[tabId];
           return next;
         });
+        setLastKnownModelMetaByTab((prev) => {
+          if (!(tabId in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[tabId];
+          return next;
+        });
         setTerminalErrorsByTab((prev) => {
           if (!(tabId in prev)) {
             return prev;
@@ -1162,12 +1260,20 @@ export function useBrogrammerSession(
   );
 
   const submitTerminalChatPrompt = useCallback(
-    (text: string, tabId?: string, sensitive?: boolean): boolean => {
+    (
+      text: string,
+      tabId?: string,
+      sensitive?: boolean,
+      attachmentIds?: string[],
+    ): boolean => {
       const targetId = tabId ?? terminalStateRef.current.activeTabId;
       if (!targetId) {
         return false;
       }
-      return clientRef.current?.sendTerminalChatSubmit(targetId, text, sensitive) ?? false;
+      return (
+        clientRef.current?.sendTerminalChatSubmit(targetId, text, sensitive, attachmentIds) ??
+        false
+      );
     },
     [],
   );
@@ -1209,13 +1315,19 @@ export function useBrogrammerSession(
     (tabId: string, next: ModelSelection): boolean => {
       const hadPrev = tabId in modelSelectionByTabRef.current;
       const prev = modelSelectionByTabRef.current[tabId];
+      const prevCachedMeta = lastKnownModelMetaByTabRef.current[tabId];
       const targetHint =
         next.kind === "default"
           ? null
           : next.kind === "standard"
             ? next.displayName
             : "Orchestrator";
-      pendingModelRollbackRef.current[tabId] = { prev, hadPrev, targetHint };
+      pendingModelRollbackRef.current[tabId] = {
+        prev,
+        hadPrev,
+        prevCachedMeta,
+        targetHint,
+      };
       setTerminalErrorsByTab((cur) => {
         if (!(tabId in cur)) {
           return cur;
@@ -1224,6 +1336,16 @@ export function useBrogrammerSession(
         delete copy[tabId];
         return copy;
       });
+      if (next.kind !== "default") {
+        setLastKnownModelMetaByTab((cur) => {
+          if (!(tabId in cur)) {
+            return cur;
+          }
+          const copy = { ...cur };
+          delete copy[tabId];
+          return copy;
+        });
+      }
       setModelSelectionByTab((cur) => ({ ...cur, [tabId]: next }));
       setModelSelection(next);
       const fields =
@@ -1256,6 +1378,9 @@ export function useBrogrammerSession(
           return copy;
         });
         setModelSelection(prev ?? DEFAULT_MODEL_SELECTION);
+        if (prevCachedMeta) {
+          setLastKnownModelMetaByTab((cur) => ({ ...cur, [tabId]: prevCachedMeta }));
+        }
         setTerminalErrorsByTab((cur) => ({
           ...cur,
           [tabId]: "Not connected to host — could not switch model.",
@@ -1299,6 +1424,8 @@ export function useBrogrammerSession(
     modelsLoadingByProvider,
     modelsErrorByProvider,
     modelSelectionByTab,
+    lastKnownModelMetaByTab,
+    lastKnownModelMetaByProvider,
     commands: commandsResource.data,
     commandsByProvider,
     commandsLoadingByProvider,

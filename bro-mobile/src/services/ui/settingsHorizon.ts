@@ -1,4 +1,4 @@
-import type { PixelRect } from "./homeHeroLoop";
+import type { PixelRect } from "./pixelMark";
 
 export const SETTINGS_HORIZON_CELL = 6;
 export const SETTINGS_HORIZON_ROWS = 2;

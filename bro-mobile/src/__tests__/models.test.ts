@@ -7,6 +7,7 @@ import {
   formatQuotaReset,
   getEligibleOrchestratorModels,
   groupModelOptions,
+  mergeCachedModelMeta,
   pickDefaultEffortOption,
   selectQuotaBucketForSelection,
   shouldLoadProviderModels,
@@ -149,7 +150,16 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
       "high",
     ]);
 
-    expect(formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION)).toBe("Model & Effort");
+    expect(formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION)).toBe("Neon · Med");
+    expect(
+      formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION, {
+        provider: "claude",
+        providerModels,
+      }),
+    ).toBe("Opus · Low");
+    expect(
+      formatHeaderModelEffortLabel(DEFAULT_MODEL_SELECTION, { provider: "codex" }),
+    ).toBe("Codex · Med");
     expect(
       formatHeaderModelEffortLabel({
         kind: "standard",
@@ -234,7 +244,56 @@ describe("model grouping, Orchestrator voice flow, and quota helpers", () => {
         },
       ),
     ).toBe("Neon · High");
-    expect(formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION)).toBe("Model & Effort");
+    expect(
+      formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION, {
+        provider: "agy",
+      }),
+    ).toBe("Neon · Med");
+    expect(
+      formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION, {
+        provider: "claude",
+      }),
+    ).toBe("Sonnet · Med");
+    expect(
+      formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION, {
+        provider: "codex",
+      }),
+    ).toBe("Codex · Med");
+    expect(
+      formatHeaderLabelFromMeta(null, DEFAULT_MODEL_SELECTION, {
+        provider: "agy",
+        lastKnownMeta: { model: "Gemini Helium", effort: "low" },
+      }),
+    ).toBe("Helium · Low");
+    expect(
+      formatHeaderLabelFromMeta(
+        { provider: "agy", is_alternate_buffer: false, model: "Gemini Helium" },
+        DEFAULT_MODEL_SELECTION,
+        {
+          provider: "agy",
+          lastKnownMeta: { model: "Gemini Helium", effort: "high" },
+        },
+      ),
+    ).toBe("Helium · High");
+    expect(
+      formatHeaderLabelFromMeta(
+        null,
+        DEFAULT_MODEL_SELECTION,
+        {
+          provider: "agy",
+          providerModels: SAMPLE_MODELS,
+        },
+      ),
+    ).toBe("Neon · Med");
+
+    const preserved = mergeCachedModelMeta(
+      { model: "Gemini Helium", effort: "high" },
+      { model: "Gemini Helium", effort: null },
+    );
+    expect(preserved).toEqual({ model: "Gemini Helium", effort: "high" });
+    expect(
+      mergeCachedModelMeta(preserved, { model: "Gemini Neon", effort: "low" }),
+    ).toEqual({ model: "Gemini Neon", effort: "low" });
   });
 
   it("shows AGY quota only when an agy tab exists or prior usage buckets are present", () => {
