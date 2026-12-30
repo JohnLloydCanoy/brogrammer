@@ -532,6 +532,7 @@ def test_file_endpoint_supports_allowlisted_base64_images_only(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     import base64
+    import subprocess
 
     from bro_cli.services.file_reader import MAX_IMAGE_READ_BYTES
 

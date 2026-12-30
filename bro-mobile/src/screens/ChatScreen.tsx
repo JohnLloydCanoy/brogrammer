@@ -641,7 +641,8 @@ export function ChatScreen({
   }, [openModal]);
 
   const handleReadProjectFile = useCallback(
-    (filePath: string) => fetchFileContent(paired.qr, filePath),
+    (filePath: string, options?: { allowImages?: boolean }) =>
+      fetchFileContent(paired.qr, filePath, options),
     [paired.qr],
   );
 

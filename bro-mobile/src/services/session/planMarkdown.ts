@@ -41,7 +41,7 @@ export interface PlanReaderState {
 
 const FILE_EXT_RE = /\.(?:ts|tsx|js|mjs|py|json|md|yml|yaml|ps1|sh|css|html)$/i;
 const INLINE_TOKEN_RE =
-  /`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\[([^\]]+)\]\(([^)]+)\)|(file:\/\/\/[^\s)\]>]+)|\*([^*]+)\*/g;
+  /`([^`]+)`|\*\*([^*]+)\*\*|(?<![A-Za-z0-9_])__([^_]+)__(?![A-Za-z0-9_])|\[([^\]]+)\]\(([^)]+)\)|(file:\/\/\/[^\s)\]>]+)|\*([^*]+)\*|(?<![A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g;
 const HEADING_RE = /^(#{1,6})\s+(.+)$/;
 const DIVIDER_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 const CHECKBOX_RE = /^[-*+]\s+\[([ xX])\]\s+(.+)$/;
@@ -84,7 +84,10 @@ function extractFileUriBasename(uri: string): string {
 }
 
 function cleanLinkLabel(rawLabel: string): string {
-  return rawLabel.replace(/^\*\*([^*]+)\*\*$|^__([^_]+)__$|^`([^`]+)`$|^\*([^*]+)\*$/, "$1$2$3$4");
+  return rawLabel.replace(
+    /^\*\*([^*]+)\*\*$|^__([^_]+)__$|^`([^`]+)`$|^\*([^*]+)\*$|^_([^_]+)_$/,
+    "$1$2$3$4$5",
+  );
 }
 
 export function isLikelyFilePath(token: string): boolean {
@@ -113,8 +116,8 @@ export function parseInlineSpans(text: string): InlineSpan[] {
       spans.push({ type: "link", label: cleanLinkLabel(match[4]), url: match[5] });
     } else if (match[6] !== undefined) {
       spans.push({ type: "text", text: extractFileUriBasename(match[6]) });
-    } else if (match[7] !== undefined) {
-      spans.push({ type: "italic", text: match[7] });
+    } else if (match[7] !== undefined || match[8] !== undefined) {
+      spans.push({ type: "italic", text: match[7] ?? match[8] });
     }
     lastIndex = INLINE_TOKEN_RE.lastIndex;
     match = INLINE_TOKEN_RE.exec(text);

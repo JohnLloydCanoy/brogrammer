@@ -249,18 +249,29 @@ export function fetchContextMap(
   return requestJson<ContextMapResponse>(qr, "/context-map", "GET", timeoutMs, fetchFn);
 }
 
+export interface FetchFileContentOptions {
+  allowImages?: boolean;
+  timeoutMs?: number;
+  fetchFn?: typeof fetch;
+}
+
 export function fetchFileContent(
   qr: PairingQR,
   filePath: string,
-  timeoutMs = 6000,
+  timeoutMsOrOptions: number | FetchFileContentOptions = 6000,
   fetchFn: typeof fetch = fetch,
 ): Promise<FileContentResponse> {
+  const isOpts = typeof timeoutMsOrOptions === "object" && timeoutMsOrOptions !== null;
+  const resolvedTimeout = isOpts ? (timeoutMsOrOptions.timeoutMs ?? 6000) : timeoutMsOrOptions;
+  const resolvedFetch = isOpts ? (timeoutMsOrOptions.fetchFn ?? fetch) : fetchFn;
+  const allowImages = isOpts ? Boolean(timeoutMsOrOptions.allowImages) : false;
+  const query = `path=${encodeURIComponent(filePath)}${allowImages ? "&allow_images=true" : ""}`;
   return requestJson<FileContentResponse>(
     qr,
-    `/file?path=${encodeURIComponent(filePath)}`,
+    `/file?${query}`,
     "GET",
-    timeoutMs,
-    fetchFn,
+    resolvedTimeout,
+    resolvedFetch,
   );
 }
 

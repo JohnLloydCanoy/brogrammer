@@ -48,7 +48,10 @@ interface FileTreeModalProps {
   uiTheme?: UiThemeId;
   onRefresh: () => void;
   onApplyMentions: (paths: string[], template: FileMentionTemplate) => void;
-  onReadFile?: (path: string) => Promise<FileContentResponse>;
+  onReadFile?: (
+    path: string,
+    options?: { allowImages?: boolean },
+  ) => Promise<FileContentResponse>;
   onClose: () => void;
 }
 

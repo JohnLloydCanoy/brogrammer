@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -28,6 +29,12 @@ import {
   type SvgBackdrop,
 } from "../../services/session/filePreview";
 import {
+  buildMarkdownPreviewHtml,
+  encodeAssetDataUri,
+  extractRelativeMarkdownImagePaths,
+} from "../../services/session/markdownPreview";
+import { reportClientError } from "../../services/core/clientLogger";
+import {
   computeMonospaceBlockMinWidth,
   parsePlanMarkdown,
 } from "../../services/session/planMarkdown";
@@ -45,6 +52,7 @@ interface PreviewWebViewProps {
   displayZoomControls?: boolean;
   showsHorizontalScrollIndicator?: boolean;
   showsVerticalScrollIndicator?: boolean;
+  onShouldStartLoadWithRequest?: (request: { url: string }) => boolean;
   style?: object;
 }
 
@@ -69,7 +77,10 @@ interface FilePreviewPaneProps {
   projectFiles: readonly string[];
   topInset: number;
   bottomInset: number;
-  onReadFile: (path: string) => Promise<FileContentResponse>;
+  onReadFile: (
+    path: string,
+    options?: { allowImages?: boolean },
+  ) => Promise<FileContentResponse>;
   onToggleSelect: (path: string) => void;
   onBack: () => void;
 }
@@ -101,6 +112,7 @@ export function FilePreviewPane({
   );
   const [svgBackdrop, setSvgBackdrop] = useState<SvgBackdrop>("dark");
   const [wrapRaw, setWrapRaw] = useState(false);
+  const [markdownAssets, setMarkdownAssets] = useState<Record<string, string>>({});
 
   const requestSeqRef = useRef(0);
 
@@ -140,6 +152,7 @@ export function FilePreviewPane({
 
   useEffect(() => {
     setFile(null);
+    setMarkdownAssets({});
     setViewMode(getDefaultFileViewMode(detectFilePreviewKind(filePath)));
     setSvgBackdrop("dark");
     setWrapRaw(false);
@@ -159,9 +172,86 @@ export function FilePreviewPane({
   const canToggle = canToggleFilePreview(kind);
 
   const parsedBlocks = useMemo(
-    () => (kind === "markdown" && file && viewMode === "preview" ? parsePlanMarkdown(file.content) : []),
-    [kind, file, viewMode],
+    () =>
+      kind === "markdown" && file && viewMode === "preview" && !WebViewComponent
+        ? parsePlanMarkdown(file.content)
+        : [],
+    [kind, file, viewMode, WebViewComponent],
   );
+
+  useEffect(() => {
+    if (kind !== "markdown" || viewMode !== "preview" || !file || !WebViewComponent) {
+      return;
+    }
+    const assetPaths = extractRelativeMarkdownImagePaths(file.content, file.path);
+    if (assetPaths.length === 0) {
+      setMarkdownAssets({});
+      return;
+    }
+    let cancelled = false;
+    setMarkdownAssets({});
+    void (async () => {
+      const resolved: Record<string, string> = {};
+      const batchSize = 4;
+      for (let i = 0; i < assetPaths.length; i += batchSize) {
+        if (cancelled) {
+          return;
+        }
+        const batch = assetPaths.slice(i, i + batchSize);
+        const results = await Promise.all(
+          batch.map(async (assetPath) => {
+            try {
+              const assetFile = await onReadFile(assetPath, { allowImages: true });
+              const dataUri = encodeAssetDataUri(assetFile);
+              return dataUri ? ([assetPath, dataUri] as const) : null;
+            } catch (err) {
+              reportClientError("network", "loadMarkdownAsset", err, "warn");
+              return null;
+            }
+          }),
+        );
+        for (const entry of results) {
+          if (entry) {
+            resolved[entry[0]] = entry[1];
+          }
+        }
+      }
+      if (!cancelled) {
+        setMarkdownAssets(resolved);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, viewMode, file, WebViewComponent, onReadFile, reloadTick]);
+
+  const markdownHtml = useMemo(
+    () =>
+      kind === "markdown" && file && viewMode === "preview" && WebViewComponent
+        ? buildMarkdownPreviewHtml({
+            markdown: file.content,
+            mdFilePath: file.path,
+            palette,
+            assetDataUris: markdownAssets,
+            allowRemoteImages: true,
+            bottomPaddingPx: Math.max(24, bottomInset + 16),
+          })
+        : null,
+    [kind, file, viewMode, WebViewComponent, palette, markdownAssets, bottomInset],
+  );
+
+  const handleMarkdownNavigation = useCallback((request: { url: string }) => {
+    const url = request.url ?? "";
+    if (!url || url === "about:blank" || url.startsWith("data:")) {
+      return true;
+    }
+    if (url.startsWith("https://") || url.startsWith("http://")) {
+      void Linking.openURL(url).catch((err) => {
+        reportClientError("ui", "openMarkdownLink", err, "warn");
+      });
+    }
+    return false;
+  }, []);
 
   const sanitizedSvg = useMemo(
     () => (kind === "svg" && file && viewMode === "preview" ? sanitizeSvgMarkup(file.content) : null),
@@ -465,19 +555,35 @@ export function FilePreviewPane({
             </View>
           </View>
         ) : !file ? null : kind === "markdown" && viewMode === "preview" ? (
-          <ScrollView
-            style={styles.scroll}
-            contentContainerStyle={[
-              styles.markdownContent,
-              { paddingBottom: Math.max(24, bottomInset + 16) },
-            ]}
-          >
-            <MarkdownBlocks
-              blocks={parsedBlocks}
-              uiTheme={uiTheme}
-              projectFiles={projectFiles}
-            />
-          </ScrollView>
+          WebViewComponent && markdownHtml ? (
+            <View style={styles.svgWrap}>
+              <WebViewComponent
+                source={{ html: markdownHtml }}
+                originWhitelist={["about:blank", "data:*", "https://*", "http://*"]}
+                javaScriptEnabled={false}
+                domStorageEnabled={false}
+                scalesPageToFit={false}
+                showsHorizontalScrollIndicator={false}
+                showsVerticalScrollIndicator
+                onShouldStartLoadWithRequest={handleMarkdownNavigation}
+                style={styles.webView}
+              />
+            </View>
+          ) : (
+            <ScrollView
+              style={styles.scroll}
+              contentContainerStyle={[
+                styles.markdownContent,
+                { paddingBottom: Math.max(24, bottomInset + 16) },
+              ]}
+            >
+              <MarkdownBlocks
+                blocks={parsedBlocks}
+                uiTheme={uiTheme}
+                projectFiles={projectFiles}
+              />
+            </ScrollView>
+          )
         ) : kind === "svg" && viewMode === "preview" ? (
           sanitizedSvg && !sanitizedSvg.ok ? (
             <View style={styles.centerBox}>

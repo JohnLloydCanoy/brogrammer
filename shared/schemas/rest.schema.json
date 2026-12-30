@@ -320,7 +320,8 @@
         "path": { "type": "string", "minLength": 1 },
         "content": { "type": "string" },
         "mime_type": { "type": "string", "minLength": 1 },
-        "size_bytes": { "type": "integer", "minimum": 0 }
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "encoding": { "type": "string", "enum": ["utf-8", "base64"] }
       }
     }
   }

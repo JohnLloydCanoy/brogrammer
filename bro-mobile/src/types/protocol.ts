@@ -159,6 +159,7 @@ export interface FileContentResponse {
   content: string;
   mime_type: string;
   size_bytes: number;
+  encoding?: "utf-8" | "base64";
 }
 
 export interface CommandMessage {
