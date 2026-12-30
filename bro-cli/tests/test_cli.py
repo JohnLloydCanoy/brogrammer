@@ -203,19 +203,49 @@ def test_brogrammer_server_single_and_double_sigint_clean_shutdown(
                 is_shutting_down=lambda srv=server: srv.should_exit or srv.force_exit,
             )
 
-            def _trigger(srv: _BrogrammerServer = server, send_twice: bool = double_sigint) -> None:
-                deadline = time.monotonic() + 5.0
-                while not srv.started and time.monotonic() < deadline:
-                    time.sleep(0.02)
-                signal.raise_signal(signal.SIGINT)
-                if send_twice:
-                    time.sleep(0.02)
+            def _send_sigint() -> None:
+                import os
+
+                if sys.platform == "win32":
                     signal.raise_signal(signal.SIGINT)
+                else:
+                    os.kill(os.getpid(), signal.SIGINT)
+
+            trigger_errors: list[BaseException] = []
+
+            def _trigger(
+                srv: _BrogrammerServer = server,
+                send_twice: bool = double_sigint,
+                errs: list[BaseException] = trigger_errors,
+            ) -> None:
+                try:
+                    deadline = time.monotonic() + 5.0
+                    while not srv.started and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    if not srv.started:
+                        errs.append(TimeoutError("server did not start within 5s"))
+                        srv.should_exit = True
+                        return
+                    _send_sigint()
+                    if send_twice:
+                        time.sleep(0.02)
+                        _send_sigint()
+                    exit_deadline = time.monotonic() + 3.0
+                    while not srv.should_exit and time.monotonic() < exit_deadline:
+                        time.sleep(0.02)
+                    if not srv.should_exit:
+                        errs.append(TimeoutError("SIGINT did not set server.should_exit"))
+                except BaseException as exc:
+                    errs.append(exc)
+                finally:
+                    if not srv.should_exit:
+                        srv.should_exit = True
 
             t = threading.Thread(target=_trigger, daemon=True)
             t.start()
             server.run()
             t.join(timeout=2.0)
+            assert not trigger_errors, trigger_errors
 
             output = buf.getvalue()
             stderr = capsys.readouterr().err

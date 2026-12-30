@@ -163,19 +163,26 @@ def test_watcher_real_awatch_ws_push_and_context_map_refresh(tmp_path: Path) -> 
         assert "offline_edit.txt" in refreshed.json()["files"]
 
         with client.websocket_connect("/ws", headers=headers) as ws:
-            # Give awatch a moment to attach after client connects.
+            # Give awatch a moment to attach after client connects; guard receive_json with a timer.
+            import threading
             import time
 
             time.sleep(0.35)
             (repo / "live_edit.txt").write_text("hello\n", encoding="utf-8")
 
+            timer = threading.Timer(10.0, ws.close)
+            timer.daemon = True
+            timer.start()
             frame = None
-            for _ in range(5):
-                candidate = ws.receive_json()
-                WS_SERVER_VALIDATOR.validate(candidate)
-                if candidate["type"] == "project_files_updated":
-                    frame = candidate
-                    break
+            try:
+                for _ in range(5):
+                    candidate = ws.receive_json()
+                    WS_SERVER_VALIDATOR.validate(candidate)
+                    if candidate["type"] == "project_files_updated":
+                        frame = candidate
+                        break
+            finally:
+                timer.cancel()
 
             assert frame is not None
             assert frame["project"] == repo.name

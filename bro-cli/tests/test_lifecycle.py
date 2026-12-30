@@ -301,11 +301,19 @@ def test_live_sigint_shutdown_with_active_ws_is_clean(tmp_path: Path, capsys) ->
 
         client_error: list[BaseException] = []
 
+        def _send_sigint() -> None:
+            if sys.platform == "win32":
+                signal.raise_signal(signal.SIGINT)
+            else:
+                os.kill(os.getpid(), signal.SIGINT)
+
         def _client_worker() -> None:
             async def _connect_and_wait() -> None:
                 deadline = time.monotonic() + 5.0
                 while not server.started and time.monotonic() < deadline:
                     await asyncio.sleep(0.02)
+                if not server.started:
+                    raise TimeoutError("server did not start within 5s")
                 async with websockets.connect(
                     f"ws://127.0.0.1:{port}/ws",
                     additional_headers={"Authorization": f"Bearer {key}"},
@@ -314,7 +322,12 @@ def test_live_sigint_shutdown_with_active_ws_is_clean(tmp_path: Path, capsys) ->
                     wait_deadline = time.monotonic() + 2.0
                     while "Mobile connected" not in buf.getvalue() and time.monotonic() < wait_deadline:
                         await asyncio.sleep(0.02)
-                    signal.raise_signal(signal.SIGINT)
+                    _send_sigint()
+                    exit_deadline = time.monotonic() + 2.0
+                    while not server.should_exit and time.monotonic() < exit_deadline:
+                        await asyncio.sleep(0.02)
+                    if not server.should_exit:
+                        raise TimeoutError("SIGINT did not set server.should_exit")
                     try:
                         await asyncio.wait_for(ws.recv(), timeout=3.0)
                     except websockets.ConnectionClosed:
@@ -324,6 +337,9 @@ def test_live_sigint_shutdown_with_active_ws_is_clean(tmp_path: Path, capsys) ->
                 asyncio.run(_connect_and_wait())
             except BaseException as exc:
                 client_error.append(exc)
+            finally:
+                if not server.should_exit:
+                    server.should_exit = True
 
         worker = threading.Thread(target=_client_worker, daemon=True)
         worker.start()
@@ -410,16 +426,22 @@ def test_unhandled_endpoint_runtime_error_still_logs_err(tmp_path: Path) -> None
         )
 
         status_codes: list[int] = []
+        worker_errors: list[BaseException] = []
 
         def _hit_boom() -> None:
-            deadline = time.monotonic() + 5.0
-            while not server.started and time.monotonic() < deadline:
-                time.sleep(0.02)
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/boom", timeout=3.0) as resp:
-                    status_codes.append(resp.status)
-            except urllib.error.HTTPError as exc:
-                status_codes.append(exc.code)
+                deadline = time.monotonic() + 5.0
+                while not server.started and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                if not server.started:
+                    raise TimeoutError("server did not start within 5s")
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/boom", timeout=3.0) as resp:
+                        status_codes.append(resp.status)
+                except urllib.error.HTTPError as exc:
+                    status_codes.append(exc.code)
+            except BaseException as exc:
+                worker_errors.append(exc)
             finally:
                 server.should_exit = True
 
@@ -428,6 +450,7 @@ def test_unhandled_endpoint_runtime_error_still_logs_err(tmp_path: Path) -> None
         server.run()
         worker.join(timeout=3.0)
 
+        assert not worker_errors, worker_errors
         output = buf.getvalue()
         assert status_codes == [500]
         assert "[ERR]" in output
